@@ -2203,6 +2203,13 @@ emitIoExtern e env "byteBlockWriteStdout" args = match emitArgs e env args
     emit e (rtLine e "" "void" "mdk_byteblock_write_stdout" (i64Ops [bb]))
     ("1", LTUnit)
   _ => panic "llvm: byteBlockWriteStdout takes exactly one argument"
+-- The standard-error twin: the block register goes to the runtime, which
+-- hands standard output over first, as for ePutStr.
+emitIoExtern e env "byteBlockWriteStderr" args = match emitArgs e env args
+  [bb] =>
+    emit e (rtLine e "" "void" "mdk_byteblock_write_stderr" (i64Ops [bb]))
+    ("1", LTUnit)
+  _ => panic "llvm: byteBlockWriteStderr takes exactly one argument"
 emitIoExtern e _ name _ = gapE e ("unsupported IO extern " ++ name)
 
 -- abort externs.
@@ -2485,6 +2492,12 @@ emitFileExtern e env "fileOpenWriteRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_open_write" (i64Ops [a, b]))
     (r, LTCon)
   _ => panic "llvm: fileOpenWriteRaw takes 1 arguments and its grant"
+emitFileExtern e env "fileOpenAppendRaw" args = match emitArgs e env args
+  [a, b] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_open_append" (i64Ops [a, b]))
+    (r, LTCon)
+  _ => panic "llvm: fileOpenAppendRaw takes 1 arguments and its grant"
 emitFileExtern e env "fileReadRaw" args = match emitArgs e env args
   [a, b, c, d] =>
     let r = freshReg e
@@ -2497,6 +2510,12 @@ emitFileExtern e env "fileWriteRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_write" (i64Ops [a, b, c, d]))
     (r, LTCon)
   _ => panic "llvm: fileWriteRaw takes 3 arguments and its grant"
+emitFileExtern e env "fileWriteBlockRaw" args = match emitArgs e env args
+  [a, b, c, d] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_file_write_block" (i64Ops [a, b, c, d]))
+    (r, LTCon)
+  _ => panic "llvm: fileWriteBlockRaw takes 3 arguments and its grant"
 emitFileExtern e env "fileSeekReadRaw" args = match emitArgs e env args
   [a, b, c, d] =>
     let r = freshReg e

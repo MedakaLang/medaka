@@ -44,7 +44,7 @@ import support.util.{lookupAssoc}
 import io.{runVerb}
 import string.{
   contains, indexOf, toInt, trim, lines, words, startsWith, join, endsWith,
-  repeat, replaceAll
+  repeat, replaceAll, countOccurrences
 }
 import list.{reverse, take}
 import test.{
@@ -2691,9 +2691,9 @@ test "a quiet doctest phase keeps every example that is not a pass" =
         (quietDoctestRows OmitPlainPasses rows)),
   ]
 
--- The lines a plain pass adds to the human report: the doctest header, the
+-- The lines `--quiet` leaves out of the human report: the doctest header, the
 -- note that a file has no doctests, an `ok` line, a passing property's row,
--- and the `running` line of a test whose very next line is its `ok`.
+-- and every test's `running` line, which its verdict line repeats.
 dropPassLines : List String -> List String
 dropPassLines [] = []
 dropPassLines (l :: rest)
@@ -2701,17 +2701,12 @@ dropPassLines (l :: rest)
   | l == "  (no doctests found)" = dropPassLines rest
   | startsWith "  ok   " l = dropPassLines rest
   | startsWith "Testing \"" l && contains "... OK (" l = dropPassLines rest
-  | startsWith "  running " l && nextIsOk rest = dropPassLines rest
+  | startsWith "  running " l = dropPassLines rest
   | otherwise = l :: dropPassLines rest
 
-nextIsOk : List String -> Bool
-nextIsOk (l :: _) = startsWith "  ok   " l
-nextIsOk [] = False
-
-test "dropPassLines removes passing lines and keeps a failing test's running line" =
+test "dropPassLines removes passing lines and every running line" =
   expectEqual
     [
-      "  running f:5: b",
       "  FAIL f:5: b",
       "       expected 1 but got 2",
       "f: 1/2 passed",
@@ -2791,16 +2786,278 @@ test "a test that starts a subprocess is refused on the VM in the test verb's wo
         expectAll [
           expectTrue
             (contains
-              "a test reaches the built-in `runCommand` via `capture → runCommand`, and `medaka test` refuses it on the VM on purpose (a subprocess is started only under a policy that grants `Exec`, and `medaka test` takes no policy)"
+              "a test reaches the built-in `runCommand` via `capture → runCommand`, and `medaka test` refuses it on the VM on purpose (a subprocess is started only under a policy that grants `Exec`)"
               out),
           expectTrue
             (contains
-              "help: run the tests natively: leave `vm` out of `--engines`"
+              "help: run the tests natively: leave `vm` out of `--engines`, or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`; for what this file's tests perform, the policy writes under `[agent.capabilities]`: `Exec = true`"
               out),
           expectTrue (not (contains "__ts" out)),
           expectTrue (not (contains "generated probe" out)),
           expectTrue (not (contains "medaka run" out)),
         ]))
+
+-- A test that starts a subprocess and also reads the clock and one variable.
+spawningClockSrc : String
+spawningClockSrc =
+  """import test.{expectEqual}
+
+capture : String -> <Exec, Clock, Env "HOME"> Result String String
+capture program =
+  let _ = wallTimeSec ()
+  let _ = getEnv "HOME"
+  match runCommand program []
+    Ok (_, out, _) => Ok out
+    Err e => Err e
+
+test "true prints nothing" = expectEqual (Ok "") (capture "true")
+"""
+
+test "the first VM refusal of a subprocess names every policy line the file needs, and those lines suffice" =
+  withFixtures
+    [
+      ("clock_test.mdk", spawningClockSrc),
+      (
+        "p.toml",
+        "[agent.capabilities]\nClock = true\nEnv = [\"HOME\"]\nExec = true\n",
+      ),
+    ]
+    (dir =>
+      let target = "\{dir}/clock_test.mdk"
+      expectAll [
+        withSpawn (seededTest (Some 7) ["--engines", "vm", target]) (ran =>
+          expectTrue
+            (contains
+              "the policy writes under `[agent.capabilities]`: `Clock = true`, `Env = [\"HOME\"]`, `Exec = true`"
+              (secondOf3 ran))),
+        withSpawn (seededTest (Some 7) [
+          "--engines",
+          "vm",
+          "--policy",
+          "\{dir}/p.toml",
+          target,
+        ]) ((code, _, _) =>
+          expectEqual 0 code),
+      ])
+
+-- Two tests over one helper that reaches two of a subprocess's built-ins.
+spawningTwiceSrc : String
+spawningTwiceSrc =
+  """import test.{expectEqual}
+
+started : String -> <Exec> Int
+started program =
+  let once = match runCommand program []
+    Ok _ => 1
+    Err _ => 0
+  once + length (runCommandBatch program 1 [[]])
+
+test "true starts twice" = expectEqual 2 (started "true")
+
+test "false starts twice" = expectEqual 2 (started "false")
+"""
+
+test "a file the VM refuses says why once, for all its built-ins and all its tests" =
+  withFixtures
+    [("twice_test.mdk", spawningTwiceSrc)]
+    (dir =>
+      let target = "\{dir}/twice_test.mdk"
+      withSpawn (seededTest (Some 7) ["--engines", "vm", target]) (ran =>
+        let (code, out, _) = ran
+        expectAll [
+          expectEqual 1 code,
+          expectEqual 1 (countOccurrences "a test reaches the built-in" out),
+          expectTrue
+            (contains
+              "; the same holds for `runCommandBatch`, which is reached too"
+              out),
+          expectEqual 1 (countOccurrences "help: run the tests natively" out),
+          expectTrue
+            (contains
+              "  FAIL \{target}:12: false starts twice [vm]\n       the same error as \{target}:10, above"
+              out),
+          expectTrue (contains "0/2 passed" out),
+        ]))
+
+-- # A test run held to a policy
+--
+-- `--policy <file>` holds the VM engine's run to the file `medaka run
+-- --policy` reads.  The fixtures below are the spawning test above with a
+-- policy that grants the subprocess, one that grants something else, and one
+-- that is not a policy.
+
+execPolicySrc : String
+execPolicySrc = "[agent.capabilities]\nExec = true\n"
+
+readOnlyPolicySrc : String
+readOnlyPolicySrc = "[agent.capabilities]\nFileRead = \"src/\"\n"
+
+-- `medaka test <flags> spawning_test.mdk` in a directory holding the test and
+-- the three policy files.
+withPolicyRun : (String -> List String) ->
+  ((Int, String, String) -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withPolicyRun flags check =
+  withFixtures
+    [
+      ("spawning_test.mdk", spawningTestSrc),
+      ("exec.toml", execPolicySrc),
+      ("read_only.toml", readOnlyPolicySrc),
+      ("broken.toml", "[agent.capabilities\n"),
+    ]
+    (dir =>
+      withSpawn
+        (seededTest (Some 7) (flags dir ++ ["\{dir}/spawning_test.mdk"]))
+        check)
+
+test "a policy that grants the subprocess lets the VM run the test" =
+  withPolicyRun
+    (dir => ["--engines", "vm", "--policy", "\{dir}/exec.toml"])
+    ((code, out, err) => expectAll [
+      expectEqual "" err,
+      expectTrue (contains "true prints nothing [vm]" out),
+      expectTrue (contains "1/1 passed" out),
+      expectEqual 0 code,
+    ])
+
+test "a policy that grants something else refuses the test in the test verb's words" =
+  withPolicyRun
+    (dir => ["--engines", "vm", "--policy", "\{dir}/read_only.toml"])
+    ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue (contains "a test performs <Exec> via `capture`, which" out),
+      expectTrue (contains "read_only.toml` does not grant" out),
+      expectTrue (contains "has no entry for Exec" out),
+      expectTrue (not (contains "`main`" out)),
+      expectTrue (not (contains "__ts" out)),
+      expectTrue (not (contains "Stdout" out)),
+      expectTrue (contains "spawning_test.mdk: a test performs <Exec>" out),
+      expectTrue (not (contains "<unknown location>" out)),
+    ])
+
+-- Two properties and a named test, none of which the policy has to grant
+-- anything for.
+purePropsSrc : String
+purePropsSrc =
+  """import test.{expectEqual}
+
+prop "adding zero changes nothing" (n : Int) = n + 0 == n
+
+prop "a list twice is twice as long" (xs : List Int) = length (xs ++ xs) == 2 * length xs
+
+test "one and one" = expectEqual 2 (1 + 1)
+"""
+
+-- Two properties that both start a subprocess.
+spawningPropsSrc : String
+spawningPropsSrc =
+  """quiet : String -> <Exec> Bool
+quiet program = match runCommand program []
+  Ok (_, out, _) => out == ""
+  Err _ => False
+
+prop "true is quiet" (n : Int) = quiet "true"
+
+prop "true stays quiet" (n : Int) = quiet "true"
+"""
+
+test "the cases a property draws are the runner's, so no policy has to grant them" =
+  withFixtures
+    [
+      ("pure_test.mdk", purePropsSrc),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "\{dir}/pure_test.mdk",
+    ]) ((code, out, err) => expectAll [
+      expectEqual "" err,
+      expectTrue (not (contains "Rand" out)),
+      expectTrue (contains "adding zero changes nothing\" [vm] ... OK" out),
+      expectTrue (contains "total 3/3 passed" out),
+      expectEqual 0 code,
+    ]))
+
+test "a refusal every property of a file shares is printed under the first only" =
+  withFixtures
+    [
+      ("props_test.mdk", spawningPropsSrc),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "\{dir}/props_test.mdk",
+    ]) ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectEqual 1 (countOccurrences "a test performs <Exec>" out),
+      expectEqual 1 (countOccurrences "help: grant it" out),
+      expectTrue
+        (contains
+          "Testing \"true stays quiet\" [vm] ... FAILED (the same error as \"true is quiet\", above)"
+          out),
+    ]))
+
+test "a policy is refused for an engine nothing holds to it" = expectAll [
+  withPolicyRun
+    (dir => ["--policy", "\{dir}/exec.toml"])
+    ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTrue
+        (contains
+          "medaka test: --policy holds a run on the vm engine only, and this run's engines are native; pass `--engines vm` with it"
+          err),
+    ]),
+  withPolicyRun
+    (dir => ["--engines", "vm,native", "--policy", "\{dir}/exec.toml"])
+    ((code, _, err) => expectAll [
+      expectEqual 1 code,
+      expectTrue (contains "this run's engines are vm, native" err),
+    ]),
+]
+
+test "a policy file that cannot be read or is no policy fails the run before any test" = expectAll
+  [
+    withPolicyRun
+      (dir => ["--engines", "vm", "--policy", "\{dir}/absent.toml"])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTrue (contains "medaka test: cannot read the policy" err),
+      ]),
+    withPolicyRun
+      (dir => ["--engines", "vm", "--policy", "\{dir}/broken.toml"])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTrue (contains "medaka test: the policy" err),
+        expectTrue (contains "broken.toml" err),
+      ]),
+  ]
+
+test "a directory run hands the policy to each file's own run" =
+  withFixtures
+    [
+      ("spawning_test.mdk", spawningTestSrc),
+      ("exec.toml", execPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/exec.toml",
+      dir,
+    ]) ((code, out, _) => expectAll [
+      expectTrue (contains "1/1 passed" out),
+      expectTrue (not (contains "refuses it" out)),
+      expectEqual 0 code,
+    ]))
 
 -- `medaka test` over [args] without and then with --quiet, both under seed 7.
 withQuietPair : List String ->
@@ -2854,7 +3111,6 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
           [
             "",
             "\{target}: 2/2 passed",
-            "  running \{target}:16: third fails [eval]",
             "  FAIL \{target}:16: third fails [eval]",
             "       expected 1 but got 2",
             "",

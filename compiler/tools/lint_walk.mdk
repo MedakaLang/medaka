@@ -156,6 +156,7 @@ import tools.lint_shared.{
   codePortions,
   collectDirectives,
   collectDirectivesIn,
+  signatureHeads,
   declPosSpan,
   commentBlocks,
   declLocList,
@@ -177,6 +178,7 @@ mkFileFacts src prog pos =
   let directives = memoNew (_ =>
     collectDirectivesIn
       (map declPosSpan (positionsDecls pos))
+      (signatureHeads prog pos)
       (memoGet comments))
   let srcLineList = memoNew (_ => splitNl src)
   let srcLines = memoMap fromList srcLineList
@@ -1714,7 +1716,9 @@ findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
 -- directive standing on a declaration's first line covers every line of that
 -- declaration (`collectDirectivesIn`), so a finding located at an expression deep
 -- in a body is silenced by a directive above its declaration as well as by one on
--- the line above the expression.
+-- the line above the expression.  One above a declaration's doc comment or
+-- `export` line, or above its signature, reaches the signature and the first
+-- clause's first line, where a finding about the function is reported.
 
 -- Filter out every finding covered by an inline-suppression directive found in
 -- the file's comment side channel.

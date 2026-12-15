@@ -1,13 +1,8 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/honest.mdk:3:0: the built-in `runCommand` is reached via `main → say → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+error: <fixtures>/policy/honest.mdk:3:0: the built-in `runCommand` is reached via `main → say → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`); the same holds for `runCommandBatch`, which is reached too
 help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/policy/honest.mdk`, or build it with `medaka build <fixtures>/policy/honest.mdk -o <bin>`, then run `<bin>`
   |
 3 | say word = match runCommand "echo" [word]
-  | ^
-error: <fixtures>/policy/honest.mdk:7:0: the built-in `runCommandBatch` is reached via `main → runCommandBatch`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
-help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/policy/honest.mdk`, or build it with `medaka build <fixtures>/policy/honest.mdk -o <bin>`, then run `<bin>`
-  |
-7 | main =
   | ^

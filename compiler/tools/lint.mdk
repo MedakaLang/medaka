@@ -14,6 +14,7 @@ import tools.lint_walk.{
   withLocalMods,
 }
 import tools.lint_registry.{selectRules}
+import tools.lint_core.{memoGet}
 
 export import tools.lint_core.{
   Applicability(..),
@@ -151,6 +152,27 @@ indexForRules only =
     Err _ => Err "cannot build the stdlib index"
   else
     Ok emptyStdlibIndex
+
+-- What `--fix` left in the fixed source `src`: one entry per finding the rules
+-- `only` and `disable` select still report, holding its fix's applicability, or
+-- `None` when it has no fix.  A fix over a comment counts as `Suggest`, as `--fix`
+-- treats it.  A source that does not parse leaves nothing to report.
+export
+fixLeftovers : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  List (Option Applicability)
+fixLeftovers idx only disable localMods path src = match lintParseSource src
+  Err _ => []
+  Ok parsed =>
+    let found =
+      editFindings idx (selectRules only disable) localMods path src parsed
+    map
+      (f => map (fx => fx.fixApplicability) (memoGet f.fix))
+      (LF.demoteOverComments path src found)
 
 -- A rule whose fixes are span edits rather than a whole-declaration rewrite:
 -- fixable, yet carrying no declaration fixer.

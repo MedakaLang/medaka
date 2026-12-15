@@ -1,5 +1,5 @@
 # META
-source_lines=852
+source_lines=1132
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -36,8 +36,11 @@ import list.{reverse}
 -- # Spawn options
 
 {- | What one of the child's standard streams is connected to: `Piped` for a
-   pipe this program reads or writes, `Null` for the null device. -}
-public export data PipeChoice = Piped | Null deriving (Eq, Debug)
+   pipe this program reads or writes, `Null` for the null device, and
+   `Inherit` for the same stream of this program, such as its terminal. A
+   stream this program does not have open is given to the child as the null
+   device. -}
+public export data PipeChoice = Piped | Null | Inherit deriving (Eq, Debug)
 
 {- | Whether the child shares this program's process group.
 
@@ -63,9 +66,10 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    choose each stream's connection, and `group` its process group.
 
    The options are refused with `InvalidSpawn` when the program or `cwd` is
-   not an absolute path, when any string holds a NUL character, when there
-   are more than 256 arguments or 256 variables, or when the strings
-   together come to 64 KiB or more. -}
+   not an absolute path, or when any string holds a NUL character. `submit`,
+   which copies them into a slot of its queue, also refuses more than 256
+   arguments, more than 256 variables, and strings that together come to
+   64 KiB or more; `start` and `run` have no such limits. -}
 public export data SpawnOptions = SpawnOptions {
   argv : List String,
   cwd : String,
@@ -181,9 +185,75 @@ export impl Debug (LaunchProgress process) where
   debug (LaunchFailed e) = "LaunchFailed \{derivedShowWrap (debug e)}"
   debug LaunchAborted = "LaunchAborted"
 
+{- | The error as a sentence: the step that failed and, where the host gave
+   one, its reason.
+
+   > display (SpawnFailed ExecImage 2 "child setup")
+   "could not start the program: running it failed (child setup): no such file or directory"
+   > display ProcessBusy
+   "another operation on this process is in progress" -}
+export impl Display ProcessError where
+  display (InvalidSpawn why) = "the process options were refused: \{why}"
+  display (SpawnFailed op number what) =
+    "could not start the program: \{stepText op} failed (\{what})\{reasonText number}"
+  display ProcessClosed = "the process handle is closed"
+  display StillRunning = "the process is still running"
+  display (WaitFailed number what) =
+    "could not collect the exit status (\{what})\{reasonText number}"
+  display (CloseFailed number what) =
+    "could not close a process stream (\{what})\{reasonText number}"
+  display (Unsupported why) = "child processes are not supported here: \{why}"
+  display LaunchCancelled = "the launch was cancelled"
+  display (InvalidIO why) = "a process stream request was out of range: \{why}"
+  display (StreamFailed op number what) =
+    "\{stepText op} on a process stream failed (\{what})\{reasonText number}"
+  display SubmissionQueueFull = "too many launches are pending"
+  display ProcessBusy = "another operation on this process is in progress"
+
+stepText : ProcessOperation -> String
+stepText Validate = "checking the options"
+stepText Pipe = "connecting its streams"
+stepText Fork = "creating the child"
+stepText Chdir = "entering its working directory"
+stepText ExecImage = "running it"
+stepText Wait = "waiting for it"
+stepText Close = "closing a stream"
+stepText LaunchHandshake = "reading its launch report"
+stepText Read = "reading"
+stepText Write = "writing"
+stepText StreamLookup = "finding a stream"
+
+-- The host's error numbers are Linux's, the only host that runs children.
+reasonText : Int -> String
+reasonText 0 = ""
+reasonText number = ": " ++ errnoText number
+
+errnoText : Int -> String
+errnoText 1 = "operation not permitted"
+errnoText 2 = "no such file or directory"
+errnoText 4 = "interrupted"
+errnoText 5 = "input/output error"
+errnoText 7 = "argument list too long"
+errnoText 8 = "not an executable format"
+errnoText 9 = "bad file descriptor"
+errnoText 11 = "resource temporarily unavailable"
+errnoText 12 = "out of memory"
+errnoText 13 = "permission denied"
+errnoText 20 = "not a directory"
+errnoText 21 = "is a directory"
+errnoText 22 = "invalid argument"
+errnoText 23 = "too many open files in the system"
+errnoText 24 = "too many open files"
+errnoText 26 = "text file busy"
+errnoText 32 = "broken pipe"
+errnoText 36 = "file name too long"
+errnoText 40 = "too many levels of symbolic links"
+errnoText number = "host error \{number}"
+
 choice : PipeChoice -> Int
 choice Piped = 0
 choice Null = 1
+choice Inherit = 2
 
 groupCode : GroupChoice -> Int
 groupCode SameGroup = 0
@@ -432,22 +502,32 @@ exitFd p = mapErr rawError (processStreamFdRaw p 3)
    child's standard input, after which the input is closed; `None` connects
    standard input to the null device. `timeoutMs` is the time limit in
    milliseconds, counted from the start of the child; `None` sets no limit,
-   and a limit of zero or less ends the child at the first look. -}
+   and a limit of zero or less ends the child at the first look.
+
+   `outputLimit` is the most bytes the run takes from each of the child's
+   two output streams. When either stream passes it, the child's group is
+   stopped as at the time limit and the run ends `OutputLimited`, with the
+   first `outputLimit` bytes of each stream; the rest is read and dropped.
+   `None` takes everything, and a limit of zero or less stops the child at
+   its first byte of output. -}
 public export data RunOptions = RunOptions {
   arguments : List String,
   workDir : String,
   environment : List (String, String),
   input : Option String,
   timeoutMs : Option Int,
+  outputLimit : Option Int,
 } deriving (Eq, Debug)
 
 {- | The options `run` starts from: no arguments, the working directory `/`,
-   an empty environment, no input and no time limit.
+   an empty environment, no input, no time limit and no output limit.
 
    `inheritOptions ()` starts from the caller's own directory and environment
    instead.
 
    > runOptions.timeoutMs
+   None
+   > runOptions.outputLimit
    None
    > runOptions.arguments
    [] -}
@@ -459,6 +539,7 @@ runOptions = RunOptions {
   environment = [],
   input = None,
   timeoutMs = None,
+  outputLimit = None,
 }
 
 {- | `runOptions` with the working directory set to this program's current
@@ -477,19 +558,22 @@ inheritOptions _ =
 
 {- | How a run ended, with the status the child ended with: `Ended` for a child
    that finished before the time limit, `TimedOut` for one that was still
-   running when the limit passed and was then stopped. Its status is the
-   signal that stopped it, or an exit code if it exited as the request
-   arrived. -}
--- Neither constructor is a failure: both carry a finished run's status.
+   running when the limit passed and was then stopped, and `OutputLimited`
+   for one stopped because an output stream passed `outputLimit`. The status
+   of a stopped child is the signal that stopped it, or an exit code if it
+   exited as the request arrived. -}
+-- No constructor is a failure: each carries a finished run's status.
 -- lint-disable-next-line rule-clone-type
 public export data RunEnd =
   | Ended ExitStatus
   | TimedOut ExitStatus
+  | OutputLimited ExitStatus
   deriving (Eq, Debug)
 
 {- | What a run produced: how it ended, and what the child wrote to its
    standard output (`out`) and standard error (`err`). After a `TimedOut` the
-   two hold what was written before the child's group was ended. -}
+   two hold what was written before the child's group was ended, and after an
+   `OutputLimited` the first `outputLimit` bytes of each. -}
 public export data RunResult text = RunResult {
   outcome : RunEnd,
   out : text,
@@ -500,11 +584,18 @@ public export data RunResult text = RunResult {
 -- still to be written, with the offset reached. `stopAt` is the moment the
 -- limit passed; the child is asked to stop then and killed `graceSec` later.
 -- `idle` counts the looks in a row that left nothing to watch but the exit.
+-- `outLeft` and `errLeft` are the bytes each stream may still hand on,
+-- `overflowed` whether one of them passed its limit, and `cutOff` whether
+-- that is why the child was asked to stop.
 data Watch = Watch {
   outChunks : List Bytes,
   errChunks : List Bytes,
   outOpen : Bool,
   errOpen : Bool,
+  outLeft : Option Int,
+  errLeft : Option Int,
+  overflowed : Bool,
+  cutOff : Bool,
   status : Option ExitStatus,
   pending : Option (Bytes, Int),
   stopAt : Option Float,
@@ -526,8 +617,8 @@ sliceMs = 20
 readRounds : Int
 readRounds = 16
 
-spawnOptions : RunOptions -> SpawnOptions
-spawnOptions opts = SpawnOptions {
+pipedOptions : RunOptions -> SpawnOptions
+pipedOptions opts = SpawnOptions {
   argv = opts.arguments,
   cwd = opts.workDir,
   env = opts.environment,
@@ -537,43 +628,132 @@ spawnOptions opts = SpawnOptions {
   group = OwnGroup,
 }
 
--- Reads what one stream holds now. The `Bool` is whether it is still open.
-drain : Process p ->
+-- The options of `runAttached`: every stream that is not given input is this
+-- program's own, and the child stays in this program's group.
+attachedOptions : RunOptions -> SpawnOptions
+attachedOptions opts = SpawnOptions {
+  argv = opts.arguments,
+  cwd = opts.workDir,
+  env = opts.environment,
+  stdin = if isSome opts.input then Piped else Inherit,
+  stdout = Inherit,
+  stderr = Inherit,
+  group = SameGroup,
+}
+
+-- What becomes of a piece of output just read: `keep` puts it on the list a
+-- run answers with, and `handOn` gives it to the caller and keeps nothing.
+keep : OutputStream -> Bytes -> List Bytes -> List Bytes
+keep _ bytes chunks = bytes :: chunks
+
+handOn : (OutputStream -> Bytes -> <e> Unit) ->
   OutputStream ->
+  Bytes ->
   List Bytes ->
-  <Exec p> Result ProcessError (List Bytes, Bool)
-drain child stream chunks0 = go readRounds chunks0
+  <e> List Bytes
+handOn onOutput stream bytes chunks =
+  onOutput stream bytes
+  chunks
+
+-- One stream's state as `drain` reads it: what was kept, whether the stream
+-- is still open, the bytes it may still hand on, and whether it passed that.
+data Drained = Drained {
+  chunks : List Bytes,
+  open : Bool,
+  left : Option Int,
+  over : Bool,
+}
+
+-- Reads what one stream holds now. Past the stream's limit, what is read is
+-- dropped, so that the child is never left waiting on a full pipe.
+drain : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  OutputStream ->
+  Drained ->
+  <Exec p | e> Result ProcessError Drained
+drain child sink stream d0 = go readRounds d0
   where
-    go 0 chunks = Ok (chunks, True)
-    go n chunks = match tryRead child stream 65536
+    go 0 d = Ok d
+    go n d = match tryRead child stream 65536
       Err e => Err e
-      Ok None => Ok (chunks, True)
+      Ok None => Ok d
       Ok (Some bytes) =>
         if B.isEmpty bytes then
-          Ok (chunks, False)
+          Ok ({ d | open = False })
         else
-          go (n - 1) (bytes :: chunks)
+          go (n - 1) (taken sink stream bytes d)
 
-pump : Process p -> Watch -> <Exec p> Result ProcessError Watch
-pump child w = do
-  w1 <- pumpOut child w
-  pumpErr child w1
+-- `d` after a piece of output is read: the part within the limit is handed
+-- to `sink`, and the rest marks the stream as over its limit.
+taken : (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  OutputStream ->
+  Bytes ->
+  Drained ->
+  <e> Drained
+taken sink stream bytes d = match d.left
+  None => { d | chunks = sink stream bytes d.chunks }
+  Some n =>
+    let room = max 0 n
+    if B.length bytes <= room then
+      { d |
+        chunks = sink stream bytes d.chunks,
+        left = Some (room - B.length bytes),
+      }
+    else
+      let kept = B.sliceClamped 0 room bytes
+      let chunks =
+        if B.isEmpty kept then d.chunks else sink stream kept d.chunks
+      { d | chunks = chunks, left = Some 0, over = True }
 
-pumpOut : Process p -> Watch -> <Exec p> Result ProcessError Watch
-pumpOut child w =
+pump : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  Watch ->
+  <Exec p | e> Result ProcessError Watch
+pump child sink w = do
+  w1 <- pumpOut child sink w
+  pumpErr child sink w1
+
+pumpOut : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  Watch ->
+  <Exec p | e> Result ProcessError Watch
+pumpOut child sink w =
   if w.outOpen then
     map
-      ((chunks, open) => { w | outChunks = chunks, outOpen = open })
-      (drain child ChildStdout w.outChunks)
+      (d => { w |
+        outChunks = d.chunks,
+        outOpen = d.open,
+        outLeft = d.left,
+        overflowed = w.overflowed || d.over,
+      })
+      (drain child sink ChildStdout Drained {
+        chunks = w.outChunks,
+        open = True,
+        left = w.outLeft,
+        over = False,
+      })
   else
     Ok w
 
-pumpErr : Process p -> Watch -> <Exec p> Result ProcessError Watch
-pumpErr child w =
+pumpErr : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  Watch ->
+  <Exec p | e> Result ProcessError Watch
+pumpErr child sink w =
   if w.errOpen then
     map
-      ((chunks, open) => { w | errChunks = chunks, errOpen = open })
-      (drain child ChildStderr w.errChunks)
+      (d => { w |
+        errChunks = d.chunks,
+        errOpen = d.open,
+        errLeft = d.left,
+        overflowed = w.overflowed || d.over,
+      })
+      (drain child sink ChildStderr Drained {
+        chunks = w.errChunks,
+        open = True,
+        left = w.errLeft,
+        over = False,
+      })
   else
     Ok w
 
@@ -600,18 +780,19 @@ reap child w = match w.status
   Some _ => Ok w
   None => map (status => { w | status = status }) (pollExit child)
 
--- Asks the child to stop when the limit has passed, and kills it when it has
--- not stopped `graceSec` later. A child that has already been collected has
--- nothing to receive either signal.
+-- Asks the child to stop when the time limit has passed or an output stream
+-- has passed its limit, and kills it when it has not stopped `graceSec`
+-- later. A child that has already been collected has nothing to receive
+-- either signal.
 enforce : Process p -> Option Float -> Float -> Watch -> <Exec p> Watch
 enforce child limit now w = match (w.stopAt, limit)
-  (None, Some deadline) =>
-    if now >= deadline then
+  (None, _) =>
+    if w.overflowed || pastDeadline limit now then
       if isNone w.status then
         bestEffort
           "a child that just exited has nothing to stop"
           (signal child Terminate)
-      { w | stopAt = Some now }
+      { w | stopAt = Some now, cutOff = w.overflowed }
     else
       w
   (Some t, _) =>
@@ -622,7 +803,10 @@ enforce child limit now w = match (w.stopAt, limit)
       { w | killed = True }
     else
       w
-  _ => w
+
+pastDeadline : Option Float -> Float -> Bool
+pastDeadline (Some deadline) now = now >= deadline
+pastDeadline None _ = False
 
 -- The child's status, once the loop has what it came for: the exit and the
 -- end of both streams, or, after the limit, the exit and the grace period.
@@ -642,8 +826,11 @@ untilClock limit now w = match (w.stopAt, limit)
   (Some t, _) => if w.killed then None else Some (ceilMs (t + graceSec - now))
   _ => None
 
+-- `nap` cuts every wait to `sliceMs` and looks at the clock again, so a span
+-- longer than a day is answered with a day: the product of a limit near the
+-- end of `Int` would not fit.
 ceilMs : Float -> Int
-ceilMs sec = floatToInt (sec * 1000.0) + 1
+ceilMs sec = floatToInt (min 86400000.0 (sec * 1000.0)) + 1
 
 -- The descriptors the loop has a reason to wake for, with what it wants of
 -- each: bit 1 readable, bit 2 writable. The child's own descriptor reads as
@@ -689,20 +876,24 @@ idleMs idle due
 
 -- One look at the child: what it wrote, what is left to send it, whether it
 -- has exited.
-look : Process p -> Watch -> <Exec p> Result ProcessError Watch
-look child w = do
-  w1 <- pump child w
+look : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  Watch ->
+  <Exec p | e> Result ProcessError Watch
+look child sink w = do
+  w1 <- pump child sink w
   w2 <- feed child w1
   reap child w2
 
 supervise : Process p ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
   (Int, Int, Int, Int) ->
   Option Float ->
   Watch ->
-  <Exec p, Clock> Result ProcessError (ExitStatus, Watch)
-supervise child fds limit w0 = go w0
+  <Exec p, Clock | e> Result ProcessError (ExitStatus, Watch)
+supervise child sink fds limit w0 = go w0
   where
-    go w = match look child w
+    go w = match look child sink w
       Err e => Err e
       Ok w1 =>
         let now = monotonicSec ()
@@ -738,12 +929,16 @@ cancelLaunch ticket n = match abortStart ticket
   Ok (LaunchStarted child) => abandon child
   _ => ()
 
-watchOf : Option Bytes -> Watch
-watchOf input = Watch {
+watchOf : SpawnOptions -> Option Bytes -> Option Int -> Watch
+watchOf spawn input outputLimit = Watch {
   outChunks = [],
   errChunks = [],
-  outOpen = True,
-  errOpen = True,
+  outOpen = spawn.stdout == Piped,
+  errOpen = spawn.stderr == Piped,
+  outLeft = outputLimit,
+  errLeft = outputLimit,
+  overflowed = False,
+  cutOff = False,
   status = None,
   pending = map (bytes => (bytes, 0)) input,
   stopAt = None,
@@ -751,35 +946,67 @@ watchOf input = Watch {
   idle = 0,
 }
 
--- The run of a child that has started, up to but not including its release.
+-- The run of a child that has started, up to but not including its release:
+-- how it ended, and the watch that holds what `sink` kept.
 drive : Process p ->
+  SpawnOptions ->
   RunOptions ->
-  <Exec p, Clock> Result ProcessError (RunResult Bytes)
-drive child opts =
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  <Exec p, Clock | e> Result ProcessError (RunEnd, Watch)
+drive child spawn opts sink =
   let input = map B.encodeUtf8 opts.input
   let t0 = monotonicSec ()
   let limit = map (ms => t0 + intToFloat ms / 1000.0) opts.timeoutMs
   do
-    fds <- streamFds child (isSome input)
-    ended <- supervise child fds limit (watchOf input)
+    fds <- streamFds child spawn
+    ended <- supervise
+      child
+      sink
+      fds
+      limit
+      (watchOf spawn input opts.outputLimit)
     let (status, w) = ended
-    Ok RunResult {
-      outcome = if isSome w.stopAt then TimedOut status else Ended status,
-      out = B.concat (reverse w.outChunks),
-      err = B.concat (reverse w.errChunks),
-    }
+    Ok (runEnd status w, w)
+
+-- How the run ended, by what asked the child to stop, if anything did.
+runEnd : ExitStatus -> Watch -> RunEnd
+runEnd status w
+  | w.cutOff = OutputLimited status
+  | isSome w.stopAt = TimedOut status
+  | otherwise = Ended status
+
+-- Starts `program`, drives it to its end and releases it, whatever happens.
+runWith : (program : String) ->
+  SpawnOptions ->
+  RunOptions ->
+  (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
+  <Exec program, Clock | e> Result ProcessError (RunEnd, Watch)
+runWith program spawn opts sink = match start program spawn
+  Err (StartRejected e) => Err e
+  Err (StartCleanupPending e ticket) =>
+    cancelLaunch ticket 1000
+    Err e
+  Ok child => match drive child spawn opts sink
+    Err e =>
+      abandon child
+      Err e
+    Ok result => map (_ => result) (dispose child)
 
 -- The descriptors of the child's standard input, output and error, and its
--- own. The input has none when the child was given the null device, and the
--- child has none when it can only be asked whether it has exited.
+-- own. A stream that is not piped has none, and the child has none when it
+-- can only be asked whether it has exited.
 streamFds : Process p ->
-  Bool ->
+  SpawnOptions ->
   <Exec p> Result ProcessError (Int, Int, Int, Int)
-streamFds child hasInput = do
-  fout <- streamFd child 1
-  ferr <- streamFd child 2
-  fin <- if hasInput then streamFd child 0 else Ok (0 - 1)
+streamFds child spawn = do
+  fin <- pipedFd child spawn.stdin 0
+  fout <- pipedFd child spawn.stdout 1
+  ferr <- pipedFd child spawn.stderr 2
   Ok (fin, fout, ferr, resultOr (0 - 1) (exitFd child))
+
+pipedFd : Process p -> PipeChoice -> Int -> <Exec p> Result ProcessError Int
+pipedFd child Piped stream = streamFd child stream
+pipedFd _ _ _ = Ok (0 - 1)
 
 {- | Runs `program` to its end and answers how it ended with the bytes it
    wrote, as `run` does with text.
@@ -790,16 +1017,40 @@ export
 runBytes : (program : String) ->
   RunOptions ->
   <Exec program, Clock> Result ProcessError (RunResult Bytes)
-runBytes program opts = match start program (spawnOptions opts)
-  Err (StartRejected e) => Err e
-  Err (StartCleanupPending e ticket) =>
-    cancelLaunch ticket 1000
-    Err e
-  Ok child => match drive child opts
-    Err e =>
-      abandon child
-      Err e
-    Ok result => map (_ => result) (dispose child)
+runBytes program opts =
+  map
+    ((outcome, w) => RunResult {
+      outcome = outcome,
+      out = B.concat (reverse w.outChunks),
+      err = B.concat (reverse w.errChunks),
+    })
+    (runWith program (pipedOptions opts) opts keep)
+
+{- | Runs `program` to its end as `run` does, and hands each piece of its
+   output to `onOutput` as it is read instead of keeping it.
+
+   `onOutput` is called with the stream a piece came from and its bytes, for
+   every piece, in the order the pieces of that stream were written. The two
+   streams are separate pipes: between a piece of one and a piece of the
+   other, the order is the order they were read in, which need not be the
+   order the child wrote them in. A piece is whatever one read returned, so
+   a line, or a character of several bytes, can be split across two pieces.
+
+   The arguments, working directory, environment, input, time limit, output
+   limit and process group are those of `run`, and so are the errors. The
+   answer is how the run ended. After a `TimedOut`, `onOutput` has been
+   handed what the child wrote before its group was ended, and after an
+   `OutputLimited` the first `outputLimit` bytes of each stream.
+
+   The effect is `Exec program` and `Clock`, with whatever `onOutput`
+   performs. -}
+export
+runStreaming : (program : String) ->
+  RunOptions ->
+  (OutputStream -> Bytes -> <e> Unit) ->
+  <Exec program, Clock | e> Result ProcessError RunEnd
+runStreaming program opts onOutput =
+  map fst (runWith program (pipedOptions opts) opts (handOn onOutput))
 
 {- | Runs `program` to its end and answers how it ended, with what it wrote to
    its standard output and standard error.
@@ -809,9 +1060,11 @@ runBytes program opts = match start program (spawnOptions opts)
    runs, so a child that writes a great deal does not wait on this program.
    It starts in a process group of its own. When the time limit passes the
    group is asked to stop, and killed 200 ms later if it has not; the result
-   is then `TimedOut` and carries what was written until then. A child that
-   ends before the limit gives `Ended`, and whatever it left running in its
-   group is killed with it.
+   is then `TimedOut` and carries what was written until then. An output
+   stream that passes `outputLimit` stops the group the same way, and the
+   result is then `OutputLimited`. A child that ends before either limit
+   gives `Ended`, and whatever it left running in its group is killed with
+   it.
 
    `Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
    another `Err` when the options are refused or a pipe fails. The child's
@@ -833,6 +1086,33 @@ run program opts =
       err = B.decodeUtf8Lossy r.err,
     })
     (runBytes program opts)
+
+{- | Runs `program` to its end on this program's own streams, as a shell runs
+   a command, and answers how it ended.
+
+   The child writes straight to this program's standard output and standard
+   error, and reads its standard input, unless `input` is given, which is
+   then written to it as in `run`. It stays in this program's process group,
+   so an interrupt from the terminal reaches both. When the time limit passes
+   the child alone is asked to stop, and killed 200 ms later if it has not;
+   the result is then `TimedOut`.
+
+   Nothing the child writes passes through this program, so there is no
+   output to limit: an `outputLimit` is refused with `InvalidSpawn`. The other
+   errors are those of `run`.
+
+   The effect is `Exec program` and `Clock`. -}
+export
+runAttached : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> Result ProcessError RunEnd
+runAttached program opts =
+  if isSome opts.outputLimit then
+    Err
+      (InvalidSpawn
+        "runAttached reads no output, so it takes no outputLimit; use run or runStreaming")
+  else
+    map fst (runWith program (attachedOptions opts) opts keep)
 
 import test.{expectTrue}
 
@@ -859,9 +1139,9 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "PipeChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Piped") () (ELit (LString "Piped"))) (arm (PCon "Null") () (ELit (LString "Null")))))))
+(DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos)) (variant "Inherit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple (PCon "Inherit") (PCon "Inherit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PipeChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Piped") () (ELit (LString "Piped"))) (arm (PCon "Null") () (ELit (LString "Null"))) (arm (PCon "Inherit") () (ELit (LString "Inherit")))))))
 (DData Public "GroupChoice" () ((variant "SameGroup" (ConPos)) (variant "OwnGroup" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "GroupChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SameGroup") (PCon "SameGroup")) () (EVar "True")) (arm (PTuple (PCon "OwnGroup") (PCon "OwnGroup")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "GroupChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SameGroup") () (ELit (LString "SameGroup"))) (arm (PCon "OwnGroup") () (ELit (LString "OwnGroup")))))))
@@ -887,9 +1167,47 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "LaunchProgress" ("process") ((variant "LaunchPending" (ConPos)) (variant "LaunchStarted" (ConPos (TyVar "process"))) (variant "LaunchFailed" (ConPos (TyCon "ProcessError"))) (variant "LaunchAborted" (ConPos))) ())
 (DImpl true "Debug" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "debug" ((PCon "StartRejected" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "StartRejected ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "StartCleanupPending ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString " <ticket>"))))))
 (DImpl true "Debug" ((TyApp (TyCon "LaunchProgress") (TyVar "process"))) () ((im "debug" ((PCon "LaunchPending")) (ELit (LString "LaunchPending"))) (im "debug" ((PCon "LaunchStarted" PWild)) (ELit (LString "LaunchStarted <process>"))) (im "debug" ((PCon "LaunchFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "LaunchFailed ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "LaunchAborted")) (ELit (LString "LaunchAborted")))))
+(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
+(DTypeSig false "stepText" (TyFun (TyCon "ProcessOperation") (TyCon "String")))
+(DFunDef false "stepText" ((PCon "Validate")) (ELit (LString "checking the options")))
+(DFunDef false "stepText" ((PCon "Pipe")) (ELit (LString "connecting its streams")))
+(DFunDef false "stepText" ((PCon "Fork")) (ELit (LString "creating the child")))
+(DFunDef false "stepText" ((PCon "Chdir")) (ELit (LString "entering its working directory")))
+(DFunDef false "stepText" ((PCon "ExecImage")) (ELit (LString "running it")))
+(DFunDef false "stepText" ((PCon "Wait")) (ELit (LString "waiting for it")))
+(DFunDef false "stepText" ((PCon "Close")) (ELit (LString "closing a stream")))
+(DFunDef false "stepText" ((PCon "LaunchHandshake")) (ELit (LString "reading its launch report")))
+(DFunDef false "stepText" ((PCon "Read")) (ELit (LString "reading")))
+(DFunDef false "stepText" ((PCon "Write")) (ELit (LString "writing")))
+(DFunDef false "stepText" ((PCon "StreamLookup")) (ELit (LString "finding a stream")))
+(DTypeSig false "reasonText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "reasonText" ((PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "reasonText" ((PVar "number")) (EBinOp "++" (ELit (LString ": ")) (EApp (EVar "errnoText") (EVar "number"))))
+(DTypeSig false "errnoText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "errnoText" ((PLit (LInt 1))) (ELit (LString "operation not permitted")))
+(DFunDef false "errnoText" ((PLit (LInt 2))) (ELit (LString "no such file or directory")))
+(DFunDef false "errnoText" ((PLit (LInt 4))) (ELit (LString "interrupted")))
+(DFunDef false "errnoText" ((PLit (LInt 5))) (ELit (LString "input/output error")))
+(DFunDef false "errnoText" ((PLit (LInt 7))) (ELit (LString "argument list too long")))
+(DFunDef false "errnoText" ((PLit (LInt 8))) (ELit (LString "not an executable format")))
+(DFunDef false "errnoText" ((PLit (LInt 9))) (ELit (LString "bad file descriptor")))
+(DFunDef false "errnoText" ((PLit (LInt 11))) (ELit (LString "resource temporarily unavailable")))
+(DFunDef false "errnoText" ((PLit (LInt 12))) (ELit (LString "out of memory")))
+(DFunDef false "errnoText" ((PLit (LInt 13))) (ELit (LString "permission denied")))
+(DFunDef false "errnoText" ((PLit (LInt 20))) (ELit (LString "not a directory")))
+(DFunDef false "errnoText" ((PLit (LInt 21))) (ELit (LString "is a directory")))
+(DFunDef false "errnoText" ((PLit (LInt 22))) (ELit (LString "invalid argument")))
+(DFunDef false "errnoText" ((PLit (LInt 23))) (ELit (LString "too many open files in the system")))
+(DFunDef false "errnoText" ((PLit (LInt 24))) (ELit (LString "too many open files")))
+(DFunDef false "errnoText" ((PLit (LInt 26))) (ELit (LString "text file busy")))
+(DFunDef false "errnoText" ((PLit (LInt 32))) (ELit (LString "broken pipe")))
+(DFunDef false "errnoText" ((PLit (LInt 36))) (ELit (LString "file name too long")))
+(DFunDef false "errnoText" ((PLit (LInt 40))) (ELit (LString "too many levels of symbolic links")))
+(DFunDef false "errnoText" ((PVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "host error ")) (EApp (EVar "$core.display") (EVar "number"))) (ELit (LString ""))))
 (DTypeSig false "choice" (TyFun (TyCon "PipeChoice") (TyCon "Int")))
 (DFunDef false "choice" ((PCon "Piped")) (ELit (LInt 0)))
 (DFunDef false "choice" ((PCon "Null")) (ELit (LInt 1)))
+(DFunDef false "choice" ((PCon "Inherit")) (ELit (LInt 2)))
 (DTypeSig false "groupCode" (TyFun (TyCon "GroupChoice") (TyCon "Int")))
 (DFunDef false "groupCode" ((PCon "SameGroup")) (ELit (LInt 0)))
 (DFunDef false "groupCode" ((PCon "OwnGroup")) (ELit (LInt 1)))
@@ -963,36 +1281,45 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "pipeStream" ((PVar "n")) (EVar "n"))
 (DTypeSig true "exitFd" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Int")))))
 (DFunDef false "exitFd" ((PVar "p")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EVar "processStreamFdRaw") (EVar "p")) (ELit (LInt 3)))))
-(DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "String")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "input" (TyApp (TyCon "Option") (TyCon "String"))) (field "timeoutMs" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
-(DImpl true "Eq" ((TyCon "RunOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) (PRec "RunOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "input" (PVar "$der$b3")) (rf "timeoutMs" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "String")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "input" (TyApp (TyCon "Option") (TyCon "String"))) (field "timeoutMs" (TyApp (TyCon "Option") (TyCon "Int"))) (field "outputLimit" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "RunOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4")) (rf "outputLimit" (PVar "$der$a5"))) false) (PRec "RunOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "input" (PVar "$der$b3")) (rf "timeoutMs" (PVar "$der$b4")) (rf "outputLimit" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
+(DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4")) (rf "outputLimit" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", outputLimit = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
 (DTypeSig true "runOptions" (TyCon "RunOptions"))
-(DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")))))
+(DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")) (fa "outputLimit" (EVar "None")))))
 (DTypeSig true "inheritOptions" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "RunOptions"))))
 (DFunDef false "inheritOptions" (PWild) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EVar "dir")) (arm (PCon "Err" PWild) () (EFieldAccess (EVar "runOptions") "workDir")))) (DoExpr (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here")) (fa "environment" (EApp (EVar "environment") (ELit LUnit))))))))
-(DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus")))) ())
-(DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus"))) (variant "OutputLimited" (ConPos (TyCon "ExitStatus")))) ())
+(DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OutputLimited" (PVar "$der$a0")) (PCon "OutputLimited" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OutputLimited" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OutputLimited ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "RunResult" ("text") ((variant "RunResult" (ConNamed (field "outcome" (TyCon "RunEnd")) (field "out" (TyVar "text")) (field "err" (TyVar "text"))))) ())
 (DImpl true "Eq" ((TyApp (TyCon "RunResult") (TyVar "text"))) ((req "Eq" ((TyVar "text")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunResult" ((rf "outcome" (PVar "$der$a0")) (rf "out" (PVar "$der$a1")) (rf "err" (PVar "$der$a2"))) false) (PRec "RunResult" ((rf "outcome" (PVar "$der$b0")) (rf "out" (PVar "$der$b1")) (rf "err" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyApp (TyCon "RunResult") (TyVar "text"))) ((req "Debug" ((TyVar "text")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunResult" ((rf "outcome" (PVar "$der$a0")) (rf "out" (PVar "$der$a1")) (rf "err" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunResult {")) (ELit (LString " outcome = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", out = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", err = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DData Private "Watch" () ((variant "Watch" (ConNamed (field "outChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "errChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "outOpen" (TyCon "Bool")) (field "errOpen" (TyCon "Bool")) (field "status" (TyApp (TyCon "Option") (TyCon "ExitStatus"))) (field "pending" (TyApp (TyCon "Option") (TyTuple (TyCon "Bytes") (TyCon "Int")))) (field "stopAt" (TyApp (TyCon "Option") (TyCon "Float"))) (field "killed" (TyCon "Bool")) (field "idle" (TyCon "Int"))))) ())
+(DData Private "Watch" () ((variant "Watch" (ConNamed (field "outChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "errChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "outOpen" (TyCon "Bool")) (field "errOpen" (TyCon "Bool")) (field "outLeft" (TyApp (TyCon "Option") (TyCon "Int"))) (field "errLeft" (TyApp (TyCon "Option") (TyCon "Int"))) (field "overflowed" (TyCon "Bool")) (field "cutOff" (TyCon "Bool")) (field "status" (TyApp (TyCon "Option") (TyCon "ExitStatus"))) (field "pending" (TyApp (TyCon "Option") (TyTuple (TyCon "Bytes") (TyCon "Int")))) (field "stopAt" (TyApp (TyCon "Option") (TyCon "Float"))) (field "killed" (TyCon "Bool")) (field "idle" (TyCon "Int"))))) ())
 (DTypeSig false "graceSec" (TyCon "Float"))
 (DFunDef false "graceSec" () (ELit (LFloat 0.2)))
 (DTypeSig false "sliceMs" (TyCon "Int"))
 (DFunDef false "sliceMs" () (ELit (LInt 20)))
 (DTypeSig false "readRounds" (TyCon "Int"))
 (DFunDef false "readRounds" () (ELit (LInt 16)))
-(DTypeSig false "spawnOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
-(DFunDef false "spawnOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Null"))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
-(DTypeSig false "drain" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Bool"))))))))
-(DFunDef false "drain" ((PVar "child") (PVar "stream") (PVar "chunks0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "chunks")) (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "True")))) (clause ((PVar "n") (PVar "chunks")) (EMatch (EApp (EApp (EApp (EVar "tryRead") (EVar "child")) (EVar "stream")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "True")))) (arm (PCon "Ok" (PCon "Some" (PVar "bytes"))) () (EIf (EApp (EVar "B.isEmpty") (EVar "bytes")) (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "False"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "bytes") (EVar "chunks"))))))))) (EApp (EApp (EVar "go") (EVar "readRounds")) (EVar "chunks0"))))
-(DTypeSig false "pump" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pump" ((PVar "child") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pumpOut") (EVar "child")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "pumpErr") (EVar "child")) (EVar "w1")))))
-(DTypeSig false "pumpOut" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pumpOut" ((PVar "child") (PVar "w")) (EIf (EFieldAccess (EVar "w") "outOpen") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "chunks") (PVar "open"))) (ERecordUpdate (EVar "w") ((fa "outChunks" (EVar "chunks")) (fa "outOpen" (EVar "open")))))) (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "ChildStdout")) (EFieldAccess (EVar "w") "outChunks"))) (EApp (EVar "Ok") (EVar "w"))))
-(DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pumpErr" ((PVar "child") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "chunks") (PVar "open"))) (ERecordUpdate (EVar "w") ((fa "errChunks" (EVar "chunks")) (fa "errOpen" (EVar "open")))))) (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "ChildStderr")) (EFieldAccess (EVar "w") "errChunks"))) (EApp (EVar "Ok") (EVar "w"))))
+(DTypeSig false "pipedOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
+(DFunDef false "pipedOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Null"))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
+(DTypeSig false "attachedOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
+(DFunDef false "attachedOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Inherit"))) (fa "stdout" (EVar "Inherit")) (fa "stderr" (EVar "Inherit")) (fa "group" (EVar "SameGroup")))))
+(DTypeSig false "keep" (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyApp (TyCon "List") (TyCon "Bytes"))))))
+(DFunDef false "keep" (PWild (PVar "bytes") (PVar "chunks")) (EBinOp "::" (EVar "bytes") (EVar "chunks")))
+(DTypeSig false "handOn" (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyEffect () (Some "e") (TyCon "Unit")))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes"))))))))
+(DFunDef false "handOn" ((PVar "onOutput") (PVar "stream") (PVar "bytes") (PVar "chunks")) (EBlock (DoExpr (EApp (EApp (EVar "onOutput") (EVar "stream")) (EVar "bytes"))) (DoExpr (EVar "chunks"))))
+(DData Private "Drained" () ((variant "Drained" (ConNamed (field "chunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "open" (TyCon "Bool")) (field "left" (TyApp (TyCon "Option") (TyCon "Int"))) (field "over" (TyCon "Bool"))))) ())
+(DTypeSig false "drain" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Drained") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Drained"))))))))
+(DFunDef false "drain" ((PVar "child") (PVar "sink") (PVar "stream") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "d")) (EApp (EVar "Ok") (EVar "d"))) (clause ((PVar "n") (PVar "d")) (EMatch (EApp (EApp (EApp (EVar "tryRead") (EVar "child")) (EVar "stream")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "d"))) (arm (PCon "Ok" (PCon "Some" (PVar "bytes"))) () (EIf (EApp (EVar "B.isEmpty") (EVar "bytes")) (EApp (EVar "Ok") (ERecordUpdate (EVar "d") ((fa "open" (EVar "False"))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "taken") (EVar "sink")) (EVar "stream")) (EVar "bytes")) (EVar "d"))))))))) (EApp (EApp (EVar "go") (EVar "readRounds")) (EVar "d0"))))
+(DTypeSig false "taken" (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyCon "Drained") (TyEffect () (Some "e") (TyCon "Drained")))))))
+(DFunDef false "taken" ((PVar "sink") (PVar "stream") (PVar "bytes") (PVar "d")) (EMatch (EFieldAccess (EVar "d") "left") (arm (PCon "None") () (ERecordUpdate (EVar "d") ((fa "chunks" (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "bytes")) (EFieldAccess (EVar "d") "chunks")))))) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "room") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EVar "room")) (ERecordUpdate (EVar "d") ((fa "chunks" (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "bytes")) (EFieldAccess (EVar "d") "chunks"))) (fa "left" (EApp (EVar "Some") (EBinOp "-" (EVar "room") (EApp (EVar "B.length") (EVar "bytes"))))))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "room")) (EVar "bytes"))) (DoLet false false (PVar "chunks") (EIf (EApp (EVar "B.isEmpty") (EVar "kept")) (EFieldAccess (EVar "d") "chunks") (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "kept")) (EFieldAccess (EVar "d") "chunks")))) (DoExpr (ERecordUpdate (EVar "d") ((fa "chunks" (EVar "chunks")) (fa "left" (EApp (EVar "Some") (ELit (LInt 0)))) (fa "over" (EVar "True"))))))))))))
+(DTypeSig false "pump" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pump" ((PVar "child") (PVar "sink") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pumpOut") (EVar "child")) (EVar "sink")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EApp (EVar "pumpErr") (EVar "child")) (EVar "sink")) (EVar "w1")))))
+(DTypeSig false "pumpOut" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pumpOut" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "outOpen") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "outChunks" (EFieldAccess (EVar "d") "chunks")) (fa "outOpen" (EFieldAccess (EVar "d") "open")) (fa "outLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStdout")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "outChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "outLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
+(DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pumpErr" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "errChunks" (EFieldAccess (EVar "d") "chunks")) (fa "errOpen" (EFieldAccess (EVar "d") "open")) (fa "errLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStderr")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "errChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "errLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
 (DTypeSig false "feed" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EVar "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "endInput" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
@@ -1000,7 +1327,10 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "reap" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "status") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "status")) (ERecordUpdate (EVar "w") ((fa "status" (EVar "status")))))) (EApp (EVar "pollExit") (EVar "child"))))))
 (DTypeSig false "enforce" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Watch")))))))
-(DFunDef false "enforce" ((PVar "child") (PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EIf (EBinOp ">=" (EVar "now") (EVar "deadline")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to stop"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Terminate"))) (ELit LUnit))) (DoExpr (ERecordUpdate (EVar "w") ((fa "stopAt" (EApp (EVar "Some") (EVar "now"))))))) (EVar "w"))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "killed")) (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status"))) (EBinOp ">=" (EVar "now") (EBinOp "+" (EVar "t") (EVar "graceSec")))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to kill"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Kill")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "killed" (EVar "True")))))) (EVar "w"))) (arm PWild () (EVar "w"))))
+(DFunDef false "enforce" ((PVar "child") (PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") PWild) () (EIf (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EApp (EApp (EVar "pastDeadline") (EVar "limit")) (EVar "now"))) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to stop"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Terminate"))) (ELit LUnit))) (DoExpr (ERecordUpdate (EVar "w") ((fa "stopAt" (EApp (EVar "Some") (EVar "now"))) (fa "cutOff" (EFieldAccess (EVar "w") "overflowed")))))) (EVar "w"))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "killed")) (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status"))) (EBinOp ">=" (EVar "now") (EBinOp "+" (EVar "t") (EVar "graceSec")))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to kill"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Kill")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "killed" (EVar "True")))))) (EVar "w")))))
+(DTypeSig false "pastDeadline" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyCon "Bool"))))
+(DFunDef false "pastDeadline" ((PCon "Some" (PVar "deadline")) (PVar "now")) (EBinOp ">=" (EVar "now") (EVar "deadline")))
+(DFunDef false "pastDeadline" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "finished" (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "ExitStatus")))))
 (DFunDef false "finished" ((PVar "now") (PVar "w")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "outOpen")) (EApp (EVar "not") (EFieldAccess (EVar "w") "errOpen"))) (EApp (EApp (EVar "graceOver") (EVar "now")) (EVar "w"))) (EFieldAccess (EVar "w") "status") (EVar "None")))
 (DTypeSig false "graceOver" (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyCon "Bool"))))
@@ -1008,17 +1338,17 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "untilClock" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "untilClock" ((PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EVar "deadline") (EVar "now"))))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EFieldAccess (EVar "w") "killed") (EVar "None") (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EBinOp "+" (EVar "t") (EVar "graceSec")) (EVar "now")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ceilMs" (TyFun (TyCon "Float") (TyCon "Int")))
-(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0)))) (ELit (LInt 1))))
+(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EApp (EApp (EVar "min") (ELit (LFloat 86400000.0))) (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0))))) (ELit (LInt 1))))
 (DTypeSig false "interests" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Watch") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "interests" ((PTuple (PVar "fin") (PVar "fout") (PVar "ferr") (PVar "fexit")) (PVar "w")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EFieldAccess (EVar "w") "outOpen") (EListLit (ETuple (EVar "fout") (ELit (LInt 1)))) (EListLit)) (EIf (EFieldAccess (EVar "w") "errOpen") (EListLit (ETuple (EVar "ferr") (ELit (LInt 1)))) (EListLit))) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "pending")) (EListLit (ETuple (EVar "fin") (ELit (LInt 2)))) (EListLit))) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "fexit") (ELit (LInt 0)))) (EListLit (ETuple (EVar "fexit") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "nap" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ("Clock") None (TyCon "Watch")))))))
 (DFunDef false "nap" ((PVar "fds") (PVar "limit") (PVar "now") (PVar "w")) (EBlock (DoLet false false (PVar "due") (EMatch (EApp (EApp (EApp (EVar "untilClock") (EVar "limit")) (EVar "now")) (EVar "w")) (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "min") (EVar "sliceMs")) (EVar "ms")))) (arm (PCon "None") () (EVar "sliceMs")))) (DoExpr (EMatch (EApp (EApp (EVar "interests") (EVar "fds")) (EVar "w")) (arm (PList) () (EBlock (DoExpr (EApp (EVar "sleepMs") (EApp (EApp (EVar "idleMs") (EFieldAccess (EVar "w") "idle")) (EVar "due")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "idle" (EBinOp "+" (EFieldAccess (EVar "w") "idle") (ELit (LInt 1))))))))) (arm (PVar "wanted") () (EBlock (DoLet false false (PVar "fdArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "wanted")))) (DoLet false false (PVar "wantArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "wanted")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ioPoll") (EVar "fdArray")) (EVar "wantArray")) (EVar "due")) (arm (PCon "Ok" PWild) () (ERecordUpdate (EVar "w") ((fa "idle" (ELit (LInt 0)))))) (arm (PCon "Err" PWild) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 1)))) (DoExpr (ERecordUpdate (EVar "w") ((fa "idle" (ELit (LInt 0))))))))))))))))
 (DTypeSig false "idleMs" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "idleMs" ((PVar "idle") (PVar "due")) (EIf (EBinOp "<" (EVar "idle") (ELit (LInt 40))) (ELit (LInt 0)) (EIf (EBinOp "<" (EVar "idle") (ELit (LInt 60))) (ELit (LInt 1)) (EIf (EVar "otherwise") (EApp (EApp (EVar "min") (EVar "due")) (ELit (LInt 5))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "look" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "look" ((PVar "child") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pump") (EVar "child")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "feed") (EVar "child")) (EVar "w1"))) (ELam ((PVar "w2")) (EApp (EApp (EVar "reap") (EVar "child")) (EVar "w2")))))))
-(DTypeSig false "supervise" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "ExitStatus") (TyCon "Watch")))))))))
-(DFunDef false "supervise" ((PVar "child") (PVar "fds") (PVar "limit") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EMatch (EApp (EApp (EVar "look") (EVar "child")) (EVar "w")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "w1")) () (EBlock (DoLet false false (PVar "now") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "finished") (EVar "now")) (EVar "w1")) (arm (PCon "Some" (PVar "status")) () (EApp (EVar "Ok") (ETuple (EVar "status") (EVar "w1")))) (arm (PCon "None") () (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "nap") (EVar "fds")) (EVar "limit")) (EVar "now")) (EApp (EApp (EApp (EApp (EVar "enforce") (EVar "child")) (EVar "limit")) (EVar "now")) (EVar "w1"))))))))))))) (EApp (EVar "go") (EVar "w0"))))
+(DTypeSig false "look" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "look" ((PVar "child") (PVar "sink") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pump") (EVar "child")) (EVar "sink")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "feed") (EVar "child")) (EVar "w1"))) (ELam ((PVar "w2")) (EApp (EApp (EVar "reap") (EVar "child")) (EVar "w2")))))))
+(DTypeSig false "supervise" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "ExitStatus") (TyCon "Watch"))))))))))
+(DFunDef false "supervise" ((PVar "child") (PVar "sink") (PVar "fds") (PVar "limit") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EMatch (EApp (EApp (EApp (EVar "look") (EVar "child")) (EVar "sink")) (EVar "w")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "w1")) () (EBlock (DoLet false false (PVar "now") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "finished") (EVar "now")) (EVar "w1")) (arm (PCon "Some" (PVar "status")) () (EApp (EVar "Ok") (ETuple (EVar "status") (EVar "w1")))) (arm (PCon "None") () (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "nap") (EVar "fds")) (EVar "limit")) (EVar "now")) (EApp (EApp (EApp (EApp (EVar "enforce") (EVar "child")) (EVar "limit")) (EVar "now")) (EVar "w1"))))))))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig false "awaitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyCon "Unit")))))
 (DFunDef false "awaitExit" (PWild (PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "awaitExit" ((PVar "child") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "child")) (arm (PCon "Ok" (PCon "None")) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "awaitExit") (EVar "child")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))) (arm PWild () (ELit LUnit))))
@@ -1027,16 +1357,27 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "cancelLaunch" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyCon "Unit")))))
 (DFunDef false "cancelLaunch" (PWild (PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "cancelLaunch" ((PVar "ticket") (PVar "n")) (EMatch (EApp (EVar "abortStart") (EVar "ticket")) (arm (PCon "Ok" (PCon "LaunchPending")) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))) (arm (PCon "Ok" (PCon "LaunchStarted" (PVar "child"))) () (EApp (EVar "abandon") (EVar "child"))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "watchOf" (TyFun (TyApp (TyCon "Option") (TyCon "Bytes")) (TyCon "Watch")))
-(DFunDef false "watchOf" ((PVar "input")) (ERecordCreate "Watch" ((fa "outChunks" (EListLit)) (fa "errChunks" (EListLit)) (fa "outOpen" (EVar "True")) (fa "errOpen" (EVar "True")) (fa "status" (EVar "None")) (fa "pending" (EApp (EApp (EVar "map") (ELam ((PVar "bytes")) (ETuple (EVar "bytes") (ELit (LInt 0))))) (EVar "input"))) (fa "stopAt" (EVar "None")) (fa "killed" (EVar "False")) (fa "idle" (ELit (LInt 0))))))
-(DTypeSig false "drive" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "Bytes")))))))
-(DFunDef false "drive" ((PVar "child") (PVar "opts")) (EBlock (DoLet false false (PVar "input") (EApp (EApp (EVar "map") (EVar "B.encodeUtf8")) (EFieldAccess (EVar "opts") "input"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EApp (EVar "map") (ELam ((PVar "ms")) (EBinOp "+" (EVar "t0") (EBinOp "/" (EApp (EVar "intToFloat") (EVar "ms")) (ELit (LFloat 1000.0)))))) (EFieldAccess (EVar "opts") "timeoutMs"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFds") (EVar "child")) (EApp (EVar "isSome") (EVar "input")))) (ELam ((PVar "fds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "supervise") (EVar "child")) (EVar "fds")) (EVar "limit")) (EApp (EVar "watchOf") (EVar "input")))) (ELam ((PVar "ended")) (ELet false (PTuple (PVar "status") (PVar "w")) (EVar "ended") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "stopAt")) (EApp (EVar "TimedOut") (EVar "status")) (EApp (EVar "Ended") (EVar "status")))) (fa "out" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "outChunks")))) (fa "err" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "errChunks")))))))))))))))
-(DTypeSig false "streamFds" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Bool") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))))
-(DFunDef false "streamFds" ((PVar "child") (PVar "hasInput")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 1)))) (ELam ((PVar "fout")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 2)))) (ELam ((PVar "ferr")) (EApp (EApp (EVar "$core.andThen") (EIf (EVar "hasInput") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 0))) (EApp (EVar "Ok") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))) (ELam ((PVar "fin")) (EApp (EVar "Ok") (ETuple (EVar "fin") (EVar "fout") (EVar "ferr") (EApp (EApp (EVar "resultOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "exitFd") (EVar "child"))))))))))))
+(DTypeSig false "watchOf" (TyFun (TyCon "SpawnOptions") (TyFun (TyApp (TyCon "Option") (TyCon "Bytes")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Watch")))))
+(DFunDef false "watchOf" ((PVar "spawn") (PVar "input") (PVar "outputLimit")) (ERecordCreate "Watch" ((fa "outChunks" (EListLit)) (fa "errChunks" (EListLit)) (fa "outOpen" (EBinOp "==" (EFieldAccess (EVar "spawn") "stdout") (EVar "Piped"))) (fa "errOpen" (EBinOp "==" (EFieldAccess (EVar "spawn") "stderr") (EVar "Piped"))) (fa "outLeft" (EVar "outputLimit")) (fa "errLeft" (EVar "outputLimit")) (fa "overflowed" (EVar "False")) (fa "cutOff" (EVar "False")) (fa "status" (EVar "None")) (fa "pending" (EApp (EApp (EVar "map") (ELam ((PVar "bytes")) (ETuple (EVar "bytes") (ELit (LInt 0))))) (EVar "input"))) (fa "stopAt" (EVar "None")) (fa "killed" (EVar "False")) (fa "idle" (ELit (LInt 0))))))
+(DTypeSig false "drive" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyEffect ((atom "Exec" (name "p")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "RunEnd") (TyCon "Watch")))))))))
+(DFunDef false "drive" ((PVar "child") (PVar "spawn") (PVar "opts") (PVar "sink")) (EBlock (DoLet false false (PVar "input") (EApp (EApp (EVar "map") (EVar "B.encodeUtf8")) (EFieldAccess (EVar "opts") "input"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EApp (EVar "map") (ELam ((PVar "ms")) (EBinOp "+" (EVar "t0") (EBinOp "/" (EApp (EVar "intToFloat") (EVar "ms")) (ELit (LFloat 1000.0)))))) (EFieldAccess (EVar "opts") "timeoutMs"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFds") (EVar "child")) (EVar "spawn"))) (ELam ((PVar "fds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "supervise") (EVar "child")) (EVar "sink")) (EVar "fds")) (EVar "limit")) (EApp (EApp (EApp (EVar "watchOf") (EVar "spawn")) (EVar "input")) (EFieldAccess (EVar "opts") "outputLimit")))) (ELam ((PVar "ended")) (ELet false (PTuple (PVar "status") (PVar "w")) (EVar "ended") (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "runEnd") (EVar "status")) (EVar "w")) (EVar "w")))))))))))
+(DTypeSig false "runEnd" (TyFun (TyCon "ExitStatus") (TyFun (TyCon "Watch") (TyCon "RunEnd"))))
+(DFunDef false "runEnd" ((PVar "status") (PVar "w")) (EIf (EFieldAccess (EVar "w") "cutOff") (EApp (EVar "OutputLimited") (EVar "status")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "stopAt")) (EApp (EVar "TimedOut") (EVar "status")) (EIf (EVar "otherwise") (EApp (EVar "Ended") (EVar "status")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "runWith" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyEffect ((atom "Exec" (name "program")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "RunEnd") (TyCon "Watch")))))))))
+(DFunDef false "runWith" ((PVar "program") (PVar "spawn") (PVar "opts") (PVar "sink")) (EMatch (EApp (EApp (EVar "start") (EVar "program")) (EVar "spawn")) (arm (PCon "Err" (PCon "StartRejected" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "StartCleanupPending" (PVar "e") (PVar "ticket"))) () (EBlock (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (ELit (LInt 1000)))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "child")) () (EMatch (EApp (EApp (EApp (EApp (EVar "drive") (EVar "child")) (EVar "spawn")) (EVar "opts")) (EVar "sink")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "abandon") (EVar "child"))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "result")) () (EApp (EApp (EVar "map") (ELam (PWild) (EVar "result"))) (EApp (EVar "dispose") (EVar "child"))))))))
+(DTypeSig false "streamFds" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "streamFds" ((PVar "child") (PVar "spawn")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stdin")) (ELit (LInt 0)))) (ELam ((PVar "fin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stdout")) (ELit (LInt 1)))) (ELam ((PVar "fout")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stderr")) (ELit (LInt 2)))) (ELam ((PVar "ferr")) (EApp (EVar "Ok") (ETuple (EVar "fin") (EVar "fout") (EVar "ferr") (EApp (EApp (EVar "resultOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "exitFd") (EVar "child"))))))))))))
+(DTypeSig false "pipedFd" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "PipeChoice") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Int")))))))
+(DFunDef false "pipedFd" ((PVar "child") (PCon "Piped") (PVar "stream")) (EApp (EApp (EVar "streamFd") (EVar "child")) (EVar "stream")))
+(DFunDef false "pipedFd" (PWild PWild PWild) (EApp (EVar "Ok") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))
 (DTypeSig true "runBytes" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "Bytes")))))))
-(DFunDef false "runBytes" ((PVar "program") (PVar "opts")) (EMatch (EApp (EApp (EVar "start") (EVar "program")) (EApp (EVar "spawnOptions") (EVar "opts"))) (arm (PCon "Err" (PCon "StartRejected" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "StartCleanupPending" (PVar "e") (PVar "ticket"))) () (EBlock (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (ELit (LInt 1000)))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "child")) () (EMatch (EApp (EApp (EVar "drive") (EVar "child")) (EVar "opts")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "abandon") (EVar "child"))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "result")) () (EApp (EApp (EVar "map") (ELam (PWild) (EVar "result"))) (EApp (EVar "dispose") (EVar "child"))))))))
+(DFunDef false "runBytes" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "outcome") (PVar "w"))) (ERecordCreate "RunResult" ((fa "outcome" (EVar "outcome")) (fa "out" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "outChunks")))) (fa "err" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "errChunks")))))))) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "pipedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep"))))
+(DTypeSig true "runStreaming" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect ((atom "Exec" (name "program")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))))
+(DFunDef false "runStreaming" ((PVar "program") (PVar "opts") (PVar "onOutput")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "pipedOptions") (EVar "opts"))) (EVar "opts")) (EApp (EVar "handOn") (EVar "onOutput")))))
 (DTypeSig true "run" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "String")))))))
 (DFunDef false "run" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ERecordCreate "RunResult" ((fa "outcome" (EFieldAccess (EVar "r") "outcome")) (fa "out" (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "out"))) (fa "err" (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "err"))))))) (EApp (EApp (EVar "runBytes") (EVar "program")) (EVar "opts"))))
+(DTypeSig true "runAttached" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd"))))))
+(DFunDef false "runAttached" ((PVar "program") (PVar "opts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "outputLimit")) (EApp (EVar "Err") (EApp (EVar "InvalidSpawn") (ELit (LString "runAttached reads no output, so it takes no outputLimit; use run or runStreaming")))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "attachedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep")))))
 (DUse false (UseGroup ("test") ((mem "expectTrue" false))))
 (DTest false "launch progress decodes pending, failed, and aborted shapes" (EBlock (DoLet false false (PVar "pending") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 0)) (EVar "None") (EVar "None"))))) (DoLet false false (PVar "failed") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 2)) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 12)) (ELit (LInt 0)) (ELit (LString "cancelled")))))))) (DoLet false false (PVar "aborted") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 3)) (EVar "None") (EVar "None"))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "pending") (EVar "failed") (EVar "aborted")) (arm (PTuple (PCon "Ok" (PCon "LaunchPending")) (PCon "Ok" (PCon "LaunchFailed" (PCon "LaunchCancelled"))) (PCon "Ok" (PCon "LaunchAborted"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PLit (LInt 5)) (PLit (LString "read"))) (PCon "StreamFailed" (PCon "Write") (PLit (LInt 32)) (PLit (LString "write"))) (PCon "ProcessBusy")) () (EVar "True")) (arm PWild () (EVar "False")))))
@@ -1045,9 +1386,9 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "PipeChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Piped") () (ELit (LString "Piped"))) (arm (PCon "Null") () (ELit (LString "Null")))))))
+(DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos)) (variant "Inherit" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple (PCon "Inherit") (PCon "Inherit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PipeChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Piped") () (ELit (LString "Piped"))) (arm (PCon "Null") () (ELit (LString "Null"))) (arm (PCon "Inherit") () (ELit (LString "Inherit")))))))
 (DData Public "GroupChoice" () ((variant "SameGroup" (ConPos)) (variant "OwnGroup" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "GroupChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SameGroup") (PCon "SameGroup")) () (EVar "True")) (arm (PTuple (PCon "OwnGroup") (PCon "OwnGroup")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "GroupChoice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SameGroup") () (ELit (LString "SameGroup"))) (arm (PCon "OwnGroup") () (ELit (LString "OwnGroup")))))))
@@ -1073,9 +1414,47 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "LaunchProgress" ("process") ((variant "LaunchPending" (ConPos)) (variant "LaunchStarted" (ConPos (TyVar "process"))) (variant "LaunchFailed" (ConPos (TyCon "ProcessError"))) (variant "LaunchAborted" (ConPos))) ())
 (DImpl true "Debug" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "debug" ((PCon "StartRejected" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "StartRejected ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "StartCleanupPending ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString " <ticket>"))))))
 (DImpl true "Debug" ((TyApp (TyCon "LaunchProgress") (TyVar "process"))) () ((im "debug" ((PCon "LaunchPending")) (ELit (LString "LaunchPending"))) (im "debug" ((PCon "LaunchStarted" PWild)) (ELit (LString "LaunchStarted <process>"))) (im "debug" ((PCon "LaunchFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "LaunchFailed ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "LaunchAborted")) (ELit (LString "LaunchAborted")))))
+(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
+(DTypeSig false "stepText" (TyFun (TyCon "ProcessOperation") (TyCon "String")))
+(DFunDef false "stepText" ((PCon "Validate")) (ELit (LString "checking the options")))
+(DFunDef false "stepText" ((PCon "Pipe")) (ELit (LString "connecting its streams")))
+(DFunDef false "stepText" ((PCon "Fork")) (ELit (LString "creating the child")))
+(DFunDef false "stepText" ((PCon "Chdir")) (ELit (LString "entering its working directory")))
+(DFunDef false "stepText" ((PCon "ExecImage")) (ELit (LString "running it")))
+(DFunDef false "stepText" ((PCon "Wait")) (ELit (LString "waiting for it")))
+(DFunDef false "stepText" ((PCon "Close")) (ELit (LString "closing a stream")))
+(DFunDef false "stepText" ((PCon "LaunchHandshake")) (ELit (LString "reading its launch report")))
+(DFunDef false "stepText" ((PCon "Read")) (ELit (LString "reading")))
+(DFunDef false "stepText" ((PCon "Write")) (ELit (LString "writing")))
+(DFunDef false "stepText" ((PCon "StreamLookup")) (ELit (LString "finding a stream")))
+(DTypeSig false "reasonText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "reasonText" ((PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "reasonText" ((PVar "number")) (EBinOp "++" (ELit (LString ": ")) (EApp (EVar "errnoText") (EVar "number"))))
+(DTypeSig false "errnoText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "errnoText" ((PLit (LInt 1))) (ELit (LString "operation not permitted")))
+(DFunDef false "errnoText" ((PLit (LInt 2))) (ELit (LString "no such file or directory")))
+(DFunDef false "errnoText" ((PLit (LInt 4))) (ELit (LString "interrupted")))
+(DFunDef false "errnoText" ((PLit (LInt 5))) (ELit (LString "input/output error")))
+(DFunDef false "errnoText" ((PLit (LInt 7))) (ELit (LString "argument list too long")))
+(DFunDef false "errnoText" ((PLit (LInt 8))) (ELit (LString "not an executable format")))
+(DFunDef false "errnoText" ((PLit (LInt 9))) (ELit (LString "bad file descriptor")))
+(DFunDef false "errnoText" ((PLit (LInt 11))) (ELit (LString "resource temporarily unavailable")))
+(DFunDef false "errnoText" ((PLit (LInt 12))) (ELit (LString "out of memory")))
+(DFunDef false "errnoText" ((PLit (LInt 13))) (ELit (LString "permission denied")))
+(DFunDef false "errnoText" ((PLit (LInt 20))) (ELit (LString "not a directory")))
+(DFunDef false "errnoText" ((PLit (LInt 21))) (ELit (LString "is a directory")))
+(DFunDef false "errnoText" ((PLit (LInt 22))) (ELit (LString "invalid argument")))
+(DFunDef false "errnoText" ((PLit (LInt 23))) (ELit (LString "too many open files in the system")))
+(DFunDef false "errnoText" ((PLit (LInt 24))) (ELit (LString "too many open files")))
+(DFunDef false "errnoText" ((PLit (LInt 26))) (ELit (LString "text file busy")))
+(DFunDef false "errnoText" ((PLit (LInt 32))) (ELit (LString "broken pipe")))
+(DFunDef false "errnoText" ((PLit (LInt 36))) (ELit (LString "file name too long")))
+(DFunDef false "errnoText" ((PLit (LInt 40))) (ELit (LString "too many levels of symbolic links")))
+(DFunDef false "errnoText" ((PVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "host error ")) (EApp (EVar "$core.display") (EVar "number"))) (ELit (LString ""))))
 (DTypeSig false "choice" (TyFun (TyCon "PipeChoice") (TyCon "Int")))
 (DFunDef false "choice" ((PCon "Piped")) (ELit (LInt 0)))
 (DFunDef false "choice" ((PCon "Null")) (ELit (LInt 1)))
+(DFunDef false "choice" ((PCon "Inherit")) (ELit (LInt 2)))
 (DTypeSig false "groupCode" (TyFun (TyCon "GroupChoice") (TyCon "Int")))
 (DFunDef false "groupCode" ((PCon "SameGroup")) (ELit (LInt 0)))
 (DFunDef false "groupCode" ((PCon "OwnGroup")) (ELit (LInt 1)))
@@ -1149,36 +1528,45 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "pipeStream" ((PVar "n")) (EVar "n"))
 (DTypeSig true "exitFd" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Int")))))
 (DFunDef false "exitFd" ((PVar "p")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EVar "processStreamFdRaw") (EVar "p")) (ELit (LInt 3)))))
-(DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "String")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "input" (TyApp (TyCon "Option") (TyCon "String"))) (field "timeoutMs" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
-(DImpl true "Eq" ((TyCon "RunOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) (PRec "RunOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "input" (PVar "$der$b3")) (rf "timeoutMs" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "String")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "input" (TyApp (TyCon "Option") (TyCon "String"))) (field "timeoutMs" (TyApp (TyCon "Option") (TyCon "Int"))) (field "outputLimit" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "RunOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4")) (rf "outputLimit" (PVar "$der$a5"))) false) (PRec "RunOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "input" (PVar "$der$b3")) (rf "timeoutMs" (PVar "$der$b4")) (rf "outputLimit" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
+(DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4")) (rf "outputLimit" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", outputLimit = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
 (DTypeSig true "runOptions" (TyCon "RunOptions"))
-(DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")))))
+(DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")) (fa "outputLimit" (EVar "None")))))
 (DTypeSig true "inheritOptions" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "RunOptions"))))
 (DFunDef false "inheritOptions" (PWild) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EVar "dir")) (arm (PCon "Err" PWild) () (EFieldAccess (EVar "runOptions") "workDir")))) (DoExpr (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here")) (fa "environment" (EApp (EVar "environment") (ELit LUnit))))))))
-(DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus")))) ())
-(DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus"))) (variant "OutputLimited" (ConPos (TyCon "ExitStatus")))) ())
+(DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OutputLimited" (PVar "$der$a0")) (PCon "OutputLimited" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OutputLimited" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OutputLimited ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "RunResult" ("text") ((variant "RunResult" (ConNamed (field "outcome" (TyCon "RunEnd")) (field "out" (TyVar "text")) (field "err" (TyVar "text"))))) ())
 (DImpl true "Eq" ((TyApp (TyCon "RunResult") (TyVar "text"))) ((req "Eq" ((TyVar "text")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunResult" ((rf "outcome" (PVar "$der$a0")) (rf "out" (PVar "$der$a1")) (rf "err" (PVar "$der$a2"))) false) (PRec "RunResult" ((rf "outcome" (PVar "$der$b0")) (rf "out" (PVar "$der$b1")) (rf "err" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyApp (TyCon "RunResult") (TyVar "text"))) ((req "Debug" ((TyVar "text")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunResult" ((rf "outcome" (PVar "$der$a0")) (rf "out" (PVar "$der$a1")) (rf "err" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunResult {")) (ELit (LString " outcome = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", out = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", err = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DData Private "Watch" () ((variant "Watch" (ConNamed (field "outChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "errChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "outOpen" (TyCon "Bool")) (field "errOpen" (TyCon "Bool")) (field "status" (TyApp (TyCon "Option") (TyCon "ExitStatus"))) (field "pending" (TyApp (TyCon "Option") (TyTuple (TyCon "Bytes") (TyCon "Int")))) (field "stopAt" (TyApp (TyCon "Option") (TyCon "Float"))) (field "killed" (TyCon "Bool")) (field "idle" (TyCon "Int"))))) ())
+(DData Private "Watch" () ((variant "Watch" (ConNamed (field "outChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "errChunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "outOpen" (TyCon "Bool")) (field "errOpen" (TyCon "Bool")) (field "outLeft" (TyApp (TyCon "Option") (TyCon "Int"))) (field "errLeft" (TyApp (TyCon "Option") (TyCon "Int"))) (field "overflowed" (TyCon "Bool")) (field "cutOff" (TyCon "Bool")) (field "status" (TyApp (TyCon "Option") (TyCon "ExitStatus"))) (field "pending" (TyApp (TyCon "Option") (TyTuple (TyCon "Bytes") (TyCon "Int")))) (field "stopAt" (TyApp (TyCon "Option") (TyCon "Float"))) (field "killed" (TyCon "Bool")) (field "idle" (TyCon "Int"))))) ())
 (DTypeSig false "graceSec" (TyCon "Float"))
 (DFunDef false "graceSec" () (ELit (LFloat 0.2)))
 (DTypeSig false "sliceMs" (TyCon "Int"))
 (DFunDef false "sliceMs" () (ELit (LInt 20)))
 (DTypeSig false "readRounds" (TyCon "Int"))
 (DFunDef false "readRounds" () (ELit (LInt 16)))
-(DTypeSig false "spawnOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
-(DFunDef false "spawnOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Null"))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
-(DTypeSig false "drain" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Bool"))))))))
-(DFunDef false "drain" ((PVar "child") (PVar "stream") (PVar "chunks0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "chunks")) (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "True")))) (clause ((PVar "n") (PVar "chunks")) (EMatch (EApp (EApp (EApp (EVar "tryRead") (EVar "child")) (EVar "stream")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "True")))) (arm (PCon "Ok" (PCon "Some" (PVar "bytes"))) () (EIf (EApp (EVar "B.isEmpty") (EVar "bytes")) (EApp (EVar "Ok") (ETuple (EVar "chunks") (EVar "False"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "bytes") (EVar "chunks"))))))))) (EApp (EApp (EVar "go") (EVar "readRounds")) (EVar "chunks0"))))
-(DTypeSig false "pump" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pump" ((PVar "child") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pumpOut") (EVar "child")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "pumpErr") (EVar "child")) (EVar "w1")))))
-(DTypeSig false "pumpOut" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pumpOut" ((PVar "child") (PVar "w")) (EIf (EFieldAccess (EVar "w") "outOpen") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "chunks") (PVar "open"))) (ERecordUpdate (EVar "w") ((fa "outChunks" (EVar "chunks")) (fa "outOpen" (EVar "open")))))) (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "ChildStdout")) (EFieldAccess (EVar "w") "outChunks"))) (EApp (EVar "Ok") (EVar "w"))))
-(DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "pumpErr" ((PVar "child") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "chunks") (PVar "open"))) (ERecordUpdate (EVar "w") ((fa "errChunks" (EVar "chunks")) (fa "errOpen" (EVar "open")))))) (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "ChildStderr")) (EFieldAccess (EVar "w") "errChunks"))) (EApp (EVar "Ok") (EVar "w"))))
+(DTypeSig false "pipedOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
+(DFunDef false "pipedOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Null"))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
+(DTypeSig false "attachedOptions" (TyFun (TyCon "RunOptions") (TyCon "SpawnOptions")))
+(DFunDef false "attachedOptions" ((PVar "opts")) (ERecordCreate "SpawnOptions" ((fa "argv" (EFieldAccess (EVar "opts") "arguments")) (fa "cwd" (EFieldAccess (EVar "opts") "workDir")) (fa "env" (EFieldAccess (EVar "opts") "environment")) (fa "stdin" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "input")) (EVar "Piped") (EVar "Inherit"))) (fa "stdout" (EVar "Inherit")) (fa "stderr" (EVar "Inherit")) (fa "group" (EVar "SameGroup")))))
+(DTypeSig false "keep" (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyApp (TyCon "List") (TyCon "Bytes"))))))
+(DFunDef false "keep" (PWild (PVar "bytes") (PVar "chunks")) (EBinOp "::" (EVar "bytes") (EVar "chunks")))
+(DTypeSig false "handOn" (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyEffect () (Some "e") (TyCon "Unit")))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes"))))))))
+(DFunDef false "handOn" ((PVar "onOutput") (PVar "stream") (PVar "bytes") (PVar "chunks")) (EBlock (DoExpr (EApp (EApp (EVar "onOutput") (EVar "stream")) (EVar "bytes"))) (DoExpr (EVar "chunks"))))
+(DData Private "Drained" () ((variant "Drained" (ConNamed (field "chunks" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "open" (TyCon "Bool")) (field "left" (TyApp (TyCon "Option") (TyCon "Int"))) (field "over" (TyCon "Bool"))))) ())
+(DTypeSig false "drain" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Drained") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Drained"))))))))
+(DFunDef false "drain" ((PVar "child") (PVar "sink") (PVar "stream") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "d")) (EApp (EVar "Ok") (EVar "d"))) (clause ((PVar "n") (PVar "d")) (EMatch (EApp (EApp (EApp (EVar "tryRead") (EVar "child")) (EVar "stream")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "d"))) (arm (PCon "Ok" (PCon "Some" (PVar "bytes"))) () (EIf (EApp (EVar "B.isEmpty") (EVar "bytes")) (EApp (EVar "Ok") (ERecordUpdate (EVar "d") ((fa "open" (EVar "False"))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "taken") (EVar "sink")) (EVar "stream")) (EVar "bytes")) (EVar "d"))))))))) (EApp (EApp (EVar "go") (EVar "readRounds")) (EVar "d0"))))
+(DTypeSig false "taken" (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyCon "Drained") (TyEffect () (Some "e") (TyCon "Drained")))))))
+(DFunDef false "taken" ((PVar "sink") (PVar "stream") (PVar "bytes") (PVar "d")) (EMatch (EFieldAccess (EVar "d") "left") (arm (PCon "None") () (ERecordUpdate (EVar "d") ((fa "chunks" (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "bytes")) (EFieldAccess (EVar "d") "chunks")))))) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "room") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "B.length") (EVar "bytes")) (EVar "room")) (ERecordUpdate (EVar "d") ((fa "chunks" (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "bytes")) (EFieldAccess (EVar "d") "chunks"))) (fa "left" (EApp (EVar "Some") (EBinOp "-" (EVar "room") (EApp (EVar "B.length") (EVar "bytes"))))))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "room")) (EVar "bytes"))) (DoLet false false (PVar "chunks") (EIf (EApp (EVar "B.isEmpty") (EVar "kept")) (EFieldAccess (EVar "d") "chunks") (EApp (EApp (EApp (EVar "sink") (EVar "stream")) (EVar "kept")) (EFieldAccess (EVar "d") "chunks")))) (DoExpr (ERecordUpdate (EVar "d") ((fa "chunks" (EVar "chunks")) (fa "left" (EApp (EVar "Some") (ELit (LInt 0)))) (fa "over" (EVar "True"))))))))))))
+(DTypeSig false "pump" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pump" ((PVar "child") (PVar "sink") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pumpOut") (EVar "child")) (EVar "sink")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EApp (EVar "pumpErr") (EVar "child")) (EVar "sink")) (EVar "w1")))))
+(DTypeSig false "pumpOut" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pumpOut" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "outOpen") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "outChunks" (EFieldAccess (EVar "d") "chunks")) (fa "outOpen" (EFieldAccess (EVar "d") "open")) (fa "outLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStdout")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "outChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "outLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
+(DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "pumpErr" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "errChunks" (EFieldAccess (EVar "d") "chunks")) (fa "errOpen" (EFieldAccess (EVar "d") "open")) (fa "errLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStderr")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "errChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "errLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
 (DTypeSig false "feed" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EMethodRef "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "endInput" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
@@ -1186,7 +1574,10 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "reap" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "status") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "status")) (ERecordUpdate (EVar "w") ((fa "status" (EVar "status")))))) (EApp (EVar "pollExit") (EVar "child"))))))
 (DTypeSig false "enforce" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Watch")))))))
-(DFunDef false "enforce" ((PVar "child") (PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EIf (EBinOp ">=" (EVar "now") (EVar "deadline")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to stop"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Terminate"))) (ELit LUnit))) (DoExpr (ERecordUpdate (EVar "w") ((fa "stopAt" (EApp (EVar "Some") (EVar "now"))))))) (EVar "w"))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "killed")) (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status"))) (EBinOp ">=" (EVar "now") (EBinOp "+" (EVar "t") (EVar "graceSec")))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to kill"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Kill")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "killed" (EVar "True")))))) (EVar "w"))) (arm PWild () (EVar "w"))))
+(DFunDef false "enforce" ((PVar "child") (PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") PWild) () (EIf (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EApp (EApp (EVar "pastDeadline") (EVar "limit")) (EVar "now"))) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to stop"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Terminate"))) (ELit LUnit))) (DoExpr (ERecordUpdate (EVar "w") ((fa "stopAt" (EApp (EVar "Some") (EVar "now"))) (fa "cutOff" (EFieldAccess (EVar "w") "overflowed")))))) (EVar "w"))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "killed")) (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status"))) (EBinOp ">=" (EVar "now") (EBinOp "+" (EVar "t") (EVar "graceSec")))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a child that just exited has nothing to kill"))) (EApp (EApp (EVar "signal") (EVar "child")) (EVar "Kill")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "killed" (EVar "True")))))) (EVar "w")))))
+(DTypeSig false "pastDeadline" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyCon "Bool"))))
+(DFunDef false "pastDeadline" ((PCon "Some" (PVar "deadline")) (PVar "now")) (EBinOp ">=" (EVar "now") (EVar "deadline")))
+(DFunDef false "pastDeadline" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "finished" (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "ExitStatus")))))
 (DFunDef false "finished" ((PVar "now") (PVar "w")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "w") "outOpen")) (EApp (EVar "not") (EFieldAccess (EVar "w") "errOpen"))) (EApp (EApp (EVar "graceOver") (EVar "now")) (EVar "w"))) (EFieldAccess (EVar "w") "status") (EVar "None")))
 (DTypeSig false "graceOver" (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyCon "Bool"))))
@@ -1194,17 +1585,17 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "untilClock" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "untilClock" ((PVar "limit") (PVar "now") (PVar "w")) (EMatch (ETuple (EFieldAccess (EVar "w") "stopAt") (EVar "limit")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "deadline"))) () (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EVar "deadline") (EVar "now"))))) (arm (PTuple (PCon "Some" (PVar "t")) PWild) () (EIf (EFieldAccess (EVar "w") "killed") (EVar "None") (EApp (EVar "Some") (EApp (EVar "ceilMs") (EBinOp "-" (EBinOp "+" (EVar "t") (EVar "graceSec")) (EVar "now")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ceilMs" (TyFun (TyCon "Float") (TyCon "Int")))
-(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0)))) (ELit (LInt 1))))
+(DFunDef false "ceilMs" ((PVar "sec")) (EBinOp "+" (EApp (EVar "floatToInt") (EApp (EApp (EMethodRef "min") (ELit (LFloat 86400000.0))) (EBinOp "*" (EVar "sec") (ELit (LFloat 1000.0))))) (ELit (LInt 1))))
 (DTypeSig false "interests" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Watch") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "interests" ((PTuple (PVar "fin") (PVar "fout") (PVar "ferr") (PVar "fexit")) (PVar "w")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EFieldAccess (EVar "w") "outOpen") (EListLit (ETuple (EVar "fout") (ELit (LInt 1)))) (EListLit)) (EIf (EFieldAccess (EVar "w") "errOpen") (EListLit (ETuple (EVar "ferr") (ELit (LInt 1)))) (EListLit))) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "pending")) (EListLit (ETuple (EVar "fin") (ELit (LInt 2)))) (EListLit))) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "fexit") (ELit (LInt 0)))) (EListLit (ETuple (EVar "fexit") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "nap" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Float") (TyFun (TyCon "Watch") (TyEffect ("Clock") None (TyCon "Watch")))))))
 (DFunDef false "nap" ((PVar "fds") (PVar "limit") (PVar "now") (PVar "w")) (EBlock (DoLet false false (PVar "due") (EMatch (EApp (EApp (EApp (EVar "untilClock") (EVar "limit")) (EVar "now")) (EVar "w")) (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EMethodRef "min") (EVar "sliceMs")) (EVar "ms")))) (arm (PCon "None") () (EVar "sliceMs")))) (DoExpr (EMatch (EApp (EApp (EVar "interests") (EVar "fds")) (EVar "w")) (arm (PList) () (EBlock (DoExpr (EApp (EVar "sleepMs") (EApp (EApp (EVar "idleMs") (EFieldAccess (EVar "w") "idle")) (EVar "due")))) (DoExpr (ERecordUpdate (EVar "w") ((fa "idle" (EBinOp "+" (EFieldAccess (EVar "w") "idle") (ELit (LInt 1))))))))) (arm (PVar "wanted") () (EBlock (DoLet false false (PVar "fdArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "wanted")))) (DoLet false false (PVar "wantArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "wanted")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ioPoll") (EVar "fdArray")) (EVar "wantArray")) (EVar "due")) (arm (PCon "Ok" PWild) () (ERecordUpdate (EVar "w") ((fa "idle" (ELit (LInt 0)))))) (arm (PCon "Err" PWild) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 1)))) (DoExpr (ERecordUpdate (EVar "w") ((fa "idle" (ELit (LInt 0))))))))))))))))
 (DTypeSig false "idleMs" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "idleMs" ((PVar "idle") (PVar "due")) (EIf (EBinOp "<" (EVar "idle") (ELit (LInt 40))) (ELit (LInt 0)) (EIf (EBinOp "<" (EVar "idle") (ELit (LInt 60))) (ELit (LInt 1)) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "min") (EVar "due")) (ELit (LInt 5))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "look" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "look" ((PVar "child") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pump") (EVar "child")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "feed") (EVar "child")) (EVar "w1"))) (ELam ((PVar "w2")) (EApp (EApp (EVar "reap") (EVar "child")) (EVar "w2")))))))
-(DTypeSig false "supervise" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "ExitStatus") (TyCon "Watch")))))))))
-(DFunDef false "supervise" ((PVar "child") (PVar "fds") (PVar "limit") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EMatch (EApp (EApp (EVar "look") (EVar "child")) (EVar "w")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "w1")) () (EBlock (DoLet false false (PVar "now") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "finished") (EVar "now")) (EVar "w1")) (arm (PCon "Some" (PVar "status")) () (EApp (EVar "Ok") (ETuple (EVar "status") (EVar "w1")))) (arm (PCon "None") () (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "nap") (EVar "fds")) (EVar "limit")) (EVar "now")) (EApp (EApp (EApp (EApp (EVar "enforce") (EVar "child")) (EVar "limit")) (EVar "now")) (EVar "w1"))))))))))))) (EApp (EVar "go") (EVar "w0"))))
+(DTypeSig false "look" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
+(DFunDef false "look" ((PVar "child") (PVar "sink") (PVar "w")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pump") (EVar "child")) (EVar "sink")) (EVar "w"))) (ELam ((PVar "w1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "feed") (EVar "child")) (EVar "w1"))) (ELam ((PVar "w2")) (EApp (EApp (EVar "reap") (EVar "child")) (EVar "w2")))))))
+(DTypeSig false "supervise" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "ExitStatus") (TyCon "Watch"))))))))))
+(DFunDef false "supervise" ((PVar "child") (PVar "sink") (PVar "fds") (PVar "limit") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EMatch (EApp (EApp (EApp (EVar "look") (EVar "child")) (EVar "sink")) (EVar "w")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "w1")) () (EBlock (DoLet false false (PVar "now") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "finished") (EVar "now")) (EVar "w1")) (arm (PCon "Some" (PVar "status")) () (EApp (EVar "Ok") (ETuple (EVar "status") (EVar "w1")))) (arm (PCon "None") () (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "nap") (EVar "fds")) (EVar "limit")) (EVar "now")) (EApp (EApp (EApp (EApp (EVar "enforce") (EVar "child")) (EVar "limit")) (EVar "now")) (EVar "w1"))))))))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig false "awaitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyCon "Unit")))))
 (DFunDef false "awaitExit" (PWild (PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "awaitExit" ((PVar "child") (PVar "n")) (EMatch (EApp (EVar "pollExit") (EVar "child")) (arm (PCon "Ok" (PCon "None")) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "awaitExit") (EVar "child")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))) (arm PWild () (ELit LUnit))))
@@ -1213,16 +1604,27 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "cancelLaunch" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyCon "Unit")))))
 (DFunDef false "cancelLaunch" (PWild (PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "cancelLaunch" ((PVar "ticket") (PVar "n")) (EMatch (EApp (EVar "abortStart") (EVar "ticket")) (arm (PCon "Ok" (PCon "LaunchPending")) () (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))) (arm (PCon "Ok" (PCon "LaunchStarted" (PVar "child"))) () (EApp (EVar "abandon") (EVar "child"))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "watchOf" (TyFun (TyApp (TyCon "Option") (TyCon "Bytes")) (TyCon "Watch")))
-(DFunDef false "watchOf" ((PVar "input")) (ERecordCreate "Watch" ((fa "outChunks" (EListLit)) (fa "errChunks" (EListLit)) (fa "outOpen" (EVar "True")) (fa "errOpen" (EVar "True")) (fa "status" (EVar "None")) (fa "pending" (EApp (EApp (EMethodRef "map") (ELam ((PVar "bytes")) (ETuple (EVar "bytes") (ELit (LInt 0))))) (EVar "input"))) (fa "stopAt" (EVar "None")) (fa "killed" (EVar "False")) (fa "idle" (ELit (LInt 0))))))
-(DTypeSig false "drive" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "p")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "Bytes")))))))
-(DFunDef false "drive" ((PVar "child") (PVar "opts")) (EBlock (DoLet false false (PVar "input") (EApp (EApp (EMethodRef "map") (EVar "B.encodeUtf8")) (EFieldAccess (EVar "opts") "input"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ms")) (EBinOp "+" (EVar "t0") (EBinOp "/" (EApp (EVar "intToFloat") (EVar "ms")) (ELit (LFloat 1000.0)))))) (EFieldAccess (EVar "opts") "timeoutMs"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFds") (EVar "child")) (EApp (EVar "isSome") (EVar "input")))) (ELam ((PVar "fds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "supervise") (EVar "child")) (EVar "fds")) (EVar "limit")) (EApp (EVar "watchOf") (EVar "input")))) (ELam ((PVar "ended")) (ELet false (PTuple (PVar "status") (PVar "w")) (EVar "ended") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "stopAt")) (EApp (EVar "TimedOut") (EVar "status")) (EApp (EVar "Ended") (EVar "status")))) (fa "out" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "outChunks")))) (fa "err" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "errChunks")))))))))))))))
-(DTypeSig false "streamFds" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Bool") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))))
-(DFunDef false "streamFds" ((PVar "child") (PVar "hasInput")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 1)))) (ELam ((PVar "fout")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 2)))) (ELam ((PVar "ferr")) (EApp (EApp (EVar "$core.andThen") (EIf (EVar "hasInput") (EApp (EApp (EVar "streamFd") (EVar "child")) (ELit (LInt 0))) (EApp (EVar "Ok") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))) (ELam ((PVar "fin")) (EApp (EVar "Ok") (ETuple (EVar "fin") (EVar "fout") (EVar "ferr") (EApp (EApp (EVar "resultOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "exitFd") (EVar "child"))))))))))))
+(DTypeSig false "watchOf" (TyFun (TyCon "SpawnOptions") (TyFun (TyApp (TyCon "Option") (TyCon "Bytes")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Watch")))))
+(DFunDef false "watchOf" ((PVar "spawn") (PVar "input") (PVar "outputLimit")) (ERecordCreate "Watch" ((fa "outChunks" (EListLit)) (fa "errChunks" (EListLit)) (fa "outOpen" (EBinOp "==" (EFieldAccess (EVar "spawn") "stdout") (EVar "Piped"))) (fa "errOpen" (EBinOp "==" (EFieldAccess (EVar "spawn") "stderr") (EVar "Piped"))) (fa "outLeft" (EVar "outputLimit")) (fa "errLeft" (EVar "outputLimit")) (fa "overflowed" (EVar "False")) (fa "cutOff" (EVar "False")) (fa "status" (EVar "None")) (fa "pending" (EApp (EApp (EMethodRef "map") (ELam ((PVar "bytes")) (ETuple (EVar "bytes") (ELit (LInt 0))))) (EVar "input"))) (fa "stopAt" (EVar "None")) (fa "killed" (EVar "False")) (fa "idle" (ELit (LInt 0))))))
+(DTypeSig false "drive" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyEffect ((atom "Exec" (name "p")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "RunEnd") (TyCon "Watch")))))))))
+(DFunDef false "drive" ((PVar "child") (PVar "spawn") (PVar "opts") (PVar "sink")) (EBlock (DoLet false false (PVar "input") (EApp (EApp (EMethodRef "map") (EVar "B.encodeUtf8")) (EFieldAccess (EVar "opts") "input"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ms")) (EBinOp "+" (EVar "t0") (EBinOp "/" (EApp (EVar "intToFloat") (EVar "ms")) (ELit (LFloat 1000.0)))))) (EFieldAccess (EVar "opts") "timeoutMs"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "streamFds") (EVar "child")) (EVar "spawn"))) (ELam ((PVar "fds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "supervise") (EVar "child")) (EVar "sink")) (EVar "fds")) (EVar "limit")) (EApp (EApp (EApp (EVar "watchOf") (EVar "spawn")) (EVar "input")) (EFieldAccess (EVar "opts") "outputLimit")))) (ELam ((PVar "ended")) (ELet false (PTuple (PVar "status") (PVar "w")) (EVar "ended") (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "runEnd") (EVar "status")) (EVar "w")) (EVar "w")))))))))))
+(DTypeSig false "runEnd" (TyFun (TyCon "ExitStatus") (TyFun (TyCon "Watch") (TyCon "RunEnd"))))
+(DFunDef false "runEnd" ((PVar "status") (PVar "w")) (EIf (EFieldAccess (EVar "w") "cutOff") (EApp (EVar "OutputLimited") (EVar "status")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "w") "stopAt")) (EApp (EVar "TimedOut") (EVar "status")) (EIf (EVar "otherwise") (EApp (EVar "Ended") (EVar "status")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "runWith" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyEffect ((atom "Exec" (name "program")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "RunEnd") (TyCon "Watch")))))))))
+(DFunDef false "runWith" ((PVar "program") (PVar "spawn") (PVar "opts") (PVar "sink")) (EMatch (EApp (EApp (EVar "start") (EVar "program")) (EVar "spawn")) (arm (PCon "Err" (PCon "StartRejected" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "StartCleanupPending" (PVar "e") (PVar "ticket"))) () (EBlock (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (ELit (LInt 1000)))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "child")) () (EMatch (EApp (EApp (EApp (EApp (EVar "drive") (EVar "child")) (EVar "spawn")) (EVar "opts")) (EVar "sink")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "abandon") (EVar "child"))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "result")) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "result"))) (EApp (EVar "dispose") (EVar "child"))))))))
+(DTypeSig false "streamFds" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "streamFds" ((PVar "child") (PVar "spawn")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stdin")) (ELit (LInt 0)))) (ELam ((PVar "fin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stdout")) (ELit (LInt 1)))) (ELam ((PVar "fout")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "pipedFd") (EVar "child")) (EFieldAccess (EVar "spawn") "stderr")) (ELit (LInt 2)))) (ELam ((PVar "ferr")) (EApp (EVar "Ok") (ETuple (EVar "fin") (EVar "fout") (EVar "ferr") (EApp (EApp (EVar "resultOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "exitFd") (EVar "child"))))))))))))
+(DTypeSig false "pipedFd" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "PipeChoice") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Int")))))))
+(DFunDef false "pipedFd" ((PVar "child") (PCon "Piped") (PVar "stream")) (EApp (EApp (EVar "streamFd") (EVar "child")) (EVar "stream")))
+(DFunDef false "pipedFd" (PWild PWild PWild) (EApp (EVar "Ok") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))
 (DTypeSig true "runBytes" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "Bytes")))))))
-(DFunDef false "runBytes" ((PVar "program") (PVar "opts")) (EMatch (EApp (EApp (EVar "start") (EVar "program")) (EApp (EVar "spawnOptions") (EVar "opts"))) (arm (PCon "Err" (PCon "StartRejected" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "StartCleanupPending" (PVar "e") (PVar "ticket"))) () (EBlock (DoExpr (EApp (EApp (EVar "cancelLaunch") (EVar "ticket")) (ELit (LInt 1000)))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "child")) () (EMatch (EApp (EApp (EVar "drive") (EVar "child")) (EVar "opts")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "abandon") (EVar "child"))) (DoExpr (EApp (EVar "Err") (EVar "e"))))) (arm (PCon "Ok" (PVar "result")) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "result"))) (EApp (EVar "dispose") (EVar "child"))))))))
+(DFunDef false "runBytes" ((PVar "program") (PVar "opts")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "outcome") (PVar "w"))) (ERecordCreate "RunResult" ((fa "outcome" (EVar "outcome")) (fa "out" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "outChunks")))) (fa "err" (EApp (EVar "B.concat") (EApp (EVar "reverse") (EFieldAccess (EVar "w") "errChunks")))))))) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "pipedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep"))))
+(DTypeSig true "runStreaming" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect ((atom "Exec" (name "program")) "Clock") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))))
+(DFunDef false "runStreaming" ((PVar "program") (PVar "opts") (PVar "onOutput")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "pipedOptions") (EVar "opts"))) (EVar "opts")) (EApp (EVar "handOn") (EVar "onOutput")))))
 (DTypeSig true "run" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "RunResult") (TyCon "String")))))))
 (DFunDef false "run" ((PVar "program") (PVar "opts")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ERecordCreate "RunResult" ((fa "outcome" (EFieldAccess (EVar "r") "outcome")) (fa "out" (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "out"))) (fa "err" (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "err"))))))) (EApp (EApp (EVar "runBytes") (EVar "program")) (EVar "opts"))))
+(DTypeSig true "runAttached" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "RunOptions") (TyEffect ((atom "Exec" (name "program")) "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd"))))))
+(DFunDef false "runAttached" ((PVar "program") (PVar "opts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "outputLimit")) (EApp (EVar "Err") (EApp (EVar "InvalidSpawn") (ELit (LString "runAttached reads no output, so it takes no outputLimit; use run or runStreaming")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "attachedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep")))))
 (DUse false (UseGroup ("test") ((mem "expectTrue" false))))
 (DTest false "launch progress decodes pending, failed, and aborted shapes" (EBlock (DoLet false false (PVar "pending") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 0)) (EVar "None") (EVar "None"))))) (DoLet false false (PVar "failed") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 2)) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 12)) (ELit (LInt 0)) (ELit (LString "cancelled")))))))) (DoLet false false (PVar "aborted") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 3)) (EVar "None") (EVar "None"))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "pending") (EVar "failed") (EVar "aborted")) (arm (PTuple (PCon "Ok" (PCon "LaunchPending")) (PCon "Ok" (PCon "LaunchFailed" (PCon "LaunchCancelled"))) (PCon "Ok" (PCon "LaunchAborted"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PLit (LInt 5)) (PLit (LString "read"))) (PCon "StreamFailed" (PCon "Write") (PLit (LInt 32)) (PLit (LString "write"))) (PCon "ProcessBusy")) () (EVar "True")) (arm PWild () (EVar "False")))))

@@ -75,7 +75,7 @@ test "invalid interface and let inputs report prompt positions and the next expr
   let expected =
     "medaka repl (:quit to exit, :reset to clear session)\n> > > > 5 : Int\n> "
   let errors =
-    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break; expected `in`\n"
+    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none\n"
   expectEqual (Ok (0, expected, errors)) (prompt source)
 
 test "a trailing vertical tab or form feed does not hide a block-opening keyword" = expectAll

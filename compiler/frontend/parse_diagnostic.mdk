@@ -1,6 +1,7 @@
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc(..)}
 import support.source_index.{SourceIndex, offsetToSourcePosition}
+import support.util.{lookupAssoc}
 
 public export data EditApplicability =
   | MachineApplicable
@@ -25,6 +26,7 @@ public export data UnicodeProblem =
 public export data ParseDiagnosticKind =
   | NestedInterpolation
   | UnterminatedString
+  | QuoteAfterBlock Bool
   | UnterminatedComment
   | UnterminatedChar
   | EmptyChar
@@ -47,6 +49,7 @@ public export data ParseDiagnosticKind =
   | Semicolon
   | MatchGuardBar
   | MatchGuardBarWrapped
+  | MatchGuardLines
   | ExpectedMatchArm
   | ExpectedMatchArrow
   | MatchContinuationHint
@@ -78,6 +81,7 @@ diagnosticCode (ParseDiagnostic kind _ _) = problemCode kind
 problemCode : ParseDiagnosticKind -> DiagCode
 problemCode NestedInterpolation = LNestedInterpolation
 problemCode UnterminatedString = LUnterminatedString
+problemCode (QuoteAfterBlock _) = LQuoteAfterBlock
 problemCode UnterminatedComment = LUnterminatedComment
 problemCode UnterminatedChar = LBadCharLiteral
 problemCode EmptyChar = LBadCharLiteral
@@ -100,6 +104,7 @@ problemCode BraceBlock = PBraceBlock
 problemCode Semicolon = LSemicolon
 problemCode MatchGuardBar = PGuardBarInMatch
 problemCode MatchGuardBarWrapped = PGuardBarInMatch
+problemCode MatchGuardLines = PGuardBarInMatch
 problemCode ExpectedMatchArm = PParse
 problemCode ExpectedMatchArrow = PParse
 problemCode MatchContinuationHint = PParse
@@ -143,6 +148,10 @@ renderParseProblem : ParseDiagnosticKind -> String
 renderParseProblem NestedInterpolation =
   "nested string interpolation is not supported"
 renderParseProblem UnterminatedString = "unterminated string literal"
+renderParseProblem (QuoteAfterBlock False) =
+  "a `\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string"
+renderParseProblem (QuoteAfterBlock True) =
+  "a raw `r\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string; a raw block cannot end its text with `\"`"
 renderParseProblem UnterminatedComment = "unterminated block comment"
 renderParseProblem UnterminatedChar = "unterminated character literal"
 renderParseProblem EmptyChar =
@@ -178,6 +187,8 @@ renderParseProblem MatchGuardBar =
   "a match-arm guard uses `if`, not `|`; write `pat if cond => body`"
 renderParseProblem MatchGuardBarWrapped =
   "a `|` ending a line cannot continue an or-pattern; wrap the alternatives in parentheses, `(A | B | C) => body`, or write them on one line"
+renderParseProblem MatchGuardLines =
+  "a match arm is guarded with `if` on its pattern line, as in `Some n if n > 0 => …`; guards under the pattern, each starting with `|`, belong to a function clause"
 renderParseProblem ExpectedMatchArm = "expected a match arm (`pattern => body`)"
 renderParseProblem ExpectedMatchArrow =
   "expected `=>` after the match pattern or guard"
@@ -201,7 +212,10 @@ renderParseProblem (NonAsciiByte ch fixIt) =
 renderParseProblem (BadByteLiteral msg) = msg
 renderParseProblem (ByteLikeIdent old new) =
   "`\{old}` is a byte literal, not an identifier; rename it, for example `\{new}`"
-renderParseProblem (UnexpectedCharacter text) = "unexpected character `\{text}`"
+renderParseProblem (UnexpectedCharacter text) =
+  match lookupAssoc text unseenCharacters
+    Some (code, advice) => "unexpected character \{code}, \{advice}"
+    None => "unexpected character `\{text}`"
 renderParseProblem (WidePattern lx) =
   "integer literal too large for a pattern: `\{lx}` exceeds Int; match it in a guard instead, `x if x == \{lx}`"
 renderParseProblem (MalformedRadix bad prefix digits)
@@ -267,6 +281,12 @@ diagnosticHelp (ParseDiagnostic kind _ _) = problemHelp kind
 problemHelp : ParseDiagnosticKind -> Option String
 problemHelp HsSignature = Some "replace `::` with `:`"
 problemHelp BadNeq = Some "replace `!=` with `/=`"
+problemHelp (QuoteAfterBlock False) =
+  Some
+    "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"
+problemHelp (QuoteAfterBlock True) =
+  Some
+    "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"
 problemHelp RawStringAfterDot =
   Some "insert a space between the `r` and the opening quote"
 problemHelp PositiveIntOverflow =
@@ -296,6 +316,9 @@ problemHelp (WhereSameLine _) =
   Some
     "`where` opens a block only when it ends the line; move the member to the next line"
 problemHelp MatchGuardBar = Some "replace `|` with `if`"
+problemHelp MatchGuardLines =
+  Some
+    "write one arm for each condition, repeating the pattern: `Some n if n > 0 => …` then `Some n => …`"
 problemHelp EquationGuardIf = Some "replace `if` with `|`"
 problemHelp _ = None
 
@@ -333,3 +356,30 @@ problemEdits _ _ = []
 export
 makeParseDiagnostic : ParseDiagnosticKind -> Loc -> ParseDiagnostic
 makeParseDiagnostic kind loc = ParseDiagnostic kind loc (problemEdits kind loc)
+
+-- A character that an editor shows as nothing or as a space, so quoting it
+-- would show the reader nothing: its code point, what it is and what to do.
+unseenCharacters : List (String, (String, String))
+unseenCharacters = [
+  (
+    "\u{feff}",
+    (
+      "U+FEFF",
+      "a byte order mark, which an editor does not show; save the file as UTF-8 without one",
+    ),
+  ),
+  (
+    "\u{a0}",
+    (
+      "U+00A0",
+      "a no-break space, which looks like a space; write an ordinary space",
+    ),
+  ),
+  (
+    "\u{200b}",
+    (
+      "U+200B",
+      "a zero-width space, which an editor does not show; delete it",
+    ),
+  ),
+]

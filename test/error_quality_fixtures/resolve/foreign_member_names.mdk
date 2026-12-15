@@ -1,0 +1,22 @@
+import bytes as B
+import json as J
+import list as L
+import path as P
+import string as S
+
+clean : String -> String
+clean s = S.strip (S.upper s)
+
+count : List Int -> Int
+count xs = L.len (L.uniq xs)
+
+raw : String -> B.Bytes
+raw s = B.fromString s
+
+value : String -> Result String J.Json
+value s = J.loads s
+
+file : String -> String
+file dir = P.join dir "a.txt"
+
+main = println (clean " a ")

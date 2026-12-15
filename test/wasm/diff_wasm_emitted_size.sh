@@ -195,7 +195,11 @@ MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute tr
 # are methods of `Ord Int`, an impl is kept whole and so is every default of an
 # interface once one instance reaches it, and with them the two fixtures gained
 # 112 functions (7261).
-MODULES_FUNCS_CEIL=7177   # measured, exact (7062 + 23 + 5 + 59 + 28, see the blocks above)
+# `writeStderrBytes` lowers to `$mdk_eprint_bytes`, one function in the stderr
+# group that `ePutStr` and every panic path carry.  Seven modules fixtures carry
+# that group, and each gains the function: 7177 -> 7184 (+7).  The F1-floor
+# ratio goes 4727 -> 4732 (7184 * 1000 / 1518 = 4732.2).
+MODULES_FUNCS_CEIL=7184   # measured, exact (7062 + 23 + 5 + 59 + 28 + 7, see the blocks above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -241,7 +245,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4727  # 7177 * 1000 / 1518 = 4727.9, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4732  # 7184 * 1000 / 1518 = 4732.2, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

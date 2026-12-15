@@ -1,5 +1,5 @@
 # META
-source_lines=527
+source_lines=554
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -9,8 +9,10 @@ stages=DESUGAR,MARK
    header, a key with its value, or a line the reader refuses, with its line
    number.  It reads with `stdlib/toml.mdk`: a line means what `toml.parse`
    reads it as in its section, and a line `toml.parse` refuses is refused, so
-   the forms a manifest may use are exactly the forms `toml.parse` reads.  It
-   knows TOML, not the schema: what a section or a key means stays with the
+   the forms a manifest may use are the forms `toml.parse` reads, but for an
+   inline table (`k = { a = 1 }`), which `toml.parse` reads as several names
+   and no manifest line is, so the reader refuses it.  It knows TOML, not the
+   schema: what a section or a key means stays with the
    module that reads it.
 
    `medaka.toml`'s field layout is the COMPILER's business, not the standard
@@ -128,8 +130,33 @@ data Reading =
 lineReading : String -> Reading
 lineReading l = match parseKeepingRepeats l
   Err why => Refused (optionOr why (stripPrefix "line 1: " why))
-  Ok (Toml [(k, v)]) => Key k v
-  Ok _ => headerReading l
+  Ok (Toml entries) => match inlineTableValue l
+    Some why => Refused why
+    None => match entries
+      [(k, v)] => Key k v
+      _ => headerReading l
+
+-- The refusal of a line whose value is an inline table, or `None` when it is
+-- not one.  `toml.parse` reads such a line as several names, or none, which no
+-- line of a manifest is, and a manifest has no inline table for a value.
+inlineTableValue : String -> Option String
+inlineTableValue l = do
+  (key, value) <- keyAndValue l
+  if startsWith "{" value then
+    Some
+      "unsupported value for key '\{key}': \{trimAscii (fromChars (beforeComment (chars value)))} (expected a quoted string, a string array, an integer, or true/false)"
+  else
+    None
+
+-- The characters of [cs] before a `#` outside quoted strings.
+beforeComment : List Char -> List Char
+beforeComment [] = []
+beforeComment (c :: rest)
+  | c == '#' = []
+  | c == '"' || c == '\'' =
+    let after = afterString c rest
+    c :: L.take (length rest - length after) rest ++ beforeComment after
+  | otherwise = c :: beforeComment rest
 
 -- A line `toml.parse` reads as no key: a blank line, a comment or a header.  A
 -- key `k` written after it tells them apart: a blank line leaves `k`
@@ -552,7 +579,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "readFrom" ((PVar "n") (PVar "section") (PVar "counts") (PCons (PVar "l") (PVar "rest"))) (EMatch (EApp (EVar "lineReading") (EVar "l")) (arm (PCon "Blank") () (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest"))) (arm (PCon "Key" (PVar "k") (PVar "v")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "KeyLine") (EVar "n")) (EVar "section")) (EVar "k")) (EVar "v")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest")))) (arm (PCon "Table" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeaderLine") (EVar "n")) (EVar "name")) (EVar "False")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "name")) (EVar "counts")) (EVar "rest")))) (arm (PCon "ArrayTable" (PVar "name")) () (EBlock (DoLet false false (PVar "idx") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "counts")))) (DoLet false false (PVar "opened") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "idx")))) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeaderLine") (EVar "n")) (EVar "opened")) (EVar "True")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "opened")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (EVar "idx") (ELit (LInt 1)))) (EVar "counts"))) (EVar "rest")))))) (arm (PCon "Refused" (PVar "why")) () (EMatch (EApp (EVar "openerOf") (EVar "l")) (arm (PCon "Some" (PVar "opens")) () (EListLit (EApp (EApp (EApp (EApp (EVar "RefusedLine") (EVar "n")) (EVar "l")) (EVar "why")) (EApp (EVar "Some") (EVar "opens"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RefusedLine") (EVar "n")) (EVar "l")) (EVar "why")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest"))))))))
 (DData Private "Reading" () ((variant "Blank" (ConPos)) (variant "Key" (ConPos (TyCon "String") (TyCon "TomlValue"))) (variant "Table" (ConPos (TyCon "String"))) (variant "ArrayTable" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String")))) ())
 (DTypeSig false "lineReading" (TyFun (TyCon "String") (TyCon "Reading")))
-(DFunDef false "lineReading" ((PVar "l")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "l")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Refused") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "why"))))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PVar "v"))))) () (EApp (EApp (EVar "Key") (EVar "k")) (EVar "v"))) (arm (PCon "Ok" PWild) () (EApp (EVar "headerReading") (EVar "l")))))
+(DFunDef false "lineReading" ((PVar "l")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "l")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Refused") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "why"))))) (arm (PCon "Ok" (PCon "Toml" (PVar "entries"))) () (EMatch (EApp (EVar "inlineTableValue") (EVar "l")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Refused") (EVar "why"))) (arm (PCon "None") () (EMatch (EVar "entries") (arm (PList (PTuple (PVar "k") (PVar "v"))) () (EApp (EApp (EVar "Key") (EVar "k")) (EVar "v"))) (arm PWild () (EApp (EVar "headerReading") (EVar "l")))))))))
+(DTypeSig false "inlineTableValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "inlineTableValue" ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "l"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{"))) (EVar "value")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unsupported value for key '")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EApp (EVar "beforeComment") (EApp (EVar "chars") (EVar "value"))))))) (ELit (LString " (expected a quoted string, a string array, an integer, or true/false)")))) (EVar "None")))))))
+(DTypeSig false "beforeComment" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))
+(DFunDef false "beforeComment" ((PList)) (EListLit))
+(DFunDef false "beforeComment" ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "#"))) (EListLit) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "afterString") (EVar "c")) (EVar "rest"))) (DoExpr (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "rest")) (EApp (EVar "length") (EVar "after")))) (EVar "rest")) (EApp (EVar "beforeComment") (EVar "after")))))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "c") (EApp (EVar "beforeComment") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "headerReading" (TyFun (TyCon "String") (TyCon "Reading")))
 (DFunDef false "headerReading" ((PVar "l")) (EBlock (DoLet false false (PVar "once") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0"))))) (DoLet false false (PVar "twice") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0"))))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EVar "once"))) (DoExpr (EIf (EBinOp "/=" (EVar "once") (EVar "twice")) (EApp (EVar "ArrayTable") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".0.k"))) (EVar "name")))) (EIf (EBinOp "/=" (EVar "once") (EApp (EVar "Some") (ELit (LString "k")))) (EApp (EVar "Table") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".k"))) (EVar "name")))) (EIf (EBinOp "==" (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "[s]\n")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0")))) (EApp (EVar "Some") (ELit (LString "k")))) (EApp (EVar "Table") (ELit (LString ""))) (EVar "Blank")))))))
 (DTypeSig false "probedKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -647,7 +679,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "readFrom" ((PVar "n") (PVar "section") (PVar "counts") (PCons (PVar "l") (PVar "rest"))) (EMatch (EApp (EVar "lineReading") (EVar "l")) (arm (PCon "Blank") () (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest"))) (arm (PCon "Key" (PVar "k") (PVar "v")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "KeyLine") (EVar "n")) (EVar "section")) (EVar "k")) (EVar "v")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest")))) (arm (PCon "Table" (PVar "name")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeaderLine") (EVar "n")) (EVar "name")) (EVar "False")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "name")) (EVar "counts")) (EVar "rest")))) (arm (PCon "ArrayTable" (PVar "name")) () (EBlock (DoLet false false (PVar "idx") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "counts")))) (DoLet false false (PVar "opened") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "idx")))) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeaderLine") (EVar "n")) (EVar "opened")) (EVar "True")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "opened")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "+" (EVar "idx") (ELit (LInt 1)))) (EVar "counts"))) (EVar "rest")))))) (arm (PCon "Refused" (PVar "why")) () (EMatch (EApp (EVar "openerOf") (EVar "l")) (arm (PCon "Some" (PVar "opens")) () (EListLit (EApp (EApp (EApp (EApp (EVar "RefusedLine") (EVar "n")) (EVar "l")) (EVar "why")) (EApp (EVar "Some") (EVar "opens"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RefusedLine") (EVar "n")) (EVar "l")) (EVar "why")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "readFrom") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "section")) (EVar "counts")) (EVar "rest"))))))))
 (DData Private "Reading" () ((variant "Blank" (ConPos)) (variant "Key" (ConPos (TyCon "String") (TyCon "TomlValue"))) (variant "Table" (ConPos (TyCon "String"))) (variant "ArrayTable" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String")))) ())
 (DTypeSig false "lineReading" (TyFun (TyCon "String") (TyCon "Reading")))
-(DFunDef false "lineReading" ((PVar "l")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "l")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Refused") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "why"))))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PVar "v"))))) () (EApp (EApp (EVar "Key") (EVar "k")) (EVar "v"))) (arm (PCon "Ok" PWild) () (EApp (EVar "headerReading") (EVar "l")))))
+(DFunDef false "lineReading" ((PVar "l")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "l")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Refused") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "why"))))) (arm (PCon "Ok" (PCon "Toml" (PVar "entries"))) () (EMatch (EApp (EVar "inlineTableValue") (EVar "l")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Refused") (EVar "why"))) (arm (PCon "None") () (EMatch (EVar "entries") (arm (PList (PTuple (PVar "k") (PVar "v"))) () (EApp (EApp (EVar "Key") (EVar "k")) (EVar "v"))) (arm PWild () (EApp (EVar "headerReading") (EVar "l")))))))))
+(DTypeSig false "inlineTableValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "inlineTableValue" ((PVar "l")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keyAndValue") (EVar "l"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "value")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{"))) (EVar "value")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unsupported value for key '")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EApp (EVar "beforeComment") (EApp (EVar "chars") (EVar "value"))))))) (ELit (LString " (expected a quoted string, a string array, an integer, or true/false)")))) (EVar "None")))))))
+(DTypeSig false "beforeComment" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))
+(DFunDef false "beforeComment" ((PList)) (EListLit))
+(DFunDef false "beforeComment" ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "#"))) (EListLit) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "afterString") (EVar "c")) (EVar "rest"))) (DoExpr (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "rest")) (EApp (EMethodRef "length") (EVar "after")))) (EVar "rest")) (EApp (EVar "beforeComment") (EVar "after")))))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "c") (EApp (EVar "beforeComment") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "headerReading" (TyFun (TyCon "String") (TyCon "Reading")))
 (DFunDef false "headerReading" ((PVar "l")) (EBlock (DoLet false false (PVar "once") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0"))))) (DoLet false false (PVar "twice") (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0"))))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EVar "once"))) (DoExpr (EIf (EBinOp "/=" (EVar "once") (EVar "twice")) (EApp (EVar "ArrayTable") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".0.k"))) (EVar "name")))) (EIf (EBinOp "/=" (EVar "once") (EApp (EVar "Some") (ELit (LString "k")))) (EApp (EVar "Table") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".k"))) (EVar "name")))) (EIf (EBinOp "==" (EApp (EVar "probedKey") (EBinOp "++" (EBinOp "++" (ELit (LString "[s]\n")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "\nk = 0")))) (EApp (EVar "Some") (ELit (LString "k")))) (EApp (EVar "Table") (ELit (LString ""))) (EVar "Blank")))))))
 (DTypeSig false "probedKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))

@@ -382,3 +382,62 @@ test "run and build+exec hand standard output over before another stream, a read
       let result = expectEach (streamExpectations dir)
       let _ = runVerb "rm" ["-rf", dir]
       result
+
+-- # Bytes on standard error
+--
+-- `writeStderrBytes` hands standard output over first and then writes its
+-- bytes as they are.  Each program below writes to one pipe on both streams
+-- (`2>&1`) and the pipe's bytes are read back in hex, so a byte that is not
+-- UTF-8 is compared as the byte it is.  Every row is asked of `run` and of
+-- the built binary, and both owe exactly the same bytes.
+
+-- `(name, statements of main, the pipe's bytes in hex)`.
+stderrBytesRows : List (String, String, String)
+stderrBytesRows = [
+  -- A byte sequence that is not UTF-8 arrives unchanged, between the text
+  -- printed before it and after it.
+  (
+    "stderr_bytes_raw",
+    "putStr \"A\"\n  writeStderrBytes (fromArrayAssumeByteDomain [|97, 255, 98|])\n  putStr \"C\"",
+    " 41 61 ff 62 43",
+  ),
+  -- A character cut between two calls arrives whole.
+  (
+    "stderr_bytes_split",
+    "putStr \"x\"\n  writeStderrBytes (fromArrayAssumeByteDomain [|195|])\n  writeStderrBytes (fromArrayAssumeByteDomain [|169|])",
+    " 78 c3 a9",
+  ),
+  -- An empty block writes nothing.
+  (
+    "stderr_bytes_empty",
+    "putStr \"A\"\n  writeStderrBytes (fromArrayAssumeByteDomain [||])\n  putStr \"C\"",
+    " 41 43",
+  ),
+]
+
+stderrBytesSource : String -> String
+stderrBytesSource statements =
+  "import bytes.{writeStderrBytes, fromArrayAssumeByteDomain}\n\nmain =\n  \{statements}\n"
+
+-- `$4` is the file the pipe's bytes are written to before they are read back.
+stderrBytesScript : String
+stderrBytesScript =
+  "\"$1\" run \"$2\" > \"$4\" 2>&1; echo \"run=$?\"; od -An -v -tx1 \"$4\"; \"$3\" > \"$4\" 2>&1; echo \"bin=$?\"; od -An -v -tx1 \"$4\""
+
+stderrBytesExpectation : String ->
+  (String, String, String) ->
+  <Exec, FileWrite, IO> (String, Expectation)
+stderrBytesExpectation dir (name, statements, hex) = (
+  name,
+  expectEqual
+    (Ok ("run=0\n\{hex}\nbin=0\n\{hex}\n", ""))
+    (streamRun dir name (stderrBytesSource statements) stderrBytesScript),
+)
+
+test "run and build+exec write writeStderrBytes' bytes unchanged and after the text printed before them" =
+  match orderDir ()
+    Err e => fail "no scratch directory: \{e}"
+    Ok dir =>
+      let result = expectEach (map (stderrBytesExpectation dir) stderrBytesRows)
+      let _ = runVerb "rm" ["-rf", dir]
+      result

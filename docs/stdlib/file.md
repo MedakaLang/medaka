@@ -27,8 +27,9 @@ main = println (debug (countLines "input.txt"))
 
 A writer can call `write` repeatedly and use `flush` to report a buffered
 write failure before closing. Both scoped operations report a close failure
-when the callback succeeded. `FileError.kind` gives a portable category and
-`FileError.message` carries the host's detail.
+when the callback succeeded. `FileError.kind` gives a portable category,
+`FileError.path` names the file the failure is about and `FileError.message`
+carries the host's detail. `display` renders an error as `path: message`.
 
 Stream operations run in native programs, native tests and `medaka run`.
 The Wasm target does not provide stream handles, and its target check
@@ -55,12 +56,12 @@ Instances: `Eq`, `Debug`
 
 ```
 data FileError
-  = FileError { kind : FileErrorKind, message : String }
+  = FileError { kind : FileErrorKind, path : String, message : String }
 ```
 
-A file error with a portable category and the host's diagnostic.
+A file error with a portable category, the path it is about and the host's diagnostic.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-fileerror)
 
 ## `Reader`
 
@@ -95,6 +96,18 @@ openWriter path
 ```
 
 Opens a file for writing, creating it if needed and truncating its contents.
+
+## `openAppender`
+
+```
+openAppender : (path : String) -> <FileWrite path> Result FileError (Writer path)
+openAppender path
+```
+
+Opens a file for appending, creating it if needed.
+
+Every write goes to the end of the file, whatever offset `seekWriter` last
+set.
 
 ## `read`
 
@@ -146,7 +159,9 @@ foldLines reader f initial
 
 Folds UTF-8 lines from left to right, stopping at the first failure.
 
-The callback receives the accumulator and the next line. A callback error
+The callback receives the accumulator and the next line, read as `readLine`
+reads it: without its LF, and without a CR just before that LF, so a file
+with CRLF line ends gives the same lines as one with LF. A callback error
 is returned immediately, leaving the reader positioned after that line.
 Each line is read and released before the next one is requested, apart from
 values retained by the callback in its accumulator.
@@ -162,6 +177,11 @@ Buffers bytes to write, flushing when the buffer fills.
 Call `flush` or `closeWriter` to report a deferred write failure. A failure
 can occur after part of the input was written. After a host write failure
 the writer refuses further writes and seeks, and can still be closed.
+
+The bytes of one call are never split: they reach the file in one host
+write, together with whatever was buffered before them or on their own. So
+on a writer from `openAppender`, the bytes of one call land at the end of
+the file in one piece even while another process appends to it.
 
 ## `flush`
 
@@ -227,6 +247,16 @@ withWriter path body
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
+## `withAppender`
+
+```
+withAppender : (path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a
+withAppender path body
+```
+
+Opens an appender, runs `body`, and closes it when `body` returns.
+A callback error takes precedence over a close error.
+
 ## `sameContent`
 
 ```
@@ -240,8 +270,17 @@ Files of different sizes differ without being read. Otherwise both are read
 in blocks and the answer is `False` at the first block that differs, so a
 file is never held whole. A file against itself is `Ok True`.
 
-An `Err` names the path it is about at the head of its `message`. A
-directory, or any other path that is not a regular file, is an `Err` of kind
+An `Err`'s `path` names the file it is about. A directory, or any other path that is not a regular file, is an `Err` of kind
 `WrongKind`, and a missing path is one of kind `NotFound`. Both files are
 closed on every path.
+
+## Instances
+
+### `Display FileError`
+
+```
+impl Display FileError
+```
+
+`display` renders the path and the host's diagnostic.
 

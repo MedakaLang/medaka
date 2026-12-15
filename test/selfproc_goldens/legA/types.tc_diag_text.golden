@@ -85,6 +85,7 @@ fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldFixFrom : Option Loc -> String -> String -> Option (Loc, String)
 fieldNotInAllCtorsMsg : String -> String -> String -> String
+fieldOfFunctionMsg : String -> String -> String
 fieldPositionDiffersMsg : String -> String -> (String, Int) -> (String, Int) -> String
 fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> String
 findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
@@ -113,12 +114,16 @@ indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+isOptionOf : Mono -> Mono -> Bool
+isPreludeOrUnstamped : TyConOrigin -> Bool
 isTupleTyName : String -> Bool
 joinAnd : List String -> String
 joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
+lambdaCallMeantHelp : String -> List String -> String
+lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
@@ -131,6 +136,7 @@ missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
+namedParameters : Option (List String) -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
 noImplAdvice : String -> String -> Int -> String
 noImplFoundMsg : String -> List Mono -> String
@@ -140,6 +146,7 @@ notAFunctionHint : Option String -> String
 notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
+optionOfOtherHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
@@ -149,6 +156,7 @@ orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
 ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
+parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String

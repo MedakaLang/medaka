@@ -120,11 +120,14 @@ public export data ArgSpec = ArgSpec {
    `given` holds each flag by its canonical name with its value, in the
    order given, so `flagValue` takes the first occurrence and `lastValue`
    the last. `positionals` holds the arguments no flag claimed, and `rest`
-   holds the trailing section. -}
+   holds the trailing section. `aliases` pairs every other name a flag
+   declares with the flag's canonical name, so a query by any of its names
+   answers for the flag. -}
 public export data Args = Args {
   given : List (String, Option String),
   positionals : List String,
   rest : List String,
+  aliases : List (String, String),
 } deriving (Eq, Debug)
 
 -- # Building a specification
@@ -453,7 +456,18 @@ parseArgs : ArgSpec -> List String -> Result String Args
 parseArgs sp argv = do
   (gs, ps, rs) <- scanArgs sp argv
   _ <- operandsAllowed sp ps
-  Ok Args { given = gs, positionals = ps, rest = rs }
+  Ok Args {
+    given = gs,
+    positionals = ps,
+    rest = rs,
+    aliases = flatMap aliasPairs sp.flags,
+  }
+
+-- Each name of `f` after the first, with the first.
+aliasPairs : FlagSpec -> List (String, String)
+aliasPairs f = match f.names
+  first :: others => map (other => (other, first)) others
+  [] => []
 
 operandsAllowed : ArgSpec -> List String -> Result String Unit
 operandsAllowed sp (tok :: _)
@@ -705,12 +719,23 @@ parseOrExit sp = match outcomeOf sp (args ())
 
 -- What `parseOrExit` is typed to return after `exit`, which does not return.
 noArgs : Args
-noArgs = Args { given = [], positionals = [], rest = [] }
+noArgs = Args { given = [], positionals = [], rest = [], aliases = [] }
 
 -- # Querying a parse
 
--- All four query by the canonical name (the head of the flag's `names`),
+-- All four take any name the flag declares and look it up by the canonical
+-- one (the head of the flag's `names`), under which the parse records it
 -- whichever spelling the user typed.
+
+-- The canonical name of the flag `nm` names, or `nm` when no flag declares it
+-- as another name.
+canonicalIn : Args -> String -> String
+canonicalIn a nm = go a.aliases
+  where
+    go [] = nm
+    go ((other, first) :: rest)
+      | other == nm = first
+      | otherwise = go rest
 
 {- | Whether the flag was given.
 
@@ -718,7 +743,7 @@ noArgs = Args { given = [], positionals = [], rest = [] }
    Ok False -}
 export
 flag : String -> Args -> Bool
-flag nm a = hasKey nm a.given
+flag nm a = hasKey (canonicalIn a nm) a.given
 
 hasKey : String -> List (String, Option String) -> Bool
 hasKey _ [] = False
@@ -730,7 +755,7 @@ hasKey nm ((k, _) :: rest) = k == nm || hasKey nm rest
    Ok (Some "a") -}
 export
 flagValue : String -> Args -> Option String
-flagValue nm a = firstValue nm a.given
+flagValue nm a = firstValue (canonicalIn a nm) a.given
 
 firstValue : String -> List (String, Option String) -> Option String
 firstValue _ [] = None
@@ -744,7 +769,7 @@ firstValue nm ((k, v) :: rest)
    Ok (Some "b") -}
 export
 lastValue : String -> Args -> Option String
-lastValue nm a = lastValueGo nm a.given None
+lastValue nm a = lastValueGo (canonicalIn a nm) a.given None
 
 lastValueGo : String ->
   List (String, Option String) ->
@@ -755,13 +780,16 @@ lastValueGo nm ((k, v) :: rest) acc
   | k == nm = lastValueGo nm rest v
   | otherwise = lastValueGo nm rest acc
 
-{- | The values of every occurrence of the flag, in order.
+{- | The values of every occurrence of the flag, in order, under any of its
+   names.
 
-   > map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+   > map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+   Ok ["a", "b"]
+   > map (a => flagValues "-o" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
    Ok ["a", "b"] -}
 export
 flagValues : String -> Args -> List String
-flagValues nm a = valuesGo nm a.given
+flagValues nm a = valuesGo (canonicalIn a nm) a.given
 
 valuesGo : String -> List (String, Option String) -> List String
 valuesGo _ [] = []
@@ -775,16 +803,28 @@ valuesGo nm ((k, v) :: rest)
 -- The point of `Eq`/`Debug` here is that a parse RESULT and a SPEC can be
 -- asserted on directly in a test.  Both laws are stated against that use.
 
--- LAW: `Eq Args` must discriminate on all three fields, so a test asserting on
+-- LAW: `Eq Args` must discriminate on all four fields, so a test asserting on
 -- a parse result cannot pass while the parse dropped a positional or a flag.
 -- The prop pins the result of `==` itself (the `== False` form is the subject); a `not` or `/=` rewrite would exercise another path.
 -- lint-disable-next-line rule-bool-simplify
 prop "Eq Args discriminates every field" (v : String) =
-  let base = Args { given = [("--out", Some v)], positionals = [v], rest = [] }
-  base == Args { given = [("--out", Some v)], positionals = [v], rest = [] }
+  let base = Args {
+    given = [("--out", Some v)],
+    positionals = [v],
+    rest = [],
+    aliases = [("-o", "--out")],
+  }
+  base
+      == Args {
+        given = [("--out", Some v)],
+        positionals = [v],
+        rest = [],
+        aliases = [("-o", "--out")],
+      }
     && base == Args { base | given = [("--out", None)] } == False
     && base == Args { base | positionals = [] } == False
     && base == Args { base | rest = [v] } == False
+    && base == Args { base | aliases = [] } == False
 
 -- LAW: `Eq ArgSpec` reaches through `FlagSpec`/`Arity`/`Visibility`: a spec
 -- that answers to different flags, or to the same flag with a different

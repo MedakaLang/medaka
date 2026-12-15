@@ -1685,6 +1685,26 @@ long long mdk_float_to_fixed(long long digits, double d) {
   return mdk_str_cell(buf, len, len);
 }
 
+/* floatToSignificant: at most `digits` significant digits (the wrapper clamps to
+ * 1..100) as C's `%.*g`, correctly rounded from the exact binary value, ties to
+ * even; trailing zeros and a bare point are dropped, and the exponent form
+ * carries a sign and two digits at least.  NaN and infinity are decided before
+ * snprintf, as for floatToFixed.  The longest result is the fixed form of 100
+ * digits ("0.000" and 100 digits) or the exponent form of 100 digits, each well
+ * under the buffer. */
+long long mdk_float_to_significant(long long digits, double d) {
+  char buf[160];
+  if (isnan(d) || isinf(d)) {
+    mdk_float_lexeme(d, buf);
+  } else {
+    if (digits < 1) digits = 1;
+    if (digits > 100) digits = 100;
+    snprintf(buf, sizeof buf, "%.*g", (int)digits, d);
+  }
+  long long len = (long long)strlen(buf);
+  return mdk_str_cell(buf, len, len);
+}
+
 /* ---------------------------------------------------------------------------
  * BUILD-BINARY STDOUT-LOSS FIX (companion to the `medaka run` "drops stdout on
  * panic" fix below, but for a COMPILED, non-interpreter `medaka build` binary).
@@ -1841,6 +1861,20 @@ void mdk_byteblock_write_stdout(long long bb) {
   long long n = ((const long long *)cell)[1];
   mdk_build_stdout_track(cell + 16, n);
   if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
+}
+
+/* mdk_byteblock_write_stderr writes a ByteBlock cell's bytes to standard error
+   byte-for-byte, the twin of mdk_byteblock_write_stdout.  Standard error is not
+   buffered, so the bytes are written at once; what waits in the standard
+   output buffer is handed over first (mdk_stdout_sync), as mdk_fwrite_str does
+   for mdk_eputstr, so the two streams stay in program order.  A failed or short
+   write to standard error is not reported, as for mdk_eputstr.  An empty block
+   writes no byte. */
+void mdk_byteblock_write_stderr(long long bb) {
+  const char *cell = (const char *)bb;
+  long long n = ((const long long *)cell)[1];
+  mdk_stdout_sync();
+  if (n > 0) (void)fwrite(cell + 16, 1, (size_t)n, stderr);
 }
 
 void mdk_putstr(long long w)    { mdk_fwrite_str(w, stdout, 0); }
@@ -3744,12 +3778,55 @@ static int mdk_path_append(char *out, const char *name) {
   return 1;
 }
 
+/* Linux names the file of an open descriptor that has no place in the
+ * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
+ * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
+ * `/proc/self/fd/0` when a pipe is on it.  Such a link names a file the process
+ * already holds, so the canonical form of a path that ends at one is the last
+ * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  Into `out`,
+ * or 0 when `p` does not end at one.  canonPath in compiler/eval/eval.mdk
+ * follows the same steps. */
+static int mdk_canon_fd_link(const char *p, char *out) {
+  char cur[PATH_MAX], dir[PATH_MAX], name[PATH_MAX], link[PATH_MAX], target[PATH_MAX];
+  if (strlen(p) >= PATH_MAX) return 0;
+  strcpy(cur, p);
+  for (int hops = 0; hops < 40; hops++) {
+    char *slash = strrchr(cur, '/');
+    if (slash == 0) {
+      strcpy(dir, ".");
+      strcpy(name, cur);
+    } else {
+      strcpy(name, slash + 1);
+      if (slash == cur) strcpy(dir, "/");
+      else { *slash = '\0'; strcpy(dir, cur); }
+    }
+    if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+    if (realpath(dir, link) == 0 || !mdk_path_append(link, name)) return 0;
+    ssize_t n = readlink(link, target, sizeof target - 1);
+    if (n < 0) return 0;
+    target[n] = '\0';
+    if (target[0] == '/') {
+      strcpy(cur, target);
+    } else if (strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0) {
+      strcpy(out, link);
+      return 1;
+    } else {
+      char *end = strrchr(link, '/');
+      end[end == link ? 1 : 0] = '\0';
+      if (!mdk_path_append(link, target)) return 0;
+      strcpy(cur, link);
+    }
+  }
+  return 0;
+}
+
 /* The canonical form of `p` into `out` (PATH_MAX bytes); 0 when it has none.
  * When every component resolves it is realpath(3).  Otherwise it is the
  * realpath of the longest prefix that resolves, followed by the remaining
  * components, which may not include `..` and whose first must be absent: an
  * entry that is present yet does not resolve is a dangling or looping symlink,
- * whose target could lie anywhere.  In entry mode the last component is
+ * whose target could lie anywhere, unless its links end at an open descriptor's
+ * file (`mdk_canon_fd_link`), which has the form that gives.  In entry mode the last component is
  * appended to its directory's canonical form unresolved, since unlink, rmdir,
  * rename and mkdir act on the entry, not on what it points to. */
 static int mdk_canon_path(const char *p, int entry, char *out) {
@@ -3773,6 +3850,10 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   }
   if (k < 0) return 0;
   if (k == n) return 1;
+  if (mdk_canon_fd_link(p, probe)) {
+    strcpy(out, probe);
+    return 1;
+  }
   for (int i = k; i < n; i++)
     if (strcmp(comps[i], "..") == 0) return 0;
   strcpy(probe, out);
@@ -4222,6 +4303,40 @@ static int mdk_path_has_nul(long long path) {
     if (refused_) return mdk_err_token("ENOTCAPABLE", refused_); \
   } while (0)
 
+/* Every byte of f up to end of file, in a pointer-free cell that holds `head`
+ * bytes before them and one byte after.  The size a file reports is a first
+ * guess and nothing more: a procfs or sysfs file reports 0, a pipe or a
+ * terminal has no size, and a regular file can grow while it is read.  A file
+ * that is as long as it says is read in one call into a cell of exactly that
+ * size.  Returns NULL with errno set when a read fails. */
+static char *mdk_read_to_end(FILE *f, size_t head, size_t *got_out) {
+  long hint = 0;
+  if (fseek(f, 0, SEEK_END) == 0) {
+    hint = ftell(f);
+    if (hint < 0 || fseek(f, 0, SEEK_SET) != 0) hint = 0;
+  }
+  clearerr(f);
+  size_t cap = (size_t)hint + 1, got = 0;
+  char *cell = (char *)mdk_alloc_atomic(head + cap + 1);
+  int grown = 0;
+  for (;;) {
+    got += fread(cell + head + got, 1, cap - got, f);
+    if (got < cap) break;   /* a short read is end of file or an error */
+    size_t wider = cap < 2048 ? 4096 : cap * 2;
+    char *next = (char *)mdk_alloc_atomic(head + wider + 1);
+    memcpy(next + head, cell + head, got);
+    cell = next; cap = wider; grown = 1;
+  }
+  if (ferror(f)) { if (errno == 0) errno = EIO; return NULL; }
+  if (grown) {
+    char *exact = (char *)mdk_alloc_atomic(head + got + 1);
+    memcpy(exact + head, cell + head, got);
+    cell = exact;
+  }
+  *got_out = got;
+  return cell;
+}
+
 /* readFile : String -> Result String String — Ok content / Err msg.
  * fopen(2) happily opens a directory for reading, but SEEK_END+ftell then
  * reports an absurd size (LONG_MAX on ext4), which overflows mdk_alloc and
@@ -4243,10 +4358,12 @@ long long mdk_read_file(long long path, long long grant) {
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
   if (!f) return mdk_err_errno(errno);
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  if (n < 0) n = 0;
-  char *cell = (char *)mdk_alloc_atomic(24 + n + 1);
-  size_t got = fread(cell + 24, 1, (size_t)n, f); fclose(f);
+  size_t got = 0;
+  errno = 0;
+  char *cell = mdk_read_to_end(f, 24, &got);
+  int read_errno = errno;
+  fclose(f);
+  if (!cell) return mdk_err_errno(read_errno);
   long long cps = mdk_utf8_valid_count(cell + 24, got);
   if (cps < 0) {
     static const char msg[] =
@@ -4355,9 +4472,12 @@ long long mdk_read_file_bytes(long long path, long long grant) {
     return mdk_err_token("EISDIR", mdk_str_cstr("Is a directory"));
   FILE *f = fopen(p, "rb");
   if (!f) return mdk_err_errno(errno);
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  unsigned char *buf = (unsigned char *)mdk_alloc(n + 1);
-  size_t got = fread(buf, 1, (size_t)n, f); fclose(f);
+  size_t got = 0;
+  errno = 0;
+  unsigned char *buf = (unsigned char *)mdk_read_to_end(f, 0, &got);
+  int read_errno = errno;
+  fclose(f);
+  if (!buf) return mdk_err_errno(read_errno);
   long long *cell = (long long *)mdk_alloc(8 * ((long long)got + 1));
   cell[0] = (long long)got;
   for (size_t i = 0; i < got; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
@@ -6545,7 +6665,8 @@ static void mdk_file_stream_release(mdk_file_stream *stream) {
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing);
 
-static long long mdk_file_open_stream(long long path, long long grant, int writing) {
+static long long mdk_file_open_stream(long long path, long long grant, int writing,
+                                      int append) {
   if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
@@ -6572,6 +6693,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     return mdk_file_error(ENOMEM);
   }
   int flags = writing ? O_WRONLY | O_CREAT : O_RDONLY;
+  if (append) flags |= O_APPEND;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
@@ -6599,7 +6721,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   char resolved[PATH_MAX];
   struct stat named;
   int path_error = 0;
-  if (!realpath(p, resolved) || stat(resolved, &named) < 0)
+  if (!mdk_canon_path(p, 0, resolved) || stat(resolved, &named) < 0)
     path_error = errno ? errno : EIO;
   else if (st.st_dev != named.st_dev || st.st_ino != named.st_ino)
     path_error = EACCES;
@@ -6642,7 +6764,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   }
   stream->token = mdk_next_file_stream++;
   pthread_mutex_unlock(&mdk_file_streams_lock);
-  if (writing && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
+  if (writing && !append && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
     int saved = errno;
     close(fd);
     pthread_mutex_destroy(&stream->lock);
@@ -6666,11 +6788,15 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
 }
 
 long long mdk_file_open_read(long long path, long long grant) {
-  return mdk_file_open_stream(path, grant, 0);
+  return mdk_file_open_stream(path, grant, 0, 0);
 }
 
 long long mdk_file_open_write(long long path, long long grant) {
-  return mdk_file_open_stream(path, grant, 1);
+  return mdk_file_open_stream(path, grant, 1, 0);
+}
+
+long long mdk_file_open_append(long long path, long long grant) {
+  return mdk_file_open_stream(path, grant, 1, 1);
 }
 
 /* Compare the captured, already-resolved name directly. Resolving that name
@@ -6798,6 +6924,38 @@ long long mdk_file_write(long long path, long long token, long long array,
   const long long *bytes = (const long long *)array;
   long long count = bytes[0];
   int failure = count ? mdk_file_write_bytes(stream->fd, bytes, count) : 0;
+  if (failure) stream->failed = 1;
+  pthread_mutex_unlock(&stream->lock);
+  mdk_file_stream_release(stream);
+  return failure ? mdk_file_error(failure) : mdk_ok(1);
+}
+
+/* The block's bytes in one write(2), retried only for what a short write left
+ * unwritten.  On a stream opened for appending, the host puts a write's bytes at
+ * the end of the file in one piece, so two processes appending to one file never
+ * interleave inside a block; a write split into pieces would lose that. */
+long long mdk_file_write_block(long long path, long long token, long long bb,
+                               long long grant) {
+  mdk_file_stream *stream = mdk_file_stream_acquire(token);
+  if (!stream) return mdk_file_error(EBADF);
+  pthread_mutex_lock(&stream->lock);
+  long long error = mdk_file_stream_check(stream, path, grant, 1);
+  if (error) {
+    pthread_mutex_unlock(&stream->lock);
+    mdk_file_stream_release(stream);
+    return error;
+  }
+  const char *cell = (const char *)bb;
+  long long count = ((const long long *)cell)[1];
+  const unsigned char *bytes = (const unsigned char *)(cell + 16);
+  int failure = 0;
+  long long written = 0;
+  while (written < count) {
+    ssize_t n = write(stream->fd, bytes + written, (size_t)(count - written));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) { failure = n < 0 ? errno : EIO; break; }
+    written += (long long)n;
+  }
   if (failure) stream->failed = 1;
   pthread_mutex_unlock(&stream->lock);
   mdk_file_stream_release(stream);

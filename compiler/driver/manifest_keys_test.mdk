@@ -11,12 +11,15 @@ import driver.manifest_keys.{
   lintInternalOf,
   packageKeyFaults,
   packageNameOf,
+  requiredCompilerOf,
+  otherReleaseText,
   rootKeyFaults,
   siteRootOf,
   targetOf,
 }
 import support.manifest.{readManifestText}
 import types.target_profile.{profileName, selectProfile}
+import driver.version.{medakaVersion}
 
 notABoolean : String -> String
 notABoolean key =
@@ -465,5 +468,51 @@ test "the judges report every faulty key in line order, the root's keys in the r
             profile = "wasmgc/node"
             [lint]
             internal = false""")),
+    ),
+  ]
+
+-- One row: what `requiredCompilerOf` reads from [text].
+releaseRow : String ->
+  String ->
+  Result KeyFault (Option String) ->
+  (String, Expectation)
+releaseRow name text expected =
+  (name, expectEqual expected (requiredCompilerOf (readManifestText text)))
+
+test "[package] medaka names the release the project is built with, and only this one is accepted" = expectEach
+  [
+    releaseRow "no key" "[package]\nname = \"app\"" (Ok None),
+    releaseRow
+      "this release"
+      "[package]\nmedaka = \"\{medakaVersion}\""
+      (Ok (Some medakaVersion)),
+    releaseRow
+      "another release"
+      "[package]\nname = \"app\"\nmedaka = \"0.0.1-preview.1\""
+      (Err (faultAt 3 (otherReleaseText "0.0.1-preview.1"))),
+    releaseRow
+      "not a string"
+      "[package]\nmedaka = 3"
+      (Err
+        (faultAt
+          2
+          "`medaka` is not a string; write the compiler release the project is built with, such as `medaka = \"\{medakaVersion}\"`")),
+    releaseRow
+      "outside [package]"
+      "[lint]\nmedaka = \"0.0.1-preview.1\""
+      (Ok None),
+    (
+      "a dependency's manifest is not held to it",
+      expectEqual
+        []
+        (packageKeyFaults
+          (readManifestText "[package]\nmedaka = \"0.0.1-preview.1\"")),
+    ),
+    (
+      "the entry project's is",
+      expectEqual
+        [faultAt 2 (otherReleaseText "0.0.1-preview.1")]
+        (rootKeyFaults
+          (readManifestText "[package]\nmedaka = \"0.0.1-preview.1\"")),
     ),
   ]

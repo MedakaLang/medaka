@@ -205,8 +205,13 @@ the last of a path not ending in `/`: `**/*` matches `a/.x` and not
 `.git/**` matches `.git/objects/x` and not `.git/.hidden/x`. `**` inside
 a longer segment acts as `*`. A pattern ending in `/` names directories
 and matches only a path ending in `/`; a pattern without one ignores a
-trailing `/` on the path. There are no braces, character classes or
-escapes. The empty pattern matches only the empty path.
+trailing `/` on the path. The empty pattern matches only the empty path.
+
+A class matches one character: `[abc]` one of those listed, `[a-z]` one
+in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
+the `[`, or after its `!` or `^`, is listed rather than closing the
+class, and a `[` that no `]` closes is matched as written. There are no
+braces or escapes.
 
 ```medaka
 > matchGlob "*.mdk" "a.mdk"
@@ -263,6 +268,18 @@ True
 False
 > matchGlob "*a*a*a*a*a*a*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 False
+> matchGlob "*.[ch]" "main.h"
+True
+> matchGlob "file[0-9].txt" "file7.txt"
+True
+> matchGlob "[!.]*" ".hidden"
+False
+> matchGlob "[^a-c]x" "dx"
+True
+> matchGlob "[]a]" "]"
+True
+> matchGlob "a[" "a["
+True
 ```
 
 ## Predicates

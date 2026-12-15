@@ -16,6 +16,7 @@ import test_process.{medakaBin, boundedVerb, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
 }
+import string.{countOccurrences}
 
 import types.target_profile.{profileNames, lookupProfile}
 import backend.core_validate.{unprovidedOn}
@@ -299,3 +300,58 @@ main = 6.0
               ))
             [False, True])
         ["core.mdk", "ordinary.mdk"]))
+
+-- # One refusal per reason
+--
+-- A program that starts a subprocess reaches several built-ins that one policy
+-- would admit together, so the refusal is told once and names the rest.
+
+twoHeld : (String, String)
+twoHeld = (
+  "two.mdk",
+  "say : String -> <Exec, Stdout> Unit\nsay word = match runCommand \"echo\" [word]\n  Ok (_, out, _) => putStr out\n  Err reason => putStrLn reason\n\nmain =\n  say \"one\"\n  println (length (runCommandBatch \"printf\" 1 [[\"two\"]]))\n",
+)
+
+test "target_check: built-ins refused for one reason are told once, the rest by name" = withScratchDir
+  (dir => match writeAll dir [twoHeld]
+    Err e => fail "could not write \{dir}: \{e}"
+    Ok _ => match boundedVerb (medakaBin ()) ["run", "\{dir}/two.mdk"]
+      Err e => fail "could not spawn: \{e}"
+      Ok (code, out, err) =>
+        let text = "\{out}\{err}"
+        expectAll [
+          expectEqual 1 code,
+          expectEqual 1 (countOccurrences "refuses it on purpose" text),
+          expectEqual 1 (countOccurrences "help: " text),
+          expectTextContainsAll
+            [
+              "the built-in `runCommand` is reached via `main → say → runCommand`",
+              "(a subprocess is started only under a policy that grants `Exec`); the same holds for `runCommandBatch`, which is reached too",
+            ]
+            text,
+        ])
+
+test "target_check: a reason of its own keeps a refusal of its own" = withScratchDir
+  (dir =>
+    let files = [
+      (
+        "mixed.mdk",
+        "main =\n  println (debug (runCommand \"true\" []))\n  println (debug (ioPoll [|1|] [|2|] 0))\n",
+      ),
+    ]
+    match writeAll dir files
+      Err e => fail "could not write \{dir}: \{e}"
+      Ok _ => match boundedVerb (medakaBin ()) [
+        "run",
+        "--engine",
+        "eval",
+        "\{dir}/mixed.mdk",
+      ]
+        Err e => fail "could not spawn: \{e}"
+        Ok (code, out, err) =>
+          let text = "\{out}\{err}"
+          expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll ["`runCommand`", "`ioPoll`"] text,
+            expectEqual 0 (countOccurrences "the same holds for" text),
+          ])

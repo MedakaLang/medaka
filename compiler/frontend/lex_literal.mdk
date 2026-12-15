@@ -343,6 +343,11 @@ uniEscEnd src len p = uHexEnd src len (p + 3) + 1
 lexFailure : Int -> Int -> ParseDiagnosticKind -> Result LexError a
 lexFailure start end kind = Err (LexError kind start end)
 
+-- A block closes at its first `"""`.  A quote right after the close would open
+-- a second literal that takes the code after it as its text.
+quoteFollows : Array Char -> Int -> Int -> Bool
+quoteFollows src len next = next < len && isQuote (at src next)
+
 parseHex : Array Char -> Int -> Int -> Int -> Int
 parseHex src p0 end acc0 = go p0 acc0
   where
@@ -361,8 +366,21 @@ parseHex src p0 end acc0 = go p0 acc0
 
 export
 readLiteral : Array Char -> LiteralCursor -> Result LexError LiteralRead
-readLiteral src (LiteralCursor p _quote flavor part leading inside) =
-  literalGo src (arrayLength src) p flavor part leading inside []
+readLiteral src (LiteralCursor p quote flavor part leading inside) =
+  let len = arrayLength src
+  fromOpening quote len (literalGo src len p flavor part leading inside [])
+
+-- A literal that runs to the end of the source is reported from its opening
+-- quote, as a raw literal is from its `r`.  The end of the source is where the
+-- search for the closing quote stopped; the quote that was left open is where
+-- the reader has to look.
+fromOpening : Int ->
+  Int ->
+  Result LexError LiteralRead ->
+  Result LexError LiteralRead
+fromOpening quote len (Err (LexError UnterminatedString _ _)) =
+  lexFailure quote len UnterminatedString
+fromOpening _ _ read = read
 
 literalGo : Array Char ->
   Int ->
@@ -380,7 +398,10 @@ literalGo src len p flavor part leading inside acc
   | isPlain flavor && isQuote (at src p) =
     Ok (LiteralRead (finish acc) (p + 1) LiteralClose leading)
   | not (isPlain flavor) && isTripleAt src len p =
-    Ok (LiteralRead (finish acc) (p + 3) LiteralClose leading)
+    if quoteFollows src len (p + 3) then
+      lexFailure (p + 3) (p + 4) (QuoteAfterBlock False)
+    else
+      Ok (LiteralRead (finish acc) (p + 3) LiteralClose leading)
   | isBackslash (at src p) && p + 1 < len =
     literalEscape src len p flavor part leading inside acc (at src (p + 1))
   | isPlain flavor && isBackslash (at src p) && isInitial part =
@@ -618,5 +639,9 @@ rawTripleGo src len open p0 = go p0
   where
     go p
       | p >= len = lexFailure open len UnterminatedString
-      | isTripleAt src len p = Ok (copyCharRange src (open + 4) p, p + 3)
+      | isTripleAt src len p =
+        if quoteFollows src len (p + 3) then
+          lexFailure (p + 3) (p + 4) (QuoteAfterBlock True)
+        else
+          Ok (copyCharRange src (open + 4) p, p + 3)
       | otherwise = go (p + 1)

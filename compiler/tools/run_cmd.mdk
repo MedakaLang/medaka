@@ -46,7 +46,7 @@ import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest
+  scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -242,6 +242,10 @@ runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ["run", path] = match executeVmProbe path
   Ok () => ()
   Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
+  (ProbeBuild target roots output)
+  sources
+  ["--engine", "vm", "--allow-internal", "--policy", policy, entry]
 runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources
@@ -474,8 +478,15 @@ prepareInvocation invocation sourcesMatch argv =
         (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
         _ => False
       let (trusted, classes) = projectTrust target roots stdlibDir mods
+      let standsFor = match invocation
+        UserRun => None
+        ProbeBuild { sourceTarget } => Some sourceTarget
       let (flatStdlib, ownedStdlib) =
-        stdlibOwnership target roots stdlibDir mods
+        scratchOwnership
+          stdlibDir
+          standsFor
+          mods
+          (stdlibOwnership target roots stdlibDir mods)
       let siblings = match invocation
         UserRun => siblingPairsOf roots modsWithPath
         ProbeBuild { sourceTarget } =>

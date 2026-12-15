@@ -1,5 +1,5 @@
 # META
-source_lines=1053
+source_lines=1100
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -82,6 +82,7 @@ import core.{
   Hashable,
 }
 import array.{findIndex, fromList}
+import list.{reverse}
 import string.{asciiLowerCode, toDigit}
 import u8 as U8
 
@@ -665,6 +666,38 @@ concat parts =
 -- > toArray (concat ([] : List Bytes))
 -- [||]
 
+{- | The pieces of `bytes` between occurrences of `sep`, with the separators
+   removed.
+
+   A byte string that ends with the separator has an empty last piece, so the
+   pieces of a chunk of output split at the newline byte are its whole lines
+   and then the start of the line still to come. An empty separator yields
+   the whole byte string as the only piece. Each piece is a copy.
+
+   > split (encodeUtf8 "\n") (encodeUtf8 "ab\ncd\ne")
+   [Bytes "6162", Bytes "6364", Bytes "65"]
+   > split (encodeUtf8 "\n") (encodeUtf8 "ab\n")
+   [Bytes "6162", Bytes ""]
+   > split (encodeUtf8 ", ") (encodeUtf8 "ab")
+   [Bytes "6162"] -}
+export
+split : Bytes -> Bytes -> List Bytes
+split sep bytes =
+  if isEmpty sep then [bytes] else reverse (splitFrom sep bytes 0 [])
+
+-- The pieces of `bytes` from index `from` on, last first, before `pieces`.
+splitFrom : Bytes -> Bytes -> Int -> List Bytes -> List Bytes
+splitFrom sep bytes from pieces =
+  match indexOfWithin from (length bytes) sep bytes
+    Some at =>
+      -- Bound: the pieces do not overlap, so the copies add up to the length of `bytes`.
+      -- lint-disable-next-line rule-reslice-in-loop
+      let piece = sliceClamped from at bytes
+      splitFrom sep bytes (at + length sep) (piece :: pieces)
+    -- Bound: the last of the pieces, which no other overlaps.
+    -- lint-disable-next-line rule-reslice-in-loop
+    None => sliceClamped from (length bytes) bytes :: pieces
+
 -- `eq` and `compare` walk the two blocks a byte at a time rather than
 -- extracting `Array Int`s and deferring to the array instances.  Extraction
 -- would allocate a boxed word per byte on every comparison, which is the cost
@@ -971,6 +1004,20 @@ export
 writeStdoutBytes : Bytes -> <Stdout> Unit
 writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
 
+{- | Writes the bytes of `b` to standard error, unchanged.
+
+   The bytes need not be valid UTF-8, and nothing decodes or re-encodes them,
+   so a multi-byte character written as two calls arrives whole. Standard
+   error is not buffered: the bytes are written at once, after whatever
+   waits in the standard output buffer, so text printed before the call
+   reaches a reader of both streams first. An empty `b` writes nothing. A
+   write that fails is not reported, as for `ePutStr`. The tree evaluator
+   (`medaka run --engine eval`) holds the text a program printed until it
+   ends, so there the bytes come first, as `ePutStr`'s do. -}
+export
+writeStderrBytes : Bytes -> <Stderr> Unit
+writeStderrBytes (Bytes bb) = byteBlockWriteStderr bb
+
 -- # Runtime interop
 
 -- The only three exports in this module with a `ByteBlock` in their
@@ -1059,6 +1106,7 @@ utf8Valid bb = validate 0 n == n
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Option" false) (mem "Index" false) (mem "Slice" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Hashable" false))))
 (DUse false (UseGroup ("array") ((mem "findIndex" false) (mem "fromList" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "asciiLowerCode" false) (mem "toDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DNewtype true "Bytes" () "Bytes" (TyCon "ByteBlock") ())
@@ -1146,6 +1194,10 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "concatFill" ((PCons (PCon "Bytes" (PVar "src")) (PVar "rest")) (PVar "dst") (PVar "off")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "byteBlockBlit") (EVar "src")) (ELit (LInt 0))) (EVar "dst")) (EVar "off")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "concatFill") (EVar "rest")) (EVar "dst")) (EBinOp "+" (EVar "off") (EVar "n"))))))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Bytes")))
 (DFunDef false "concat" ((PVar "parts")) (EBlock (DoLet false false (PVar "dst") (EApp (EVar "byteBlockMake") (EApp (EApp (EVar "concatLength") (EVar "parts")) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EVar "concatFill") (EVar "parts")) (EVar "dst")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Bytes") (EVar "dst")))))
+(DTypeSig true "split" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "List") (TyCon "Bytes")))))
+(DFunDef false "split" ((PVar "sep") (PVar "bytes")) (EIf (EApp (EVar "isEmpty") (EVar "sep")) (EListLit (EVar "bytes")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "sep")) (EVar "bytes")) (ELit (LInt 0))) (EListLit)))))
+(DTypeSig false "splitFrom" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyApp (TyCon "List") (TyCon "Bytes")))))))
+(DFunDef false "splitFrom" ((PVar "sep") (PVar "bytes") (PVar "from") (PVar "pieces")) (EMatch (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (EVar "from")) (EApp (EVar "length") (EVar "bytes"))) (EVar "sep")) (EVar "bytes")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EVar "at")) (EVar "bytes"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "sep")) (EVar "bytes")) (EBinOp "+" (EVar "at") (EApp (EVar "length") (EVar "sep")))) (EBinOp "::" (EVar "piece") (EVar "pieces")))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EApp (EVar "length") (EVar "bytes"))) (EVar "bytes")) (EVar "pieces")))))
 (DTypeSig false "eqGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "eqGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "eqGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "False"))))
 (DImpl true "Eq" ((TyCon "Bytes")) () ((im "eq" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "a"))) (DoExpr (EIf (EBinOp "/=" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (EVar "False") (EApp (EApp (EApp (EApp (EVar "eqGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EVar "n"))))))))
@@ -1188,6 +1240,8 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))
@@ -1202,6 +1256,7 @@ utf8Valid bb = validate 0 n == n
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Option" false) (mem "Index" false) (mem "Slice" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Hashable" false))))
 (DUse false (UseGroup ("array") ((mem "findIndex" false) (mem "fromList" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "asciiLowerCode" false) (mem "toDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DNewtype true "Bytes" () "Bytes" (TyCon "ByteBlock") ())
@@ -1289,6 +1344,10 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "concatFill" ((PCons (PCon "Bytes" (PVar "src")) (PVar "rest")) (PVar "dst") (PVar "off")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "byteBlockBlit") (EVar "src")) (ELit (LInt 0))) (EVar "dst")) (EVar "off")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "concatFill") (EVar "rest")) (EVar "dst")) (EBinOp "+" (EVar "off") (EVar "n"))))))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Bytes")))
 (DFunDef false "concat" ((PVar "parts")) (EBlock (DoLet false false (PVar "dst") (EApp (EVar "byteBlockMake") (EApp (EApp (EVar "concatLength") (EVar "parts")) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EVar "concatFill") (EVar "parts")) (EVar "dst")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "Bytes") (EVar "dst")))))
+(DTypeSig true "split" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "List") (TyCon "Bytes")))))
+(DFunDef false "split" ((PVar "sep") (PVar "bytes")) (EIf (EApp (EVar "isEmpty#shadow") (EVar "sep")) (EListLit (EVar "bytes")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "sep")) (EVar "bytes")) (ELit (LInt 0))) (EListLit)))))
+(DTypeSig false "splitFrom" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyApp (TyCon "List") (TyCon "Bytes")))))))
+(DFunDef false "splitFrom" ((PVar "sep") (PVar "bytes") (PVar "from") (PVar "pieces")) (EMatch (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (EVar "from")) (EApp (EVar "length#shadow") (EVar "bytes"))) (EVar "sep")) (EVar "bytes")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EVar "at")) (EVar "bytes"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "sep")) (EVar "bytes")) (EBinOp "+" (EVar "at") (EApp (EVar "length#shadow") (EVar "sep")))) (EBinOp "::" (EVar "piece") (EVar "pieces")))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EApp (EVar "length#shadow") (EVar "bytes"))) (EVar "bytes")) (EVar "pieces")))))
 (DTypeSig false "eqGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "eqGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EApp (EApp (EDictApp "eqGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "False"))))
 (DImpl true "Eq" ((TyCon "Bytes")) () ((im "eq" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "a"))) (DoExpr (EIf (EBinOp "/=" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (EVar "False") (EApp (EApp (EApp (EApp (EDictApp "eqGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EVar "n"))))))))
@@ -1331,6 +1390,8 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))

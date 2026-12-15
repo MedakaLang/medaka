@@ -1,0 +1,18 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Less`; did you mean `Lt`?
+  |
+3 | order a b = match compare a b
+  |             ^
+  help: did you mean `Lt`?
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Equal`; did you mean `Eq`?
+  |
+3 | order a b = match compare a b
+  |             ^
+  help: did you mean `Eq`?
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Greater`; did you mean `Gt`?
+  |
+3 | order a b = match compare a b
+  |             ^
+  help: did you mean `Gt`?

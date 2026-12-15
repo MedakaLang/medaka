@@ -1,5 +1,5 @@
 # META
-source_lines=1385
+source_lines=1411
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -40,6 +40,7 @@ extern putStrLn : String -> <Stdout> Unit
 extern ePutStr : String -> <Stderr> Unit
 
 -- | Writes a string and a newline to standard error.
+export
 extern ePutStrLn : String -> <Stderr> Unit
 
 -- | Flushes buffered standard output.
@@ -94,6 +95,9 @@ extern fileOpenReadRaw : (path : String) ->
 -- | Opens a binary file for writing, returning a stream token.
 extern fileOpenWriteRaw : (path : String) ->
   <FileWrite path> Result (Int, String) Int
+-- | Opens a binary file for appending, returning a stream token.
+extern fileOpenAppendRaw : (path : String) ->
+  <FileWrite path> Result (Int, String) Int
 -- | Reads a bounded block from an open stream.
 extern fileReadRaw : (path : String) ->
   Int ->
@@ -103,6 +107,11 @@ extern fileReadRaw : (path : String) ->
 extern fileWriteRaw : (path : String) ->
   Int ->
   Array Int ->
+  <FileWrite path> Result (Int, String) Unit
+-- | Writes a byte block to an open stream with one host write.
+extern fileWriteBlockRaw : (path : String) ->
+  Int ->
+  ByteBlock ->
   <FileWrite path> Result (Int, String) Unit
 -- | Seeks a reader to an absolute byte offset.
 extern fileSeekReadRaw : (path : String) ->
@@ -898,6 +907,16 @@ extern floatToString : Float -> String
 -- ever called with `0` to `100` digits, by `string.toFixed`.
 extern floatToFixed : Int -> Float -> String
 
+-- | A float to a number of significant digits, the digit count first, as C
+-- writes `%.*g`. The digits are rounded from the float's exact binary value, with
+-- exact ties going to the even digit, and trailing zeros go with the point. The
+-- text is in fixed notation when the decimal exponent of the rounded value is
+-- from `-4` up to one below the digit count, and in exponent notation (`1e+06`)
+-- otherwise. Zero is `0` and negative zero is `-0`. `NaN` and the infinities
+-- print as `floatToString` prints them. It is only ever called with `1` to `100`
+-- digits, by `string.toSignificant`.
+extern floatToSignificant : Int -> Float -> String
+
 -- | A string as a quoted, escaped Medaka literal. A control character is
 -- written as an escape, `\u{1b}` for one with no shorter form.
 export
@@ -1114,6 +1133,13 @@ extern sha256Native : ByteBlock -> ByteBlock
 -- not UTF-8 are captured as U+FFFD. Restricted to the standard library and to
 -- modules compiled with `--allow-internal`.
 extern byteBlockWriteStdout : ByteBlock -> <Stdout> Unit
+
+-- | Writes the block's bytes to standard error as-is, with no bounds check and
+-- no encoding assumption: unlike `ePutStr`, the bytes are not required to be
+-- valid UTF-8 and are written byte-for-byte. Text waiting in the standard
+-- output buffer is written first, as `ePutStr` does it. Restricted to the
+-- standard library and to modules compiled with `--allow-internal`.
+extern byteBlockWriteStderr : ByteBlock -> <Stderr> Unit
 
 -- # Strings
 
@@ -1391,7 +1417,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "putStr" (TyFun (TyCon "String") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern true "putStrLn" (TyFun (TyCon "String") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern false "ePutStr" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
-(DExtern false "ePutStrLn" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DExtern true "ePutStrLn" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "flushStdout" (TyFun (TyCon "Unit") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1402,8 +1428,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "$setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DExtern false "fileOpenReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileOpenWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "fileOpenAppendRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "fileWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
+(DExtern false "fileWriteBlockRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileCloseReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit"))))))
@@ -1557,6 +1585,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "intToString" (TyFun (TyCon "Int") (TyCon "String")))
 (DExtern false "floatToString" (TyFun (TyCon "Float") (TyCon "String")))
 (DExtern false "floatToFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DExtern false "floatToSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DExtern true "debugStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DExtern false "debugCharLit" (TyFun (TyCon "Char") (TyCon "String")))
 (DExtern true "arrayLength" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int")))
@@ -1604,6 +1633,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "byteBlockToString" (TyFun (TyCon "ByteBlock") (TyCon "String")))
 (DExtern false "sha256Native" (TyFun (TyCon "ByteBlock") (TyCon "ByteBlock")))
 (DExtern false "byteBlockWriteStdout" (TyFun (TyCon "ByteBlock") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DExtern false "byteBlockWriteStderr" (TyFun (TyCon "ByteBlock") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "stringToChars" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DExtern false "stringFromChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "String")))
 (DExtern false "stringToUtf8Bytes" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))
@@ -1659,7 +1689,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "putStr" (TyFun (TyCon "String") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern true "putStrLn" (TyFun (TyCon "String") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern false "ePutStr" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
-(DExtern false "ePutStrLn" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DExtern true "ePutStrLn" (TyFun (TyCon "String") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "flushStdout" (TyFun (TyCon "Unit") (TyEffect ("Stdout") None (TyCon "Unit"))))
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1670,8 +1700,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "$setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DExtern false "fileOpenReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileOpenWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "fileOpenAppendRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExtern false "fileReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "fileWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
+(DExtern false "fileWriteBlockRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileSeekWriteRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit")))))))
 (DExtern false "fileCloseReadRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Unit"))))))
@@ -1825,6 +1857,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "intToString" (TyFun (TyCon "Int") (TyCon "String")))
 (DExtern false "floatToString" (TyFun (TyCon "Float") (TyCon "String")))
 (DExtern false "floatToFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DExtern false "floatToSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DExtern true "debugStringLit" (TyFun (TyCon "String") (TyCon "String")))
 (DExtern false "debugCharLit" (TyFun (TyCon "Char") (TyCon "String")))
 (DExtern true "arrayLength" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int")))
@@ -1872,6 +1905,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "byteBlockToString" (TyFun (TyCon "ByteBlock") (TyCon "String")))
 (DExtern false "sha256Native" (TyFun (TyCon "ByteBlock") (TyCon "ByteBlock")))
 (DExtern false "byteBlockWriteStdout" (TyFun (TyCon "ByteBlock") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DExtern false "byteBlockWriteStderr" (TyFun (TyCon "ByteBlock") (TyEffect ("Stderr") None (TyCon "Unit"))))
 (DExtern false "stringToChars" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DExtern false "stringFromChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "String")))
 (DExtern false "stringToUtf8Bytes" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))

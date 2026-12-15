@@ -140,6 +140,8 @@ import eval.eval.{
   evalModulesRootEnvFacts,
   currentEvalFile,
   modulePathMap,
+  readOutput,
+  resetOutput,
   testCapableExterns,
   seedRunRng,
   runJsonMode,
@@ -151,6 +153,8 @@ import eval.eval.{
 import tools.doctest.{
   Example,
   ExResult(..),
+  withPrinted,
+  withoutPrinted,
   RunResult(..),
   Engine(..),
   engineName,
@@ -167,6 +171,7 @@ import tools.doctest.{
   runErrors,
   exampleExpected,
   exampleInput,
+  exampleLabel,
   exampleLine,
   synthBinderName,
   exResultJsonFields,
@@ -229,8 +234,10 @@ import tools.eval_props.{
   takeEvalPropBootstrap,
 }
 import tools.probe_transcript.{
-  firstNonEmptyLine, testSeedRef, seedEnvArgs, runUnderSeed
+  abortLine, testSeedRef, testPolicyRef, policyFlagArgs, seedEnvArgs,
+  runUnderSeed
 }
+import tools.run_policy.{readPolicy}
 import tools.test_pins.{
   PinIndex,
   PinKind(..),
@@ -324,7 +331,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, last, zipWith}
+import list.{take, drop, nub, indexed, zipWith}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -2588,9 +2595,9 @@ renderOneExample : List (String, Value e) ->
 renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
 renderOneExample env diags (Ok _) i ex =
   match omLookup (intToString (exampleLine ex)) diags
-    Some msg => Err "could not evaluate: \{exampleInput ex}: \{msg}"
+    Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
     None => match lookupBinding (synthBinderName i) env
-      None => Err ("could not evaluate: " ++ exampleInput ex)
+      None => Err ("could not evaluate: " ++ exampleLabel ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 
 -- The loader-derived id for a single-file test target — shared by the
@@ -2805,7 +2812,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               filterOpt
               file
               index))
-      let ok = printGradedPropRows (quietPropRows report rows)
+      let ok = printGradedPropRows None (quietPropRows report rows)
       (
         ok,
         Tally {
@@ -2815,13 +2822,22 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
         },
       )
 
-printGradedPropRows : List GradedProp -> <IO> Bool
-printGradedPropRows [] = True
-printGradedPropRows (row :: rest) =
+-- `told` is the long detail the rows above last printed in full, with the
+-- name of the property that printed it.  A file that does not build gives
+-- every one of its properties the same error, and the report prints it under
+-- the first only.
+printGradedPropRows : Option (String, String) -> List GradedProp -> <IO> Bool
+printGradedPropRows _ [] = True
+printGradedPropRows told (row :: rest) =
   let raw = gradedPropRaw row
+  let fullDetail = propResultDetail raw
+  let ownDetail = withoutPrinted fullDetail
+  let shownDetail = match toldProp told ownDetail
+    Some first => "the same error as \"\{first}\", above"
+    None => ownDetail
   let rawDetail = match gradedPropPinDetail row
-    Some pin => "\{propResultDetail raw}; \{pin}"
-    None => propResultDetail raw
+    Some pin => "\{shownDetail}; \{pin}"
+    None => shownDetail
   let detail =
     if propResultPassed raw && rawDetail == "" then
       "\{intToString (propResultCases raw)} tests passed"
@@ -2835,8 +2851,34 @@ printGradedPropRows (row :: rest) =
     else
       putStrLn
         "  Seed: \{intToString (propResultSeed raw)}; Cases: \{intToString (propResultCases raw)}"
-  let restPassed = printGradedPropRows rest
+  let _ = match printedPart ownDetail fullDetail
+    "" => ()
+    printed => putStrLn (joinNl (map ("  " ++ _) (splitNl printed)))
+  let nextTold =
+    if isLongDetail ownDetail && isNone (toldProp told ownDetail) then
+      Some (ownDetail, propResultName raw)
+    else
+      told
+  let restPassed = printGradedPropRows nextTold rest
   gradedPropPassed row && restPassed
+
+-- The lines of [full] after [plain], its first part: what the replay of a
+-- failed law's counterexample printed, under the stream headings.
+printedPart : String -> String -> String
+printedPart plain full
+  | stringLength full > stringLength plain =
+    stringSlice (stringLength plain + 1) (stringLength full) full
+  | otherwise = ""
+
+-- The name of the property above that printed `detail` in full, when one did.
+-- A one-line detail is as short as a pointer to it, so it is printed each time.
+toldProp : Option (String, String) -> String -> Option String
+toldProp (Some (shown, name)) detail =
+  if shown == detail && isLongDetail detail then Some name else None
+toldProp None _ = None
+
+isLongDetail : String -> Bool
+isLongDetail detail = isSome (indexOf "\n" detail)
 
 gradedPropHumanStatus : GradedProp -> String
 gradedPropHumanStatus row
@@ -2953,7 +2995,7 @@ gradedTestsForEngine engine (row :: rest) =
 -- test passed.
 printGradedTestGroup : Report -> String -> List GradedTest -> <IO> Bool
 printGradedTestGroup report target rows =
-  let passed = printGradedTestLines target (quietTestRows report rows)
+  let passed = printGradedTestLines report target (quietTestRows report rows)
   let passedCount = cliCountPassedGradedTests rows
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
@@ -2963,23 +3005,41 @@ printGradedTestGroup report target rows =
   putStr "\n"
   passed
 
-printGradedTestLines : String -> List GradedTest -> <IO> Bool
-printGradedTestLines _ [] = True
-printGradedTestLines target (row :: rest) =
-  let (engine, name, line, raw) = gradedTestRaw row
-  let label = "\{name} [\{engine}]"
-  printTestRunning target line label
-  let _ =
-    if gradedTestStatus row == "known-red" then
-      putStrLn
-        "  known-red \{target}:\{intToString line}: \{label} (\{gradedTestPinDetailText row})"
-    else do
-      let _ = printTestVerdict target line label raw
-      match gradedTestPinDetail row
-        Some detail => putStrLn "  pin: \{detail}"
-        None => ()
-  let restPassed = printGradedTestLines target rest
-  gradedTestPassed row && restPassed
+printGradedTestLines : Report -> String -> List GradedTest -> <IO> Bool
+printGradedTestLines report target rows = go None rows
+  where
+    go _ [] = True
+    go told (row :: rest) =
+      let (engine, name, line, raw) = gradedTestRaw row
+      let label = "\{name} [\{engine}]"
+      if report == EveryRow then printTestRunning target line label
+      let _ =
+        if gradedTestStatus row == "known-red" then
+          putStrLn
+            "  known-red \{target}:\{intToString line}: \{label} (\{gradedTestPinDetailText row})"
+        else do
+          let _ = printTestVerdict target told line label raw
+          match gradedTestPinDetail row
+            Some detail => putStrLn "  pin: \{detail}"
+            None => ()
+      let restPassed = go (toldAfter told line raw) rest
+      gradedTestPassed row && restPassed
+
+-- The long error the rows above last printed in full, with the line of the
+-- test that printed it.  A file that does not build gives every one of its
+-- tests the same error, and the report prints it under the first only.
+toldAfter : Option (String, Int) -> Int -> ExResult -> Option (String, Int)
+toldAfter told line (Errored msg)
+  | isSome (toldLine told msg) = told
+  | otherwise = Some (msg, line)
+toldAfter told _ _ = told
+
+-- The line of the test above that printed `msg` in full, when one did.  A
+-- one-line error is as short as a pointer to it, so it is printed each time.
+toldLine : Option (String, Int) -> String -> Option Int
+toldLine (Some (shown, line)) msg =
+  if shown == msg && isSome (indexOf "\n" msg) then Some line else None
+toldLine None _ = None
 
 -- Human summaries preserve raw test failures and errors, while a held pin gets
 -- its own count rather than being laundered into the pass numerator.
@@ -3108,8 +3168,8 @@ joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 -- print after the whole phase has run, in the interpreter worker or the
 -- compiled probe, and a panic is uncatchable by design, so the worker or probe
 -- names the test that was running in that test's own errored row.
--- `--quiet` drops this line together with the `ok` line of a plain pass and
--- keeps both for every other row.
+-- `--quiet` drops this line for every row: a row it keeps prints its location
+-- and name on its own verdict line, which this line would only repeat.
 printTestRunning : String -> Int -> String -> <IO> Unit
 printTestRunning target line name =
   putStrLn "  running \{target}:\{intToString line}: \{name}"
@@ -3157,8 +3217,13 @@ quietPropRows OmitPlainPasses rows =
 indentVerdictMsg : String -> String
 indentVerdictMsg msg = joinNl (map ("       " ++ _) (splitNl msg))
 
-printTestVerdict : String -> Int -> String -> ExResult -> <IO> Unit
-printTestVerdict target line name result =
+printTestVerdict : String ->
+  Option (String, Int) ->
+  Int ->
+  String ->
+  ExResult ->
+  <IO> Unit
+printTestVerdict target told line name result =
   let loc = "\{target}:\{intToString line}"
   match result
     Pass _ _ => putStrLn "  ok   \{loc}: \{name}"
@@ -3167,7 +3232,12 @@ printTestVerdict target line name result =
       putStrLn (indentVerdictMsg msg)
     Errored msg =>
       putStrLn "  FAIL \{loc}: \{name}"
-      putStrLn (indentVerdictMsg msg)
+      putStrLn (indentVerdictMsg (erroredText target told msg))
+
+erroredText : String -> Option (String, Int) -> String -> String
+erroredText target told msg = match toldLine told msg
+  Some first => "the same error as \{target}:\{intToString first}, above"
+  None => msg
 
 -- ── structured (non-printing) report — for `medaka mcp`'s medaka_test (#252) ──
 -- Returns the doctest RunResult (per-example ExResult details) plus a PropResult
@@ -4068,22 +4138,12 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
     )
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
--- worker's stderr, and without one the first non-empty line. When the worker
--- aborted itself, the runtime's one-line abort message ends its stderr, so the
--- last line holding the marker is it and a body's earlier marker-shaped line is
--- not. A worker killed from outside has no abort line to find.
+-- worker's stderr, and without one the first non-empty line (`abortLine`).
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
   "\{summary} (exit \{intToString code})"
     ++ (if quoted == "" then "" else " — \{quoted}")
-
-abortLine : List String -> String
-abortLine stderrLines =
-  match (last
-    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
-    Some line => trimAscii line
-    None => firstNonEmptyLine stderrLines
 
 -- The target, the filter, the property count, then each request's fields: the
 -- properties as name, seed, cases and the tests as index, name, line, each a
@@ -4500,7 +4560,14 @@ runRequestedTests nonce env tests requests0 = go 0 requests0
       match drop index tests
         (selectedName, selectedLine, body) :: _ if selectedName == name
           && selectedLine == line =>
-          emitEvalTestRow nonce tag name line (runOneTestEnv env body)
+          resetOutput ()
+          let result = runOneTestEnv env body
+          emitEvalTestRow
+            nonce
+            tag
+            name
+            line
+            (withPrinted (readOutput ()) "" result)
         _ =>
           emitEvalTestRow
             nonce
@@ -5475,8 +5542,8 @@ testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
   "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
-  "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
-  "\n",
+  "              [--filter <substring>] [--seed <n>] [--cases <n>]\n",
+  "              [--policy <file>] [file.mdk | dir]\n", "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
@@ -5492,8 +5559,9 @@ testHelpText = stringConcat [
   "                      on all three phases)\n",
   "  --quiet              print only what is not a plain pass: a passing doctest,\n",
   "                      property or `test \"…\"` prints no line, and neither does\n",
-  "                      the `running doctests in <file>` header. A failure keeps\n",
-  "                      its `running` line, its detail and its seed; summary\n",
+  "                      the `running doctests in <file>` header or a test's\n",
+  "                      `running` line. A failure keeps its verdict line, its\n",
+  "                      detail and its seed; summary\n",
   "                      lines, refusals and the exit code do not change, on\n",
   "                      every engine. Cannot be combined with --json\n",
   "  --filter <substring> restrict to doctests/`test \"…\"`/`prop \"…\"` whose\n",
@@ -5503,7 +5571,15 @@ testHelpText = stringConcat [
   "                      failure so the counterexample is replayable); never\n",
   "                      affects a program under test's own random draws\n",
   "  --cases <n>           run each property with <n> generated cases\n",
-  "                      instead of the default 100\n", "\n",
+  "                      instead of the default 100\n",
+  "  --policy <file>      hold the run to the policy in <file>, the file\n",
+  "                      `medaka run --policy` reads. Needs `--engines vm`: only\n",
+  "                      the VM starts a program under a policy. Without one, a\n",
+  "                      test that starts a subprocess is refused on the VM;\n",
+  "                      under a policy that grants `Exec` it runs. The report\n",
+  "                      is written to standard output and each test is marked\n",
+  "                      on standard error, so `Stdout` and `Stderr` are granted\n",
+  "                      besides what the file grants\n", "\n",
   "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
   "\n",
   "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
@@ -5556,6 +5632,7 @@ testArgSpec =
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
       value ["--cases"] "N" "property cases per test",
+      value ["--policy"] "FILE" "policy the vm engine's run is held to",
       internal
         (switch
           ["--eval-worker"]
@@ -5607,6 +5684,32 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
   (Some spec, False) => parseEngineList spec
   (None, True) => Ok [EngNative]
   (None, False) => Ok [EngNative]
+
+-- `--policy <file>` holds the run to a policy, as `medaka run --policy` does.
+-- Only the VM starts a program under one: a native or wasm probe is a built
+-- program that nothing holds, and the tree evaluator starts no subprocess.  So
+-- the flag is refused unless `vm` is the only engine, where letting it apply
+-- to some engines would report tests as held that were not.  The file is read
+-- here, so a policy that cannot be read fails a run that builds no probe too.
+export
+adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
+adoptTestPolicy a engines = match flagValue "--policy" a
+  None => Ok ()
+  Some path =>
+    if not (onlyVm engines) then
+      Err
+        "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
+    else match readFile path
+      Err reason => Err "cannot read the policy \{path}: \{reason}"
+      Ok text => match readPolicy path text
+        Err reason => Err "the policy \{reason}"
+        Ok _ =>
+          testPolicyRef := Some path
+          Ok ()
+
+onlyVm : List Engine -> Bool
+onlyVm [EngVm] = True
+onlyVm _ = False
 
 -- `--quiet` shortens the human report; `--json` has no human report to
 -- shorten, so asking for both is refused rather than one flag winning.
@@ -6088,6 +6191,7 @@ testChildArgs engines report cases filterOpt seedOpt f =
     ++ (match seedOpt
       Some s => ["--seed", intToString s]
       None => [])
+    ++ policyFlagArgs ()
 
 -- Fold over an expanded file list, aggregating whether ANY file failed
 -- (tests failed, the file itself couldn't be read/parsed, or the child

@@ -17,8 +17,10 @@ the directory with `testFileStem`, `unrosteredTestFiles` and
 floor, and `mdkModuleStem` names the modules of a directory that is not
 limited to test files.
 
-These assertions spawn a subprocess, which the interpreter does not
-support, so a file using them runs under `medaka test --native`.
+A file using these assertions runs under `medaka test` as it stands. Under
+`medaka test --engines vm` it runs when the run is given a policy
+(`--policy <file>`) that grants what the file performs: `Exec` for a
+spawn, `FileRead` and `FileWrite` for a scratch directory.
 
 ## Locating the tree
 
@@ -156,9 +158,9 @@ Runs `body` with a fresh, empty directory of its own, then removes it.
 
 Unlike `scratchDir ()`, each call makes a new directory, so the `test` blocks
 of one file cannot see each other's files and none can delete another's
-workspace. Removal is graded: a directory that cannot be removed fails the
-test rather than being left behind, and a failing `body` still has its
-directory removed. Before removal the owner is given read and write access
+workspace. Removal is graded: a directory that cannot be removed fails a
+test whose `body` passed rather than being left behind, and a failing
+`body` is reported as it failed and still has its directory removed. Before removal the owner is given read and write access
 to the tree and search access to its directories, so a `body` that leaves
 a mode-000 directory behind does not by itself fail the cleanup.
 
@@ -167,6 +169,8 @@ a mode-000 directory behind does not by itself fail the cleanup.
 Pass "" ""
 > withScratchDir (dir => expectSpawnOk "ls" [dir])
 Pass "" ""
+> withScratchDir (_ => Fail "boom" "1" "2")
+Fail "boom" "1" "2"
 ```
 
 ## Staging a tree

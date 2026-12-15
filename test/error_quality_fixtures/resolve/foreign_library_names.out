@@ -1,0 +1,33 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:2:10: unbound variable `strip`; did you mean `trim`? add `import string.{trim}`
+  |
+2 | clean s = strip (upper s)
+  |           ^
+  help: did you mean `trim`?
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:2:17: unbound variable `upper`; did you mean `toUpper`? add `import string.{toUpper}`
+  |
+2 | clean s = strip (upper s)
+  |                  ^
+  help: did you mean `toUpper`?
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:5:11: unbound variable `parseInt`; did you mean `toInt`? add `import string.{toInt}`
+  |
+5 | number s = parseInt s
+  |            ^
+  help: did you mean `toInt`?
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:8:12: unbound variable `enumerate`; did you mean `indexed`? add `import list.{indexed}`
+  |
+8 | ranked xs = enumerate (sorted xs)
+  |             ^
+  help: did you mean `indexed`?
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:8:23: unbound variable `sorted`; did you mean `sort`? add `import array.{sort}` or `import list.{sort}`
+  |
+8 | ranked xs = enumerate (sorted xs)
+  |                        ^
+  help: did you mean `sort`?
+error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:10:63: unbound variable `isPrefixOf`; did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`
+  |
+10 | main = println (debug (clean " a ", number "1", ranked [2, 1], isPrefixOf "a" "ab"))
+  |                                                                ^
+  help: did you mean `startsWith`?

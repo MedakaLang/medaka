@@ -1240,3 +1240,154 @@ test "eval worker: --filter selects the tests the worker runs" = expectAll [
       "0/1 passed (0 failed, 1 errors, 0 known-red)",
     ],
 ]
+
+-- ── what a test writes is shown when it fails ────────────────────────────────
+-- A passing test's own output stays out of the report. A failing test's is
+-- printed under its row, standard output and standard error apart; the
+-- interpreter passes standard error through as it is written instead. A body
+-- that leaves a line open is read like any other.
+
+failingOutputRows : String -> List String
+failingOutputRows engine = [
+  "prints and fails [\{engine}]\n       expected 1 but got 2\n       printed on standard output:\n         out of the failing test\n         a second line\n",
+  "leaves a line open and fails [\{engine}]\n       expected 3 but got 4\n       printed on standard output:\n         open at the failure\n",
+  "2/4 passed (2 failed, 0 errors, 0 known-red)",
+]
+
+bodyOutputRun : String -> <Exec, IO, FileRead> Expectation
+bodyOutputRun engine =
+  let path = fixture "test_body_output.mdk"
+  match runVerbEnv 180 [] ["test", "--engines", engine, path]
+    Err e => fail "body output [\{engine}]: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= 1 then
+        fail
+          "body output [\{engine}]: exited \{intToString code}: \{out ++ err}"
+      else
+        expectAll
+          (map (requireText engine out) (failingOutputRows engine)
+            ++ [
+              forbidText engine out "of a passing test",
+              forbidText engine out "an open line",
+              ownErrorOutput engine out err,
+            ])
+
+-- Where a failing test's standard error is: under its row on the engines that
+-- run a probe, and on this run's standard error under the interpreter.
+ownErrorOutput : String -> String -> String -> Expectation
+ownErrorOutput "eval" out err = expectAll [
+  requireText "eval stderr" err "err of the failing test",
+  forbidText "eval stdout" out "err of the failing test",
+]
+ownErrorOutput engine out err = expectAll [
+  requireText
+    engine
+    out
+    "       printed on standard error:\n         err of the failing test\n",
+  forbidText "\{engine} stderr" err "err of",
+]
+
+test "a failing test's own output is printed under it, and a passing test's is not" =
+  expectEach
+    (map (engine => (engine, bodyOutputRun engine)) ["native", "vm", "eval"])
+
+-- The abort note quotes the runtime's line, not a line the body wrote first,
+-- and what the body wrote before it died is under the row.
+test "a test that dies shows what it wrote and names the abort" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "body output abort [\{engine}]"
+          1
+          ["--engines", engine, fixture "test_body_output_abort.mdk"]
+          [
+            "\{engine} test run ended (probe exit 1) — ",
+            "runtime error [E-PANIC]: boom; the abort happened while this test was running\n       printed on standard output:\n         out before the panic\n       printed on standard error:\n         err before the panic\n",
+          ],
+      ))
+      ["native", "vm"])
+
+-- A parameter typed with an alias is generated as the type the alias stands for.
+test "a property parameter typed with an alias is generated" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "alias parameter [\{engine}]"
+          0
+          ["--engines", engine, fixture "prop_alias_param.mdk"]
+          [
+            "Testing \"a plain alias\" [\{engine}] ... OK (100 tests passed)",
+            "Testing \"an alias with a parameter\" [\{engine}] ... OK (100 tests passed)",
+            "Testing \"an alias inside an alias\" [\{engine}] ... OK (100 tests passed)",
+          ],
+      ))
+      ["native", "vm", "eval"])
+
+test "an example over several input lines runs as one expression" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "several-line example [\{engine}]"
+          0
+          ["--engines", engine, fixture "doctest_several_lines.mdk"]
+          [": match half 4 ...", ": [1, 2, 3] ...", "3/3 passed"],
+      ))
+      ["native", "vm", "eval"])
+
+-- A failed property shows what the run of its shrunk counterexample printed,
+-- and only that run: the cases before it and the shrinking steps print for
+-- inputs the report does not name.  The tree evaluator shows standard output
+-- only, as it does for a test.
+test "a failed property shows what its counterexample's run printed" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "printing property [\{engine}]"
+          1
+          ["--engines", engine, fixture "prop_prints.mdk"]
+          [
+            "\"a number stays below five\" [\{engine}] ... FAILED",
+            "  printed on standard output:\n    looking at 5\n\{if engine == "eval" then "" else "  printed on standard error:\n    checked 5\n"}",
+          ],
+      ))
+      ["native", "vm", "eval"])
+
+-- A test file of a stdlib module is built with the module it tests among the
+-- probe's own modules; the probe must still read every other stdlib module's
+-- recorded interface.
+test "a test file under stdlib builds and runs" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "stdlib test file [\{engine}]"
+          0
+          ["--engines", engine, underRoot "stdlib/array_test.mdk"]
+          [" passed"],
+      ))
+      ["native", "vm"])
+
+-- A probe's scratch entry stands for the file under test, so a stdlib module's
+-- impl for a built-in type is the stdlib's own in the probe as it is in the
+-- module, on every engine.
+test "the doctests of a stdlib module with an impl for a built-in type run" =
+  expectEach
+    (map
+      (engine => (
+        engine,
+        evalWorkerRun
+          "stdlib doctests [\{engine}]"
+          0
+          ["--engines", engine, underRoot "stdlib/u8.mdk"]
+          [" passed"],
+      ))
+      ["native", "vm"])

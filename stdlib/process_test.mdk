@@ -1,5 +1,7 @@
 import bytes as B
+import list.{reverse}
 import process.{
+  OutputStream(..),
   PipeChoice(..),
   GroupChoice(..),
   ProcessSignal(..),
@@ -21,6 +23,8 @@ import process.{
   exitFd,
   run,
   runBytes,
+  runStreaming,
+  runAttached,
   inheritOptions,
   runOptions,
 }
@@ -217,6 +221,73 @@ test "run answers the status, output and error of a program" = expectAll [
     (run "/bin/sh" (sh "kill -9 $$")),
 ]
 
+-- What `runStreaming` handed on from each stream, joined, with how it ended.
+streamed : (program : String) ->
+  RunOptions ->
+  <Exec program, Clock> (Result ProcessError RunEnd, String, String)
+streamed program opts =
+  let seen = Ref []
+  let outcome =
+    runStreaming program opts (stream bytes => seen := (stream, bytes) :: !seen)
+  let pieces = reverse !seen
+  (outcome, textOf ChildStdout pieces, textOf ChildStderr pieces)
+
+textOf : OutputStream -> List (OutputStream, B.Bytes) -> String
+textOf stream pieces =
+  B.decodeUtf8Lossy
+    (B.concat (map snd (filter (piece => fst piece == stream) pieces)))
+
+test "runStreaming hands on what each stream wrote and answers how the run ended" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 3)), "out\n", "err\n")
+      (streamed "/bin/sh" (sh "echo out; echo err >&2; exit 3")),
+    expectEqual
+      (Ok (Ended (Exited 0)), "hello", "")
+      (streamed "/bin/cat" { runOptions | input = Some "hello" }),
+    expectEqual
+      (Ok (Ended (Exited 0)), "", "")
+      (streamed "/bin/sh" (sh "exit 0")),
+  ]
+
+test "runStreaming hands on a megabyte from each stream" =
+  let script =
+    "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"
+  let (outcome, out, err) = streamed "/bin/sh" (sh script)
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectEqualLines (repeat 1048576 "a") out,
+    expectEqualLines (repeat 1048576 "b") err,
+  ]
+
+-- The first line is handed on while the child sleeps, well before the run ends.
+test "runStreaming hands a piece on when it is written, not when the run ends" =
+  let t0 = monotonicSec ()
+  let first = Ref None
+  let outcome = runStreaming "/bin/sh" (sh
+    "echo first; sleep 1; echo second") (_ _ =>
+    if isNone !first then first := Some (monotonicSec () - t0))
+  let took = monotonicSec () - t0
+  expectAll [
+    expectEqual (Ok (Ended (Exited 0))) outcome,
+    expectTrue (took >= 1.0),
+    expectTrue (optionOr took !first < took - 0.5),
+  ]
+
+test "runStreaming at the time limit ends the child after handing on what it wrote" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)), "before\n", "oops\n")
+    (streamed "/bin/sh" { sh "echo before; echo oops >&2; sleep 30" |
+      timeoutMs = Some 200,
+    })
+
+test "runStreaming answers a program that does not exist with an error and hands nothing on" =
+  let (outcome, out, err) = streamed "/no/such/program" runOptions
+  expectAll [
+    expectTrue (isErr outcome),
+    expectEqual ("", "") (out, err),
+  ]
+
 test "run gives the child the working directory and the environment" =
   let opts = { sh "pwd; echo \"[$FOO]\"" |
     workDir = "/usr",
@@ -300,6 +371,11 @@ test "run lets a child that finishes inside the limit end by itself" =
     (Ok (ended 0 "quick\n" ""))
     (run "/bin/sh" { sh "echo quick" | timeoutMs = Some 5000 })
 
+test "a time limit at the end of Int is a limit never reached" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | timeoutMs = Some 4611686018427387903 })
+
 test "a time limit of zero ends the child at the first look" =
   match run "/bin/sh" { sh "sleep 30" | timeoutMs = Some 0 }
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
@@ -312,6 +388,104 @@ test "run ends a child that never reads while its input is pending" =
   }
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
     Err e => fail (debug e)
+
+test "an output limit stops a child that never stops writing and keeps its first bytes" =
+  let (answer, took) =
+    timed (_ => run "/bin/sh" { sh "yes" | outputLimit = Some 10 })
+  expectAll [
+    expectEqual
+      (Ok RunResult {
+        outcome = OutputLimited (Signalled 15 False),
+        out = "y\ny\ny\ny\ny\n",
+        err = "",
+      })
+      answer,
+    expectTrue (took < 5.0),
+  ]
+
+test "an output limit holds for standard error as well" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "out\n",
+      err = "e\ne\n",
+    })
+    (run "/bin/sh" { sh "echo out; while :; do echo e >&2; done" |
+      outputLimit = Some 4,
+    })
+
+test "output that reaches the limit exactly lets the child end by itself" =
+  expectEqual
+    (Ok (ended 0 "quick\n" ""))
+    (run "/bin/sh" { sh "echo quick" | outputLimit = Some 6 })
+
+test "an output limit of zero stops the child at its first byte" =
+  expectEqual
+    (Ok RunResult {
+      outcome = OutputLimited (Signalled 15 False),
+      out = "",
+      err = "",
+    })
+    (run "/bin/sh" { sh "echo x; sleep 30" | outputLimit = Some 0 })
+
+test "runStreaming hands on no more than the output limit" =
+  expectEqual
+    (Ok (OutputLimited (Signalled 15 False)), "y\ny\n", "")
+    (streamed "/bin/sh" { sh "yes" | outputLimit = Some 4 })
+
+-- Where this program's descriptor `fd` leads, or the null device when it is
+-- not open, which is what a child given that stream then has.
+ownStream : Int -> <FileRead> String
+ownStream fd = resultOr "/dev/null" (readLink "/proc/self/fd/\{intToString fd}")
+
+-- A shell that exits 0 when its descriptor `fd` leads to `target`.
+leadsTo : Int -> String -> RunOptions
+leadsTo fd target =
+  let script = "[ \"$(readlink /proc/$$/fd/\{intToString fd})\" = \"$1\" ]"
+  { sh script | arguments = ["-c", script, "sh", target] }
+
+test "runAttached gives the child this program's own three streams" = expectAll
+  [
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 0 (ownStream 0))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 1 (ownStream 1))),
+    expectEqual
+      (Ok (Ended (Exited 0)))
+      (runAttached "/bin/sh" (leadsTo 2 (ownStream 2))),
+  ]
+
+test "runAttached answers the child's exit code" =
+  expectEqual (Ok (Ended (Exited 3))) (runAttached "/bin/sh" (sh "exit 3"))
+
+test "runAttached writes the input to the child when one is given" =
+  expectEqual
+    (Ok (Ended (Exited 0)))
+    (runAttached "/bin/sh" { sh "read line; [ \"$line\" = hi ]" |
+      input = Some "hi\n",
+    })
+
+test "runAttached stops the child at the time limit" =
+  expectEqual
+    (Ok (TimedOut (Signalled 15 False)))
+    (runAttached "/bin/sh" { sh "exec sleep 30" | timeoutMs = Some 100 })
+
+test "runAttached refuses an output limit, having no output to bound" = expectTrue
+  (match runAttached "/bin/sh" { sh "exit 0" | outputLimit = Some 1 }
+    Err (InvalidSpawn _) => True
+    _ => False)
+
+test "a process error names a host error it has no words for by its number" =
+  expectEqual
+    "could not collect the exit status (waitid): host error 999"
+    (display (WaitFailed 999 "waitid"))
+
+test "a process error without a host error number gives no reason" =
+  expectEqual
+    "could not close a process stream (close)"
+    (display (CloseFailed 0 "close"))
 
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.

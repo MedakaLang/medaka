@@ -522,7 +522,7 @@ test "a last hop that is not UTF-8 is charged to direct, not to the address it r
    plain address either: trimming it as whitespace would key it into the
    address's bucket. -}
 test "a last hop with a trailing no-break space does not alias the plain address" =
-  let value = encodeUtf8 (lastHopAddress ++ " ")
+  let value = encodeUtf8 (lastHopAddress ++ "\u{a0}")
   expectEqual
     (labelOf (identifyClient (TrustedProxy True) (parsedXffHeaderBytes value)))
     "direct"

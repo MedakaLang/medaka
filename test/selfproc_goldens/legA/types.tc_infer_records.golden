@@ -35,6 +35,7 @@ knownReceiver : Mono -> Option String
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
 narrowedPick : ModuleCtx -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
+noOwnerFieldMsg : String -> Mono -> String
 ownerCandidates : ModuleCtx -> List String -> List (String, RecordInfo)
 ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)

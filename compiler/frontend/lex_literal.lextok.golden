@@ -2603,6 +2603,33 @@ IDENT "start"
 IDENT "end"
 RPAREN
 NEWLINE
+IDENT "quoteFollows"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "quoteFollows"
+IDENT "src"
+IDENT "len"
+IDENT "next"
+EQUAL
+IDENT "next"
+LT
+IDENT "len"
+AND
+IDENT "isQuote"
+LPAREN
+IDENT "at"
+IDENT "src"
+IDENT "next"
+RPAREN
+NEWLINE
 IDENT "parseHex"
 COLON
 UPPER "Array"
@@ -2745,7 +2772,7 @@ IDENT "src"
 LPAREN
 UPPER "LiteralCursor"
 IDENT "p"
-IDENT "_quote"
+IDENT "quote"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
@@ -2753,12 +2780,19 @@ IDENT "inside"
 RPAREN
 EQUAL
 INDENT
-IDENT "literalGo"
-IDENT "src"
-LPAREN
+LET
+IDENT "len"
+EQUAL
 IDENT "arrayLength"
 IDENT "src"
-RPAREN
+NEWLINE
+IDENT "fromOpening"
+IDENT "quote"
+IDENT "len"
+LPAREN
+IDENT "literalGo"
+IDENT "src"
+IDENT "len"
 IDENT "p"
 IDENT "flavor"
 IDENT "part"
@@ -2766,8 +2800,56 @@ IDENT "leading"
 IDENT "inside"
 LBRACKET
 RBRACKET
+RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "fromOpening"
+COLON
+UPPER "Int"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "LexError"
+UPPER "LiteralRead"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "LexError"
+UPPER "LiteralRead"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "fromOpening"
+IDENT "quote"
+IDENT "len"
+LPAREN
+UPPER "Err"
+LPAREN
+UPPER "LexError"
+UPPER "UnterminatedString"
+UNDERSCORE
+UNDERSCORE
+RPAREN
+RPAREN
+EQUAL
+INDENT
+IDENT "lexFailure"
+IDENT "quote"
+IDENT "len"
+UPPER "UnterminatedString"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "fromOpening"
+UNDERSCORE
+UNDERSCORE
+IDENT "read"
+EQUAL
+IDENT "read"
 NEWLINE
 IDENT "literalGo"
 COLON
@@ -2866,6 +2948,36 @@ IDENT "len"
 IDENT "p"
 EQUAL
 INDENT
+IF
+IDENT "quoteFollows"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "p"
+PLUS
+INT 3
+RPAREN
+THEN
+INDENT
+IDENT "lexFailure"
+LPAREN
+IDENT "p"
+PLUS
+INT 3
+RPAREN
+LPAREN
+IDENT "p"
+PLUS
+INT 4
+RPAREN
+LPAREN
+UPPER "QuoteAfterBlock"
+UPPER "False"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
 UPPER "Ok"
 LPAREN
 UPPER "LiteralRead"
@@ -2881,6 +2993,8 @@ RPAREN
 UPPER "LiteralClose"
 IDENT "leading"
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -4641,6 +4755,37 @@ IDENT "src"
 IDENT "len"
 IDENT "p"
 EQUAL
+INDENT
+IF
+IDENT "quoteFollows"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "p"
+PLUS
+INT 3
+RPAREN
+THEN
+INDENT
+IDENT "lexFailure"
+LPAREN
+IDENT "p"
+PLUS
+INT 3
+RPAREN
+LPAREN
+IDENT "p"
+PLUS
+INT 4
+RPAREN
+LPAREN
+UPPER "QuoteAfterBlock"
+UPPER "True"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
 UPPER "Ok"
 LPAREN
 IDENT "copyCharRange"
@@ -4656,6 +4801,10 @@ IDENT "p"
 PLUS
 INT 3
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"

@@ -476,6 +476,29 @@ IDENT "rest"
 RPAREN
 IDENT "p"
 IDENT "line"
+INDENT
+PIPE
+IDENT "off"
+LT
+IDENT "p"
+EQUAL
+IDENT "fst"
+LPAREN
+IDENT "advanceLine"
+IDENT "src"
+IDENT "off"
+INT 0
+INT 1
+RPAREN
+CONS
+IDENT "offsetsToLinesGo"
+IDENT "src"
+IDENT "rest"
+IDENT "p"
+IDENT "line"
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 MATCH
 IDENT "advanceLine"
@@ -497,6 +520,8 @@ IDENT "src"
 IDENT "rest"
 IDENT "p2"
 IDENT "line2"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

@@ -1,5 +1,5 @@
 # META
-source_lines=1989
+source_lines=2043
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -370,8 +370,21 @@ digitValueIn base c
 {- | The floating-point number written in `s`, or `None` when `s` is not
    one.
 
+   The whole of `s` must be the number. Decimal notation with an optional
+   exponent is accepted, and so is everything else the C library reads as a
+   number: a hexadecimal float such as "0x10", the words "inf", "infinity"
+   and "nan" in any letter case, and white space before the number (none
+   after it). A caller that wants decimal notation alone checks the
+   characters first.
+
    > toFloat "3.5"
    Some 3.5
+   > toFloat "1e3"
+   Some 1000.0
+   > toFloat "0x10"
+   Some 16.0
+   > toFloat "3.5 "
+   None
    > toFloat "nope"
    None -}
 export
@@ -398,6 +411,34 @@ toFloat s = stringToFloat s
 export
 toFixed : Int -> Float -> String
 toFixed digits x = floatToFixed (max 0 (min 100 digits)) x
+
+{- | `x` written with at most `digits` significant digits, the digit count
+   first, as C and Python write `%.6g`.
+
+   The digits are rounded from the exact binary value of `x`, not from its
+   shortest decimal form, and an exact tie goes to the even digit. The text is
+   in fixed notation when the decimal exponent of the rounded value is from `-4`
+   up to one below `digits`, and in exponent notation otherwise, with a sign and
+   at least two exponent digits. Trailing zeros are dropped, and the point with
+   them. A `digits` below `1` counts as `1` and one above `100` as `100`. Zero
+   is `0` and negative zero is `-0`; `NaN` and the infinities print as
+   `floatToString` prints them.
+
+   > toSignificant 6 3.14159265
+   "3.14159"
+   > toSignificant 6 2.0
+   "2"
+   > toSignificant 6 1000000.0
+   "1e+06"
+   > toSignificant 3 1234567.0
+   "1.23e+06"
+   > toSignificant 6 0.00001
+   "1e-05"
+   > toSignificant 1 2.5
+   "2" -}
+export
+toSignificant : Int -> Float -> String
+toSignificant digits x = floatToSignificant (max 1 (min 100 digits)) x
 
 {- | `n` written in decimal, with a comma before each group of three digits.
 
@@ -1013,6 +1054,19 @@ cutBetween start end s = match indexOf start s
         sliceClamped bodyStart j s,
         drop (j + stringLength end) s,
       )
+
+{- | Splits `s` at the first `sep`, giving the text before it and the text
+   after it, or `None` when `sep` does not occur. An empty `sep` splits at
+   the start.
+
+   > splitOnce "=" "key=a=b"
+   Some ("key", "a=b")
+   > splitOnce "=" "key"
+   None -}
+export
+splitOnce : String -> String -> Option (String, String)
+splitOnce sep s =
+  map (i => (take i s, drop (i + stringLength sep) s)) (indexOf sep s)
 
 {- | The string with every non-overlapping occurrence of `old` replaced by
    `new`.
@@ -2045,6 +2099,8 @@ propRows =
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DFunDef false "toFixed" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToFixed") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
+(DTypeSig true "toSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DFunDef false "toSignificant" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToSignificant") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
 (DTypeSig true "groupThousands" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "groupThousands" ((PVar "n")) (EApp (EVar "groupSigned") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "groupSigned" (TyFun (TyCon "String") (TyCon "String")))
@@ -2139,6 +2195,8 @@ propRows =
 (DFunDef false "firstLine" ((PVar "s")) (EMatch (EApp (EVar "lines") (EVar "s")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "l") PWild) () (EVar "l"))))
 (DTypeSig true "cutBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "bodyStart")) (EVar "end")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "bodyStart")) (EVar "j")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "s")))))))))))
+(DTypeSig true "splitOnce" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "splitOnce" ((PVar "sep") (PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "sep")))) (EVar "s"))))) (EApp (EApp (EVar "indexOf") (EVar "sep")) (EVar "s"))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -2400,6 +2458,8 @@ propRows =
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
 (DFunDef false "toFixed" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToFixed") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
+(DTypeSig true "toSignificant" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
+(DFunDef false "toSignificant" ((PVar "digits") (PVar "x")) (EApp (EApp (EVar "floatToSignificant") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EMethodRef "min") (ELit (LInt 100))) (EVar "digits")))) (EVar "x")))
 (DTypeSig true "groupThousands" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "groupThousands" ((PVar "n")) (EApp (EVar "groupSigned") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "groupSigned" (TyFun (TyCon "String") (TyCon "String")))
@@ -2494,6 +2554,8 @@ propRows =
 (DFunDef false "firstLine" ((PVar "s")) (EMatch (EApp (EVar "lines") (EVar "s")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "l") PWild) () (EVar "l"))))
 (DTypeSig true "cutBetween" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cutBetween" ((PVar "start") (PVar "end") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "start")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "start anchor `")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString "` not found"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "start")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "bodyStart")) (EVar "end")) (EVar "s")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "end anchor `")) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "` not found after start"))))) (arm (PCon "Some" (PVar "j")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "bodyStart")) (EVar "j")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "j") (EApp (EVar "stringLength") (EVar "end")))) (EVar "s")))))))))))
+(DTypeSig true "splitOnce" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "splitOnce" ((PVar "sep") (PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EApp (EVar "take") (EVar "i")) (EVar "s")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "sep")))) (EVar "s"))))) (EApp (EApp (EVar "indexOf") (EVar "sep")) (EVar "s"))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

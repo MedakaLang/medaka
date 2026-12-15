@@ -161,6 +161,7 @@ support.stage_count stagePrefix "[stage]\t" unspellable	1
 support.util fallthroughName "$fallthrough" unspellable	1
 support.util setRefName "$setRef" unspellable	1
 tools.doc headArgName "_" spellable	1
+tools.doctest EVar "debug" spellable	1
 tools.doctest engineName "eval" spellable	1
 tools.doctest engineName "native" spellable	1
 tools.doctest engineName "vm" spellable	1

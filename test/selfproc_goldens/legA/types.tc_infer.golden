@@ -17,6 +17,7 @@ blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 boolOp : DynCtx -> Mono -> Mono -> Mono
 buildTupleCallHint : String -> List Expr -> Expr -> Expr -> (String, Option (Loc, String))
+callMeantHelp : TcEnv -> List Pat -> Option String
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
 checkDeferredMatches : ModuleCtx -> List (Mono, List Arm, Option Loc) -> Unit
@@ -44,6 +45,7 @@ flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr
 flowTypedAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> (FieldAssign, Mono) -> Unit
 forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
+functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
@@ -78,6 +80,7 @@ inferInfix : TcEnv -> String -> Expr -> Expr -> Mono
 inferIntRange : TcEnv -> Expr -> Expr -> Mono -> Mono
 inferLam : TcEnv -> List Pat -> Expr -> Mono
 inferLamChecked : TcEnv -> Option Mono -> List Pat -> Expr -> Mono
+inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
 inferLastStmt : TcEnv -> DoStmt -> Mono
 inferLet : TcEnv -> Bool -> Pat -> Expr -> Expr -> Mono
 inferLetBinds : TcEnv -> List (LetBind, (String, BindingSummary)) -> List (Option ScopeId)
@@ -115,6 +118,7 @@ isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isExemptInPlaceSetIndex : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
+isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
 negateOp : DynCtx -> Mono -> Mono
@@ -125,10 +129,12 @@ numArithOp : DynCtx -> Mono -> Mono -> Mono
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 ordCompareOp : DynCtx -> Mono -> Mono -> Mono
+otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 patIsVar : Pat -> Bool
 peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
+plainParameters : List Pat -> Option (List String)
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 publishProducedResults : DynCtx -> BindingSummary -> List (Option Loc, Mono) -> Unit

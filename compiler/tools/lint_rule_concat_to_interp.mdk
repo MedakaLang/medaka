@@ -34,7 +34,7 @@ import frontend.ast.{
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, anyList}
+import support.util.{anyList, contains, listLen}
 import tools.printer.{exprToString}
 import tools.lint_core.{
   Applicability(..),
@@ -55,16 +55,19 @@ import tools.lint_core.{
   fixLater,
   mkVisitorRule,
 }
-import list.{somes}
+import list.{last, somes}
 import tools.lint_shared.{
   bindingOf,
   rebinds,
   childExprs,
   declHeadHits,
+  parenSpan,
+  replaceSpan,
   replaceFix,
   ruleNameConcatToInterp,
   tightSpan,
   unwrapLoc,
+  usesPreludeName,
 }
 
 export
@@ -179,9 +182,45 @@ concatChainOf _ = None
 -- One rewritten node per maximal chain, with the chain's span.  The search
 -- ends at a chain that fired and at an interpolated string, which answers no
 -- hit: a chain inside a hole could only become a nested interpolation.
-concatChainPick : Expr -> Option (Option (Expr, Option Loc), List Expr)
-concatChainPick (EStringInterp _) = Some (None, [])
-concatChainPick e = map (e2 => (Some (e2, tightSpan e), [])) (concatChainOf e)
+-- A hit is the rewritten chain, the span its fix replaces, where the finding
+-- points, and the brackets around the chain when it is written in parentheses.
+-- The span comes from the operands and is missing when one of them carries no
+-- location (a field access); the finding then points from the first located
+-- operand to the last, so it lands on the chain, not on its declaration.  The
+-- chain is picked at its bracketing node when there is one, because an
+-- interpolated string is atomic and takes the brackets with it.
+data ChainHit = ChainHit {
+  chRewritten : Expr,
+  chSpan : Option Loc,
+  chAt : Option Loc,
+  chBrackets : Option Loc,
+}
+
+concatChainPick : FileFacts -> Expr -> Option (Option ChainHit, List Expr)
+concatChainPick _ (EStringInterp _) = Some (None, [])
+concatChainPick facts (ELoc l inner)
+  | parenSpan facts l =
+    map (e2 => (Some (chainHit e2 (Some l) core), [])) (concatChainOf core)
+  | otherwise = None
+  where
+    core = unwrapLoc inner
+concatChainPick _ e =
+  map (e2 => (Some (chainHit e2 None e), [])) (concatChainOf e)
+
+chainHit : Expr -> Option Loc -> Expr -> ChainHit
+chainHit rewritten brackets chain = ChainHit {
+  chRewritten = rewritten,
+  chSpan = tightSpan chain,
+  chAt = orElseLoc (tightSpan chain) (operandsSpan chain),
+  chBrackets = brackets,
+}
+
+operandsSpan : Expr -> Option Loc
+operandsSpan e =
+  let locs = filterMap tightSpan (concatOperands e)
+  match (locs, last locs)
+    ((Loc f sl sc _ _) :: _, Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
+    _ => None
 
 ruleConcatToInterp : StdlibIndex ->
   String ->
@@ -193,18 +232,46 @@ ruleConcatToInterp idx _ facts _ _ = [OnDecl (concatToInterpAt idx facts)]
 
 concatToInterpAt : StdlibIndex -> FileFacts -> Ctx -> Decl -> List Finding
 concatToInterpAt idx facts ctx d =
-  map (concatToInterpHit idx facts ctx) (somes (declHeadHits concatChainPick d))
+  map
+    (concatToInterpHit idx facts ctx)
+    (somes (declHeadHits (concatChainPick facts) d))
 
-concatToInterpHit : StdlibIndex ->
-  FileFacts ->
-  Ctx ->
-  (Expr, Option Loc) ->
-  Finding
-concatToInterpHit idx facts ctx (rewritten, span) =
+concatToInterpHit : StdlibIndex -> FileFacts -> Ctx -> ChainHit -> Finding
+concatToInterpHit idx facts ctx hit =
+  let rewritten = holeValues idx facts hit.chRewritten
   concatToInterpFinding
-    (orElseLoc span ctx.ctxSpan)
+    (orElseLoc hit.chAt ctx.ctxSpan)
     rewritten
-    (fixLater (_ => concatToInterpFix idx facts ctx span rewritten))
+    (fixLater (_ =>
+      concatToInterpFix
+        idx
+        facts
+        ctx
+        (replaceSpan (bindingOf rewritten) hit.chBrackets hit.chSpan)
+        rewritten))
+
+-- A hole renders its value with `display`, which on an `Int`, a `Float` or a `Char` is
+-- the prelude's `intToString`, `floatToString` or `charToStr`.  A hole holding one of
+-- those, or `display`, applied to a value holds the value instead.  A call whose head
+-- the file rebinds keeps its place.
+holeValues : StdlibIndex -> FileFacts -> Expr -> Expr
+holeValues idx facts (EStringInterp parts) =
+  EStringInterp (map (holeValuePart idx facts) parts)
+holeValues _ _ e = e
+
+holeValuePart : StdlibIndex -> FileFacts -> InterpPart -> InterpPart
+holeValuePart idx facts (InterpExpr e) = InterpExpr (holeValue idx facts e)
+holeValuePart _ _ p = p
+
+holeValue : StdlibIndex -> FileFacts -> Expr -> Expr
+holeValue idx facts e = match unwrapLoc e
+  EApp f x if isDisplayConversion f && usesPreludeName idx facts f => x
+  _ => e
+
+isDisplayConversion : Expr -> Bool
+isDisplayConversion f = match unwrapLoc f
+  EVar n => contains n ["intToString", "floatToString", "charToStr", "display"]
+  _ => False
 
 concatToInterpFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding
 concatToInterpFinding loc rewritten fix = Finding {

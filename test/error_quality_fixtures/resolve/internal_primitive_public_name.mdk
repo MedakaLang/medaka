@@ -1,0 +1,2 @@
+-- `u8ToInt` is the runtime's primitive; the library's name for it is `u8.toInt`.
+main = println (debug (u8ToInt (255 : U8)))

@@ -4278,7 +4278,7 @@ IDENT "depth"
 LPAREN
 UPPER "HoleFrame"
 IDENT "flavor"
-IDENT "start"
+IDENT "quote"
 INT 1
 RPAREN
 NEWLINE
@@ -7240,7 +7240,7 @@ IDENT "pos"
 PLUS
 INT 1
 RPAREN
-IDENT "pos"
+IDENT "opener"
 IDENT "depth"
 UPPER "CodeFrame"
 UPPER "PlainLiteral"
@@ -7259,7 +7259,7 @@ IDENT "pos"
 PLUS
 INT 1
 RPAREN
-IDENT "pos"
+IDENT "opener"
 IDENT "depth"
 UPPER "CodeFrame"
 UPPER "TripleLiteral"

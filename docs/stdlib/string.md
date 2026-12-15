@@ -338,9 +338,22 @@ toFloat s
 The floating-point number written in `s`, or `None` when `s` is not
 one.
 
+The whole of `s` must be the number. Decimal notation with an optional
+exponent is accepted, and so is everything else the C library reads as a
+number: a hexadecimal float such as "0x10", the words "inf", "infinity"
+and "nan" in any letter case, and white space before the number (none
+after it). A caller that wants decimal notation alone checks the
+characters first.
+
 ```medaka
 > toFloat "3.5"
 Some 3.5
+> toFloat "1e3"
+Some 1000.0
+> toFloat "0x10"
+Some 16.0
+> toFloat "3.5 "
+None
 > toFloat "nope"
 None
 ```
@@ -370,6 +383,40 @@ negative value that rounds to zero keeps its `-`.
 "2"
 > toFixed (-3) 7.5
 "8"
+```
+
+### `toSignificant`
+
+```
+toSignificant : Int -> Float -> String
+toSignificant digits x
+```
+
+`x` written with at most `digits` significant digits, the digit count
+first, as C and Python write `%.6g`.
+
+The digits are rounded from the exact binary value of `x`, not from its
+shortest decimal form, and an exact tie goes to the even digit. The text is
+in fixed notation when the decimal exponent of the rounded value is from `-4`
+up to one below `digits`, and in exponent notation otherwise, with a sign and
+at least two exponent digits. Trailing zeros are dropped, and the point with
+them. A `digits` below `1` counts as `1` and one above `100` as `100`. Zero
+is `0` and negative zero is `-0`; `NaN` and the infinities print as
+`floatToString` prints them.
+
+```medaka
+> toSignificant 6 3.14159265
+"3.14159"
+> toSignificant 6 2.0
+"2"
+> toSignificant 6 1000000.0
+"1e+06"
+> toSignificant 3 1234567.0
+"1.23e+06"
+> toSignificant 6 0.00001
+"1e-05"
+> toSignificant 1 2.5
+"2"
 ```
 
 ### `groupThousands`
@@ -926,6 +973,24 @@ Ok ("a", "", "c")
 Err "start anchor `[` not found"
 > cutBetween "[" "]" "a]b[c"
 Err "end anchor `]` not found after start"
+```
+
+### `splitOnce`
+
+```
+splitOnce : String -> String -> Option (String, String)
+splitOnce sep s
+```
+
+Splits `s` at the first `sep`, giving the text before it and the text
+after it, or `None` when `sep` does not occur. An empty `sep` splits at
+the start.
+
+```medaka
+> splitOnce "=" "key=a=b"
+Some ("key", "a=b")
+> splitOnce "=" "key"
+None
 ```
 
 ### `replaceAll`

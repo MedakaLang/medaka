@@ -147,7 +147,8 @@ roster = [
   ("byteparser", Runs 51),
   ("byteparser_test", Runs 19),
   ("bytes", Runs 93),
-  ("bytes_test", Runs 11),
+  ("bytes_stack_test", Runs 1),
+  ("bytes_test", Runs 10),
   ("container_alloc_test", Refused 0 (externs ["allocBytes"])),
   ("core", DoctestsSkipped 36 "(issue #1334)"),
   ("core_stack_test", Runs 8),
@@ -166,11 +167,13 @@ roster = [
   ("diff", Runs 7),
   ("diff_stack_test", Runs 4),
   ("diff_test", Runs 18),
-  ("file", NoAssertions),
+  ("file", Runs 1),
   ("file_mode", Runs 3),
   (
     "file_test",
-    Refused 0 (externs ["fileOpenReadRaw", "fileOpenWriteRaw"]),
+    Refused
+      0
+      (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw"]),
   ),
   (
     "fs",
@@ -279,6 +282,7 @@ roster = [
         "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
     ],
   ),
+  ("test_test", Runs 5),
   (
     "test_process",
     Refused 0 (externs ["runCommand", "runCommandBatch"]),

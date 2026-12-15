@@ -1,0 +1,7 @@
+size : Map String Int -> Int
+size _ = 0
+
+keep : Bytes -> Set Int
+keep b = keep b
+
+main = println "x"

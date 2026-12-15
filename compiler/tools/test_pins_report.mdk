@@ -1,7 +1,7 @@
 -- Command-layer grading for the typed known-red ledger. Engine runners return
 -- raw outcomes; this module attaches a verdict without changing those outcomes.
 
-import tools.doctest.{ExResult(..)}
+import tools.doctest.{ExResult(..), withoutPrinted}
 import tools.prop_runner.{
   PropResult,
   PropStatus(..),
@@ -71,8 +71,8 @@ gradeTest index file (engine, name, line, raw) =
 
 testObservation : ExResult -> PinObservation
 testObservation (Pass _ _) = PinPassed
-testObservation (Fail detail _ _) = PinAssertionFailure detail
-testObservation (Errored detail) = PinRuntimeError detail
+testObservation (Fail detail _ _) = PinAssertionFailure (withoutPrinted detail)
+testObservation (Errored detail) = PinRuntimeError (withoutPrinted detail)
 
 export
 gradedPropRaw : GradedProp -> PropResult

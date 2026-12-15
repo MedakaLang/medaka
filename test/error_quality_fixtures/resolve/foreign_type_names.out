@@ -1,0 +1,32 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:1:7: unknown type `Integer`; did you mean `Int`?
+  |
+1 | half : Integer -> Double
+  |        ^
+  help: did you mean `Int`?
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:1:18: unknown type `Double`; did you mean `Float`?
+  |
+1 | half : Integer -> Double
+  |                   ^
+  help: did you mean `Float`?
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:4:8: unknown type `Boolean`; did you mean `Bool`?
+  |
+4 | known : Boolean
+  |         ^
+  help: did you mean `Bool`?
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:5:8: unbound variable `true`; did you mean `True`?
+  |
+5 | known = true
+  |         ^
+  help: did you mean `True`?
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:7:23: unknown interface `Show`; did you mean `Debug`?
+  |
+7 | shown : Show a => a -> Str
+  |                        ^
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:7:23: unknown type `Str`; did you mean `String`?
+  |
+7 | shown : Show a => a -> Str
+  |                        ^
+  help: did you mean `String`?

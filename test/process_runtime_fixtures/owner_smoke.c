@@ -128,7 +128,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(error_code(mdk_process_start((long long)nulstr,nil(),str("/tmp"),nil(),3,3,3))==0);
   CHECK(error_code(start("relative",nil(),"/tmp",nil(),0))==0);
   CHECK(error_code(start("/bin/true",nil(),"relative",nil(),0))==0);
-  CHECK(error_code(mdk_process_start(str("/bin/true"),nil(),str("/tmp"),nil(),5,3,3))==0);
+  CHECK(error_code(mdk_process_start(str("/bin/true"),nil(),str("/tmp"),nil(),7,3,3))==0);
   long long missing=start("/not-a-medaka-program",nil(),"/tmp",nil(),0);
   CHECK(error_code(missing)==4); CHECK((field(field(missing,1),2)>>1)==ENOENT);
   missing=start("/bin/true",nil(),"/not-a-medaka-directory",nil(),0);

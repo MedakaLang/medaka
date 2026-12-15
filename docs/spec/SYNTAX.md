@@ -192,8 +192,18 @@ so they never reject one. It is never silently decoded to the bare letter.
 
 Every plain or triple-quoted string, including the final text segment after an
 interpolation, requires its matching closing quote delimiter. EOF before that
-delimiter is `L-UNTERMINATED-STRING`; it does not supply an implicit closing
-string or interpolation-end token.
+delimiter is `L-UNTERMINATED-STRING`, located at the opening quote of the string
+(for a string with interpolations, the quote that opens the whole string), as a raw
+literal's is at its `r`; it does not supply an implicit closing string or
+interpolation-end token.
+
+A `"` directly after the closing `"""` of a triple-quoted string, plain or raw, is
+`L-QUOTE-AFTER-BLOCK`, located at that quote. The string has already ended at its first
+`"""`, so the fourth quote would open a second string that takes the following code as
+its text. To end the text with a quote, write `\"` before the closing `"""` in a plain
+triple-quoted string; a raw one cannot end its text with `"`. A string may still start
+with a quote (`""""a"""` is `"a`), and two strings with a space between them are two
+strings.
 
 **The unicode escape is *always* braced.** The fixed-width `\uXXXX` spelling other
 languages use (no braces, exactly four hex digits) is **not** Medaka syntax — only
@@ -1688,6 +1698,10 @@ main =
 
 -- > 1 + 1        -- doctest side-channel: `-- > expr` then the expected value
 -- 2
+-- > match 1 + 1  -- an input line indented under the one above continues it
+-- >   2 => "two"
+-- >   _ => "other"
+-- "two"
 main = println "ok"
 ```
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1661
+source_lines=1687
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -702,6 +702,32 @@ typeOnlyCtors (UseName ns) exp = match singleImportName ns
   Some name => ctorsOfNamedType exp name
   None => []
 typeOnlyCtors _ _ = []
+
+-- The constructors an import of [prog] asks for with `T(..)` on a type its
+-- module exports abstractly, or on a `newtype`, whose constructor no module
+-- exports.  The import is refused (`NoExportedConstructors`), and each later
+-- occurrence of one of these names is the same fault, so resolve reports it
+-- once, at the import.
+export
+refusedAbstractCtors : OrdMap ModuleExports -> List Decl -> List String
+refusedAbstractCtors known prog =
+  flatMap
+    (p => match findExports (useModId p) known
+      Some exp => refusedInPath p exp
+      None => [])
+    (carriedPaths FullView prog)
+
+refusedInPath : UsePath -> ModuleExports -> List String
+refusedInPath (UseGroup _ members) exp =
+  flatMap
+    (m => match m
+      UseMember t True _ _ =>
+        filterMap
+          (row => if snd row == t then Some (fst row) else None)
+          (exp.expAbstractCtors ++ exp.expNewtypeCtors)
+      _ => [])
+    members
+refusedInPath _ _ = []
 
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 ctorsOfNamedType exp name
@@ -1830,6 +1856,11 @@ overPubUse coreExp known f path =
 (DFunDef false "typeOnlyCtors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm PWild () (EListLit))))) (EVar "members")))
 (DFunDef false "typeOnlyCtors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "typeOnlyCtors" (PWild PWild) (EListLit))
+(DTypeSig true "refusedAbstractCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "refusedAbstractCtors" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "p"))) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "refusedInPath") (EVar "p")) (EVar "exp"))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EVar "carriedPaths") (EVar "FullView")) (EVar "prog"))))
+(DTypeSig false "refusedInPath" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "refusedInPath" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "t") (PCon "True") PWild PWild) () (EApp (EApp (EVar "filterMap") (ELam ((PVar "row")) (EIf (EBinOp "==" (EApp (EVar "snd") (EVar "row")) (EVar "t")) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "row"))) (EVar "None")))) (EBinOp "++" (EFieldAccess (EVar "exp") "expAbstractCtors") (EFieldAccess (EVar "exp") "expNewtypeCtors")))) (arm PWild () (EListLit))))) (EVar "members")))
+(DFunDef false "refusedInPath" (PWild PWild) (EListLit))
 (DTypeSig false "ctorsOfNamedType" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "ctorsOfNamedType" ((PVar "exp") (PVar "name")) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2166,6 +2197,11 @@ overPubUse coreExp known f path =
 (DFunDef false "typeOnlyCtors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm PWild () (EListLit))))) (EVar "members")))
 (DFunDef false "typeOnlyCtors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "typeOnlyCtors" (PWild PWild) (EListLit))
+(DTypeSig true "refusedAbstractCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "refusedAbstractCtors" ((PVar "known") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "p"))) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "refusedInPath") (EVar "p")) (EVar "exp"))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EVar "carriedPaths") (EVar "FullView")) (EVar "prog"))))
+(DTypeSig false "refusedInPath" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "refusedInPath" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "t") (PCon "True") PWild PWild) () (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "row")) (EIf (EBinOp "==" (EApp (EVar "snd") (EVar "row")) (EVar "t")) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "row"))) (EVar "None")))) (EBinOp "++" (EFieldAccess (EVar "exp") "expAbstractCtors") (EFieldAccess (EVar "exp") "expNewtypeCtors")))) (arm PWild () (EListLit))))) (EVar "members")))
+(DFunDef false "refusedInPath" (PWild PWild) (EListLit))
 (DTypeSig false "ctorsOfNamedType" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "ctorsOfNamedType" ((PVar "exp") (PVar "name")) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))

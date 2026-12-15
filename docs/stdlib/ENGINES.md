@@ -44,8 +44,10 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `readExactly` | refused | real | refused | real | real | real |
 | `fileOpenReadRaw` | refused | real | refused | real | refused | real |
 | `fileOpenWriteRaw` | refused | real | refused | real | refused | real |
+| `fileOpenAppendRaw` | refused | real | refused | real | refused | real |
 | `fileReadRaw` | refused | real | refused | real | refused | real |
 | `fileWriteRaw` | refused | real | refused | real | refused | real |
+| `fileWriteBlockRaw` | refused | real | refused | real | refused | real |
 | `fileSeekReadRaw` | refused | real | refused | real | refused | real |
 | `fileSeekWriteRaw` | refused | real | refused | real | refused | real |
 | `fileCloseReadRaw` | refused | real | refused | real | refused | real |
@@ -145,6 +147,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `hashStringHex` | real | real | real | real | refused | real |
 | `hashFile` | refused | real | refused | real | refused | real |
 | `byteBlockWriteStdout` | canned | real | canned | real | real | real |
+| `byteBlockWriteStderr` | canned | real | real | real | real | real |
 | `processSubmitRaw` | refused | refused | refused | real | refused | policy |
 | `processStartRaw` | refused | refused | refused | real | refused | policy |
 | `processRetryStartRaw` | refused | refused | refused | real | refused | policy |

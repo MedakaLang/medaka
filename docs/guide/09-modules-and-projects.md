@@ -36,6 +36,10 @@ import greet.*  -- every export
 main = println hello
 ```
 
+`import greet.hello` always means the name `hello` of the module `greet`. A
+module in a subdirectory has a dotted name, and the other shapes import it:
+`import net.http.{get}`, `import net.http.*` or `import net.http as H`.
+
 Day to day, use `import greet.hello` and `import greet.{hello, bye}`. A selective
 import documents what the file uses. `import greet.*` is convenient for a small
 module and worth dropping once the module grows: a later addition to `greet.mdk`
@@ -119,7 +123,7 @@ not work either, because only aliases support the `Module.name` qualifier:
 
 ```
 ./main.mdk:3:15: unbound variable `greet`: `greet` is an imported module, not a value; write
-`import greet.{name}` to bind what you need
+`import greet.{name}` to bind a name of it, or `import greet as M` and `M.name`
 ```
 
 What any import does, including this one, is bring the module's `impl`s into scope
@@ -261,7 +265,10 @@ to `medaka.toml`. A larger one can nest them, since a module's name comes from i
 path. `medaka.toml` can also list `[dependencies]` on other projects, by path or by
 git commit, and `[foreign-libraries]` to link against. Advanced Topics covers both, in
 [Projects with Dependencies](../advanced/projects-with-dependencies.md) and
-[Calling C](../advanced/foreign-functions.md). Every section and key the compiler
+[Calling C](../advanced/foreign-functions.md). A project that must build the same
+way everywhere, such as one whose CI installs a compiler release, can name that
+release with `medaka = "0.1.0-preview.3"` under `[package]`; every command then
+refuses to run it with any other release. Every section and key the compiler
 reads from `medaka.toml` is listed in the
 [manifest schema](../spec/MANIFEST.md).
 

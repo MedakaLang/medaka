@@ -51,6 +51,7 @@ import types.tc_mono.{
   effectRowRoots,
   expectedParamTypes,
   funArity,
+  headMonoNode,
   headTyconNameMono,
   joinCellOf,
   litType,
@@ -84,6 +85,8 @@ import types.tc_diag_text.{
   i64RangeText,
   locKey,
   nonExhaustiveMatchWarning,
+  lambdaCallMeantHelp,
+  lambdaWhereValueMsg,
   notAFunctionHint,
   notAFunctionMsg,
   notAFunctionMsgFor,
@@ -287,7 +290,7 @@ import frontend.ast.{
   Route(..),
   TabKey(..),
   Ty(..),
-  TyConOrigin,
+  TyConOrigin(..),
   intMinLiteralHelp,
   intMinLiteralMsg,
   isI64Head,
@@ -712,21 +715,47 @@ isExemptInPlaceSetIndex t e = match headTyconNameMono t
   None => False
 
 -- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
--- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.
+-- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.  A
+-- discarded `test.Expectation` is a check its test would skip, so its help names
+-- `expectAll`.  None of the three carries the `let _ =` edit as a machine fix, which an
+-- editor applies unread.
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 pushDiscardedValueError mctx nt e =
-  let help = match headTyconNameMono nt
-    Some "Result" =>
-      "propagate the error, or name the discard with `bestEffort \"<reason>\"`"
-    Some "Option" => "handle the `None` case, rather than discarding the value"
-    _ => "bind it with `let _ = ...` if dropping the value is intentional"
+  let (help, fix) = match headTyconNameMono nt
+    Some "Result" => (
+      "propagate the error, or name the discard with `bestEffort \"<reason>\"`",
+      None,
+    )
+    Some "Option" => (
+      "handle the `None` case, rather than discarding the value",
+      None,
+    )
+    _ => otherDiscardHelp nt e
   pushTypeErrorHelpFixAt
     mctx
     TDiscardedValue
     (exprSpanLoc e)
     (discardedValueMsg "`\{ppMono nt}`")
     help
-    (discardedValueFix (exprLoc e))
+    fix
+
+otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
+otherDiscardHelp nt e
+  | isTestExpectation nt = (
+    "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | otherwise = (
+    "bind it with `let _ = ...` if dropping the value is intentional",
+    discardedValueFix (exprLoc e),
+  )
+
+-- The stdlib's `test.Expectation`, matched by origin so that a program's own type of
+-- that name keeps the general help.
+isTestExpectation : Mono -> Bool
+isTestExpectation t = match headMonoNode t
+  TCon "Expectation" (OriginModule "test") => True
+  _ => False
 
 pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueDesc mctx desc e =
@@ -1591,6 +1620,7 @@ beginsWithSpan None _ = False
 -- application spine (no lambda-argument or shadow-head special case, which
 -- keep `inferAppExpr`'s arms), and only then does the order change.  Every
 -- other program is inferred in the plain order, so no diagnostic moves.
+export
 inferExpected : TcEnv -> Expr -> Mono -> Mono
 inferExpected env (ELoc l e) expected =
   inferExpected (envAt (Some l) env) e expected
@@ -1604,7 +1634,9 @@ inferExpected env (ELam pats body) expected = match normalize expected
       (Some (normalize expected))
       pats
       body
-  _ => infer env (ELam pats body)
+  want => match headTyconNameMono want
+    Some _ => inferLamWhereValue env pats body want
+    None => infer env (ELam pats body)
 inferExpected env e expected =
   -- The order only matters when an ARROW ROW sits inside a type-constructor
   -- slot (that is the only thing the variance gate compares), so a purely
@@ -1623,6 +1655,48 @@ inferExpected env e expected =
         inferAppResultFirst env hd args expected
   else
     infer env e
+
+-- The lambda stands where the type expected has a concrete head that is no
+-- arrow, so the two cannot meet.  It is reported as what it is, a lambda where
+-- no function is expected, and not as the pair of types `unify` would print
+-- (`a -> b -> T vs U`), which does not say which side the lambda is.  This is
+-- the twin of `inferAppNotFunction`, which reports a non-function that is
+-- applied.  The lambda is still inferred, for the errors inside it, and the
+-- expected type is the result, so the pair is not reported a second time.
+inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
+inferLamWhereValue env pats body want =
+  let mctx = env.teDyn.dcModule
+  let msg =
+    lambdaWhereValueMsg (plainParameters pats) (listLen pats) (ppMono want)
+  match callMeantHelp env pats
+    Some help =>
+      pushTypeErrorHelpFixAt mctx TTypeMismatch mctx.mcLoc msg help None
+    None => pushTypeError mctx TTypeMismatch msg
+  let _ = inferLam env pats body
+  want
+
+-- The names of [pats] when each of them is a plain name.
+plainParameters : List Pat -> Option (List String)
+plainParameters [] = Some []
+plainParameters ((PVar x _ _) :: rest) = map (x :: _) (plainParameters rest)
+plainParameters _ = None
+
+-- A lambda whose first parameter is spelled as a function in scope, with more
+-- parameters after it, reads as a call of that function written without the
+-- parentheses its lambda argument needs.
+callMeantHelp : TcEnv -> List Pat -> Option String
+callMeantHelp env ((PVar f _ _) :: rest) = match (
+  map functionScheme (lookupVar env f),
+  plainParameters rest,
+)
+  (Some True, Some (p :: ps)) => Some (lambdaCallMeantHelp f (p :: ps))
+  _ => None
+callMeantHelp _ _ = None
+
+functionScheme : Scheme -> Bool
+functionScheme s = match normalize (schemeMono s)
+  TFun _ _ _ => True
+  _ => False
 
 -- the application spine of [e]: its head and its arguments in order, looking
 -- through the location wrappers that sit between one application node and

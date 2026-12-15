@@ -88,6 +88,7 @@ currentEvalFile : Ref String
 currentEvalLoc : Ref Loc
 declImplEntries : Option DispositionTable -> EvalEnv (Value a) -> List ((String, String, String), List Int) -> Decl -> List (String, (Int, Value a))
 defaultNamesOf : IfaceMethod -> List String
+descriptorLink : String -> Int -> <FileRead | a> Option String
 dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
@@ -341,6 +342,7 @@ pByteBlockMake : Value a -> <a> Value a
 pByteBlockSetUnsafe : Value a -> Value a -> Value a -> <a> Value a
 pByteBlockToIntArray : Value a -> <a> Value a
 pByteBlockToString : Value a -> <a> Value a
+pByteBlockWriteStderr : Value a -> <Stderr | a> Value a
 pByteBlockWriteStdout : Value a -> <a> Value a
 pByteBlockWriteStdoutIO : Value a -> <Stdout | a> Value a
 pBytesToFloat64 : Value a -> Value a -> <a> Value a
@@ -372,17 +374,20 @@ pFileCloseRead : Value a -> Value a -> <FileRead | a> Value a
 pFileCloseWrite : Value a -> Value a -> <FileWrite | a> Value a
 pFileExists : Value a -> <FileRead | a> Value a
 pFileMode : Value a -> <FileRead | a> Value a
+pFileOpenAppend : Value a -> <FileWrite | a> Value a
 pFileOpenRead : Value a -> <FileRead | a> Value a
 pFileOpenWrite : Value a -> <FileWrite | a> Value a
 pFileRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
 pFileSeekRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
 pFileSeekWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pFileWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
+pFileWriteBlock : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pFixedToInt : Value a -> <a> Value a
 pFloatRem : Value a -> Value a -> <a> Value a
 pFloatToBytes64 : Value a -> <a> Value a
 pFloatToFixed : Value a -> Value a -> <a> Value a
 pFloatToInt : Value a -> <a> Value a
+pFloatToSignificant : Value a -> Value a -> <a> Value a
 pFloatToString : Value a -> <a> Value a
 pFloor : Value a -> <a> Value a
 pFlushStdout : Value a -> <a> Value a

@@ -251,8 +251,13 @@ filterEmpty (s :: rest) =
    `.git/**` matches `.git/objects/x` and not `.git/.hidden/x`. `**` inside
    a longer segment acts as `*`. A pattern ending in `/` names directories
    and matches only a path ending in `/`; a pattern without one ignores a
-   trailing `/` on the path. There are no braces, character classes or
-   escapes. The empty pattern matches only the empty path.
+   trailing `/` on the path. The empty pattern matches only the empty path.
+
+   A class matches one character: `[abc]` one of those listed, `[a-z]` one
+   in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
+   the `[`, or after its `!` or `^`, is listed rather than closing the
+   class, and a `[` that no `]` closes is matched as written. There are no
+   braces or escapes.
 
    > matchGlob "*.mdk" "a.mdk"
    True
@@ -307,7 +312,19 @@ filterEmpty (s :: rest) =
    > matchGlob "" "a"
    False
    > matchGlob "*a*a*a*a*a*a*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   False -}
+   False
+   > matchGlob "*.[ch]" "main.h"
+   True
+   > matchGlob "file[0-9].txt" "file7.txt"
+   True
+   > matchGlob "[!.]*" ".hidden"
+   False
+   > matchGlob "[^a-c]x" "dx"
+   True
+   > matchGlob "[]a]" "]"
+   True
+   > matchGlob "a[" "a["
+   True -}
 export
 matchGlob : String -> String -> Bool
 matchGlob pattern path =
@@ -333,43 +350,82 @@ skipSegment dir ps (x :: xs) =
   (not (startsWith "." x) || isEmpty xs && not dir)
     && matchSegments dir ("**" :: ps) xs
 
+-- One piece of a segment's pattern: `*`, `?`, a character to match as
+-- written, or a class, negated or not, as its ranges.
+data GlobPiece = AnyRun | AnyOne | Exactly Char | OneOf Bool (List (Char, Char))
+
 -- Matches one segment by tracking every pattern position the text read so far
 -- can leave unmatched, so the cost is the text length times the pattern
 -- length however many `*` the pattern holds. A run of `*` counts as one.
 matchChars : List Char -> List Char -> Bool
 matchChars pat cs =
-  let pa = arrayFromList (collapseStars pat)
+  let pa = arrayFromList (globPieces pat)
   matchRun pa (closeStars pa [0]) cs
 
-collapseStars : List Char -> List Char
-collapseStars ('*' :: '*' :: ps) = collapseStars ('*' :: ps)
-collapseStars (p :: ps) = p :: collapseStars ps
-collapseStars [] = []
+globPieces : List Char -> List GlobPiece
+globPieces ('*' :: '*' :: ps) = globPieces ('*' :: ps)
+globPieces ('*' :: ps) = AnyRun :: globPieces ps
+globPieces ('?' :: ps) = AnyOne :: globPieces ps
+globPieces ('[' :: ps) = match classAfter ps
+  Some (piece, rest) => piece :: globPieces rest
+  None => Exactly '[' :: globPieces ps
+globPieces (p :: ps) = Exactly p :: globPieces ps
+globPieces [] = []
 
-matchRun : Array Char -> List Int -> List Char -> Bool
+-- The class whose `[` precedes `ps`, with what follows its `]`, or `None` when
+-- no `]` closes it.
+classAfter : List Char -> Option (GlobPiece, List Char)
+classAfter ('!' :: ps) = classMembers True ps
+classAfter ('^' :: ps) = classMembers True ps
+classAfter ps = classMembers False ps
+
+-- A `]` first is a member; any later one closes the class.
+classMembers : Bool -> List Char -> Option (GlobPiece, List Char)
+classMembers negated (']' :: ps) = classRanges negated [(']', ']')] ps
+classMembers negated ps = classRanges negated [] ps
+
+classRanges : Bool ->
+  List (Char, Char) ->
+  List Char ->
+  Option (GlobPiece, List Char)
+classRanges _ _ [] = None
+classRanges negated acc (']' :: rest) = Some (OneOf negated acc, rest)
+classRanges negated acc (lo :: '-' :: hi :: rest)
+  | hi /= ']' = classRanges negated ((lo, hi) :: acc) rest
+classRanges negated acc (c :: rest) = classRanges negated ((c, c) :: acc) rest
+
+matchRun : Array GlobPiece -> List Int -> List Char -> Bool
 matchRun _ [] _ = False
 matchRun pa states [] = any (== arrayLength pa) states
 matchRun pa states (c :: cs) =
   matchRun pa (closeStars pa (stepStates pa c states)) cs
 
 -- Adds, after each position at a `*`, the position that skips it.
-closeStars : Array Char -> List Int -> List Int
+closeStars : Array GlobPiece -> List Int -> List Int
 closeStars pa states = dedupeRuns (flatMap (skipStar pa) states)
 
-skipStar : Array Char -> Int -> List Int
-skipStar pa i =
-  if i < arrayLength pa && arrayGetUnsafe i pa == '*' then [i, i + 1] else [i]
+skipStar : Array GlobPiece -> Int -> List Int
+skipStar pa i = match pieceAt pa i
+  Some AnyRun => [i, i + 1]
+  _ => [i]
 
-stepStates : Array Char -> Char -> List Int -> List Int
+pieceAt : Array GlobPiece -> Int -> Option GlobPiece
+pieceAt pa i = if i < arrayLength pa then Some (arrayGetUnsafe i pa) else None
+
+stepStates : Array GlobPiece -> Char -> List Int -> List Int
 stepStates pa c states = dedupeRuns (flatMap (stepState pa c) states)
 
-stepState : Array Char -> Char -> Int -> List Int
-stepState pa c i
-  | i >= arrayLength pa = []
-  | otherwise = match arrayGetUnsafe i pa
-    '*' => [i]
-    '?' => [i + 1]
-    p => if p == c then [i + 1] else []
+stepState : Array GlobPiece -> Char -> Int -> List Int
+stepState pa c i = match pieceAt pa i
+  None => []
+  Some AnyRun => [i]
+  Some AnyOne => [i + 1]
+  Some (Exactly p) => if p == c then [i + 1] else []
+  Some (OneOf negated ranges) =>
+    if any ((lo, hi) => lo <= c && c <= hi) ranges /= negated then
+      [i + 1]
+    else
+      []
 
 -- The positions arrive in order, so equal ones are adjacent.
 dedupeRuns : List Int -> List Int

@@ -6,10 +6,10 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  stat, walkDir, walkFiles, walkFilesSkipping
+  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
-import string.{contains, drop, endsWith, startsWith}
+import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
@@ -1155,12 +1155,30 @@ test "findProgram answers None for a name no PATH directory holds" = expectAll [
   expectEqual None (findProgram ""),
 ]
 
-test "findProgram returns a name with a slash as given when it names a program" = expectAll
+test "findProgram returns an absolute name as given when it names a program" = expectAll
   [
     expectEqual (Some "/bin/sh") (findProgram "/bin/sh"),
     expectEqual None (findProgram "/bin/no-such-program-fs-test"),
     expectEqual None (findProgram "/bin"),
   ]
+
+-- Enough `..` to reach the root from any directory a test runs in: the root's
+-- parent is the root.
+upToRoot : String
+upToRoot = repeat 64 "../"
+
+test "findProgram takes a relative name with a slash from the current directory" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok here => expectAll [
+      expectEqual
+        (Some (joinPath here (upToRoot ++ "bin/sh")))
+        (findProgram (upToRoot ++ "bin/sh")),
+      expectEqual
+        None
+        (findProgram (upToRoot ++ "bin/no-such-program-fs-test")),
+      expectEqual None (findProgram "./no-such-program-fs-test"),
+    ]
 
 test "findProgram needs an execute permission bit" = withScratchDir (dir =>
   let runnable = joinPath dir "runnable"
@@ -1183,6 +1201,32 @@ test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
     Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
     other => fail "mkfifo failed: \{debug other}")
 
+-- A pipe reports no size, so a read sized by one would come back empty.
+pipedText : String -> String -> <Exec "sh"> Result String String
+pipedText pipe text =
+  match runVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\" &", "sh", pipe, text]
+    Ok (0, _, _) => Ok text
+    other => Err "the writer did not start: \{debug other}"
+
+test "readFile and readFileBytes of a named pipe read what was written to it" = withScratchDir
+  (dir =>
+    let pipe = joinPath dir "pipe"
+    let long = stringConcat (map (n => "line \{n}\n") [1..=3000])
+    match runVerb "mkfifo" [pipe]
+      Ok (0, _, _) => expectAll [
+        expectEqual
+          (Ok "three words here")
+          (andThen (pipedText pipe "three words here") (_ => readFile pipe)),
+        expectEqual
+          (Ok long)
+          (andThen (pipedText pipe long) (_ => readFile pipe)),
+        expectEqual
+          (Ok [|0x61, 0x62, 0x63|])
+          (andThen (pipedText pipe "abc") (_ => readFileBytes pipe)),
+        expectEqual (Ok "") (andThen (pipedText pipe "") (_ => readFile pipe)),
+      ]
+      other => fail "mkfifo failed: \{debug other}")
+
 -- Here and not with the other `file.sameContent` tests, which start no
 -- subprocess and so also run where one is refused.
 test "sameContent of a named pipe is a WrongKind Err and does not block" = withScratchDir
@@ -1194,7 +1238,42 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
         expectEqual
           (Err F.FileError {
             kind = F.WrongKind,
-            message = "\{pipe}: Not a regular file",
+            path = pipe,
+            message = "Not a regular file",
           })
           (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")
+
+test "replaceDurably keeps the permission bits of the file it replaces" = withScratchDir
+  (dir =>
+    let target = joinPath dir "kept"
+    match writeFileMode target 420 "v1"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "kept.tmp") target "v2"),
+        expectEqual (Ok "v2") (readFile target),
+        expectEqual (Ok 420) (fileMode target),
+      ])
+
+test "replaceDurably does not carry the set-user-ID bit over" = withScratchDir
+  (dir =>
+    let target = joinPath dir "setuid"
+    match (writeFileMode target 420 "v1", setFileMode target 2541)
+      (Ok _, Ok _) => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "setuid.tmp") target "v2"),
+        expectEqual (Ok 493) (fileMode target),
+      ]
+      other => fail "setup failed: \{debug other}")
+
+test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
+  (dir =>
+    let target = joinPath dir "new"
+    expectAll [
+      expectEqual (Ok ()) (replaceDurably (joinPath dir "new.tmp") target "v1"),
+      expectEqual (Ok "v1") (readFile target),
+      expectEqual (Ok ownerOnlyMode) (fileMode target),
+    ])

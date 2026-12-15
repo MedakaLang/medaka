@@ -56,6 +56,7 @@ driver.main_autoprint
 driver.manifest_keys
 driver.package_graph
 driver.parse_diag_adapter
+driver.version
 eval.eval
 eval.u64_halves
 frontend.ast

@@ -1,5 +1,5 @@
 # META
-source_lines=52
+source_lines=54
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -13,8 +13,10 @@ runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
 runtimePathCount "fileOpenReadRaw" = 1
 runtimePathCount "fileOpenWriteRaw" = 1
+runtimePathCount "fileOpenAppendRaw" = 1
 runtimePathCount "fileReadRaw" = 1
 runtimePathCount "fileWriteRaw" = 1
+runtimePathCount "fileWriteBlockRaw" = 1
 runtimePathCount "fileSeekReadRaw" = 1
 runtimePathCount "fileSeekWriteRaw" = 1
 runtimePathCount "fileCloseReadRaw" = 1
@@ -64,8 +66,10 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenAppendRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileWriteBlockRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileSeekReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileSeekWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileCloseReadRaw"))) (ELit (LInt 1)))
@@ -106,8 +110,10 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileOpenAppendRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileWriteRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "fileWriteBlockRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileSeekReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileSeekWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileCloseReadRaw"))) (ELit (LInt 1)))

@@ -1,0 +1,5 @@
+[agent.capabilities]
+Stdout = true
+Stderr = true
+Clock = true
+Exec = ["/bin/sh"]

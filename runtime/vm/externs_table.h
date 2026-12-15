@@ -273,6 +273,15 @@ static int call_byteBlockToString(const mdk_vm_word *args, mdk_vm_word *result, 
   return 1;
 }
 
+extern void mdk_byteblock_write_stderr(long long);
+static int call_byteBlockWriteStderr(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "ByteBlock")) return 0;
+  mdk_byteblock_write_stderr(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern void mdk_byteblock_write_stdout(long long);
 static int call_byteBlockWriteStdout(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -550,6 +559,15 @@ static int call_fileMode(const mdk_vm_word *args, mdk_vm_word *result, const str
   return 1;
 }
 
+extern long long mdk_file_open_append(long long, long long);
+static int call_fileOpenAppendRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_file_open_append(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_file_open_read(long long, long long);
 static int call_fileOpenReadRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -601,6 +619,17 @@ static int call_fileSeekWriteRaw(const mdk_vm_word *args, mdk_vm_word *result, c
   return 1;
 }
 
+extern long long mdk_file_write_block(long long, long long, long long, long long);
+static int call_fileWriteBlockRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "ByteBlock")) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_file_write_block(args[0], args[1], args[2], args[3]);
+  return 1;
+}
+
 extern long long mdk_file_write(long long, long long, long long, long long);
 static int call_fileWriteRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -638,6 +667,16 @@ static int call_floatToFixed(const mdk_vm_word *args, mdk_vm_word *result, const
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   *result = mdk_float_to_fixed(((args[0] - 1) / 2), arg_1);
+  return 1;
+}
+
+extern long long mdk_float_to_significant(long long, double);
+static int call_floatToSignificant(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  double arg_1;
+  if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
+  *result = mdk_float_to_significant(((args[0] - 1) / 2), arg_1);
   return 1;
 }
 
@@ -1673,6 +1712,7 @@ static const mdk_vm_extern externs[] = {
   {"byteBlockSetUnsafe", 3, call_byteBlockSetUnsafe, 0},
   {"byteBlockToIntArray", 1, call_byteBlockToIntArray, 0},
   {"byteBlockToString", 1, call_byteBlockToString, 0},
+  {"byteBlockWriteStderr", 1, call_byteBlockWriteStderr, 0},
   {"byteBlockWriteStdout", 1, call_byteBlockWriteStdout, 0},
   {"bytesToFloat64", 2, call_bytesToFloat64, 0},
   {"canonicalizePath", 2, call_canonicalizePath, 0},
@@ -1706,15 +1746,18 @@ static const mdk_vm_extern externs[] = {
   {"fileCloseWriteRaw", 3, call_fileCloseWriteRaw, 0},
   {"fileExists", 2, call_fileExists, 0},
   {"fileMode", 2, call_fileMode, 0},
+  {"fileOpenAppendRaw", 2, call_fileOpenAppendRaw, 0},
   {"fileOpenReadRaw", 2, call_fileOpenReadRaw, 0},
   {"fileOpenWriteRaw", 2, call_fileOpenWriteRaw, 0},
   {"fileReadRaw", 4, call_fileReadRaw, 0},
   {"fileSeekReadRaw", 4, call_fileSeekReadRaw, 0},
   {"fileSeekWriteRaw", 4, call_fileSeekWriteRaw, 0},
+  {"fileWriteBlockRaw", 4, call_fileWriteBlockRaw, 0},
   {"fileWriteRaw", 4, call_fileWriteRaw, 0},
   {"floatRem", 2, call_floatRem, 0},
   {"floatToBytes64", 1, call_floatToBytes64, 0},
   {"floatToFixed", 2, call_floatToFixed, 0},
+  {"floatToSignificant", 2, call_floatToSignificant, 0},
   {"floatToString", 1, call_floatToString, 0},
   {"floor", 1, call_floor, 0},
   {"flushStdout", 1, call_flushStdout, 0},

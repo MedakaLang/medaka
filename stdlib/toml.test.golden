@@ -1,68 +1,77 @@
 running doctests in stdlib/toml.mdk
-  ok   stdlib/toml.mdk:846: parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
-  ok   stdlib/toml.mdk:848: parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-  ok   stdlib/toml.mdk:850: parse "port = 80\nport = 8080"
-  ok   stdlib/toml.mdk:852: parse "log = \"brief\"\n[log]\nlevel = 2"
-  ok   stdlib/toml.mdk:867: parseKeepingRepeats "port = 80\nport = 8080"
-  ok   stdlib/toml.mdk:876: parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
-  ok   stdlib/toml.mdk:878: parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
-  ok   stdlib/toml.mdk:880: parse "# just a comment\n\nname = \"x\""
-  ok   stdlib/toml.mdk:882: parse "name = \"hello\" # a comment"
-  ok   stdlib/toml.mdk:889: parse "bad line no equals"
-  ok   stdlib/toml.mdk:892: parse "[package]\nname = unterminated"
-  ok   stdlib/toml.mdk:897: parse "n = 4611686018427387904"
-  ok   stdlib/toml.mdk:900: parse "ratio = 0.75"
-  ok   stdlib/toml.mdk:903: parse "at = 2026-03-05T09:08:09Z"
-  ok   stdlib/toml.mdk:906: parse "ports = [80, 443]"
-  ok   stdlib/toml.mdk:911: parse "[server]\naddr = {host = \"h\", port = 1}"
-  ok   stdlib/toml.mdk:917: parse "name = \"abc\" this is garbage"
-  ok   stdlib/toml.mdk:923: parse "name = \"abc\""
-  ok   stdlib/toml.mdk:928: parse "oracles = [\"x\"] junk"
-  ok   stdlib/toml.mdk:934: parse "oracles = [\"x\" \"y\"]"
-  ok   stdlib/toml.mdk:940: parse "oracles = [\"x\", \"y\"]"
-  ok   stdlib/toml.mdk:947: parse "name = \"\"\"x\"\"\""
-  ok   stdlib/toml.mdk:952: parse "foo.bar = \"zzz\""
-  ok   stdlib/toml.mdk:958: parse "[foo]\nbar = \"zzz\""
-  ok   stdlib/toml.mdk:965: parse "\"stdc++\" = \"\"\n'm' = 1\n\"a\\u0062\" = true"
-  ok   stdlib/toml.mdk:968: parse "[\"target\"]\nprofile = \"x\""
-  ok   stdlib/toml.mdk:974: parse "stdc++ = \"\""
-  ok   stdlib/toml.mdk:980: parse "\"a.b\" = 1"
-  ok   stdlib/toml.mdk:1027: parseGetStr "package.name" "[package]\nname = \"medaka\"\nversion = \"1.0.0\"\nentry = \"main.mdk\""
-  ok   stdlib/toml.mdk:1029: parseGetStr "missing" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:1037: parseGetStr "workspace.members" "[workspace]\nmembers = [\"a\"]"
-  ok   stdlib/toml.mdk:1039: parseGetStr "server.host" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:1045: parseGetArr "workspace.members" "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
-  ok   stdlib/toml.mdk:1047: parseGetArr "workspace.members" "[workspace]\nmembers = []"
-  ok   stdlib/toml.mdk:1055: parseGetArr "package.name" "[package]\nname = \"x\"\nversion = \"0.1.0\"\nentry = \"main.mdk\""
-  ok   stdlib/toml.mdk:1057: parseGetArr "workspace.members" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:1063: parseGetInt "limits.retries" "[limits]\nretries = 3"
-  ok   stdlib/toml.mdk:1065: parseGetInt "package.name" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:1073: parseGetInt "limits.offset" "[limits]\noffset = -7" == Some (0 - 7)
-  ok   stdlib/toml.mdk:1079: parseGetBool "limits.verbose" "[limits]\nverbose = true"
-  ok   stdlib/toml.mdk:1081: parseGetBool "limits.retries" "[limits]\nretries = 3"
-  ok   stdlib/toml.mdk:1089: parseGetBool "limits.verbose" "[limits]\nverbose = false"
-  ok   stdlib/toml.mdk:1116: parseTableCount "gate" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-  ok   stdlib/toml.mdk:1118: parseTableCount "gate" "[package]\nname = \"x\""
-  ok   stdlib/toml.mdk:1153: parseTableEntryStr "gate" 1 "name" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
-  ok   stdlib/toml.mdk:1155: parseTableEntryStr "gate" 9 "name" "[[gate]]\nname = \"a\""
-  ok   stdlib/toml.mdk:1205: map (map (getString "name")) (tableEntries "gate" (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")]))
-  ok   stdlib/toml.mdk:1207: tableEntries "gate" (Toml [("package.name", TString "x")])
-  ok   stdlib/toml.mdk:1209: tableEntries "gate" (Toml [("gate.100000.name", TString "x")])
-  ok   stdlib/toml.mdk:1227: eqTomlValue (TString "a") (TString "a")
-  ok   stdlib/toml.mdk:1230: eqTomlValue (TArray ["a", "b"]) (TArray ["a", "b"])
-  ok   stdlib/toml.mdk:1235: eqTomlValue (TString "a") (TArray ["a"])
-  ok   stdlib/toml.mdk:1263: debugTomlValue (TString "hi")
-  ok   stdlib/toml.mdk:1266: debugTomlValue (TArray ["a", "b"])
-  ok   stdlib/toml.mdk:1269: debugTomlValue (TInt 42)
-  ok   stdlib/toml.mdk:1272: debugTomlValue (TBool True)
-  ok   stdlib/toml.mdk:1360: display (TString "hi")
-  ok   stdlib/toml.mdk:1362: display (TBool True)
-  ok   stdlib/toml.mdk:1367: display (TInt 42)
-  ok   stdlib/toml.mdk:1369: display (TArray ["a", "b"])
-  ok   stdlib/toml.mdk:1376: display (Toml [("a.b", TInt 1), ("c", TBool False)])
-  ok   stdlib/toml.mdk:1378: display (Toml [])
+  ok   stdlib/toml.mdk:1114: parse "[package]\nname = \"hello\"\nversion = \"0.1.0\""
+  ok   stdlib/toml.mdk:1116: parse "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
+  ok   stdlib/toml.mdk:1118: parse "[[case]]\nenv = { LANG = \"C\", deep = { n = 1 } }\nnone = {}"
+  ok   stdlib/toml.mdk:1120: parse "port = 80\nport = 8080"
+  ok   stdlib/toml.mdk:1122: parse "log = \"brief\"\n[log]\nlevel = 2"
+  ok   stdlib/toml.mdk:1153: tableNames "[a]\n[b]\nrun = 1"
+  ok   stdlib/toml.mdk:1155: tableNames "[[step]]\n[[step]]\nname = \"x\""
+  ok   stdlib/toml.mdk:1173: parseKeepingRepeats "port = 80\nport = 8080"
+  ok   stdlib/toml.mdk:1180: parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
+  ok   stdlib/toml.mdk:1182: parse "[limits]\nretries = 3\nverbose = true\noffset = -7" == Ok (Toml [("limits.retries", TInt 3), ("limits.verbose", TBool True), ("limits.offset", TInt (0 - 7))])
+  ok   stdlib/toml.mdk:1184: parse "# just a comment\n\nname = \"x\""
+  ok   stdlib/toml.mdk:1186: parse "name = \"hello\" # a comment"
+  ok   stdlib/toml.mdk:1193: parse "bad line no equals"
+  ok   stdlib/toml.mdk:1196: parse "[package]\nname = unterminated"
+  ok   stdlib/toml.mdk:1201: parse "n = 4611686018427387904"
+  ok   stdlib/toml.mdk:1204: parse "ratio = 0.75"
+  ok   stdlib/toml.mdk:1207: parse "at = 2026-03-05T09:08:09Z"
+  ok   stdlib/toml.mdk:1210: parse "ports = [80, 443]"
+  ok   stdlib/toml.mdk:1216: parse "[server]\naddr = {host = \"h\","
+  ok   stdlib/toml.mdk:1222: parse "name = \"abc\" this is garbage"
+  ok   stdlib/toml.mdk:1228: parse "name = \"abc\""
+  ok   stdlib/toml.mdk:1233: parse "oracles = [\"x\"] junk"
+  ok   stdlib/toml.mdk:1239: parse "oracles = [\"x\" \"y\"]"
+  ok   stdlib/toml.mdk:1245: parse "oracles = [\"x\", \"y\"]"
+  ok   stdlib/toml.mdk:1252: parse "name = \"\"\"x\"\"\""
+  ok   stdlib/toml.mdk:1257: parse "foo.bar = \"zzz\""
+  ok   stdlib/toml.mdk:1263: parse "[foo]\nbar = \"zzz\""
+  ok   stdlib/toml.mdk:1270: parse "\"stdc++\" = \"\"\n'm' = 1\n\"a\\u0062\" = true"
+  ok   stdlib/toml.mdk:1273: parse "[\"target\"]\nprofile = \"x\""
+  ok   stdlib/toml.mdk:1279: parse "stdc++ = \"\""
+  ok   stdlib/toml.mdk:1286: parse "[deps]\n\"lodash.merge\" = \"^1\""
+  ok   stdlib/toml.mdk:1289: parseGetStr "deps.\"lodash.merge\"" "[deps]\n\"lodash.merge\" = \"^1\""
+  ok   stdlib/toml.mdk:1292: parse "[deps.\"lodash.merge\"]\nversion = \"^1\""
+  ok   stdlib/toml.mdk:1297: parse "[deps.lodash]\nmerge = \"^1\""
+  ok   stdlib/toml.mdk:1305: keySegments "package.name"
+  ok   stdlib/toml.mdk:1308: keySegments "deps.\"lodash.merge\".version"
+  ok   stdlib/toml.mdk:1311: keySegments "gate.0.name"
+  ok   stdlib/toml.mdk:1381: parseGetStr "package.name" "[package]\nname = \"medaka\"\nversion = \"1.0.0\"\nentry = \"main.mdk\""
+  ok   stdlib/toml.mdk:1383: parseGetStr "missing" "[package]\nname = \"x\""
+  ok   stdlib/toml.mdk:1391: parseGetStr "workspace.members" "[workspace]\nmembers = [\"a\"]"
+  ok   stdlib/toml.mdk:1393: parseGetStr "server.host" "[package]\nname = \"x\""
+  ok   stdlib/toml.mdk:1399: parseGetArr "workspace.members" "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
+  ok   stdlib/toml.mdk:1401: parseGetArr "workspace.members" "[workspace]\nmembers = []"
+  ok   stdlib/toml.mdk:1409: parseGetArr "package.name" "[package]\nname = \"x\"\nversion = \"0.1.0\"\nentry = \"main.mdk\""
+  ok   stdlib/toml.mdk:1411: parseGetArr "workspace.members" "[package]\nname = \"x\""
+  ok   stdlib/toml.mdk:1417: parseGetInt "limits.retries" "[limits]\nretries = 3"
+  ok   stdlib/toml.mdk:1419: parseGetInt "package.name" "[package]\nname = \"x\""
+  ok   stdlib/toml.mdk:1427: parseGetInt "limits.offset" "[limits]\noffset = -7" == Some (0 - 7)
+  ok   stdlib/toml.mdk:1433: parseGetBool "limits.verbose" "[limits]\nverbose = true"
+  ok   stdlib/toml.mdk:1435: parseGetBool "limits.retries" "[limits]\nretries = 3"
+  ok   stdlib/toml.mdk:1443: parseGetBool "limits.verbose" "[limits]\nverbose = false"
+  ok   stdlib/toml.mdk:1470: parseTableCount "gate" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
+  ok   stdlib/toml.mdk:1472: parseTableCount "gate" "[package]\nname = \"x\""
+  ok   stdlib/toml.mdk:1510: parseTableEntryStr "gate" 1 "name" "[[gate]]\nname = \"a\"\n[[gate]]\nname = \"b\""
+  ok   stdlib/toml.mdk:1512: parseTableEntryStr "gate" 9 "name" "[[gate]]\nname = \"a\""
+  ok   stdlib/toml.mdk:1562: map (map (getString "name")) (tableEntries "gate" (Toml [("gate.0.name", TString "a"), ("gate.1.name", TString "b")]))
+  ok   stdlib/toml.mdk:1564: tableEntries "gate" (Toml [("package.name", TString "x")])
+  ok   stdlib/toml.mdk:1566: tableEntries "gate" (Toml [("gate.100000.name", TString "x")])
+  ok   stdlib/toml.mdk:1584: eqTomlValue (TString "a") (TString "a")
+  ok   stdlib/toml.mdk:1587: eqTomlValue (TArray ["a", "b"]) (TArray ["a", "b"])
+  ok   stdlib/toml.mdk:1592: eqTomlValue (TString "a") (TArray ["a"])
+  ok   stdlib/toml.mdk:1620: debugTomlValue (TString "hi")
+  ok   stdlib/toml.mdk:1623: debugTomlValue (TArray ["a", "b"])
+  ok   stdlib/toml.mdk:1626: debugTomlValue (TInt 42)
+  ok   stdlib/toml.mdk:1629: debugTomlValue (TBool True)
+  ok   stdlib/toml.mdk:1717: display (TString "hi")
+  ok   stdlib/toml.mdk:1719: display (TBool True)
+  ok   stdlib/toml.mdk:1724: display (TInt 42)
+  ok   stdlib/toml.mdk:1726: display (TArray ["a", "b"])
+  ok   stdlib/toml.mdk:1733: display (Toml [("a.b", TInt 1), ("c", TBool False)])
+  ok   stdlib/toml.mdk:1735: display (Toml [])
 
-stdlib/toml.mdk: 62/62 passed
+stdlib/toml.mdk: 71/71 passed
 Testing "a section key round-trips an Int-derived value" [eval] ... OK (100 tests passed)
 Testing "a sibling key is stable regardless of the varying value" [eval] ... OK (100 tests passed)
 Testing "parse is deterministic" [eval] ... OK (100 tests passed)
@@ -72,4 +81,4 @@ Testing "Display TomlValue separates the four variants" [eval] ... OK (100 tests
 Testing "Display Toml agrees with Eq Toml" [eval] ... OK (100 tests passed)
 Testing "Display Toml renders every entry" [eval] ... OK (100 tests passed)
 
-stdlib/toml.mdk: total 70/70 passed
+stdlib/toml.mdk: total 79/79 passed

@@ -322,10 +322,11 @@ test "every extern the evaluator binds for run has a native call" =
     (map
       (key => expectEqual (Ok True) (map isSome (nativeCall key)))
       [
-        "fileOpenReadRaw", "fileOpenWriteRaw", "fileReadRaw", "fileWriteRaw",
-        "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
-        "fileCloseWriteRaw", "writeFileMode", "appendFileExceptStdout",
-        "fileMode", "canonicalizePath", "fsync", "hashFile", "buildFingerprint",
+        "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
+        "fileReadRaw", "fileWriteRaw", "fileWriteBlockRaw", "fileSeekReadRaw",
+        "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw",
+        "writeFileMode", "appendFileExceptStdout", "fileMode",
+        "canonicalizePath", "fsync", "hashFile", "buildFingerprint",
         "buildCommit", "buildDate", "allocBytes", "stashRunStdout",
         "enableRunStdoutFlush", "setAbortReport"
       ])

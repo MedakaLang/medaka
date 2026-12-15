@@ -409,6 +409,30 @@ unitReportRows report = match flatMap asArray (get "tests" report)
   None => []
   Some rows => toList rows
 
+-- A pin holds a test's verdict; what the test printed on the way is shown under
+-- a failure and is not compared.
+test "a known-red unit pin holds for a test that prints" =
+  withFixtures
+    [
+      (
+        "main.mdk",
+        unlines [
+          "import test.{expectTrue}",
+          "test \"known assertion\" =",
+          "  println \"noise on the way\"",
+          "  expectTrue False",
+        ],
+      ),
+      ("medaka-test-pins.toml", unitPinLedger),
+    ]
+    (target => match runReport ["--engines", "eval,native"] target
+      Err message => fail message
+      Ok (code, report) => expectAll [
+        expectEqual 0 code,
+        expectEqual (Some 2) (knownRedCount report),
+        expectEqual (Some 0) (summaryCount "failed" report),
+      ])
+
 test "known-red unit pins retain the exact assertion in both engines" =
   withFixtures
     [

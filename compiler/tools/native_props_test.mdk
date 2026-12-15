@@ -10,7 +10,8 @@ import tools.native_props.{
   runNativePlannedPropRequests, classifyNativeFields, desugarProps,
   duplicateSelectedPropName, indexNativeChunks, nativePropsSettled,
   plannedOutcomes, plannedProbeSource, plannedRequests, plannedRoot,
-  plannedRunnable, propProbePrefixes, propSection, requestIndex, NativePropPlan
+  plannedRunnable, propProbePrefixes, propSection, requestIndex, NativePropPlan,
+  Indexed(..)
 }
 import tools.prop_plan.{PlanModule(..), buildPlanEnvModules, planErrorText}
 import tools.probe_backend.{ProbeBackend(..)}
@@ -621,7 +622,12 @@ classifyOn : ProbeBackend ->
   Int ->
   PropResult
 classifyOn backend chunks note request i =
-  classifyNativeFields backend (indexNativeChunks chunks omEmpty) note request i
+  classifyNativeFields
+    backend
+    (Indexed (indexNativeChunks chunks omEmpty) omEmpty)
+    note
+    request
+    i
 
 -- Expose the rendered probe without compiling it so the registry shape can be
 -- checked directly.  The execution path above and this renderer share the

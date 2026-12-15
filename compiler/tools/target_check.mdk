@@ -19,11 +19,13 @@ import tools.run_policy.{RunPolicy(..), policyEntries}
 import backend.emit_target.{Backend(..), profileColumn}
 import frontend.ast.{
   Decl(..),
-  EffParamTy,
+  EffAtomTy(..),
+  EffParamTy(..),
   ExternBind(..),
   ExternDecl(..),
   LetBind(..),
   Loc(..),
+  Ty(..),
   TyConOrigin(..),
   externBindings,
   letBindName,
@@ -56,6 +58,7 @@ import driver.diagnostics.{
   mkDiag,
   cjFoldIntoFile,
   ppDiagCliLines,
+  ppDiagCliOfFile,
   readFileSafe,
   srcLinesArr,
 }
@@ -70,7 +73,7 @@ import support.util.{
 }
 import string.{endsWith, startsWith, trim}
 import driver.loader.{stdinEntry}
-import list.{lookup, last}
+import list.{lookup, last, partition}
 
 export
 targetCapabilityCode : DiagCode
@@ -100,8 +103,8 @@ public export data RunTerms = RunTerms {
 
 -- Whose program a run evaluates: the one `medaka run` was given, or a probe
 -- `medaka test` generated around a file's tests.  A probe's `main` and test
--- bindings are no code of the user's, and `medaka test` takes no policy, so
--- its refusal names neither and advises what the test verb can do.
+-- bindings are no code of the user's, so its refusal names neither and
+-- advises what the test verb can do.
 public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
@@ -160,13 +163,21 @@ targetDiagFile entry (Diag _ _ _ (Some (Loc f _ _ _ _)) _ _) =
   if f == "" then entry else f
 targetDiagFile entry _ = entry
 
--- One refusal as the verbs print it, against the source of its file.
+-- One refusal as the verbs print it, against the source of its file.  A
+-- refusal with no position is about the entry, so it names the entry.
 export
 ppTargetDiag : String -> String -> Diag -> <IO> String
 ppTargetDiag entry entrySrc d =
-  let file = targetDiagFile entry d
-  let src = if file == entry then entrySrc else readFileSafe file
-  ppDiagCliLines (srcLinesArr src) file d
+  if unlocated d then
+    ppDiagCliOfFile entry d
+  else
+    let file = targetDiagFile entry d
+    let src = if file == entry then entrySrc else readFileSafe file
+    ppDiagCliLines (srcLinesArr src) file d
+
+unlocated : Diag -> Bool
+unlocated (Diag _ _ _ None _ _) = True
+unlocated _ = False
 
 -- The refusals folded into a JSON report's per-file triples: each into its
 -- file's triple, or into a new one for a file the report has none for.
@@ -256,12 +267,14 @@ policyRefusal terms analysis = do
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
-      let entries = policyEntries domains manifest.atoms policy
+      let entries =
+        policyEntries domains manifest.atoms policy ++ harnessGrants terms.asker
       match manifestAllowed domains manifest entries
         PolicyAdmitted => None
         PolicyRefused labels lines =>
           Some
             (policyDiag
+              terms.asker
               policy
               entries
               analysis
@@ -276,14 +289,68 @@ policyRefusal terms analysis = do
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
 
-policyDiag : RunPolicy ->
+-- The lines a policy for a test file writes under `[agent.capabilities]`: one
+-- for each effect its tests perform beyond what the verb grants, as `medaka
+-- manifest` writes it.  Empty when the file's manifest is not at hand.
+testPolicyLines : TargetInputs -> List String
+testPolicyLines analysis =
+  let request = ManifestRequest {
+    entry = mainEntryKey analysis.tiModules,
+    protocol = ExecutedMain,
+  }
+  match (lookupManifest
+    request
+    analysis.tiOutputs.doManifestRequests
+    analysis.tiOutputs.doManifests)
+    Published manifest =>
+      let harness = map fst (harnessGrants TestVerb)
+      let wanted =
+        filter
+          (a => a.label /= "IO" && not (contains a.label harness))
+          manifest.atoms
+      dedup (map snd (capabilityGrants manifest.atoms wanted))
+    _ => []
+
+-- What a run is granted besides its policy.  A probe of `medaka test` writes
+-- the report to standard output, marks on standard error where each test
+-- starts, and draws the cases of a property, which are the verb's doing and
+-- not a test's.
+harnessGrants : RunAsker -> List (String, EffParamTy)
+harnessGrants TestVerb = [("Stdout", EPTop), ("Stderr", EPTop), ("Rand", EPTop)]
+harnessGrants RunVerb = []
+
+policyDiag : RunAsker ->
+  RunPolicy ->
   List (String, EffParamTy) ->
   TargetInputs ->
   List FrozenAtom ->
   List String ->
   List String ->
   Diag
-policyDiag policy entries analysis atoms labels lines =
+policyDiag TestVerb policy entries analysis atoms labels lines =
+  let chain =
+    ownSteps
+      (viaChain
+        (buildCallGraph analysis.tiEntryDecls)
+        (fnEffectsTable analysis.tiSchemes)
+        "main"
+        (firstOr "" labels))
+  let refused = filter (a => contains a.label labels) atoms
+  let route = match chain
+    [] => ""
+    _ => " via `\{joinWith " → " chain}`"
+  let detail = stringConcat (map (l => "; " ++ trim l) lines)
+  withHelp
+    (grantHelp
+      entries
+      (wideSignatures analysis refused)
+      (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
+    (mkDiag
+      SevError
+      runPolicyCode
+      "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}"
+      None)
+policyDiag RunVerb policy entries analysis atoms labels lines =
   let chain =
     viaChain
       (buildCallGraph analysis.tiEntryDecls)
@@ -302,6 +369,7 @@ policyDiag policy entries analysis atoms labels lines =
   withHelp
     (grantHelp
       entries
+      (wideSignatures analysis refused)
       (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
     (mkDiag
       SevError
@@ -315,25 +383,83 @@ withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
 -- What to write in the policy to grant the refused effects: for each, the line
 -- `medaka manifest` prints for it.  A key the policy already has takes the new
 -- value beside its own, and a line that says `true` is the narrowest there is:
--- the effect's argument is not a value the check can compare.  `IO` has no
--- line, because the remedy for it is the program's.
-grantHelp : List (String, EffParamTy) -> List (String, String) -> Option String
-grantHelp _ [] = None
-grantHelp entries grants =
+-- the effect's argument is not a value the check can compare.  When that
+-- argument is missing because a signature on the route names the label alone,
+-- the note says so, since narrowing the signature is the other remedy.  `IO`
+-- has no line, because the remedy for it is the program's.
+grantHelp : List (String, EffParamTy) ->
+  List (String, List String) ->
+  List (String, String) ->
+  Option String
+grantHelp _ _ [] = None
+grantHelp entries wide grants =
   let which = match grants
     [_] => "it"
     _ => "them"
   let lines = joinWith ", " (map (g => "`\{snd g}`") grants)
-  let held = filter (g => anyList (e => fst e == fst g) entries) grants
-  let notes = stringConcat (map heldNote held)
+  let notes = stringConcat (map (grantNote entries wide) grants)
   Some "grant \{which} under `[agent.capabilities]` with \{lines}\{notes}"
 
-heldNote : (String, String) -> String
-heldNote (label, line) =
-  if endsWith " = true" line then
-    "; `\{label}` takes `true` because no narrower value covers what the program does"
-  else
-    "; `\{label}` takes a list, so keep the values it has"
+grantNote : List (String, EffParamTy) ->
+  List (String, List String) ->
+  (String, String) ->
+  String
+grantNote entries wide (label, line) =
+  let held = filter (e => fst e == label) entries
+  let whole = endsWith " = true" line
+  match (whole, optionOr [] (lookup label wide), held)
+    (True, names@(_ :: _), []) =>
+      "; \{signatureNote label names}; naming there only the values \{performers names} lets a narrower grant cover it"
+    (True, names@(_ :: _), _) =>
+      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is"
+    (_, _, []) => ""
+    (True, [], _) =>
+      "; `\{label}` takes `true` because no narrower value covers what the program does"
+    (False, _, _) => "; `\{label}` takes a list, so keep the values it has"
+
+signatureNote : String -> List String -> String
+signatureNote label names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  let whose = match names
+    [_] => "the signature of \{quoted} declares"
+    _ => "the signatures of \{quoted} declare"
+  "`\{label}` takes `true` because \{whose} `\{label}` with no argument, which is every value of it"
+
+performers : List String -> String
+performers [name] = "`\{name}` performs"
+performers _ = "they perform"
+
+-- For each refused label, the bindings on the route to it whose own signature
+-- names the label with no argument.
+wideSignatures : TargetInputs -> List FrozenAtom -> List (String, List String)
+wideSignatures analysis refused =
+  let graph = buildCallGraph analysis.tiEntryDecls
+  let table = fnEffectsTable analysis.tiSchemes
+  let declarers label =
+    filter
+      (step => anyList (declaresWhole step label) analysis.tiEntryDecls)
+      (viaChain graph table "main" label)
+  map (a => (a.label, declarers a.label)) refused
+
+declaresWhole : String -> String -> Decl -> Bool
+declaresWhole name label (DTypeSig _ n t _) =
+  n == name
+    && anyList
+      (a => a.eatLabel == label && isWhole a.eatParam)
+      (performedAtoms t)
+declaresWhole _ _ _ = False
+
+isWhole : EffParamTy -> Bool
+isWhole EPTop = True
+isWhole _ = False
+
+-- The effect atoms a signature says its binding performs once applied to all
+-- its arguments; an argument's own row is the caller's, not this binding's.
+performedAtoms : Ty -> List EffAtomTy
+performedAtoms (TyFun _ result) = performedAtoms result
+performedAtoms (TyEffect atoms _ t) = atoms ++ performedAtoms t
+performedAtoms (TyConstrained _ t) = performedAtoms t
+performedAtoms _ = []
 
 -- A refused label the file names under `[package.capabilities]` and grants
 -- nowhere: the output of `medaka manifest` handed over as a policy.
@@ -470,11 +596,68 @@ builtinRefusals terms profile file paths analysis =
         (Some (runtimeUnit, analysis.tiRuntime))
         analysis.tiCore
         analysis.tiModules
-    filterMap
-      (unprovidedReached terms profile file paths analysis)
-      (dedupBy (r => snd (fst r)) routes)
+    groupedRefusals
+      terms
+      profile
+      file
+      paths
+      analysis
+      (filter
+        (r => not (startedOnVm terms column (routeBuiltin r)))
+        (dedupBy routeBuiltin routes))
   else
     []
+
+-- The built-in a reached route ends at.
+routeBuiltin : ((String, String), List (String, String)) -> String
+routeBuiltin ((_, name), _) = name
+
+-- One diagnostic per refused built-in, except that the built-ins refused on
+-- purpose for one reason are told once: by the first of them, which names the
+-- rest.  One missing policy is one thing to fix, however many of a
+-- subprocess's built-ins the program reaches.
+groupedRefusals : RunTerms ->
+  TargetProfile ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  List ((String, String), List (String, String)) ->
+  List Diag
+groupedRefusals terms profile file paths analysis routes = go routes
+  where
+    go [] = []
+    go (r :: rest) =
+      let column = profileColumn profile
+      let name = routeBuiltin r
+      let (alike, others) = match heldOnPurpose column name
+        Some reason =>
+          partition
+            (o => heldOnPurpose column (routeBuiltin o) == Some reason)
+            rest
+        None => ([], rest)
+      let later = go others
+      let told =
+        refusedBuiltin
+          terms
+          profile
+          file
+          paths
+          analysis
+          name
+          (map routeBuiltin alike)
+          (snd r)
+      match told
+        Some d => d :: later
+        None => later
+
+-- Why [name] is refused on purpose on [column], and whether a policy would
+-- admit it.  Built-ins that agree on both are refused for one reason, with one
+-- way out.
+heldOnPurpose : Backend -> String -> Option (String, Bool)
+heldOnPurpose column name = match unprovidedOn column name
+  Some (kind, why) if deliberateRefusal column kind name =>
+    Some (why, contains name policyHeld)
+  _ => None
 
 -- What a column's reach starts from: what its programs run.
 reachRootsOf : Backend -> ReachRoots
@@ -488,17 +671,6 @@ reachRootsOf EvalBackend = DispatchedRoots
 -- apart from the built-ins.
 runtimeUnit : String
 runtimeUnit = "<runtime>"
-
-unprovidedReached : RunTerms ->
-  TargetProfile ->
-  String ->
-  List (String, String) ->
-  TargetInputs ->
-  ((String, String), List (String, String)) ->
-  Option Diag
-unprovidedReached terms profile file paths analysis ((_, name), route)
-  | startedOnVm terms (profileColumn profile) name = None
-  | otherwise = refusedBuiltin terms profile file paths analysis name route
 
 -- What the VM starts though the interpreter's column, which judges a run,
 -- leaves it unprovided.  A built-in held for a policy runs once a policy
@@ -518,9 +690,10 @@ refusedBuiltin : RunTerms ->
   List (String, String) ->
   TargetInputs ->
   String ->
+  List String ->
   List (String, String) ->
   Option Diag
-refusedBuiltin terms profile file paths analysis name route =
+refusedBuiltin terms profile file paths analysis name alike route =
   let column = profileColumn profile
   map
     ((kind, why) =>
@@ -528,7 +701,16 @@ refusedBuiltin terms profile file paths analysis name route =
         mkDiag
           SevError
           targetNotProvidedCode
-          (deliberateMessage terms profile file paths analysis name why route)
+          (deliberateMessage
+            terms
+            profile
+            file
+            paths
+            analysis
+            name
+            why
+            alike
+            route)
           (deliberateLoc terms paths analysis route)
       else
         mkDiag
@@ -552,11 +734,12 @@ deliberateMessage : RunTerms ->
   TargetInputs ->
   String ->
   String ->
+  List String ->
   List (String, String) ->
   String
-deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why route =
-  testRefusal name why (map snd route)
-deliberateMessage terms profile file paths analysis name why route =
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ analysis name why alike route =
+  testRefusal name why alike (map snd route) (testPolicyLines analysis)
+deliberateMessage terms profile file paths analysis name why alike route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
     Some _ => ""
@@ -571,23 +754,47 @@ deliberateMessage terms profile file paths analysis name why route =
         "the tree evaluator starts no subprocess",
         "run it on the default engine: leave `--engine eval` out",
       )
-  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{located}\nhelp: \{help}"
+  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}\nhelp: \{help}"
+
+-- The built-ins a refusal speaks for besides its own: those reached too and
+-- refused for its reason.
+alikeNote : List String -> String
+alikeNote [] = ""
+alikeNote [other] = "; the same holds for `\{other}`, which is reached too"
+alikeNote others =
+  let names = joinWith ", " (map (n => "`\{n}`") others)
+  "; the same holds for \{intToString (length others)} more built-ins that are reached: \{names}"
 
 -- The refusal of a built-in that a probe of `medaka test` reaches.  The route
 -- is told from the first step that is the file's own: a generated step is
 -- `main` or carries the probe's `__` prefix.
-testRefusal : String -> String -> List String -> String
-testRefusal name why chain =
-  let own = filter (step => step /= "main" && not (startsWith "__" step)) chain
+testRefusal : String ->
+  String ->
+  List String ->
+  List String ->
+  List String ->
+  String
+testRefusal name why alike chain grants =
+  let own = ownSteps chain
   let via = match own
     _ :: _ :: _ => " via `\{joinWith " → " own}`"
     _ => ""
+  let quoted = joinWith ", " (map (g => "`\{g}`") grants)
+  let needs = match grants
+    [] => ""
+    _ =>
+      "; for what this file's tests perform, the policy writes under `[agent.capabilities]`: \{quoted}"
   let held =
     if contains name policyHeld then
-      ", and `medaka test` takes no policy"
+      ", or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`\{needs}"
     else
       ""
-  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\nhelp: run the tests natively: leave `vm` out of `--engines`"
+  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`\{held}"
+
+-- The steps of a probe's route that are the file's own: a generated step is
+-- `main` or carries the probe's `__` prefix.
+ownSteps : List String -> List String
+ownSteps = filter (step => step /= "main" && not (startsWith "__" step))
 
 -- Where a deliberate refusal points: the user's frame, and nowhere for a
 -- probe, whose frames are lines of generated source.

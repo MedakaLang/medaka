@@ -241,7 +241,7 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
     (
       "quoted key holding a dot",
       expectEqual
-        [("a.b", BadSource DottedName, 2)]
+        [("\"a.b\"", BadSource DottedName, 2)]
         (formsOf "[dependencies]\n\"a.b\" = \"../a\"\n"),
     ),
     (

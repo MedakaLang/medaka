@@ -42,7 +42,7 @@ import tools.lint_cache.{
   decodeEntry,
   encodeEntry,
 }
-import string.{replace, lines}
+import string.{replace, lines, concat as concatStr}
 import list.{take}
 import support.util.{anyList, listLen, sortUniqS}
 import driver.diagnostics.{Diag(..), Severity(..), diagIdText}
@@ -74,7 +74,8 @@ import tools.lint_walk.{
   stdlibIndexNeeded,
   wildIndexNeeded,
 }
-import tools.lint_shared.{declLocList}
+import tools.lint_shared.{declLocList, replaceSpan}
+import tools.lint_fix.{Binding(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import tools.lint_core.{
   Category(..),
@@ -1237,5 +1238,136 @@ test "a rule that holds the head node it found reports at that node" = expectEac
     (
       "bind-chain-to-do",
       expectEqual [(3, 2)] (findingsAt "rule-bind-chain-to-do" bindChainNested),
+    ),
+  ]
+
+-- ── a directive above a declaration's doc comment, `export` line or signature ──
+-- reaches a finding reported on the signature or the first clause.  The finding
+-- of `rule-eager-default` below is at the call on the clause's first line.
+
+headerSig : String
+headerSig = "f : Int -> List (Int, Int) -> Int\n"
+
+headerClause : String
+headerClause = "f k xs = optionOr (fresh k) (lookup k xs)\n"
+
+headerDirective : String
+headerDirective = "-- lint-disable-next-line rule-eager-default\n"
+
+-- The findings of `rule-eager-default` in the lines joined.
+eagerIn : List String -> List (Int, Int)
+eagerIn parts = findingsAt "rule-eager-default" (concatStr parts)
+
+test "a directive above the signature reaches the first clause" = expectEach [
+  ("bare", expectEqual [(2, 9)] (eagerIn [headerSig, headerClause])),
+  (
+    "directive",
+    expectEqual [] (eagerIn [headerDirective, headerSig, headerClause]),
+  ),
+]
+
+test "a directive above the doc comment reaches the first clause" = expectEach [
+  (
+    "line comment",
+    expectEqual
+      []
+      (eagerIn [
+        headerDirective,
+        "-- | Look it up.\n--   Twice.\n",
+        headerSig,
+        headerClause,
+      ]),
+  ),
+  (
+    "block comment",
+    expectEqual
+      []
+      (eagerIn [
+        headerDirective,
+        "{- | Look it up.\n   Twice. -}\n",
+        headerSig,
+        headerClause,
+      ]),
+  ),
+  (
+    "a plain comment is not a doc comment",
+    expectEqual
+      [(4, 9)]
+      (eagerIn [headerDirective, "-- note\n", headerSig, headerClause]),
+  ),
+]
+
+test "a directive above the export line reaches the first clause" =
+  expectEqual
+    []
+    (eagerIn [headerDirective, "export\n", headerSig, headerClause])
+
+test "a directive above a doc comment and an export line reaches it" =
+  expectEqual
+    []
+    (eagerIn [
+      headerDirective, "-- | Look it up.\nexport\n", headerSig, headerClause
+    ])
+
+test "a directive above the signature stops at the first clause line" = expectEach
+  [
+    (
+      "second clause",
+      expectEqual
+        [(4, 9)]
+        (eagerIn [headerDirective, headerSig, "f 0 xs = 0\n", headerClause]),
+    ),
+    (
+      "later line of the first clause",
+      expectEqual
+        [(4, 2)]
+        (eagerIn [
+          headerDirective,
+          headerSig,
+          "f k xs =\n  optionOr (fresh k) (lookup k xs)\n",
+        ]),
+    ),
+    (
+      "unsigned function",
+      expectEqual [(3, 9)] (eagerIn [headerDirective, "\n", headerClause]),
+    ),
+  ]
+
+test "a directive above a declaration does not reach the one below" =
+  expectEqual
+    [(5, 6)]
+    (eagerIn [
+      headerDirective,
+      headerSig,
+      headerClause,
+      "g : Int -> Int\n",
+      "g k = optionOr (fresh k) (lookup k [])\n",
+    ])
+
+-- ── the span a replacement takes ───────────────────────────────────────────────
+
+-- The start and end columns of a span, which stand in for the `Loc` itself.
+spanCols : Option Loc -> Option (Int, Int)
+spanCols = map ((Loc _ _ sc _ ec) => (sc, ec))
+
+test "a closed replacement takes the brackets around the node, any other keeps them" =
+  let own = Some (Loc "" 1 2 1 20)
+  let tight = Some (Loc "" 1 3 1 19)
+  expectEach [
+    (
+      "closed with brackets",
+      expectEqual (Some (2, 20)) (spanCols (replaceSpan Closed own tight)),
+    ),
+    (
+      "closed without",
+      expectEqual (Some (3, 19)) (spanCols (replaceSpan Closed None tight)),
+    ),
+    (
+      "applied",
+      expectEqual (Some (3, 19)) (spanCols (replaceSpan Applied own tight)),
+    ),
+    (
+      "open",
+      expectEqual (Some (3, 19)) (spanCols (replaceSpan Open own tight)),
     ),
   ]

@@ -191,7 +191,7 @@ planErrorText (PlanError propName name _ reason detail) =
 
 reasonText : PlanErrorReason -> String
 reasonText PEUnboundTyVar = "unbound type variable"
-reasonText PETypeAlias = "unexpanded type alias"
+reasonText PETypeAlias = "type alias is not applied to exactly its parameters"
 reasonText PEFunction = "function values have no built-in generator"
 reasonText PEUnsupportedType = "unsupported parameter type"
 reasonText PEOpaqueNominal = "opaque nominal type"
@@ -207,7 +207,10 @@ reasonText PEInaccessibleConstructors =
 -- rescanning declarations for every generated value.
 public export data ArbPlan = ArbPlan Ty String
 public export data PlanEnv =
-  PlanEnv String (OrdMap (List PlanDef)) (OrdMap (List ArbPlan)) (OrdMap Unit) (OrdMap Unit)
+  PlanEnv String (OrdMap (List PlanDef)) (OrdMap (List ArbPlan)) (OrdMap Unit) (OrdMap AliasDef)
+
+-- A type alias: its parameters and the type it stands for.
+public export data AliasDef = AliasDef (List String) Ty
 
 -- A source module is carried beside its elaborated/mangled counterpart.  The
 -- former supplies a constructor spelling which can be imported into a native
@@ -380,8 +383,13 @@ addPlanDecl (DNewtype { newtypeName = n, newtypeParams = ps, newtypeCtor = c, ne
     PlanCtor c c [PlanField None t],
   ]
   insertDef def env
-addPlanDecl (DTypeAlias { tyAliasName = n, tyAliasOrigin = o }) (PlanEnv root defs arbs bad aliases) =
-  PlanEnv root defs arbs bad (omInsert (typeTagOf o n) () aliases)
+addPlanDecl (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) (PlanEnv root defs arbs bad aliases) =
+  PlanEnv
+    root
+    defs
+    arbs
+    bad
+    (omInsert (typeTagOf o n) (AliasDef ps rhs) aliases)
 addPlanDecl d env = addArbitrary d env
 
 visibilityOf : DataVis -> PlanVisibility
@@ -465,6 +473,21 @@ planForGo env propName param ty0 = go ty0
       None => Err (PlanError propName param ty PEUnsupportedType "")
       Some key => planNominal env propName param key (planArgs ty)
 
+-- An alias is planned as the type it stands for, its parameters replaced by the
+-- arguments it was given.  The checker rejects a recursive alias before any
+-- property is planned, so the expansion ends.
+planAlias : PlanEnv ->
+  String ->
+  String ->
+  TypeKey ->
+  List Ty ->
+  AliasDef ->
+  Result PlanError GenPlan
+planAlias env propName param key args (AliasDef params rhs)
+  | listLength args /= listLength params =
+    Err (PlanError propName param (rebuildTy key args) PETypeAlias "")
+  | otherwise = planForGo env propName param (substTyRaw (zipL params args) rhs)
+
 export
 builtinOrigin : TyConOrigin -> Bool
 builtinOrigin OriginBuiltin = True
@@ -500,7 +523,7 @@ planNominal : PlanEnv ->
   TypeKey ->
   List Ty ->
   Result PlanError GenPlan
-planNominal (PlanEnv root defs arbs bad aliases) propName param key args =
+planNominal (env@(PlanEnv root defs arbs bad aliases)) propName param key args =
   let carrier = rebuildTy key args
   match (selectedCustom
     key
@@ -511,8 +534,8 @@ planNominal (PlanEnv root defs arbs bad aliases) propName param key args =
     Ok (Some custom) => Ok (GCustom custom)
     Ok None =>
       match matchingDef key (optionList (omLookup (typeKeyWord key) defs))
-        None if isSome (omLookup (typeKeyWord key) aliases) =>
-          Err (PlanError propName param (rebuildTy key args) PETypeAlias "")
+        None if (Some alias) <- omLookup (typeKeyWord key) aliases =>
+          planAlias env propName param key args alias
         None if hasAmbiguousUnresolved
           key
           (optionList (omLookup (typeKeyWord key) defs)) =>

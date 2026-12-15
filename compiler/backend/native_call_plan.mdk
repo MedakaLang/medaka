@@ -145,6 +145,7 @@ nativeCallSpecs =
       nativeSpec "listDir" [PassWord, StringList] ReturnWord,
       nativeSpec "fileOpenReadRaw" [PassWord, StringList] ReturnWord,
       nativeSpec "fileOpenWriteRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec "fileOpenAppendRaw" [PassWord, StringList] ReturnWord,
       nativeSpec
         "fileReadRaw"
         [PassWord, PassWord, PassWord, StringList]
@@ -152,6 +153,10 @@ nativeCallSpecs =
       nativeSpec
         "fileWriteRaw"
         [PassWord, PassWord, IntArray, StringList]
+        ReturnWord,
+      nativeSpec
+        "fileWriteBlockRaw"
+        [PassWord, PassWord, PassWord, StringList]
         ReturnWord,
       nativeSpec
         "fileSeekReadRaw"
@@ -229,6 +234,7 @@ nativeCallSpecs =
         ReturnWord,
       nativeSpec "floatToString" [UnboxFloat] ReturnWord,
       nativeSpec "floatToFixed" [UntagInt, UnboxFloat] ReturnWord,
+      nativeSpec "floatToSignificant" [UntagInt, UnboxFloat] ReturnWord,
       nativeSpec "intBitsToFloat" [UntagInt] ReturnWord,
       nativeSpec "bytesToFloat64" [PassWord, UntagInt] ReturnWord,
       nativeSpec "floatToBytes64" [UnboxFloat] ReturnWord,
@@ -259,6 +265,7 @@ nativeCallSpecs =
       nativeSpec "byteBlockFromString" [PassWord] ReturnWord,
       nativeSpec "byteBlockToString" [PassWord] ReturnWord,
       nativeSpec "byteBlockWriteStdout" [PassWord] ReturnUnit,
+      nativeSpec "byteBlockWriteStderr" [PassWord] ReturnUnit,
       nativeSpec "sha256Native" [PassWord] ReturnWord,
       nativeSpec "arrayMake" [PassWord, PassWord] ReturnWord,
       nativeSpec "arrayCopy" [PassWord] ReturnWord,

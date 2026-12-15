@@ -1,5 +1,5 @@
 # META
-source_lines=191
+source_lines=213
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint.mdk — the `medaka lint` facade.  The framework lives in
@@ -18,6 +18,7 @@ import tools.lint_walk.{
   withLocalMods,
 }
 import tools.lint_registry.{selectRules}
+import tools.lint_core.{memoGet}
 
 export import tools.lint_core.{
   Applicability(..),
@@ -156,6 +157,27 @@ indexForRules only =
   else
     Ok emptyStdlibIndex
 
+-- What `--fix` left in the fixed source `src`: one entry per finding the rules
+-- `only` and `disable` select still report, holding its fix's applicability, or
+-- `None` when it has no fix.  A fix over a comment counts as `Suggest`, as `--fix`
+-- treats it.  A source that does not parse leaves nothing to report.
+export
+fixLeftovers : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  List (Option Applicability)
+fixLeftovers idx only disable localMods path src = match lintParseSource src
+  Err _ => []
+  Ok parsed =>
+    let found =
+      editFindings idx (selectRules only disable) localMods path src parsed
+    map
+      (f => map (fx => fx.fixApplicability) (memoGet f.fix))
+      (LF.demoteOverComments path src found)
+
 -- A rule whose fixes are span edits rather than a whole-declaration rewrite:
 -- fixable, yet carrying no declaration fixer.
 emitsEdits : Rule -> Bool
@@ -201,6 +223,7 @@ editFindings idx rules localMods path src (decls, pos) =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withLocalMods" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "memoGet" false))))
 (DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
 (DUse true (UseGroup ("tools" "lint_shared") ((mem "collectDirectives" false))))
 (DUse true (UseGroup ("tools" "lint_fix") ((mem "FixRun" true) (mem "fixPassLimit" false) (mem "runParts" false))))
@@ -214,6 +237,8 @@ editFindings idx rules localMods path src (decls, pos) =
 (DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
+(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
+(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EApp (EVar "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
 (DTypeSig false "emitsEdits" (TyFun (TyCon "Rule") (TyCon "Bool")))
 (DFunDef false "emitsEdits" ((PVar "r")) (EMatch (EFieldAccess (EFieldAccess (EVar "r") "meta") "fixability") (arm (PCon "Fixable") () (EApp (EVar "isNone") (EFieldAccess (EVar "r") "fix"))) (arm (PCon "NotFixable") () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
@@ -228,6 +253,7 @@ editFindings idx rules localMods path src (decls, pos) =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withLocalMods" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "memoGet" false))))
 (DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
 (DUse true (UseGroup ("tools" "lint_shared") ((mem "collectDirectives" false))))
 (DUse true (UseGroup ("tools" "lint_fix") ((mem "FixRun" true) (mem "fixPassLimit" false) (mem "runParts" false))))
@@ -241,6 +267,8 @@ editFindings idx rules localMods path src (decls, pos) =
 (DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
+(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
+(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
 (DTypeSig false "emitsEdits" (TyFun (TyCon "Rule") (TyCon "Bool")))
 (DFunDef false "emitsEdits" ((PVar "r")) (EMatch (EFieldAccess (EFieldAccess (EVar "r") "meta") "fixability") (arm (PCon "Fixable") () (EApp (EVar "isNone") (EFieldAccess (EVar "r") "fix"))) (arm (PCon "NotFixable") () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))

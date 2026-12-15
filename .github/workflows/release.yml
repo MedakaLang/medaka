@@ -23,9 +23,10 @@ name: Release
 # from a fork, which never has write access to secrets/GITHUB_TOKEN by
 # default — cannot publish anything under any circumstance.
 #
-# The `push: tags: ['v*']` arm is what actually builds AND publishes; it is
-# unexercised until a real tag is pushed, which is Val's call and out of
-# scope for this slice.
+# The `push: tags: ['v*']` arm is what actually builds AND publishes. A tag
+# is `v` followed by the version the tagged commit's `medaka --version`
+# reports (`v0.1.0-preview.N`); each build job refuses any other tag before
+# it packages anything. The steps of a release: docs/ops/RELEASING.md.
 on:
   push:
     tags:
@@ -51,6 +52,16 @@ jobs:
         uses: ./.github/actions/setup-medaka
         with:
           binary: build
+
+      - name: The tag names the version the binary reports
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          reported="v$(./medaka --version | awk '{print $2}')"
+          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, but this commit's medaka --version reports $reported: a release commit sets medakaVersion first (docs/ops/RELEASING.md)" >&2
+            exit 1
+          fi
 
       - name: make dist
         run: make dist
@@ -92,6 +103,16 @@ jobs:
 
       - name: Build medaka (cold bootstrap from seed)
         run: make medaka
+
+      - name: The tag names the version the binary reports
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          reported="v$(./medaka --version | awk '{print $2}')"
+          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, but this commit's medaka --version reports $reported: a release commit sets medakaVersion first (docs/ops/RELEASING.md)" >&2
+            exit 1
+          fi
 
       - name: make dist
         run: make dist

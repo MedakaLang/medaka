@@ -9,11 +9,11 @@ import string.{
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
   padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
-  startCursor, split, splitAt, toSeq, startsWith, stripCR, stripPrefix,
-  stripSuffix, take, toInt, toLower, toUpper, toFixed, toLowerAscii,
-  toUpperAscii, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
-  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix,
-  capitalize
+  startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
+  stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
+  toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
+  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
+  fromIntRadix, toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -194,6 +194,18 @@ prop "the pieces of a split, joined with the separator, are the string" (ks : Li
 prop "split yields one more piece than there are separators" (ks : List Int) =
   let s = lineSample ks
   all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "splitOnce gives the first piece of a split and the rest joined back" (ks : List Int) =
+  let s = lineSample ks
+  all
+    (sep => match split sep s
+      [_] => splitOnce sep s == None
+      first :: rest => splitOnce sep s == Some (first, join sep rest)
+      [] => False)
+    sepPool
+
+test "splitOnce of an empty separator splits at the start" =
+  expectEqual (Some ("", "abc")) (splitOnce "" "abc")
 
 prop "replaceAll is a split joined with the replacement" (ks : List Int) =
   let s = lineSample ks
@@ -1476,6 +1488,97 @@ test "toFixed prints NaN and the infinities as floatToString does" =
   expectEqual
     ["nan", "inf", "-inf"]
     [toFixed 2 (0.0 / 0.0), toFixed 2 (1.0 / 0.0), toFixed 2 (-1.0 / 0.0)]
+
+-- # toSignificant
+
+test "toSignificant sends an exact tie to the even digit" =
+  expectEqual
+    ["2", "0.12", "489584", "1707.43"]
+    [
+      toSignificant 1 2.5,
+      toSignificant 2 0.125,
+      toSignificant 6 489583.5,
+      toSignificant 6 1707.435,
+    ]
+
+test "toSignificant rounds the exact binary value, not the shortest decimal" =
+  expectEqual
+    ["99999.9", "0.000999", "1.234e+04", "9.99999e-08"]
+    [
+      toSignificant 6 99999.95,
+      toSignificant 3 0.0009995,
+      toSignificant 4 12345.0,
+      toSignificant 6 9.999995e-08,
+    ]
+
+test "toSignificant drops trailing zeros and the point with them" =
+  expectEqual
+    ["2", "0.5", "100000", "0.0001"]
+    [
+      toSignificant 6 2.0,
+      toSignificant 6 0.5,
+      toSignificant 6 100000.0,
+      toSignificant 6 0.0001,
+    ]
+
+test "toSignificant uses fixed notation for exponents from -4 below the digit count" =
+  expectEqual
+    ["12345", "123456789012", "0.000123457"]
+    [
+      toSignificant 5 12345.0,
+      toSignificant 12 123456789012.0,
+      toSignificant 6 0.000123456789,
+    ]
+
+test "toSignificant writes exponent notation with a sign and two digits at least" =
+  expectEqual
+    ["1e+06", "1.23e+06", "1e-05", "1.5e-05", "1e+100", "1.23457e+11"]
+    [
+      toSignificant 6 1000000.0,
+      toSignificant 3 1234567.0,
+      toSignificant 6 1e-05,
+      toSignificant 6 1.5e-05,
+      toSignificant 6 1e+100,
+      toSignificant 6 123456789012.0,
+    ]
+
+test "toSignificant carries a rounded-up digit into the next exponent" =
+  expectEqual "1e+06" (toSignificant 6 999999.5)
+
+test "toSignificant writes zero and negative zero" =
+  expectEqual ["0", "-0"] [toSignificant 6 0.0, toSignificant 6 (-0.0)]
+
+test "toSignificant keeps the sign of a negative value" =
+  expectEqual "-123457" (toSignificant 6 (-123456.789))
+
+test "toSignificant shows the exact binary value of 0.1 at 17 digits" =
+  expectEqual "0.10000000000000001" (toSignificant 17 0.1)
+
+test "toSignificant handles a subnormal and the largest Float" =
+  expectEqual
+    ["9.99989e-321", "4.94066e-324", "1.79769e+308"]
+    [
+      toSignificant 6 1e-320,
+      toSignificant 6 5e-324,
+      toSignificant 6 1.7976931348623157e+308,
+    ]
+
+test "toSignificant counts a digit count below 1 as 1" =
+  expectEqual ["4", "4"] [toSignificant 0 3.7, toSignificant (-5) 3.7]
+
+test "toSignificant clamps the digit count to 100" =
+  expectEqual
+    "0.1000000000000000055511151231257827021181583404541015625"
+    (toSignificant 500 0.1)
+
+test "toSignificant prints NaN and the infinities as floatToString does" =
+  expectEqual
+    ["nan", "inf", "-inf"]
+    [
+      toSignificant 6 (0.0 / 0.0),
+      toSignificant 6 (1.0 / 0.0),
+      toSignificant 6 (-1.0 / 0.0),
+    ]
 
 -- # Digit grouping
 

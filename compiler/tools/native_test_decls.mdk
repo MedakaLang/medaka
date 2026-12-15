@@ -55,8 +55,10 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{targetEntryRoots}
-import support.util.{joinNl, splitNl}
-import tools.doctest.{ExResult(..)}
+import support.util.{joinNl, splitNl, startsWith}
+import list.{reverse}
+import string.{trimAscii}
+import tools.doctest.{ExResult(..), withPrinted}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
@@ -73,7 +75,7 @@ import tools.probe_transcript.{
   decodeValue,
   endTag,
   freshProbeNonce,
-  firstNonEmptyLine,
+  abortLine,
   lookupChunk,
   mintNonce,
   noncedPrefix,
@@ -256,11 +258,30 @@ testsRendered : ProbeBackend ->
   String ->
   Result String (List ExResult)
 testsRendered backend nonce first tests code out errOut =
-  let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl out)
+  let prefix = noncedPrefix sentinelBase nonce
+  let chunks = chunksOf prefix (splitNl out)
+  let errLines = splitNl errOut
+  let abort = abortLine (filter (unmarked prefix) errLines)
   if tagsInOrder (expectedTags first tests) chunks then
-    Ok (renderAll backend chunks (abortNote backend code errOut) first tests)
+    Ok
+      (renderAll
+        backend
+        (Streams chunks (chunksOf prefix errLines))
+        (Abort abort (abortNote backend code abort))
+        first
+        tests)
   else
     Err (forgedTranscript backend)
+
+-- The probe's two streams as chunks: standard output, which carries every
+-- verdict, and standard error, which carries only the start tag of each test
+-- (`mainLines`), so that what a test wrote there can be told from its
+-- neighbours'.
+data Streams = Streams (List Chunk) (List Chunk)
+
+-- A line of the probe's standard error that is not one of its own tags.
+unmarked : String -> String -> Bool
+unmarked prefix line = not (startsWith prefix line)
 
 -- `testsRendered` with a whole-run error reported on every test, as
 -- `runNativeTests` reports one.
@@ -342,9 +363,19 @@ testSection nonce first tests = Section {
   secEntry =
     mainLines nonce first tests
       ++ [
+        "  let _ = \{errorMark nonce endTag}",
         "  \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
       ],
 }
+
+-- The statement that writes [tag] to standard error.  It goes through the
+-- runtime catalog, as the report does: the catalog imports nothing, so a probe
+-- of a module the stdlib's `io` imports still reads `io`'s recorded interface.
+-- The line break before the tag ends a line the test left open, so the tag
+-- starts a line of its own.
+errorMark : String -> String -> String
+errorMark nonce tag =
+  "\{runtimeAlias nonce}.ePutStrLn \"\\n\{sentinelLine (noncedPrefix sentinelBase nonce) tag}\""
 
 bindingName : String -> Int -> String
 bindingName nonce i = "__ts_\{probeNameNonce nonce}_\{intToString i}__"
@@ -383,14 +414,16 @@ testBindings nonce i ((_, _, body) :: rest) =
 -- The body is forced by the `let` BEFORE the first field sentinel, which is
 -- what keeps the abort rule's attribution: a body that panics leaves its own
 -- `<i>.start` chunk unterminated, and whatever the body printed on its own
--- account lands in that chunk rather than inside a field.
+-- account lands in that chunk rather than inside a field.  The first field
+-- sentinel follows a line break, so a body that left a line open does not
+-- take the sentinel onto it.
 printerDecl : String -> Int -> List String
 printerDecl nonce i =
   [
       "\{printerName nonce i} _ =",
       "  let \{valueName nonce i} = \{bindingName nonce i} ()",
     ]
-    ++ emit nonce i "tag" (accessor nonce "expectationTag" i)
+    ++ emitAfter "\\n" nonce i "tag" (accessor nonce "expectationTag" i)
     ++ emit nonce i "msg" (accessor nonce "expectationMessage" i)
     ++ emit nonce i "exp" (accessor nonce "expectationExpected" i)
     ++ lastEmit nonce i "act" (accessor nonce "expectationActual" i)
@@ -400,8 +433,12 @@ accessor : String -> String -> Int -> String
 accessor nonce f i = "\{expectationAlias nonce}.\{f} \{valueName nonce i}"
 
 emit : String -> Int -> String -> String -> List String
-emit nonce i f expr = [
-  "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (fieldTag i f)}\"",
+emit nonce i f expr = emitAfter "" nonce i f expr
+
+-- [emit], with [lead] written before the sentinel.
+emitAfter : String -> String -> Int -> String -> String -> List String
+emitAfter lead nonce i f expr = [
+  "  let _ = \{runtimeAlias nonce}.putStrLn \"\{lead}\{sentinelLine (noncedPrefix sentinelBase nonce) (fieldTag i f)}\"",
   "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") expr}",
 ]
 
@@ -415,6 +452,7 @@ mainLines : String -> Int -> List (String, Int, Expr) -> List String
 mainLines _ _ [] = []
 mainLines nonce i (_ :: rest) =
   [
+      "  let _ = \{errorMark nonce (startTag i)}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
       "  let _ = \{printerName nonce i} ()",
     ]
@@ -445,8 +483,7 @@ forgedTranscript backend =
 -- A test that had STARTED when the probe died is named as the one that died in;
 -- one that never started is named as never reached.
 abortNote : ProbeBackend -> Int -> String -> String
-abortNote backend code errOut =
-  let detail = firstNonEmptyLine (splitNl errOut)
+abortNote backend code detail =
   let suffix = if detail == "" then "" else " — " ++ detail
   "\{probeLabel backend} test run ended (probe exit \{intToString code})\{suffix}"
 
@@ -457,19 +494,58 @@ notReachedNote : String -> String
 notReachedNote note = "\{note} before this test was reported"
 
 renderAll : ProbeBackend ->
-  List Chunk ->
-  String ->
+  Streams ->
+  Abort ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 renderAll _ _ _ _ [] = []
-renderAll backend chunks note i (_ :: rest) =
-  renderOne backend chunks note i :: renderAll backend chunks note (i + 1) rest
+renderAll backend streams abort i (_ :: rest) =
+  renderOne backend streams abort i
+    :: renderAll backend streams abort (i + 1) rest
 
-renderOne : ProbeBackend -> List Chunk -> String -> Int -> ExResult
-renderOne backend chunks note i = match completeField chunks i "act"
+-- How the probe ended: the runtime's abort line (empty when it wrote none) and
+-- the note that quotes it.
+data Abort = Abort String String
+
+-- Test [i]'s verdict, and under a verdict that is not a pass, what the test
+-- wrote to each stream while it ran.  The runtime writes its abort line to the
+-- stream of the test that died, after everything that test wrote; the note
+-- quotes it, so it is not shown again as the test's own.
+renderOne : ProbeBackend -> Streams -> Abort -> Int -> ExResult
+renderOne backend (Streams chunks errChunks) (Abort abort note) i =
+  let errLines = printedIn errChunks i
+  let own =
+    if isNone (completeField chunks i "act") then
+      withoutLast abort errLines
+    else
+      errLines
+  withPrinted
+    (joinNl (printedIn chunks i))
+    (joinNl own)
+    (verdictOf backend chunks note i)
+
+-- What test [i] wrote to a stream: the lines after its start tag.
+printedIn : List Chunk -> Int -> List String
+printedIn chunks i = match lookupChunk (startTag i) chunks
+  Some (Chunk _ lines _) => lines
+  None => []
+
+-- [lines] without the last of them that reads [line], if one does.
+withoutLast : String -> List String -> List String
+withoutLast "" lines = lines
+withoutLast line lines = reverse (withoutFirst line (reverse lines))
+
+withoutFirst : String -> List String -> List String
+withoutFirst _ [] = []
+withoutFirst line (l :: rest)
+  | trimAscii l == line = rest
+  | otherwise = l :: withoutFirst line rest
+
+verdictOf : ProbeBackend -> List Chunk -> String -> Int -> ExResult
+verdictOf backend chunks note i = match completeField chunks i "act"
   None =>
     if startedTest chunks i then
       Errored (startedNote note)

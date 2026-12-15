@@ -63,6 +63,18 @@ test "a string literal escapes what cannot be seen and keeps running text" = exp
       "no-break space",
       expectEqual "\"a\{one 0xA0}b\"" (escStringLit "a\{one 0xA0}b"),
     ),
+    (
+      "a no-break space and nothing else",
+      expectEqual "\"\\u{a0}\"" (escStringLit (one 0xA0)),
+    ),
+    (
+      "two spaces of other kinds and nothing else",
+      expectEqual
+        "\"\\u{a0}\\u{3000}\""
+        (escStringLit "\{one 0xA0}\{one 0x3000}"),
+    ),
+    ("an ordinary space alone", expectEqual "\" \"" (escStringLit " ")),
+    ("the empty string", expectEqual "\"\"" (escStringLit "")),
   ]
 
 test "a byte literal keeps its own escape" = expectEach [
@@ -265,4 +277,77 @@ test "formatting a literal with a hidden character is stable" = expectEach [
       []
       (filter (n => not (settles (rawStringSource n))) rawCharCodes),
   ),
+]
+
+-- A `match` after an arm whose scrutinee is one line too long for every place
+-- it could stand, written by hand on one line.
+longScrutinee : String
+longScrutinee = join "\n" [
+  "f : Int -> Int",
+  "f count = match g count",
+  "  None => 0",
+  "  Some _ => match probe \"a-rather-long-program-name\" [\"run\", \"--engine\", \"tree\", show count, \"another\"]",
+  "    Err _ => 1",
+  "    Ok _ => 2",
+  "",
+]
+
+test "a scrutinee that hugs a list reaches its layout in one run" = expectEach [
+  (
+    "the list breaks inside its own brackets, on the arm's line",
+    expectEqual
+      (join "\n" [
+        "f : Int -> Int",
+        "f count = match g count",
+        "  None => 0",
+        "  Some _ => match probe \"a-rather-long-program-name\" [",
+        "    \"run\",",
+        "    \"--engine\",",
+        "    \"tree\",",
+        "    show count,",
+        "    \"another\",",
+        "  ]",
+        "    Err _ => 1",
+        "    Ok _ => 2",
+        "",
+      ])
+      (formatSource longScrutinee),
+  ),
+  (
+    "a second run changes nothing",
+    expectEqual
+      (formatSource longScrutinee)
+      (formatSource (formatSource longScrutinee)),
+  ),
+  unchanged "a scrutinee that fits one step below goes there whole" [
+    "f : Int -> Int",
+    "f count = match g count",
+    "  None => 0",
+    "  Some aRatherLongPatternVariableNameForThisArm =>",
+    "    match probe \"a-program\" [\"run\", show count, \"y\"]",
+    "      Err _ => 1",
+    "      Ok _ => 2",
+  ],
+  unchanged "a packed list keeps its parentheses" [
+    "f : String -> Int",
+    "f out = match g out",
+    "  None => 0",
+    "  Some _ =>",
+    "    match (runCommandOk \"a-tool-with-a-rather-long-name\" [",
+    "      \"strip\", \"--all\", out, \"-o\", out, \"--more\", \"--and-more\"",
+    "    ])",
+    "      Err _ => 1",
+    "      Ok _ => 2",
+  ],
+  unchanged "a one-element list keeps its parentheses" [
+    "f : String -> Int",
+    "f out = match g out",
+    "  None => 0",
+    "  Some _ =>",
+    "    match (runCommandOk \"a-tool-with-a-rather-long-name\" [",
+    "      underRoot \"a/rather/long/path/to/a/file/that/fills/the/line.mjs\",",
+    "    ])",
+    "      Err _ => 1",
+    "      Ok _ => 2",
+  ],
 ]

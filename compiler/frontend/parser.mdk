@@ -943,9 +943,28 @@ dotTail e = defer
 
 dotFor : Expr -> Token -> Parser Expr
 dotFor e TLBracket = indexOrSlice e
+dotFor e (TUpper n) = failP (capitalAfterDotMsg (plainName e) n)
 dotFor e _ = defer
   f <- identNameP
   postfixTail (EFieldAccess e f unminted)
+
+plainName : Expr -> Option String
+plainName (ELoc _ e) = plainName e
+plainName (EVar x) = Some x
+plainName _ = None
+
+-- `process.Null`: a capitalised name after a `.` that follows an expression.
+-- Only a capitalised module alias is followed by one (`P.Null`), so the message
+-- says how to get an alias.
+capitalAfterDotMsg : Option String -> String -> String
+capitalAfterDotMsg (Some m) n =
+  "`\{m}.\{n}` is not a field access, because a field name starts with a lower-case letter; \{aliasAdvice m n}"
+capitalAfterDotMsg None n =
+  "expected a field name after `.`, which starts with a lower-case letter, and found `\{n}`"
+
+aliasAdvice : String -> String -> String
+aliasAdvice m n =
+  "if `\{m}` is a module, name what it exports through a capitalised alias: `import \{m} as M`, then `M.\{n}`"
 
 indexOrSlice : Expr -> Parser Expr
 indexOrSlice e = defer
@@ -1576,7 +1595,14 @@ parseIf = defer
 
 ifKind : Token -> Parser Expr
 ifKind TLet = ifLet
+ifKind TIndent = failP ifConditionOnItsLine
 ifKind _ = ifPlain
+
+-- `if` cannot end an expression, so a condition on the next, deeper line opens
+-- a block there (docs/spec/LAYOUT-SEMANTICS.md, I.b), which no condition is.
+ifConditionOnItsLine : String
+ifConditionOnItsLine =
+  "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`"
 
 -- `if let pat = e then t else f` desugars (at parse) to a two-arm match, exactly
 -- to `match e { pat => t; _ => f }`.  Always has an else.
@@ -1659,6 +1685,27 @@ letExprKind TRec = letRecExpr
 letExprKind (TIdent name) = letIdentExpr name
 letExprKind _ = letPatExpr
 
+-- The `in` between the binding and the body of a `let` in expression position.
+-- A `let` that starts a line of a block takes no `in`, so a refusal here says
+-- which of the two forms this one is.
+expectLetIn : Parser Unit
+expectLetIn = defer
+  t <- peekP
+  letInFor t
+
+letInFor : Token -> Parser Unit
+letInFor (TIn | TEof) = expectTok TIn
+letInFor t = failP (letNeedsInMsg t (unexpectedTokenMsg t))
+
+-- A closing bracket or a comma where the `in` belongs says the `let` sits
+-- between brackets, where the lexer emits no line breaks: the block form, which
+-- ends each binding at one, cannot be written there.
+letNeedsInMsg : Token -> String -> String
+letNeedsInMsg (TRParen | TRBracket | TRBrace | TRArray | TComma) found =
+  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
+letNeedsInMsg _ found =
+  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
+
 -- IDENT-led: function-let `let f a… = e` (params present), annotated
 -- `let x : ty = e`, or plain `let x = e`, each followed by `in e2`
 letIdentExpr : String -> Parser Expr
@@ -1676,20 +1723,20 @@ letIdentExprRest name nameLoc [] TColon = defer
   ty <- parseTy
   expectTok TEqual
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure
     (ELet noDeclLoc False (PVar name nameLoc noBinderId) (EAnnot e1 ty) e2)
 letIdentExprRest name nameLoc [] TEqual = defer
   advance
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False (PVar name nameLoc noBinderId) e1 e2)
 letIdentExprRest name nameLoc params TEqual = defer
   advance
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure
     (ELet noDeclLoc True (PVar name nameLoc noBinderId) (curryLam params e1) e2)
@@ -1701,7 +1748,7 @@ letPatExpr = defer
   pat <- parsePat
   expectTok TEqual
   e1 <- parseExpr
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False pat e1 e2)
 
@@ -1712,7 +1759,7 @@ letRecExpr : Parser Expr
 letRecExpr = defer
   expectTok TRec
   clause <- letRecInlineClause
-  expectTok TIn
+  expectLetIn
   e2 <- parseExpr
   deferPure (ELetGroup (coalesceClauses [clause]) e2)
 
@@ -1791,8 +1838,18 @@ parseArmRest p pat = defer
 
 matchArrow : Parser Unit
 matchArrow = ParserE (ctx pos => match runPWith ctx (expectTok TFatArrow) pos
-  PErr _ q => PFatal (FailProblem ExpectedMatchArrow) q
+  PErr _ q => PFatal (FailProblem (arrowMissingKind ctx pos)) q
   r => r)
+
+-- A pattern whose next line starts with `|` is a clause's guard column
+-- written under a match arm.
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
+arrowMissingKind ctx pos = match (
+  runPWith ctx peekP pos,
+  runPWith ctx peek2P pos,
+)
+  (POk TIndent _, POk TPipe _) => MatchGuardLines
+  _ => ExpectedMatchArrow
 
 matchBody : Parser Expr
 matchBody = ParserE
@@ -2743,7 +2800,10 @@ parseTyAtomRaw = defer
       n <- tyConQualTail c
       q <- getPos
       deferPure (tyConUnresolved n (Some (locOfSpan ctx s q)))
-    TIdent v => emit (TyVar v)
+    TIdent v => defer
+      t2 <- peek2P
+      t3 <- peek3P
+      tyVarFor v t2 t3
     TLParen => parseTyParen
     TLt => parseBareEffectAtom
     TStar => parseTyAuthTop
@@ -2784,6 +2844,14 @@ parseTyAuthJoin s = defer
   expectTok TRParen
   q <- getPos
   deferPure (TyAuth (first :: rest) (Some (locOfSpan ctx s q)))
+
+-- A type variable, or `json.Json`: a lower-case name before `.Upper`, which is
+-- how a module's type is named in languages that qualify by the module's own
+-- name.
+tyVarFor : String -> Token -> Token -> Parser Ty
+tyVarFor m TDot (TUpper n) =
+  failP "`\{m}.\{n}` is not a type; \{aliasAdvice m n}"
+tyVarFor v _ _ = emit (TyVar v)
 
 -- `M.Map` in type position: a module alias qualifies a TYPE name, not only a
 -- value (#2412).  The grammar has no notion of a qualified name, so the two
@@ -4918,7 +4986,7 @@ parseExprStmt = defer
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
 exprStmtFor startPos e TLArrow = defer
   advance
-  rhs <- parseExpr
+  rhs <- parseRhsExpr
   stmts <- patOrFail startPos (bindStmts e rhs)
   deferPure stmts
 exprStmtFor startPos e TEqual = defer

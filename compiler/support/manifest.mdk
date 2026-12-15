@@ -5,8 +5,10 @@
    header, a key with its value, or a line the reader refuses, with its line
    number.  It reads with `stdlib/toml.mdk`: a line means what `toml.parse`
    reads it as in its section, and a line `toml.parse` refuses is refused, so
-   the forms a manifest may use are exactly the forms `toml.parse` reads.  It
-   knows TOML, not the schema: what a section or a key means stays with the
+   the forms a manifest may use are the forms `toml.parse` reads, but for an
+   inline table (`k = { a = 1 }`), which `toml.parse` reads as several names
+   and no manifest line is, so the reader refuses it.  It knows TOML, not the
+   schema: what a section or a key means stays with the
    module that reads it.
 
    `medaka.toml`'s field layout is the COMPILER's business, not the standard
@@ -124,8 +126,33 @@ data Reading =
 lineReading : String -> Reading
 lineReading l = match parseKeepingRepeats l
   Err why => Refused (optionOr why (stripPrefix "line 1: " why))
-  Ok (Toml [(k, v)]) => Key k v
-  Ok _ => headerReading l
+  Ok (Toml entries) => match inlineTableValue l
+    Some why => Refused why
+    None => match entries
+      [(k, v)] => Key k v
+      _ => headerReading l
+
+-- The refusal of a line whose value is an inline table, or `None` when it is
+-- not one.  `toml.parse` reads such a line as several names, or none, which no
+-- line of a manifest is, and a manifest has no inline table for a value.
+inlineTableValue : String -> Option String
+inlineTableValue l = do
+  (key, value) <- keyAndValue l
+  if startsWith "{" value then
+    Some
+      "unsupported value for key '\{key}': \{trimAscii (fromChars (beforeComment (chars value)))} (expected a quoted string, a string array, an integer, or true/false)"
+  else
+    None
+
+-- The characters of [cs] before a `#` outside quoted strings.
+beforeComment : List Char -> List Char
+beforeComment [] = []
+beforeComment (c :: rest)
+  | c == '#' = []
+  | c == '"' || c == '\'' =
+    let after = afterString c rest
+    c :: L.take (length rest - length after) rest ++ beforeComment after
+  | otherwise = c :: beforeComment rest
 
 -- A line `toml.parse` reads as no key: a blank line, a comment or a header.  A
 -- key `k` written after it tells them apart: a blank line leaves `k`

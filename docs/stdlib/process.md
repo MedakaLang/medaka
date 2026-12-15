@@ -35,10 +35,14 @@ them, and on another platform they answer `Unsupported`.
 data PipeChoice
   = Piped
   | Null
+  | Inherit
 ```
 
 What one of the child's standard streams is connected to: `Piped` for a
-pipe this program reads or writes, `Null` for the null device.
+pipe this program reads or writes, `Null` for the null device, and
+`Inherit` for the same stream of this program, such as its terminal. A
+stream this program does not have open is given to the child as the null
+device.
 
 Instances: `Eq`, `Debug`
 
@@ -91,9 +95,10 @@ an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
 choose each stream's connection, and `group` its process group.
 
 The options are refused with `InvalidSpawn` when the program or `cwd` is
-not an absolute path, when any string holds a NUL character, when there
-are more than 256 arguments or 256 variables, or when the strings
-together come to 64 KiB or more.
+not an absolute path, or when any string holds a NUL character. `submit`,
+which copies them into a slot of its queue, also refuses more than 256
+arguments, more than 256 variables, and strings that together come to
+64 KiB or more; `start` and `run` have no such limits.
 
 Instances: `Eq`, `Debug`
 
@@ -169,7 +174,7 @@ failed.
 pending.
 - `ProcessBusy`: another operation on the same process is in progress.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-processerror)
 
 ### `OutputStream`
 
@@ -426,7 +431,7 @@ that there is no descriptor and the answer is an `Err`.
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int }
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int, outputLimit : Option Int }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
@@ -441,6 +446,13 @@ standard input to the null device. `timeoutMs` is the time limit in
 milliseconds, counted from the start of the child; `None` sets no limit,
 and a limit of zero or less ends the child at the first look.
 
+`outputLimit` is the most bytes the run takes from each of the child's
+two output streams. When either stream passes it, the child's group is
+stopped as at the time limit and the run ends `OutputLimited`, with the
+first `outputLimit` bytes of each stream; the rest is read and dropped.
+`None` takes everything, and a limit of zero or less stops the child at
+its first byte of output.
+
 Instances: `Eq`, `Debug`
 
 ### `runOptions`
@@ -450,13 +462,15 @@ runOptions : RunOptions
 ```
 
 The options `run` starts from: no arguments, the working directory `/`,
-an empty environment, no input and no time limit.
+an empty environment, no input, no time limit and no output limit.
 
 `inheritOptions ()` starts from the caller's own directory and environment
 instead.
 
 ```medaka
 > runOptions.timeoutMs
+None
+> runOptions.outputLimit
 None
 > runOptions.arguments
 []
@@ -481,13 +495,15 @@ been removed, `workDir` stays `/`.
 data RunEnd
   = Ended ExitStatus
   | TimedOut ExitStatus
+  | OutputLimited ExitStatus
 ```
 
 How a run ended, with the status the child ended with: `Ended` for a child
 that finished before the time limit, `TimedOut` for one that was still
-running when the limit passed and was then stopped. Its status is the
-signal that stopped it, or an exit code if it exited as the request
-arrived.
+running when the limit passed and was then stopped, and `OutputLimited`
+for one stopped because an output stream passed `outputLimit`. The status
+of a stopped child is the signal that stopped it, or an exit code if it
+exited as the request arrived.
 
 Instances: `Eq`, `Debug`
 
@@ -500,7 +516,8 @@ data RunResult text
 
 What a run produced: how it ended, and what the child wrote to its
 standard output (`out`) and standard error (`err`). After a `TimedOut` the
-two hold what was written before the child's group was ended.
+two hold what was written before the child's group was ended, and after an
+`OutputLimited` the first `outputLimit` bytes of each.
 
 Instances: `Eq`, `Debug`
 
@@ -517,6 +534,32 @@ wrote, as `run` does with text.
 The same as `run`, except that `out` and `err` are the child's output
 unchanged.
 
+### `runStreaming`
+
+```
+runStreaming : (program : String) -> RunOptions -> (OutputStream -> Bytes -> <e> Unit) -> <Exec program, Clock | e> Result ProcessError RunEnd
+runStreaming program opts onOutput
+```
+
+Runs `program` to its end as `run` does, and hands each piece of its
+output to `onOutput` as it is read instead of keeping it.
+
+`onOutput` is called with the stream a piece came from and its bytes, for
+every piece, in the order the pieces of that stream were written. The two
+streams are separate pipes: between a piece of one and a piece of the
+other, the order is the order they were read in, which need not be the
+order the child wrote them in. A piece is whatever one read returned, so
+a line, or a character of several bytes, can be split across two pieces.
+
+The arguments, working directory, environment, input, time limit, output
+limit and process group are those of `run`, and so are the errors. The
+answer is how the run ended. After a `TimedOut`, `onOutput` has been
+handed what the child wrote before its group was ended, and after an
+`OutputLimited` the first `outputLimit` bytes of each stream.
+
+The effect is `Exec program` and `Clock`, with whatever `onOutput`
+performs.
+
 ### `run`
 
 ```
@@ -532,9 +575,11 @@ input that `opts` names. Both of its output streams are read while it
 runs, so a child that writes a great deal does not wait on this program.
 It starts in a process group of its own. When the time limit passes the
 group is asked to stop, and killed 200 ms later if it has not; the result
-is then `TimedOut` and carries what was written until then. A child that
-ends before the limit gives `Ended`, and whatever it left running in its
-group is killed with it.
+is then `TimedOut` and carries what was written until then. An output
+stream that passes `outputLimit` stops the group the same way, and the
+result is then `OutputLimited`. A child that ends before either limit
+gives `Ended`, and whatever it left running in its group is killed with
+it.
 
 `Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
 another `Err` when the options are refused or a pipe fails. The child's
@@ -544,4 +589,45 @@ does; `runBytes` keeps the bytes.
 
 The effect is `Exec program` and `Clock`, so a policy for `medaka run`
 grants both.
+
+### `runAttached`
+
+```
+runAttached : (program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError RunEnd
+runAttached program opts
+```
+
+Runs `program` to its end on this program's own streams, as a shell runs
+a command, and answers how it ended.
+
+The child writes straight to this program's standard output and standard
+error, and reads its standard input, unless `input` is given, which is
+then written to it as in `run`. It stays in this program's process group,
+so an interrupt from the terminal reaches both. When the time limit passes
+the child alone is asked to stop, and killed 200 ms later if it has not;
+the result is then `TimedOut`.
+
+Nothing the child writes passes through this program, so there is no
+output to limit: an `outputLimit` is refused with `InvalidSpawn`. The other
+errors are those of `run`.
+
+The effect is `Exec program` and `Clock`.
+
+## Instances
+
+### `Display ProcessError`
+
+```
+impl Display ProcessError
+```
+
+The error as a sentence: the step that failed and, where the host gave
+one, its reason.
+
+```medaka
+> display (SpawnFailed ExecImage 2 "child setup")
+"could not start the program: running it failed (child setup): no such file or directory"
+> display ProcessBusy
+"another operation on this process is in progress"
+```
 

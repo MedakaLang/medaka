@@ -1,5 +1,5 @@
 # META
-source_lines=704
+source_lines=707
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -19,8 +19,10 @@ stages=DESUGAR,MARK
    floor, and `mdkModuleStem` names the modules of a directory that is not
    limited to test files.
 
-   These assertions spawn a subprocess, which the interpreter does not
-   support, so a file using them runs under `medaka test --native`. -}
+   A file using these assertions runs under `medaka test` as it stands. Under
+   `medaka test --engines vm` it runs when the run is given a policy
+   (`--policy <file>`) that grants what the file performs: `Exec` for a
+   spawn, `FileRead` and `FileWrite` for a scratch directory. -}
 
 import fs.{removeTree}
 import io.{getEnvOr, runVerb}
@@ -40,7 +42,7 @@ import string.{
   trim,
   unwords,
 }
-import test.{Expectation(..), expectAll, expectTrue}
+import test.{Expectation(..), expectTrue, pass}
 
 -- # Locating the tree
 
@@ -170,16 +172,18 @@ scratchDir () = makeTempDir "medaka-scratch-"
 
    Unlike `scratchDir ()`, each call makes a new directory, so the `test` blocks
    of one file cannot see each other's files and none can delete another's
-   workspace. Removal is graded: a directory that cannot be removed fails the
-   test rather than being left behind, and a failing `body` still has its
-   directory removed. Before removal the owner is given read and write access
+   workspace. Removal is graded: a directory that cannot be removed fails a
+   test whose `body` passed rather than being left behind, and a failing
+   `body` is reported as it failed and still has its directory removed. Before removal the owner is given read and write access
    to the tree and search access to its directories, so a `body` that leaves
    a mode-000 directory behind does not by itself fail the cleanup.
 
    > withScratchDir (dir => if startsWith "/" dir then Pass "abs" "abs" else Fail "relative" "abs" dir)
    Pass "" ""
    > withScratchDir (dir => expectSpawnOk "ls" [dir])
-   Pass "" "" -}
+   Pass "" ""
+   > withScratchDir (_ => Fail "boom" "1" "2")
+   Fail "boom" "1" "2" -}
 export
 withScratchDir : (String -> <e> Expectation) ->
   <FileRead, FileWrite | e> Expectation
@@ -187,12 +191,11 @@ withScratchDir body = match makeTempDir "medaka-scratch-"
   Err e => Fail "could not make a scratch directory: \{e}" "a directory" "none"
   Ok dir =>
     let result = body dir
-    expectAll [result, removed dir (removeTree dir)]
-
-removed : String -> Result String Unit -> Expectation
-removed _ (Ok _) = Pass "removed" "removed"
-removed dir (Err e) =
-  Fail "could not remove \{dir}: \{e}" "removed" "left behind"
+    match (result, removeTree dir)
+      (Fail _ _ _, _) => result
+      (Pass _ _, Ok _) => pass
+      (Pass _ _, Err e) =>
+        Fail "could not remove \{dir}: \{e}" "removed" "left behind"
 
 -- # Staging a tree
 
@@ -713,7 +716,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
 (DTypeSig true "underRoot" (TyFun (TyCon "String") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
@@ -731,10 +734,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig true "scratchDir" (TyFun (TyCon "Unit") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDir" ((PLit LUnit)) (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))))
 (DTypeSig true "withScratchDir" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation"))))
-(DFunDef false "withScratchDir" ((PVar "body")) (EMatch (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a directory"))) (ELit (LString "none")))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "dir"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EVar "result") (EApp (EApp (EVar "removed") (EVar "dir")) (EApp (EVar "removeTree") (EVar "dir"))))))))))
-(DTypeSig false "removed" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "Expectation"))))
-(DFunDef false "removed" (PWild (PCon "Ok" PWild)) (EApp (EApp (EVar "Pass") (ELit (LString "removed"))) (ELit (LString "removed"))))
-(DFunDef false "removed" ((PVar "dir") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))
+(DFunDef false "withScratchDir" ((PVar "body")) (EMatch (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a directory"))) (ELit (LString "none")))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "dir"))) (DoExpr (EMatch (ETuple (EVar "result") (EApp (EVar "removeTree") (EVar "dir"))) (arm (PTuple (PCon "Fail" PWild PWild PWild) PWild) () (EVar "result")) (arm (PTuple (PCon "Pass" PWild PWild) (PCon "Ok" PWild)) () (EVar "pass")) (arm (PTuple (PCon "Pass" PWild PWild) (PCon "Err" (PVar "e"))) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))))))))
 (DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "at")))
 (DTypeSig true "expectSpawnOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation")))))
@@ -810,7 +810,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
 (DTypeSig true "underRoot" (TyFun (TyCon "String") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
@@ -828,10 +828,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig true "scratchDir" (TyFun (TyCon "Unit") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDir" ((PLit LUnit)) (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))))
 (DTypeSig true "withScratchDir" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation"))))
-(DFunDef false "withScratchDir" ((PVar "body")) (EMatch (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a directory"))) (ELit (LString "none")))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "dir"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EVar "result") (EApp (EApp (EVar "removed") (EVar "dir")) (EApp (EVar "removeTree") (EVar "dir"))))))))))
-(DTypeSig false "removed" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "Expectation"))))
-(DFunDef false "removed" (PWild (PCon "Ok" PWild)) (EApp (EApp (EVar "Pass") (ELit (LString "removed"))) (ELit (LString "removed"))))
-(DFunDef false "removed" ((PVar "dir") (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))
+(DFunDef false "withScratchDir" ((PVar "body")) (EMatch (EApp (EVar "makeTempDir") (ELit (LString "medaka-scratch-"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "a directory"))) (ELit (LString "none")))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "dir"))) (DoExpr (EMatch (ETuple (EVar "result") (EApp (EVar "removeTree") (EVar "dir"))) (arm (PTuple (PCon "Fail" PWild PWild PWild) PWild) () (EVar "result")) (arm (PTuple (PCon "Pass" PWild PWild) (PCon "Ok" PWild)) () (EVar "pass")) (arm (PTuple (PCon "Pass" PWild PWild) (PCon "Err" (PVar "e"))) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not remove ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LString "removed"))) (ELit (LString "left behind"))))))))))
 (DTypeSig true "makeSymlink" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "makeSymlink" ((PVar "target") (PVar "at")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "at")))
 (DTypeSig true "expectSpawnOk" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyCon "Expectation")))))

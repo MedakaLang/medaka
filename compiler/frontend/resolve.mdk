@@ -132,6 +132,7 @@ import frontend.visibility.{
   preludeValueNames,
   fieldOwnersOf,
   useModId,
+  useModuleIds,
   findExports,
   isPubExp,
   typeCtorsOf,
@@ -146,10 +147,14 @@ import frontend.visibility.{
   expandMemberNames,
   coreExports,
   nsValues,
+  nsTypes,
   nsFieldOwners,
   nsCtorOrigins,
   exportsIn,
   directIn,
+  directUnder,
+  ExportView(..),
+  nsIfaceMethods,
   buildExports,
   buildExportsWith,
   pubIfaceMethodSets,
@@ -163,8 +168,10 @@ import frontend.visibility.{
   originsByName,
   boundIn,
   typeOnlyCtorRows,
+  refusedAbstractCtors,
   Spelling,
 }
+import frontend.desugar.{collectRecordNames, punImportedRecords}
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
@@ -220,6 +227,10 @@ public export data ResError =
   -- typo correction, and a fuzzy edit-distance match against an unrelated name
   -- is actively misleading here.
   | UnboundVariableExported String (List String) (Option Loc)
+  -- an unbound name that the library has under another spelling
+  -- (`libraryRenames`), which a module exports: the name written, the library's
+  -- name, the exporting module ids (never empty).
+  | UnboundVariableRenamed String String (List String) (Option Loc)
   -- an unbound name that is itself the id of a module this file `import`s
   -- bare (#514): `import string` then a reference to bare `string` — there is
   -- no qualified access for a bare import, so the generic edit-distance
@@ -227,6 +238,11 @@ public export data ResError =
   -- the message is a static how-to (ERROR-QUALITY: point at the fix, not a
   -- guess).
   | UnboundVariableIsModule String (Option Loc)
+  -- an unbound name that is the id of a library module this file does not
+  -- import (`list.get` with no `import list`), with the modules that export a
+  -- value of that name, offered after the module (`json_decode` exports a
+  -- decoder named `list`).
+  | UnboundVariableIsUnimportedModule String (List String) (Option Loc)
   -- an alias-qualified reference (`Alias.name`) that fails to resolve, while the
   -- BARE suffix `name` resolves elsewhere in scope (the prelude, or another
   -- module) — the aliased module supplies an `impl` for that method but does
@@ -300,6 +316,10 @@ public export data ResError =
   | AbstractCtorUnbound String String (Option Loc)
   -- ctor spelling, declaring module: the same occurrence of a constructor of
   -- a type its declaring module exports abstractly.
+  | CtorTypeNotImported String (List (String, String)) (Option Loc)
+  -- constructor, then (declaring module, type) for each type with that
+  -- constructor in a module the file imports: a constructor occurrence that
+  -- nothing binds because no import names its type.
   | PrivilegedReexport String String (Option Loc)
   -- name, subject module: a test sibling's `export import` of its subject
   -- names something the subject does not export, which the sibling sees only
@@ -418,6 +438,9 @@ public export data ResError =
   -- `--allow-internal` (see internalExterns / Env.internalGuard); the class says
   -- which remedy applies where the module stands
   | InternalExternAccess String TrustClass (Option Loc)
+  -- An internal primitive a library module wraps under its own name: the
+  -- primitive, the module id and the member (`u8ToInt`, `u8`, `toInt`).
+  | InternalExternWrapped String String String (Option Loc)
   -- beta mutability model (P0-5): a bare reassignment `x = e` of an existing
   -- binding. Bindings are immutable; `=` (without `let`) is not a declaration.
   -- Carries the reassigned name + span. Mutation lives on `Ref`/`:=`.
@@ -446,6 +469,7 @@ public export data ResError =
 export
 resErrorDidYouMean : ResError -> Option (String, String)
 resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnboundVariableRenamed n sug _ _) = Some (n, sug)
 resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
@@ -466,7 +490,9 @@ export
 resErrorLoc : ResError -> Option Loc
 resErrorLoc (UnboundVariable _ l _) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
+resErrorLoc (UnboundVariableRenamed _ _ _ l) = l
 resErrorLoc (UnboundVariableIsModule _ l) = l
+resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
 resErrorLoc (UnknownConstructor _ l _) = l
@@ -492,6 +518,7 @@ resErrorLoc (AbstractCtorImport _ _ _ l) = l
 resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
 resErrorLoc (AbstractCtorUnbound _ _ l) = l
+resErrorLoc (CtorTypeNotImported _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
 resErrorLoc (NonRecursiveValueLet _ l) = l
@@ -515,6 +542,7 @@ resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
+resErrorLoc (InternalExternWrapped _ _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
@@ -548,6 +576,7 @@ public export data Env = Env {
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
+  refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
   internalGuard : OrdMap Unit,
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
@@ -582,19 +611,20 @@ internalExterns = [
   "arrayGetUnsafe", "arraySetUnsafe", "arrayBlit", "arrayFill",
   "bytesToFloat64", "byteBlockGetUnsafe", "byteBlockSetUnsafe",
   "byteBlockCopyUnsafe", "byteBlockMake", "byteBlockFromIntArray",
-  "byteBlockBlit", "byteBlockToString", "byteBlockWriteStdout", "sha256Native",
-  "u8Truncate", "u8ToInt", "u16Truncate", "u16ToInt", "u32Truncate", "u32ToInt",
-  "intBitAnd", "intBitOr", "intBitXor", "intBitNot", "intShiftLeft",
-  "intShiftRight", "u64Truncate", "u64TruncateToInt", "u64BitAnd", "u64BitOr",
-  "u64BitXor", "u64ShiftLeft", "u64ShiftRight", "u64MulHigh", "i32Truncate",
-  "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
-  "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
-  "stringCodepointAtByte", "stringFindBytesFrom", "stringSliceBytes",
-  "vmLoadObject", "vmRunInt", "vmPackageInterface", "vmRunScalar",
-  "vmExecuteReported", "vmOpenSession", "vmLoadInput", "vmRunValue",
-  "vmReadBinding", "vmValueScalar", "fileOpenReadRaw", "fileOpenWriteRaw",
-  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileSeekReadRaw",
-  "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
+  "byteBlockBlit", "byteBlockToString", "byteBlockWriteStdout",
+  "byteBlockWriteStderr", "sha256Native", "u8Truncate", "u8ToInt",
+  "u16Truncate", "u16ToInt", "u32Truncate", "u32ToInt", "intBitAnd", "intBitOr",
+  "intBitXor", "intBitNot", "intShiftLeft", "intShiftRight", "u64Truncate",
+  "u64TruncateToInt", "u64BitAnd", "u64BitOr", "u64BitXor", "u64ShiftLeft",
+  "u64ShiftRight", "u64MulHigh", "i32Truncate", "i32ToInt", "i64FromBits",
+  "i64ToBits", "indexErrorAtSite", "panicAt", "setAbortReport",
+  "stashRunStdout", "enableRunStdoutFlush", "stringCodepointAtByte",
+  "stringFindBytesFrom", "stringSliceBytes", "vmLoadObject", "vmRunInt",
+  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
+  "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
+  "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
+  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileWriteBlockRaw",
+  "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is
@@ -912,13 +942,53 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 -- scope binds alone (a plain member, a dotted name, a hub that carries it without
 -- `(..)`) binds no constructor, so it admits none of these.
 ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
-ctorOccurrenceErrs env n cur = match unboundCtorErrs env n cur
-  [] =>
-    if isSome (namespaceBinding env.bareScope NsCtor n) then
-      ambiguousCtorErrors env n cur
-    else
-      [UnknownConstructor n cur (suggestCtor n)]
-  errs => errs
+ctorOccurrenceErrs env n cur
+  | refusedCtorOccurrence env n = []
+  | otherwise = match unboundCtorErrs env n cur
+    [] =>
+      if isSome (namespaceBinding env.bareScope NsCtor n) then
+        ambiguousCtorErrors env n cur
+      else
+        unknownCtorErrors env n cur
+    errs => errs
+
+-- A constructor [n] that a `T(..)` import of an abstractly exported type was
+-- refused, which nothing else binds.  The import already carries the error;
+-- an occurrence of the name adds none (Rust reports a private item at its
+-- `use` once, E0603).
+refusedCtorOccurrence : Env -> String -> Bool
+refusedCtorOccurrence env n =
+  omHasKey n env.refusedCtors
+    && not (omHasKey n env.values || omHasKey n env.ctors)
+    && isNone (namespaceBinding env.bareScope NsCtor n)
+
+-- The error for a constructor spelling [n] in a pattern, which nothing binds:
+-- the import that would bind it, when a module the file imports has it.
+unknownCtorErrors : Env -> String -> Option Loc -> List ResError
+unknownCtorErrors env n cur = match ctorHomes env n
+  [] => [UnknownConstructor n cur (suggestCtor n)]
+  homes => [CtorTypeNotImported n homes cur]
+
+-- (declaring module, type) for each type with a constructor [n] that a module
+-- the file imports exports.  The import of the module was made for another of
+-- its names; the constructor comes with its type, as `T(..)`.
+ctorHomes : Env -> String -> List (String, String)
+ctorHomes env n =
+  dedupBy
+    homeKey
+    (flatMap (ctorHomeIn env n) (map fst env.importedModuleValues))
+
+homeKey : (String, String) -> String
+homeKey (m, t) = "\{m}.\{t}"
+
+-- The import that binds the constructors of type [t] of module [m].
+ctorImport : (String, String) -> String
+ctorImport (m, t) = "`import \{m}.{\{t}(..)}`"
+
+ctorHomeIn : Env -> String -> String -> List (String, String)
+ctorHomeIn env n mid = match andThen (env.exportsOf mid) (typeOfCtor n)
+  Some t => [(typeDeclarer env mid t, t)]
+  None => []
 
 -- The interface peer, shared by all four interface-occurrence positions.
 --
@@ -1194,14 +1264,55 @@ checkVar cur env scope n
   | scopeMem n scope = []
   -- internal-only extern referenced (shadowed by neither a local nor an own
   -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
-  | omHasKey n env.internalGuard =
-    [InternalExternAccess n env.internalClass cur]
+  | omHasKey n env.internalGuard = [internalAccessError env n cur]
+  | refusedCtorOccurrence env n = []
   | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
   | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
   | otherwise = ambiguousCtorErrors env n cur
+
+internalAccessError : Env -> String -> Option Loc -> ResError
+internalAccessError env n cur = match publicTwin env.importedModuleValues n
+  Some (mid, member) => InternalExternWrapped n mid member cur
+  None => InternalExternAccess n env.internalClass cur
+
+-- The module of [exports] that exports an internal primitive's operation under
+-- its own name, and that name.  A primitive is spelled `<module><Member>`
+-- (`u8ToInt`), and the module that wraps it exports `member` (`u8.toInt`); a
+-- primitive spelled otherwise, or one no module of [exports] wraps, has none.
+publicTwin : List (String, List String) -> String -> Option (String, String)
+publicTwin exports n = findMap (twinIn n) exports
+
+twinIn : String -> (String, List String) -> Option (String, String)
+twinIn n (mid, vals) = match memberAfter mid n
+  Some member if contains member vals => Some (mid, member)
+  _ => None
+
+-- `toInt` for the module `u8` and the primitive `u8ToInt`.
+memberAfter : String -> String -> Option String
+memberAfter mid n =
+  let k = stringLength mid
+  let rest = stringSlice k (stringLength n) n
+  if startsWith mid n && startsUpper rest then Some (lowerFirst rest) else None
+
+lowerFirst : String -> String
+lowerFirst s =
+  stringToLower (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
+
+-- Every member name a primitive's spelling could stand for: the tail from
+-- each capital on, its first letter lowered (`toInt` and `int` for `u8ToInt`).
+memberGuesses : String -> List String
+memberGuesses n = match S.chars n
+  [] => []
+  _ :: rest => tailGuesses rest
+
+tailGuesses : List Char -> List String
+tailGuesses [] = []
+tailGuesses (cs@(c :: rest))
+  | S.isUpperAscii c = lowerFirst (S.fromChars cs) :: tailGuesses rest
+  | otherwise = tailGuesses rest
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
 -- already-imported module (audit #5 — the user needs a selective import, not
@@ -1225,21 +1336,22 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
     [UnboundQualifiedElsewhere n alias bare cur]
   [alias, bare] =>
     match andThen (lookupAssoc alias env.aliasModules) env.exportsOf
-      Some exp => [missingMember exp n alias bare cur]
+      Some exp => [missingMember env scope exp n alias bare cur]
       None => unboundBareErrors cur env scope n
   _ => unboundBareErrors cur env scope n
 
 -- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
--- not export: that the module declares it, when it does, and otherwise the
--- nearest value or constructor it exports.  The candidates are that module's
--- alone: a near name under another alias is another module's function.
-missingMember : ModuleExports ->
+-- not export: that the module declares it, when it does, and otherwise what to
+-- write instead (`memberSuggestion`).
+missingMember : Env ->
+  Scope ->
+  ModuleExports ->
   String ->
   String ->
   String ->
   Option Loc ->
   ResError
-missingMember exp n alias bare cur =
+missingMember env scope exp n alias bare cur =
   if contains bare (exp.unexportedNames ()) then
     UnexportedName bare exp.modId cur
   else
@@ -1248,14 +1360,50 @@ missingMember exp n alias bare cur =
       exp.modId
       bare
       cur
-      (map
-        (qualifiedLocal alias)
-        (suggestAmong (exp.expValues ++ exp.expCtors) bare))
+      (memberSuggestion env scope exp alias bare)
+
+-- What to write for `alias.bare`, a name the module `exp` does not export.  The
+-- module's own name for what another language calls [bare] comes first, under
+-- the alias.  Then the prelude's name for it, with no alias: `L.len` is
+-- `length`, which no module has to export.  Last the nearest value or
+-- constructor the module exports; the candidates are that module's alone, as a
+-- near name under another alias is another module's function.
+memberSuggestion : Env ->
+  Scope ->
+  ModuleExports ->
+  String ->
+  String ->
+  Option String
+memberSuggestion env scope exp alias bare =
+  let names = exp.expValues ++ exp.expCtors
+  match aliasAmong exp.modId names bare
+    Some sug => Some (qualifiedLocal alias sug)
+    None => match preludeAlias env scope bare
+      Some sug => Some sug
+      None => map (qualifiedLocal alias) (nearestAmong names bare)
+
+-- The prelude's name for [bare], a name another language has for one of its
+-- values, when the scope still binds that name to the prelude's value.
+preludeAlias : Env -> Scope -> String -> Option String
+preludeAlias env scope bare =
+  match lookupAssoc bare (haskellValueAliases ++ foreignValueAliases)
+    Some sug if lookupValue env scope sug && not (localBinding env scope sug) =>
+      Some sug
+    _ => None
 
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
   mods@(_ :: _) => [UnboundVariableExported n mods cur]
-  [] =>
+  [] => match ctorHomes env n
+    homes@(_ :: _) => [CtorTypeNotImported n homes cur]
+    [] => unexportedBareErrors cur env scope n
+
+-- The error for [n], a name that no module the file imports exports under
+-- that spelling, as a value or as a constructor.
+unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unexportedBareErrors cur env scope n = match renamedIn env n
+  Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
+  None =>
     if isImportedModuleName env n then
       [UnboundVariableIsModule n cur]
     else if isSome (lookupAssoc n foreignKeywordNotes) then
@@ -1264,22 +1412,31 @@ unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
       [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
--- `UnboundVariable` whose name a module of `exports` exports becomes the
--- import hint, naming every such module, ahead of any edit-distance guess.
--- `exports` is (module id, exported value names) for modules this file does
--- not import, so the import arm of `unboundVarErrors` cannot have fired for
--- them.  Where it fired for a module the file does import, the others follow
--- it: an import made for another name says nothing about which module this
--- one was meant to come from.
+-- `UnboundVariable` or an `UnknownType` whose name a module of `exports`
+-- exports becomes the import hint, naming every such module, ahead of any
+-- edit-distance guess.  `exports` is (module id, exported value and type
+-- names) for modules this file does not import, so the import arm of
+-- `unboundVarErrors` or `unknownTypeErrors` cannot have fired for them.  Where
+-- it fired for a module the file does import, the others follow it: an import
+-- made for another name says nothing about which module this one was meant to
+-- come from.  A value is spelled lowercase and a type capitalized, so one list
+-- holds both; a constructor spelling in an expression is not a type's name to
+-- import, and is left as it is.
 export
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withStdlibExports [] errs = errs
 withStdlibExports exports errs = map (hintFromExports exports) errs
 
 hintFromExports : List (String, List String) -> ResError -> ResError
-hintFromExports exports (UnboundVariable n l s) =
-  match sortUniqS (flatMap (matchesExport n) exports)
-    [] => UnboundVariable n l s
+hintFromExports exports (UnboundVariable n l s)
+  | spellingNs n == NsCtor = UnboundVariable n l s
+  | any (row => fst row == n) exports =
+    UnboundVariableIsUnimportedModule
+      n
+      (sortUniqS (flatMap (matchesExport n) exports))
+      l
+  | otherwise = match sortUniqS (flatMap (matchesExport n) exports)
+    [] => renamedHint exports n l s
     mods => UnboundVariableExported n mods l
 hintFromExports exports (UnboundVariableExported n imported l) =
   let others = sortUniqS (flatMap (matchesExport n) exports)
@@ -1287,7 +1444,45 @@ hintFromExports exports (UnboundVariableExported n imported l) =
     n
     (imported ++ filter (m => not (contains m imported)) others)
     l
+hintFromExports exports (UnknownType n l s) =
+  match sortUniqS (flatMap (matchesExport n) exports)
+    mods@(_ :: _) if spellingNs n == NsCtor => UnknownTypeExported n mods l
+    _ => UnknownType n l s
+hintFromExports exports (UnknownTypeExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnknownTypeExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
+hintFromExports exports (InternalExternAccess n cls l) =
+  match publicTwin exports n
+    Some (mid, member) => InternalExternWrapped n mid member l
+    None => InternalExternAccess n cls l
 hintFromExports _ e = e
+
+-- The hint for a name no module exports as written: the library's own spelling
+-- of it, when a module of `exports` exports that.
+renamedHint : List (String, List String) ->
+  String ->
+  Option Loc ->
+  Option String ->
+  ResError
+renamedHint exports n l s = match lookupAssoc n libraryRenames
+  None => UnboundVariable n l s
+  Some (sug, homes) =>
+    let exporters = sortUniqS (flatMap (matchesExport sug) exports)
+    match filter (m => contains m homes) exporters
+      [] => UnboundVariable n l s
+      mods => UnboundVariableRenamed n sug mods l
+
+-- The library's spelling of `n` and the imported modules that export it.
+renamedIn : Env -> String -> Option (String, List String)
+renamedIn env n = do
+  (sug, homes) <- lookupAssoc n libraryRenames
+  let exporters = dedup (modulesExportingName env sug)
+  match filter (m => contains m homes) exporters
+    [] => None
+    mods => Some (sug, mods)
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
 -- driver has nothing to look up and reads no module.  An alias-qualified name
@@ -1298,9 +1493,14 @@ hintableUnboundNames errs = dedup (flatMap hintableName errs)
 
 hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
-  [_] => [n]
+  [_] => match lookupAssoc n libraryRenames
+    Some (sug, _) => [n, sug]
+    None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
+hintableName (UnknownType n _ _) = [n]
+hintableName (UnknownTypeExported n _ _) = [n]
+hintableName (InternalExternAccess n _ _) = memberGuesses n
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -1308,6 +1508,11 @@ hintableName _ = []
 export
 exportedValueNames : List Decl -> List String
 exportedValueNames prog = directIn nsValues prog
+
+-- The type names a module's own declarations export, read the same way.
+export
+exportedTypeNames : List Decl -> List String
+exportedTypeNames prog = directIn nsTypes prog
 
 -- module ids (of modules this file already imports) that export `n` as a
 -- value — deliberately NOT scope/local-shadow aware, since `unboundVarErrors`
@@ -1541,6 +1746,7 @@ haskellValueAliases = [
   ("foldr", "foldRight"),
   ("foldl", "fold"),
   ("concatMap", "flatMap"),
+  ("concat", "flat"),
   ("mapM_", "each"),
   ("forM_", "each"),
   ("traverse_", "each"),
@@ -1552,6 +1758,137 @@ haskellValueAliases = [
   ("undefined", "panic"),
   ("id", "identity"),
   ("null", "isEmpty"),
+  ("maybe", "option"),
+  ("either", "result"),
+  ("isLeft", "isErr"),
+  ("isRight", "isOk"),
+  ("fromJust", "optionOrPanic"),
+  ("mapM", "traverse"),
+  ("forM", "traverse"),
+  ("even", "isEven"),
+  ("odd", "isOdd"),
+  ("ord", "charCode"),
+  ("chr", "charFromCode"),
+  ("fromIntegral", "intToFloat"),
+  ("ceiling", "ceil"),
+  ("exitWith", "exit"),
+  ("getLine", "readLine"),
+  ("getContents", "readAll"),
+  ("getArgs", "args"),
+]
+
+-- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
+-- it.  The answer is the bare did-you-mean: no one language owns these names.
+foreignValueAliases : List (String, String)
+foreignValueAliases = [
+  ("len", "length"),
+  ("strlen", "stringLength"),
+  ("str", "display"),
+  ("toString", "display"),
+  ("input", "readLine"),
+  ("puts", "println"),
+  ("echo", "println"),
+  ("die", "panic"),
+  ("environ", "environment"),
+  ("flatten", "flat"),
+  ("foldLeft", "fold"),
+  ("unwrap", "optionOrPanic"),
+  ("unwrapOr", "optionOr"),
+  ("unwrap_or", "optionOr"),
+  ("getOrElse", "optionOr"),
+  ("withDefault", "optionOr"),
+  ("true", "True"),
+  ("false", "False"),
+]
+
+-- The same for a type of the prelude.
+foreignTypeAliases : List (String, String)
+foreignTypeAliases = [
+  ("Integer", "Int"),
+  ("Double", "Float"),
+  ("Boolean", "Bool"),
+  ("Str", "String"),
+  ("Text", "String"),
+]
+
+-- An interface of the prelude under the name another language gives it.
+export
+interfaceAliases : List (String, String)
+interfaceAliases = [
+  ("Show", "Debug"),
+  ("Functor", "Mappable"),
+  ("Monad", "Thenable"),
+  ("PartialEq", "Eq"),
+  ("PartialOrd", "Ord"),
+  ("Hash", "Hashable"),
+]
+
+-- A value another language's library has under one name and this one has under
+-- another, in a module rather than the prelude: the name written, the library's
+-- name, and the modules it is meant in.  A row answers only where one of those
+-- modules exports the library's name, and the answer names that module: a
+-- module that exports the same name for another type (`toInt` of `u8`) is not
+-- what the writer of `parseInt` was after.
+libraryRenames : List (String, (String, List String))
+libraryRenames = [
+  ("isAlpha", ("isAlphaAscii", ["string"])),
+  ("isalpha", ("isAlphaAscii", ["string"])),
+  ("isLetter", ("isAlphaAscii", ["string"])),
+  ("isAlphabetic", ("isAlphaAscii", ["string"])),
+  ("isAlphaNum", ("isAlphaNumAscii", ["string"])),
+  ("isAlnum", ("isAlphaNumAscii", ["string"])),
+  ("isalnum", ("isAlphaNumAscii", ["string"])),
+  ("isAlphanumeric", ("isAlphaNumAscii", ["string"])),
+  ("isAlphaNumeric", ("isAlphaNumAscii", ["string"])),
+  ("isLetterOrDigit", ("isAlphaNumAscii", ["string"])),
+  ("isNumeric", ("isDigit", ["string"])),
+  ("isWhitespace", ("isSpace", ["string"])),
+  ("isUpper", ("isUpperAscii", ["string"])),
+  ("isupper", ("isUpperAscii", ["string"])),
+  ("isLower", ("isLowerAscii", ["string"])),
+  ("islower", ("isLowerAscii", ["string"])),
+  ("isPunctuation", ("isPunctAscii", ["string"])),
+  ("isPunct", ("isPunctAscii", ["string"])),
+  ("isdigit", ("isDigit", ["string"])),
+  ("isspace", ("isSpace", ["string"])),
+  ("upper", ("toUpper", ["string"])),
+  ("toUpperCase", ("toUpper", ["string"])),
+  ("lower", ("toLower", ["string"])),
+  ("toLowerCase", ("toLower", ["string"])),
+  ("strip", ("trim", ["string"])),
+  ("lstrip", ("trimLeft", ["string"])),
+  ("trimStart", ("trimLeft", ["string"])),
+  ("rstrip", ("trimRight", ["string"])),
+  ("trimEnd", ("trimRight", ["string"])),
+  ("startswith", ("startsWith", ["string"])),
+  ("isPrefixOf", ("startsWith", ["list", "string"])),
+  ("endswith", ("endsWith", ["string"])),
+  ("isSuffixOf", ("endsWith", ["list", "string"])),
+  ("isInfixOf", ("contains", ["string"])),
+  ("includes", ("contains", ["string"])),
+  ("substring", ("sliceClamped", ["string"])),
+  ("substr", ("sliceClamped", ["string"])),
+  ("splitOn", ("split", ["list", "string"])),
+  ("splitlines", ("lines", ["string"])),
+  ("parseInt", ("toInt", ["string"])),
+  ("parseFloat", ("toFloat", ["string"])),
+  ("enumerate", ("indexed", ["list"])),
+  ("zipWithIndex", ("indexed", ["list"])),
+  ("imap", ("mapWithIndex", ["array", "list"])),
+  ("sorted", ("sort", ["array", "list"])),
+  ("reversed", ("reverse", ["array", "list", "string"])),
+  ("uniq", ("nub", ["list"])),
+  ("unique", ("nub", ["list"])),
+  ("distinct", ("nub", ["list"])),
+  ("dedup", ("nub", ["list"])),
+  ("catMaybes", ("somes", ["list"])),
+  ("mapMaybe", ("filterMap", ["list"])),
+  ("lefts", ("errs", ["list"])),
+  ("rights", ("oks", ["list"])),
+  ("scanl", ("scanLeft", ["list"])),
+  ("scanr", ("scanRight", ["list"])),
+  ("chunksOf", ("chunks", ["list"])),
+  ("mod", ("floorMod", ["math"])),
 ]
 
 haskellCtorAliases : List (String, String)
@@ -1564,6 +1901,20 @@ haskellCtorAliases = [
   ("EQ", "Eq"),
   ("GT", "Gt"),
 ]
+
+-- Added to the import answer for a name that another language also gives to a
+-- prelude value: the modules that export the name may not hold the function
+-- the writer has in mind.
+preludeNameNote : String -> String
+preludeNameNote n =
+  match lookupAssoc n (haskellValueAliases ++ foreignValueAliases)
+    Some sug =>
+      "; or write `\{sug}`, the prelude's name for what other languages call `\{n}`"
+    None => ""
+
+-- A constructor as a language other than Haskell names it.
+foreignCtorAliases : List (String, String)
+foreignCtorAliases = [("Less", "Lt"), ("Equal", "Eq"), ("Greater", "Gt")]
 
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by
@@ -1600,9 +1951,16 @@ haskellNote bad sug =
 -- meant a local).
 suggestName : Env -> Scope -> String -> Option String
 suggestName env scope n =
-  match lookupAssoc n (haskellValueAliases ++ haskellCtorAliases)
+  let aliases =
+    haskellValueAliases
+      ++ foreignValueAliases
+      ++ haskellCtorAliases
+      ++ foreignCtorAliases
+  match lookupAssoc n aliases
     Some sug => Some sug
-    None => suggestNameFuzzy env scope n
+    None => match lookupAssoc n libraryRenames
+      Some (sug, _) if lookupValue env scope sug => Some sug
+      _ => suggestNameFuzzy env scope n
 
 suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestNameFuzzy env scope n
@@ -1632,21 +1990,121 @@ foreignKeywordNotes =
 -- by edit distance), over the names that module exports.
 suggestExportName : ModuleExports -> String -> Option String
 suggestExportName exp n =
-  suggestAmong
-    (exp.expValues
+  let names =
+    exp.expValues
       ++ exp.expTypes
       ++ exp.expCtors
       ++ exp.expInterfaces
-      ++ exp.expEffects)
-    n
+      ++ exp.expEffects
+  match aliasAmong exp.modId names n
+    Some sug => Some sug
+    None => nearestAmong names n
 
-suggestAmong : List String -> String -> Option String
-suggestAmong names n =
-  match (lookupAssoc
-    n
-    (haskellValueAliases ++ haskellCtorAliases ++ haskellTypeAliases))
-    Some sug if contains sug names => Some sug
-    _ => if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+-- The name among [names], the exports of module [mid], that another language
+-- calls [n]: a row of the alias tables answers only when the module exports
+-- its right-hand name, and a row of `libraryRenames` only in a module it is
+-- meant in.
+aliasAmong : String -> List String -> String -> Option String
+aliasAmong mid names n =
+  let aliases =
+    haskellValueAliases
+      ++ haskellCtorAliases
+      ++ foreignCtorAliases
+      ++ haskellTypeAliases
+      ++ memberAliases
+      ++ renamesMeantIn mid
+  let answers alias = fst alias == n && contains (snd alias) names
+  map snd (find answers aliases)
+
+-- The rows of `libraryRenames` meant in module [mid], as (name written, the
+-- library's name).
+renamesMeantIn : String -> List (String, String)
+renamesMeantIn mid = flatMap (renameMeantIn mid) libraryRenames
+
+renameMeantIn : String ->
+  (String, (String, List String)) ->
+  List (String, String)
+renameMeantIn mid (written, (sug, homes)) =
+  if contains mid homes then [(written, sug)] else []
+
+-- The nearest of [names] to [n] by edit distance; a name shorter than three
+-- characters is too short to guess from.
+nearestAmong : List String -> String -> Option String
+nearestAmong names n =
+  if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
+
+-- What other languages call a container's operations, beside what this
+-- library calls them.  A row answers only for a module that exports its
+-- right-hand name, so one foreign name can have a row per spelling the
+-- library uses: `add` is `insert` where a module has `insert`, and `set`
+-- where it has that.
+memberAliases : List (String, String)
+memberAliases = [
+  ("insert", "set"),
+  ("put", "set"),
+  ("add", "insert"),
+  ("add", "set"),
+  ("lookup", "get"),
+  ("find", "get"),
+  ("findWithDefault", "getOr"),
+  ("member", "has"),
+  ("contains", "has"),
+  ("containsKey", "has"),
+  ("remove", "delete"),
+  ("erase", "delete"),
+  ("toList", "entries"),
+  ("items", "entries"),
+  ("assocs", "entries"),
+  ("elems", "values"),
+  ("length", "size"),
+  ("len", "size"),
+  ("len", "length"),
+  ("size", "length"),
+  ("size", "fileSize"),
+  ("nth", "get"),
+  ("at", "get"),
+  ("elemAt", "get"),
+  ("indexOf", "elemIndex"),
+  ("merge", "union"),
+  ("getOrElse", "getOr"),
+  ("getOrDefault", "getOr"),
+  ("set", "setInPlace"),
+  ("fromString", "encodeUtf8"),
+  ("encode", "encodeUtf8"),
+  ("toString", "decodeUtf8"),
+  ("decode", "decodeUtf8"),
+  ("loads", "parse"),
+  ("fromString", "parse"),
+  ("decode", "parse"),
+  ("dumps", "stringify"),
+  ("toString", "stringify"),
+  ("encode", "stringify"),
+  ("prettyPrint", "pretty"),
+  ("field", "get"),
+  ("mkdir", "mkdirAll"),
+  ("mkdirs", "mkdirAll"),
+  ("makedirs", "mkdirAll"),
+  ("copy", "copyFile"),
+  ("cp", "copyFile"),
+  ("walk", "walkFiles"),
+  ("rmtree", "removeTree"),
+  ("tempDir", "withTempDir"),
+  ("mktemp", "withTempDir"),
+  ("exec", "run"),
+  ("system", "run"),
+  ("call", "run"),
+  ("output", "run"),
+  ("check_output", "run"),
+  ("shell", "run"),
+  ("spawn", "start"),
+  ("popen", "start"),
+  ("kill", "signal"),
+  ("join", "joinPath"),
+  ("ext", "extname"),
+  ("isabs", "isAbsolute"),
+  ("parent", "dirname"),
+  ("name", "basename"),
+]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
 -- match takes priority; otherwise same policy as `suggestName` (nearest by
@@ -1671,9 +2129,10 @@ modulesExportingType env n =
     (map fst env.importedModuleValues)
 
 suggestType : Env -> String -> Option String
-suggestType env n = match lookupAssoc n haskellTypeAliases
-  Some sug => Some sug
-  None => suggestTypeFuzzy env n
+suggestType env n =
+  match lookupAssoc n (haskellTypeAliases ++ foreignTypeAliases)
+    Some sug => Some sug
+    None => suggestTypeFuzzy env n
 
 suggestTypeFuzzy : Env -> String -> Option String
 suggestTypeFuzzy env n
@@ -1684,7 +2143,7 @@ suggestTypeFuzzy env n
 -- exact curated Haskell-alias match (e.g. `Just`→`Some`) — there is no
 -- general edit-distance fallback for constructors yet.
 suggestCtor : String -> Option String
-suggestCtor n = lookupAssoc n haskellCtorAliases
+suggestCtor n = lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
 -- Rebuilding `omKeys env.values ++ omKeys env.ctors ++
@@ -2159,10 +2618,12 @@ checkStmt cur env scope (DoLet _ True p e _) =
 
 -- beta: a bare reassignment `x = e` (no `let`) of an existing binding is an
 -- error — bindings are immutable. Still check the RHS so its errors surface too.
+-- The statements after it see `x` bound, as the `let` the message offers would
+-- bind it, so a later use of `x` is not reported a second time.
 checkStmt cur env scope (DoAssign x e) = (
   ReassignImmutable x (orElseLoc (firstExprLoc e) cur)
     :: checkExpr cur env scope e,
-  scope,
+  scopeExtend [x] scope,
 )
 checkStmt cur env scope (DoFieldAssign _ _ e) =
   (checkExpr cur env scope e, scope)
@@ -2600,6 +3061,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
+    refusedCtors = omEmpty,
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,
@@ -3213,8 +3675,12 @@ resErrorSexp : ResError -> String
 resErrorSexp (UnboundVariable n _ _) = "(UnboundVariable " ++ escStr n ++ ")"
 resErrorSexp (UnboundVariableExported n ms _) =
   "(UnboundVariableExported \{escStr n} \{joinWith " " (map escStr ms)})"
+resErrorSexp (UnboundVariableRenamed n sug ms _) =
+  "(UnboundVariableRenamed \{escStr n} \{escStr sug} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundVariableIsModule n _) =
   "(UnboundVariableIsModule \{escStr n})"
+resErrorSexp (UnboundVariableIsUnimportedModule n ms _) =
+  "(UnboundVariableIsUnimportedModule \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
 resErrorSexp (UnboundQualifiedMember n m b _ _) =
@@ -3236,6 +3702,8 @@ resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
 resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
+resErrorSexp (InternalExternWrapped n mid member _) =
+  "(InternalExternWrapped \{escStr n} \{escStr mid} \{escStr member})"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
 resErrorSexp (TypeAsInterface n _) = "(TypeAsInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
@@ -3260,6 +3728,8 @@ resErrorSexp (TypeOnlyCtor n t m _) =
 resErrorSexp (NewtypeCtorUnbound n _) = "(NewtypeCtorUnbound \{escStr n})"
 resErrorSexp (AbstractCtorUnbound n m _) =
   "(AbstractCtorUnbound \{escStr n} \{escStr m})"
+resErrorSexp (CtorTypeNotImported n homes _) =
+  "(CtorTypeNotImported \{escStr n} \{joinWith " " (map (home => escStr (homeKey home)) homes)})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
 resErrorSexp (UnknownModule n _) = "(UnknownModule " ++ escStr n ++ ")"
@@ -3397,13 +3867,15 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
 importChoices : String -> List String -> String
-importChoices n ms =
-  let choices = map (m => "`import \{m}.{\{n}}`") ms
-  match reverseL choices
-    [] => ""
-    [only] => only
-    lastChoice :: earlier =>
-      "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
+importChoices n ms = orChoices (map (m => "`import \{m}.{\{n}}`") ms)
+
+-- Remedies of which any one will do, as a phrase: `a`, `a or b`, `a, b or c`.
+orChoices : List String -> String
+orChoices choices = match reverseL choices
+  [] => ""
+  [only] => only
+  lastChoice :: earlier =>
+    "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
 
 -- The remedy of an internal-extern error where the module stands: the manifest
 -- key of its own project, or nothing to apply when it is a dependency's module.
@@ -3443,9 +3915,16 @@ ppResError (UnboundVariable n _ s) = match s
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
 ppResError (UnboundVariableExported n ms _) =
-  "unbound variable `\{n}`; add \{importChoices n ms}"
+  "unbound variable `\{n}`; add \{importChoices n ms}\{preludeNameNote n}"
+ppResError (UnboundVariableRenamed n sug ms _) =
+  "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
 ppResError (UnboundVariableIsModule n _) =
-  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind what you need"
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
+ppResError (UnboundVariableIsUnimportedModule n ms _) =
+  let valueNote = match ms
+    [] => ""
+    _ => "; for a value named `\{n}`, add \{importChoices n ms}"
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ s) =
@@ -3481,7 +3960,10 @@ ppResError (DuplicateDefinition "prelude interface" n _) =
   "`\{n}` is a prelude interface, and a program's interface cannot share its name; rename the interface"
 ppResError (DuplicateDefinition k n _) =
   "duplicate definition of `\{n}`; rename this \{k}"
-ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
+ppResError (UnknownInterface n _) = match lookupAssoc n interfaceAliases
+  Some sug =>
+    "unknown interface `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
+  None => "unknown interface `\{n}`"
 ppResError (TypeAsInterface n _) =
   "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 ppResError (MethodNotInInterface m i _) =
@@ -3516,6 +3998,8 @@ ppResError (NewtypeCtorUnbound n _) =
   "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
 ppResError (AbstractCtorUnbound n m _) =
   "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
+ppResError (CtorTypeNotImported n homes _) =
+  "unknown constructor `\{n}`; add \{orChoices (map ctorImport homes)}"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -3603,6 +4087,8 @@ ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
 ppResError (InternalExternAccess n cls _) =
   "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
+ppResError (InternalExternWrapped n mid member _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; the library's function for it is `\{member}` of `\{mid}`: add `import \{mid}.{\{member}}`"
 -- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
 -- program shape that compiled before (two interfaces sharing a method name at
 -- DISJOINT receivers ran fine), so the message must not pretend the program was
@@ -3627,7 +4113,9 @@ export
 resErrorCode : ResError -> DiagCode
 resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
+resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
@@ -3653,6 +4141,7 @@ resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
 resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
 resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
+resErrorCode (CtorTypeNotImported _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
 resErrorCode (UnknownModule _ _) = RUnknownModule
 resErrorCode (NonRecursiveValueLet _ _) = RNonrecValueLet
@@ -3676,6 +4165,7 @@ resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
+resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
@@ -4602,6 +5092,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
+    refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,
@@ -4731,7 +5222,11 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       buildErrors scope preludeDecls ps.psCoreExports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
-  let errs = dedupResErrors (map (privateAmbiguity known subject) errors)
+  let errs =
+    dedupResErrors
+      (map
+        (hintPastSubject known subject << privateAmbiguity known subject)
+        errors)
   (buildExports ps.psCoreExports known modId prog, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
@@ -4745,6 +5240,34 @@ importerSubject siblings mods mid =
   flatMap
     (subj => map (prog => (subj, prog)) (lookupAssoc subj mods))
     (subjectOf siblings mid)
+
+-- A sibling sees the names its subject imports, so the import hint for one of
+-- them would name the subject.  It names instead the modules the subject
+-- imports that export the name: one of them is where the subject has it from.
+hintPastSubject : OrdMap ModuleExports ->
+  Option (String, List Decl) ->
+  ResError ->
+  ResError
+hintPastSubject known (Some (subj, prog)) (e@(UnboundVariableExported n mods loc))
+  | contains subj mods && not (contains n (ownValueNames prog)) =
+    let behind m = if m == subj then modulesBehind known prog n else [m]
+    match dedup (flatMap behind mods)
+      [] => UnboundVariable n loc None
+      sources => UnboundVariableExported n sources loc
+  | otherwise = e
+hintPastSubject _ _ e = e
+
+-- The modules [prog] imports that export the value [n].
+modulesBehind : OrdMap ModuleExports -> List Decl -> String -> List String
+modulesBehind known prog n =
+  flatMap (matchesExport n) (importedModuleValueSets known prog)
+
+-- Every value a module's own declarations bind, exported or not, interface
+-- methods included.
+ownValueNames : List Decl -> List String
+ownValueNames prog =
+  directUnder FullView nsValues prog
+    ++ flatMap snd (directUnder FullView nsIfaceMethods prog)
 
 -- An ambiguity that involves the sibling's subject holding the name privately
 -- is reported as such: the subject's exported view [known] lacks the name.
@@ -4999,7 +5522,9 @@ resolveGraphModule : Bool ->
   String ->
   List Decl ->
   ResolvedModule
-resolveGraphModule checked walk subject known mid prog =
+resolveGraphModule checked walk subject known mid written =
+  let prog =
+    punImportedRecords (importedRecordCtors known subject written) written
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
     resolveModuleUnder
@@ -5013,6 +5538,25 @@ resolveGraphModule checked walk subject known mid prog =
       mid
       prog
   ResolvedModule mid prog errs (Some exp) scope
+
+-- The record constructors a punned `Name { a, b }` in [prog] may name beyond its
+-- own: those of the modules it imports, and every record of its test subject,
+-- whose private names a test sibling sees.  A constructor an import does not
+-- bring is still refused at the occurrence, as a record built with `=` is.
+importedRecordCtors : OrdMap ModuleExports ->
+  Option (String, List Decl) ->
+  List Decl ->
+  List String
+importedRecordCtors known subject prog =
+  let imported =
+    flatMap
+      (mid => match findExports mid known
+        Some exp => map snd exp.expFieldOwners
+        None => [])
+      (useModuleIds prog)
+  match subject
+    Some (_, own) => collectRecordNames own ++ imported
+    None => imported
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last

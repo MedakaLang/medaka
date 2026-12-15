@@ -25,7 +25,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
 }
-import list.{last, replicate, sort}
+import list.{last, nub, replicate, sort}
 import frontend.name_scope_test.{
   bareVarsOf,
   declId,
@@ -56,6 +56,12 @@ import frontend.resolve.{
   filterNsInSetFor,
   findExports,
   firstExprLoc,
+  hintableUnboundNames,
+  withStdlibExports,
+  haskellValueAliases,
+  foreignValueAliases,
+  interfaceAliases,
+  libraryRenames,
   mapOriginsInDecl,
   importNamesIn,
   ownModuleOrigin,
@@ -260,6 +266,293 @@ preludeImportGraph = [
   ),
 ]
 
+-- `kv` names its one-key operations as `map` does, and `bag` as `set` does.
+foreignMemberGraph : List (String, List Decl)
+foreignMemberGraph = [
+  (
+    "kv",
+    desugar
+      (parse
+        "export\nset : Int -> Int\nset n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
+  ),
+  (
+    "bag",
+    desugar (parse "export\ninsert : Int -> Int\ninsert n = n\n"),
+  ),
+  (
+    "entry",
+    desugar
+      (parse
+        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.insert (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
+  ),
+]
+
+test "a module member named as another language names it is answered with this library's name" =
+  expectEqual
+    [
+      "module `kv` has no export `lookup`; did you mean `get`?",
+      "unbound variable `B.add`: module `bag` has no export `add`; did you mean `B.insert`?",
+      "unbound variable `K.add`: module `kv` has no export `add`; did you mean `K.set`?",
+      "unbound variable `K.frobnicate`: module `kv` has no export `frobnicate`",
+      "unbound variable `K.insert`: module `kv` has no export `insert`; did you mean `K.set`?",
+      "unbound variable `K.member`: module `kv` has no export `member`; did you mean `K.has`?",
+      "unbound variable `K.remove`: module `kv` has no export `remove`; did you mean `K.delete`?",
+      "unbound variable `K.toList`: module `kv` has no export `toList`; did you mean `K.entries`?",
+    ]
+    (resolvedErrors
+        (resolveGraph (openWalk catalogDecls scopeCore) foreignMemberGraph)
+      |> map ppResError
+      |> sort)
+
+test "a name the library has under another spelling is answered with it and its import" =
+  let errs = [
+    UnboundVariable "isAlpha" None None,
+    UnboundVariable "isUpper" None (Some "upper"),
+    UnboundVariable "isOdd" None None,
+  ]
+  expectAll [
+    expectEqual
+      ["isAlpha", "isAlphaAscii", "isUpper", "isUpperAscii", "isOdd"]
+      (hintableUnboundNames errs),
+    expectEqual
+      [
+        "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+        "unbound variable `isUpper`; did you mean `upper`?",
+        "unbound variable `isOdd`",
+      ]
+      (map ppResError (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
+    expectEqual
+      (Some ("isAlpha", "isAlphaAscii"))
+      (resErrorDidYouMean
+        (UnboundVariableRenamed "isAlpha" "isAlphaAscii" ["string"] None)),
+  ]
+
+-- This `string` exports the library's spelling of a character class; the
+-- importer imports another of its names and writes the class as Haskell and
+-- Python do.
+renamedImportGraph : List (String, List Decl)
+renamedImportGraph = [
+  (
+    "string",
+    desugar
+      (parse
+        "export\nisAlphaAscii : Int -> Int\nisAlphaAscii n = n\n\nexport\nstep : Int\nstep = 1\n"),
+  ),
+  ("entry", desugar (parse "import string.{step}\nmain = isAlpha step\n")),
+]
+
+test "the other spelling is found in a module the file already imports" =
+  expectEqual
+    [
+      "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+    ]
+    (resolvedErrors
+        (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
+      |> map ppResError)
+
+-- `shapes` exports two types with their constructors; the importer imports
+-- one of its functions and writes the constructors.
+ctorImportGraph : String -> List (String, List Decl)
+ctorImportGraph entry = [
+  (
+    "shapes",
+    desugar
+      (parse
+        "public export data Shape = Circle Int | Square Int\n\npublic export data Tint = Red | Blue\n\nexport\narea : Shape -> Int\narea _ = 0\n"),
+  ),
+  ("entry", desugar (parse entry)),
+]
+
+ctorImportErrors : String -> List String
+ctorImportErrors entry =
+  resolvedErrors
+      (resolveGraph (openWalk catalogDecls scopeCore) (ctorImportGraph entry))
+    |> map ppResError
+
+test "a constructor whose type no import names is answered with the import that binds it" = expectAll
+  [
+    expectEqual
+      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      (ctorImportErrors "import shapes.{area}\nmain = area (Circle 1)\n"),
+    expectEqual
+      ["unknown constructor `Red`; add `import shapes.{Tint(..)}`"]
+      (ctorImportErrors
+        "import shapes.{area}\nisRed t = match t\n  Red => 1\n  _ => 0\nmain = area\n"),
+    expectEqual
+      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      (ctorImportErrors "import shapes as S\nmain = S.area (Circle 1)\n"),
+    expectEqual
+      []
+      (ctorImportErrors
+        "import shapes.{Shape(..), area}\nmain = area (Circle 1)\n"),
+    expectEqual
+      ["unbound variable `Triangle`"]
+      (ctorImportErrors "import shapes.{area}\nmain = area (Triangle 1)\n"),
+  ]
+
+test "an interface another language names differently is answered with ours" = expectAll
+  [
+    expectEqual
+      [
+        "unknown interface `Show`; did you mean `Debug`?",
+        "unknown interface `Monad`; did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
+        "unknown interface `Speak`",
+      ]
+      (map
+        (n => ppResError (UnknownInterface n None))
+        ["Show", "Monad", "Speak"]),
+    expectEqual [] (filter ((bad, sug) => bad == sug) interfaceAliases),
+  ]
+
+test "a type of a module the file does not import is answered with its import" =
+  let exports = [("bytes", ["Bytes"]), ("blob", ["Bytes", "load"])]
+  expectEqual
+    [
+      "unknown type `Bytes`; add `import blob.{Bytes}` or `import bytes.{Bytes}`",
+      "unknown type `Byte`; did you mean `Bytes`?",
+      "unknown type `load`",
+      "unbound variable `Bytes`",
+      "unknown type `Bytes`; add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
+    ]
+    (map
+      ppResError
+      (withStdlibExports exports [
+        UnknownType "Bytes" None (Some "Byte"),
+        UnknownType "Byte" None (Some "Bytes"),
+        UnknownType "load" None None,
+        UnboundVariable "Bytes" None None,
+        UnknownTypeExported "Bytes" ["mine"] None,
+      ]))
+
+test "a type no import binds is one of the names the driver looks up" =
+  expectEqual
+    ["Bytes", "Map"]
+    (hintableUnboundNames [
+      UnknownType "Bytes" None None,
+      UnknownTypeExported "Map" ["map"] None,
+      UnknownInterface "Show" None,
+    ])
+
+-- A `string` and a `list` with the library's names, and an importer that
+-- writes other languages' names for them under an alias.
+memberGuessGraph : String -> List (String, List Decl)
+memberGuessGraph entry = [
+  (
+    "string",
+    desugar
+      (parse
+        "export\ntrim : Int -> Int\ntrim n = n\n\nexport\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nsplit : Int -> Int\nsplit n = n\n"),
+  ),
+  (
+    "u8",
+    desugar
+      (parse
+        "export\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nlength : Int -> Int\nlength n = n\n"),
+  ),
+  ("entry", desugar (parse entry)),
+]
+
+memberGuessErrors : String -> List String
+memberGuessErrors entry =
+  resolvedErrors
+      (resolveGraph (openWalk catalogDecls scopeCore) (memberGuessGraph entry))
+    |> map ppResError
+
+test "a member another language names differently is answered with the module's name for it" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `S.strip`: module `string` has no export `strip`; did you mean `S.trim`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.strip 1\n"),
+    expectEqual
+      [
+        "unbound variable `S.parseInt`: module `string` has no export `parseInt`; did you mean `S.toInt`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.parseInt 1\n"),
+    expectEqual
+      ["unbound variable `U.parseInt`: module `u8` has no export `parseInt`"]
+      (memberGuessErrors "import u8 as U\nmain = U.parseInt 1\n"),
+    expectEqual
+      [
+        "unbound variable `U.len`: module `u8` has no export `len`; did you mean `U.length`?",
+      ]
+      (memberGuessErrors "import u8 as U\nmain = U.len 1\n"),
+    expectEqual
+      ["module `string` has no export `strip`; did you mean `trim`?"]
+      (memberGuessErrors "import string.{strip}\nmain = 1\n"),
+  ]
+
+test "a member that is the prelude's under another name is answered without the alias" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`; did you mean `optionOr`?",
+      ]
+      (memberGuessErrors "import string as S\nmain = S.unwrapOr 1\n"),
+    expectEqual
+      [
+        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`",
+      ]
+      (memberGuessErrors
+        "import string as S\noptionOr : Int -> Int\noptionOr n = n\nmain = S.unwrapOr 1\n"),
+  ]
+
+renamedWith : List (String, List String) -> String -> List String
+renamedWith exports name =
+  map ppResError (withStdlibExports exports [UnboundVariable name None None])
+
+test "a rename is offered from the modules it is meant in and no other" = expectAll
+  [
+    expectEqual
+      [
+        "unbound variable `parseInt`; did you mean `toInt`? add `import string.{toInt}`",
+      ]
+      (renamedWith [("string", ["toInt"]), ("u8", ["toInt"])] "parseInt"),
+    expectEqual
+      ["unbound variable `parseInt`"]
+      (renamedWith [("u8", ["toInt"])] "parseInt"),
+    expectEqual
+      [
+        "unbound variable `isPrefixOf`; did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`",
+      ]
+      (renamedWith
+        [
+          ("bytes", ["startsWith"]),
+          ("list", ["startsWith"]),
+          ("string", ["startsWith"]),
+        ]
+        "isPrefixOf"),
+  ]
+
+-- `list.get` with no `import list`: `list` is answered as the module the file
+-- does not import, ahead of `json_decode`'s decoder of that name, whatever
+-- nearer spelling the edit distance found: the module is the likelier meaning.
+test "an unbound name that is a library module's id is answered with that module" =
+  let exports = [("json_decode", ["list", "int"]), ("list", ["get", "head"])]
+  let answer name sug =
+    map ppResError (withStdlibExports exports [UnboundVariable name None sug])
+  expectAll [
+    expectEqual
+      [
+        "unbound variable `list`: `list` is a module this file does not import; write `import list.{name}` to bind a name of it, or `import list as M` and `M.name`; for a value named `list`, add `import json_decode.{list}`",
+      ]
+      (answer "list" None),
+    expectEqual (answer "list" None) (answer "list" (Some "lst")),
+    expectEqual
+      ["unbound variable `int`; add `import json_decode.{int}`"]
+      (answer "int" None),
+  ]
+
+test "no name has two answers in the alias tables, and no answer is itself a row" =
+  let prelude = haskellValueAliases ++ foreignValueAliases
+  let written = map fst prelude ++ map fst libraryRenames
+  let answers = map snd prelude ++ map (row => fst (snd row)) libraryRenames
+  expectAll [
+    expectEqual (sort written) (sort (nub written)),
+    expectEqual [] (filter (name => elem name answers) written),
+  ]
+
 test "an import of a prelude name says the name needs no import" =
   expectEqual
     [
@@ -270,6 +563,38 @@ test "an import of a prelude name says the name needs no import" =
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) preludeImportGraph)
+      |> map ppResError
+      |> sort)
+
+-- `pairs` has `zip` from `seqs` and declares `bump` without exporting it.  Its
+-- sibling uses both with no import of either.
+siblingHintGraph : List (String, List Decl)
+siblingHintGraph = [
+  ("seqs", desugar (parse "export\nzip : Int -> Int\nzip n = n\n")),
+  (
+    "pairs",
+    desugar
+      (parse
+        "import seqs.{zip}\nexport\ntwice : Int -> Int\ntwice n = zip n\nbump : Int -> Int\nbump n = n\n"),
+  ),
+  (
+    "pairs_test",
+    desugar (parse "import pairs.{twice}\nmain = twice (zip (bump 1))\n"),
+  ),
+]
+
+siblingHintWalk : ResolveWalk
+siblingHintWalk = { openWalk catalogDecls scopeCore |
+  rwSibling = [SiblingPair { spSibling = "pairs_test", spSubject = "pairs" }],
+}
+
+test "a sibling's import hint names where its subject has a name from, and the subject for its own" =
+  expectEqual
+    [
+      "unbound variable `bump`; add `import pairs.{bump}`",
+      "unbound variable `zip`; add `import seqs.{zip}`",
+    ]
+    (resolvedErrors (resolveGraph siblingHintWalk siblingHintGraph)
       |> map ppResError
       |> sort)
 
@@ -2285,6 +2610,192 @@ k x = x
 """,
               ),
             ])),
+    ),
+  ]
+
+-- The abstractly exported `Shape` of the module `shape`.
+abstractShapeModule : (String, String)
+abstractShapeModule = (
+  "shape",
+  """export data Shape = Circle Int | Square Int
+
+export
+area : Shape -> Int
+area (Circle r) = 3 * r * r
+area (Square s) = s * s
+""",
+)
+
+-- `Shape(..)` on an abstractly exported type is refused once, at the import:
+-- the hidden constructors in a pattern and in an expression add no error, and
+-- a name that is not one of them still does.  The graph has no prelude, so the
+-- sources name nothing but `shape`'s own exports.
+test "an occurrence of a constructor whose type's import was refused adds no error" =
+  let main src = graphSexps [abstractShapeModule, ("main", src)]
+  expectEach [
+    (
+      "pattern and expression uses of the hidden constructors",
+      expectEqual
+        ["(NoExportedConstructors \"Shape\" \"shape\")"]
+        (main
+          """import shape.{Shape(..), area}
+
+side : Shape -> Int
+side s = match s
+  Circle r => r
+  Square n => n
+
+both = (side (Circle 2), area (Square 3))
+"""),
+    ),
+    (
+      "a misspelling in a pattern is still unknown",
+      expectEqual
+        [
+          "(NoExportedConstructors \"Shape\" \"shape\")",
+          "(UnknownConstructor \"Circel\")",
+        ]
+        (main
+          """import shape.{Shape(..), area}
+
+side : Shape -> Int
+side s = match s
+  Circle r => r
+  Circel n => n
+"""),
+    ),
+    (
+      "a misspelling in an expression is still unbound",
+      expectEqual
+        [
+          "(NoExportedConstructors \"Shape\" \"shape\")",
+          "(UnboundVariable \"Squar\")",
+        ]
+        (main
+          """import shape.{Shape(..), area}
+
+both = (area (Square 3), area (Squar 3))
+"""),
+    ),
+    (
+      "a hidden constructor under an import without `(..)` is not covered",
+      expectEqual
+        ["(UnboundVariable \"Circle\")"]
+        (main """import shape.{Shape, area}
+
+one = area (Circle 3)
+"""),
+    ),
+  ]
+
+-- `Money(..)` on a `newtype`, whose constructor no module exports, is refused
+-- once as well: the constructor in a pattern and in expressions adds no error.
+test "an occurrence of a newtype constructor whose import was refused adds no error" =
+  expectEqual
+    ["(NewtypeCtorNotExported \"Money\" \"money\")"]
+    (graphSexps [
+      (
+        "money",
+        """export newtype Money = Money Int
+
+export
+cents : Money -> Int
+cents (Money n) = n
+""",
+      ),
+      (
+        "main",
+        """import money.{Money(..), cents}
+
+double : Money -> Money
+double (Money n) = Money (n + n)
+
+total = cents (double (Money 21))
+""",
+      ),
+    ])
+
+-- `Pair { left, right }`, every field punned, of a record another module
+-- declares.  Desugar sees only the module's own records and lowered the brace
+-- as a set literal; resolve, which knows what the module imports, makes it the
+-- record it was written as.
+test "a punned record of a type another module declares is built as a record" =
+  let resolved = resolveGraph (openWalk [] []) [
+    (
+      "pair",
+      desugar (parse "public export data Pair = { left : Int, right : Int }\n"),
+    ),
+    (
+      "main",
+      desugar
+        (parse
+          """import pair.{Pair(..)}
+
+mk : Int -> Int -> Pair
+mk left right = Pair { left, right }
+"""),
+    ),
+  ]
+  let main = optionOr "" (lookupAssoc "main" (programView resolved |> fst))
+  expectEqual
+    (True, False)
+    (isSome (indexOf "ERecordCreate" main), isSome (indexOf "fromEntries" main))
+
+-- A prelude with the `andThen` a `do` block lowers to.
+doCore : List Decl
+doCore =
+  desugar
+    (parse
+      """
+public export data Option a = Some a | None
+
+export
+andThen : Option a -> (a -> Option b) -> Option b
+andThen m f = match m
+  Some x => f x
+  None => None
+""")
+
+-- A bare `x = e` binds nothing in any block.  In a `do` block it was lowered to
+-- a chain that trapped at run time and resolve never saw it; now it is refused
+-- as in a plain block, and a later use of `x` adds no second error.
+test "a bare `x = e` is refused in a `do` block as in a plain block" =
+  let errs src =
+    resolvedErrors
+        (resolveFile (openWalk [] doCore) "main" (desugar (parse src)))
+      |> map resErrorSexp
+  expectEach [
+    (
+      "a statement of a `do` block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs
+          """step : Option Int
+step = do
+  a <- Some 1
+  x = a
+  Some x
+"""),
+    ),
+    (
+      "the last statement of a `do` block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs """step : Option Int
+step = do
+  a <- Some 1
+  x = a
+"""),
+    ),
+    (
+      "a statement of a plain block",
+      expectEqual
+        ["(ReassignImmutable \"x\")"]
+        (errs """step : Int -> Int
+step a =
+  x = a
+  x
+"""),
     ),
   ]
 

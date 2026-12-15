@@ -1,0 +1,16 @@
+import args.{
+  Trailing(..), flagValues, parseOrExit, script, value, withOperands,
+  withTrailing
+}
+
+flags = [value ["--env"] "NAME=VALUE" "set a variable for the command"]
+
+wrap =
+  withTrailing
+    TrailingAfterSeparator
+    (withOperands "-- <command>..." (script "wrap" flags))
+
+main =
+  let given = parseOrExit wrap
+  println "env: \{debug (flagValues "--env" given)}"
+  println "command: \{debug given.rest}"

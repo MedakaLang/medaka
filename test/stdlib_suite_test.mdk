@@ -203,6 +203,7 @@ suites = [
   -- `bytes`'s and `string.fromUtf8`'s UTF-8 decoding against an independent
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
+  ("bytes_stack_test", (1, NativeSpeed)),
   ("bytes_test", (7, EvalAndNative)),
   ("container_alloc_test", (5, EvalAndNative)),
   ("core", (155, Eval)),
@@ -219,6 +220,7 @@ suites = [
   ("diff", (7, EvalAndNative)),
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
+  ("file", (1, NativeCapability)),
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (19, NativeCapability)),
   ("fs", (30, NativeCapability)),
@@ -282,6 +284,7 @@ suites = [
   ("temp", (7, NativeCapability)),
   ("temp_test", (7, NativeCapability)),
   ("test", (77, NativeCapability)),
+  ("test_test", (5, EvalAndNative)),
   ("test_process", (31, NativeCapability)),
   ("time", (49, EvalAndNative)),
   ("time_test", (48, EvalAndNative)),
@@ -318,7 +321,6 @@ zeroAssertionModules = [
   ("crypto/sha1", Eval),
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
-  ("file", NativeCapability),
   ("grapheme_data", Eval),
   ("net_async", Eval),
   ("process_async", NativeCapability),
@@ -583,6 +585,9 @@ test "stdlib/byteparser_test.mdk executed >= 19 assertions" =
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 
+test "stdlib/bytes_stack_test.mdk executed >= 1 assertions" =
+  floorExpectation "bytes_stack_test"
+
 test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
@@ -626,6 +631,8 @@ test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
 
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
+
+test "stdlib/file.mdk executed >= 1 assertions" = floorExpectation "file"
 
 test "stdlib/file_mode.mdk executed >= 3 assertions" =
   floorExpectation "file_mode"
@@ -769,6 +776,9 @@ test "stdlib/temp_test.mdk executed >= 7 assertions" =
 
 test "stdlib/test.mdk executed >= 77 assertions" = floorExpectation "test"
 
+test "stdlib/test_test.mdk executed >= 5 assertions" =
+  floorExpectation "test_test"
+
 test "stdlib/process.mdk executed >= 1 assertions" = floorExpectation "process"
 
 test "stdlib/process_test.mdk executed >= 3 assertions" =
@@ -838,8 +848,6 @@ test "stdlib/crypto/sha256.mdk runs 0 assertions" =
 
 test "stdlib/crypto/sha256_fast.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256_fast"
-
-test "stdlib/file.mdk runs 0 assertions" = zeroExpectation "file"
 
 test "stdlib/grapheme_data.mdk runs 0 assertions" =
   zeroExpectation "grapheme_data"

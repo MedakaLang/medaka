@@ -366,6 +366,33 @@ findImportLoc mid ((DUse _ path loc) :: rest) =
 findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
+-- What to add to "unknown module: [mid]" when the import that named it is
+-- `import a.b` and one of [roots] holds a directory `a`: that form takes the
+-- name `b` from the module `a`, and the modules under `a/` are named by the
+-- other forms.
+export
+nestedImportNote : List String -> String -> List Decl -> <IO> String
+nestedImportNote roots mid decls = match dottedImportOf mid decls
+  Some ns if holdsModules mid roots =>
+    let whole = joinDot ns
+    "; `import \{whole}` takes the name `\{lastOr "" ns}` from a module `\{mid}`, and `\{mid}` is a directory of modules: to import the module `\{whole}`, write `import \{whole}.{name}`, `import \{whole}.*` or `import \{whole} as M`"
+  _ => ""
+
+-- The segments of the first `import a.b` whose module is [mid].
+dottedImportOf : String -> List Decl -> Option (List String)
+dottedImportOf _ [] = None
+dottedImportOf mid ((DUse _ (path@(UseName (ns@(_ :: _ :: _)))) _) :: rest) =
+  if useModId path == mid then Some ns else dottedImportOf mid rest
+dottedImportOf mid ((DAttrib _ d) :: rest) = dottedImportOf mid (d :: rest)
+dottedImportOf mid (_ :: rest) = dottedImportOf mid rest
+
+holdsModules : String -> List String -> <IO> Bool
+holdsModules _ [] = False
+holdsModules mid (root :: rest) =
+  match listDir "\{root}/\{joinSlash (splitOnChar "." mid)}"
+    Ok _ => True
+    Err _ => holdsModules mid rest
+
 -- ── F: available-module hint enumeration ────────────────────────────────────
 -- List the importable stdlib module ids, which build the "available
 -- modules: ..." hint on an `unknown module` error (see diagnostics.mdk loadErrorDiag /
@@ -2277,6 +2304,25 @@ stdlibOwnership : String ->
 stdlibOwnership entry roots stdlibRoot mods =
   let owned = stdlibOwnedMods entry roots stdlibRoot mods
   (contains (entryModIdOf mods) owned, owned)
+
+-- The ownership of a graph whose entry is a scratch copy standing for [real]: the
+-- copy sits outside the stdlib root, so the loader's path test calls it a user
+-- module, and it is the stdlib's exactly when the file it stands for is.
+export
+scratchOwnership : String ->
+  Option String ->
+  List (String, List Decl) ->
+  (Bool, List String) ->
+  <IO> (Bool, List String)
+scratchOwnership _ None _ ownership = ownership
+scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
+  let standsForStdlib =
+    startsWith (canonicalOrSelf stdlibRoot ++ "/") (canonicalOrSelf real)
+  -- The loader returns modules dependency-first, the entry last.
+  match last loaded
+    Some (entryId, _) =>
+      if standsForStdlib then (True, entryId :: owned) else (flat, owned)
+    None => (flat, owned)
 
 entryModIdOf : List (String, List Decl) -> String
 entryModIdOf [] = ""

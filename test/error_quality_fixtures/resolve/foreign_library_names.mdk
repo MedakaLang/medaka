@@ -1,0 +1,10 @@
+clean : String -> String
+clean s = strip (upper s)
+
+number : String -> Option Int
+number s = parseInt s
+
+ranked : List Int -> List (Int, Int)
+ranked xs = enumerate (sorted xs)
+
+main = println (debug (clean " a ", number "1", ranked [2, 1], isPrefixOf "a" "ab"))

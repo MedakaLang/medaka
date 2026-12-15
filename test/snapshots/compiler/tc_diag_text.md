@@ -1,5 +1,5 @@
 # META
-source_lines=1722
+source_lines=1777
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -547,6 +547,29 @@ sameSpellingHint a b
   | ppMono a /= ppMono b = map idConflictHelp (headIdConflict a b)
   | otherwise = map idConflictHelp (firstIdConflict a b)
 
+-- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
+-- returns fills a slot for the value it may hold.  `unify` has no expected/actual
+-- role, so the text names neither side as the position.
+export
+optionOfOtherHint : Mono -> Mono -> Option String
+optionOfOtherHint a b
+  | isOptionOf a b || isOptionOf b a =
+    Some
+      "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"
+  | otherwise = None
+
+-- [opt] is the prelude's `Option` applied to a type that prints as [plain].
+isOptionOf : Mono -> Mono -> Bool
+isOptionOf opt plain = match normalize opt
+  TApp h x => match normalize h
+    TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
+    _ => False
+  _ => False
+
+isPreludeOrUnstamped : TyConOrigin -> Bool
+isPreludeOrUnstamped (OriginModule m) = m == "core"
+isPreludeOrUnstamped _ = True
+
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 idConflictHelp (name, o1, o2) =
   let remedy =
@@ -811,6 +834,15 @@ undeclaredFieldMsg fname receiver =
     None => ""
   "no field `\{fname}`\{whose}: no record type in scope declares a field of that name"
 
+-- A field read on a function, which has no fields.  `m.f`, with `m` a module the
+-- file imports names from, reads a field of whatever value is named `m`, such
+-- as the prelude's `args` beside the module `args`; the text says how a module's
+-- names are reached.
+export
+fieldOfFunctionMsg : String -> String -> String
+fieldOfFunctionMsg fname receiver =
+  "no field `\{fname}` in `\{receiver}`: a function has no fields; to use a name a module exports, import it (`import m.{\{fname}}`) or qualify it through an alias (`import m as M`, then `M.\{fname}`)"
+
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
 -- occurrence the import does not bind, refused in resolve.
@@ -877,6 +909,29 @@ export
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 contraRowMsg le la extras =
   "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>"
+
+-- A lambda stands where the type expected is known and is no function.
+-- [names] are its parameters when each of them is a plain name.
+export
+lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
+lambdaWhereValueMsg names count tyName =
+  "type mismatch: this lambda takes \{parameterCount count}\{namedParameters names}, but the type expected here is \{tyName}, which is not a function"
+
+parameterCount : Int -> String
+parameterCount 1 = "1 parameter"
+parameterCount n = "\{intToString n} parameters"
+
+namedParameters : Option (List String) -> String
+namedParameters (Some names) = " (\{joinWith ", " (map backticked names)})"
+namedParameters None = ""
+
+-- The help of `lambdaWhereValueMsg` when the lambda's first parameter is
+-- spelled as a function in scope: `f x => body` was written where the call
+-- `f (x => body)` was meant.
+export
+lambdaCallMeantHelp : String -> List String -> String
+lambdaCallMeantHelp f params =
+  "`\{f}` is a function in scope, and here it is the lambda's first parameter; to call `\{f}` with a lambda, put the lambda in parentheses: `\{f} (\{joinWith " " params} => ...)`"
 
 -- Chunk C messages (T-NOT-A-FUNCTION): a value of a ground non-function type is
 -- being applied.  Base wording names the offending type; the context-aware
@@ -1865,6 +1920,13 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
+(DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
+(DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
 (DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
 (DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig false "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
@@ -1943,6 +2005,8 @@ helpText help = Some help
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
+(DTypeSig true "fieldOfFunctionMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -1969,6 +2033,16 @@ helpText help = Some help
 (DFunDef false "bangOnBoolHelp" () (ELit (LString "use `not x`; `!x` reads a `Ref` cell, so it needs a `Ref a`, not a `Bool`")))
 (DTypeSig true "contraRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "contraRowMsg" ((PVar "le") (PVar "la") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a function whose parameter admits only <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "la")))) (ELit (LString "> is used where one admitting <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString "> is expected, so a caller could pass an argument performing <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">; declare that parameter with <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString ">"))))
+(DTypeSig true "lambdaWhereValueMsg" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "lambdaWhereValueMsg" ((PVar "names") (PVar "count") (PVar "tyName")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: this lambda takes ")) (EApp (EVar "$core.display") (EApp (EVar "parameterCount") (EVar "count")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "namedParameters") (EVar "names")))) (ELit (LString ", but the type expected here is "))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString ", which is not a function"))))
+(DTypeSig false "parameterCount" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "parameterCount" ((PLit (LInt 1))) (ELit (LString "1 parameter")))
+(DFunDef false "parameterCount" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " parameters"))))
+(DTypeSig false "namedParameters" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "namedParameters" ((PCon "Some" (PVar "names"))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "names"))))) (ELit (LString ")"))))
+(DFunDef false "namedParameters" ((PCon "None")) (ELit (LString "")))
+(DTypeSig true "lambdaCallMeantHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lambdaCallMeantHelp" ((PVar "f") (PVar "params")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a function in scope, and here it is the lambda's first parameter; to call `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` with a lambda, put the lambda in parentheses: `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "params")))) (ELit (LString " => ...)`"))))
 (DTypeSig true "notAFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "notAFunctionMsg" ((PVar "tyName")) (EApp (EApp (EVar "notAFunctionMsgFor") (EVar "None")) (EVar "tyName")))
 (DTypeSig true "notAFunctionMsgFor" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
@@ -2386,6 +2460,13 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
+(DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
+(DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
 (DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
 (DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig false "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
@@ -2464,6 +2545,8 @@ helpText help = Some help
 (DFunDef false "unknownFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "undeclaredFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "undeclaredFieldMsg" ((PVar "fname") (PVar "receiver")) (EBlock (DoLet false false (PVar "whose") (EMatch (EVar "receiver") (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString ": no record type in scope declares a field of that name"))))))
+(DTypeSig true "fieldOfFunctionMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2490,6 +2573,16 @@ helpText help = Some help
 (DFunDef false "bangOnBoolHelp" () (ELit (LString "use `not x`; `!x` reads a `Ref` cell, so it needs a `Ref a`, not a `Bool`")))
 (DTypeSig true "contraRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "contraRowMsg" ((PVar "le") (PVar "la") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a function whose parameter admits only <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "la")))) (ELit (LString "> is used where one admitting <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString "> is expected, so a caller could pass an argument performing <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">; declare that parameter with <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "le")))) (ELit (LString ">"))))
+(DTypeSig true "lambdaWhereValueMsg" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "lambdaWhereValueMsg" ((PVar "names") (PVar "count") (PVar "tyName")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: this lambda takes ")) (EApp (EVar "$core.display") (EApp (EVar "parameterCount") (EDictApp "count")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "namedParameters") (EVar "names")))) (ELit (LString ", but the type expected here is "))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString ", which is not a function"))))
+(DTypeSig false "parameterCount" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "parameterCount" ((PLit (LInt 1))) (ELit (LString "1 parameter")))
+(DFunDef false "parameterCount" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " parameters"))))
+(DTypeSig false "namedParameters" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "namedParameters" ((PCon "Some" (PVar "names"))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "names"))))) (ELit (LString ")"))))
+(DFunDef false "namedParameters" ((PCon "None")) (ELit (LString "")))
+(DTypeSig true "lambdaCallMeantHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lambdaCallMeantHelp" ((PVar "f") (PVar "params")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a function in scope, and here it is the lambda's first parameter; to call `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` with a lambda, put the lambda in parentheses: `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "params")))) (ELit (LString " => ...)`"))))
 (DTypeSig true "notAFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "notAFunctionMsg" ((PVar "tyName")) (EApp (EApp (EVar "notAFunctionMsgFor") (EVar "None")) (EVar "tyName")))
 (DTypeSig true "notAFunctionMsgFor" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))

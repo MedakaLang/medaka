@@ -82,6 +82,7 @@ import frontend.resolve.{
   withStdlibExports,
   hintableUnboundNames,
   exportedValueNames,
+  exportedTypeNames,
 }
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
@@ -157,6 +158,7 @@ import driver.loader.{
   stdlibOwnership,
   targetSearchRoots,
   findImportLoc,
+  nestedImportNote,
   unknownModuleIdOf,
   availableModulesText,
   availableModulesHint,
@@ -238,8 +240,8 @@ diagOfResError e =
 
 -- ── the stdlib import hint ──────────────────────────────────────────────────
 --
--- An unbound name that a stdlib module exports gets "did you forget to
--- import …", even when the file imports nothing.  Resolve only knows the
+-- An unbound name or an unknown type that a stdlib module exports gets "did
+-- you forget to import …", even when the file imports nothing.  Resolve only knows the
 -- modules a program loads, so the names the rest of the stdlib exports come in
 -- through `exportsFor`, an explicit argument of every analysis below: given the
 -- unbound names, it returns (module id, which of them that module exports).
@@ -286,11 +288,17 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
     Ok src =>
-      if any (n => isSome (stringIndexOf n src)) names then [(mid, src)] else []
+      if contains mid names
+        || any (n => isSome (stringIndexOf n src)) names then
+        [(mid, src)]
+      else
+        []
     Err _ => []
 
 -- (module id, which of `names` it exports) for each module source given, with
--- modules that export none of them, or fail to parse, left out.
+-- modules that export none of them, or fail to parse, left out.  A module whose
+-- id is one of `names` is kept with what it exports of them, none included: an
+-- unbound `list` in `list.get` is answered with the module (`hintFromExports`).
 export
 exportsAmong : List String ->
   List (String, String) ->
@@ -303,8 +311,9 @@ moduleExportsAmong : List String ->
 moduleExportsAmong names (mid, src) = match parseResult src
   Err _ => []
   Ok decls =>
-    match filterList (n => contains n names) (exportedValueNames decls)
-      [] => []
+    let exported = exportedValueNames decls ++ exportedTypeNames decls
+    match filterList (n => contains n names) exported
+      [] => if contains mid names then [(mid, [])] else []
       found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
@@ -482,6 +491,13 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
 -- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
 ppDiagCliLines _ _ (Diag sev _ msg None help _) =
   "\{ppSeverity sev}: <unknown location>: \{msg}\{helpLine help}"
+
+-- A diagnostic with no position that is about `file` as a whole, for a caller
+-- that knows which file that is: the file stands where the position would.
+export
+ppDiagCliOfFile : String -> Diag -> String
+ppDiagCliOfFile file (Diag sev _ msg _ help _) =
+  "\{ppSeverity sev}: \{displayPath file}: \{msg}\{helpLine help}"
 
 -- The structured `help` as a trailing line of the plain output, as `--json`
 -- carries it in its `help` field; absent when the diagnostic has none.
@@ -909,6 +925,7 @@ rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
+rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
 rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
@@ -1622,14 +1639,19 @@ loadErrorDiag stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
     let hint = match stdlibDir
       None => ""
       Some dir => availableModulesHint dir
+    let decls = parseLocated tsrc
+    let project = findProjectRootOrSelf (dirOf target)
+    let roots = match stdlibDir
+      None => [project]
+      Some dir => [project, dir]
     (
       target,
       tsrc,
       mkDiag
         SevError
         RModuleLoad
-        (e ++ hint)
-        (findImportLoc mid (parseLocated tsrc)),
+        (e ++ nestedImportNote roots mid decls ++ hint)
+        (findImportLoc mid decls),
     )
 loadErrorDiag _ tsrc target le = match loadErrorSite target le
   Some (code, e, file, fsrc, loc) =>

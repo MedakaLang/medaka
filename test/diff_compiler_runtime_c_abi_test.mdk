@@ -1,6 +1,6 @@
 import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectEach,
-  expectTextContainsAll, fail, pass
+  expectTextContainsAll, expectTrue, fail, pass
 }
 import test_process.{
   medakaBin, medakaRoot, boundedVerb, buildWithGc, withScratchDir
@@ -543,6 +543,155 @@ arrayAllocation dir =
 
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
+
+-- A program that reads up to 100 bytes of `/dev/stdin` and prints how many.
+stdinSource : String
+stdinSource = S.join "\n" [
+  "import file.{withReader, read}",
+  "import bytes as B",
+  "",
+  "main : <FileRead \"/dev/stdin\", Stdout, Stderr> Unit",
+  "main = match withReader \"/dev/stdin\" (r => read r 100)",
+  "  Ok bytes => println \"read \\{B.length bytes} bytes\"",
+  "  Err e => ePutStrLn (debug e)",
+  "",
+]
+
+-- [command] with `hello` and a newline piped to its standard input.
+readsPipe : List String -> <Exec> Expectation
+readsPipe command =
+  match boundedVerb "sh" (["-c", "printf 'hello\\n' | \"$@\"", "sh"] ++ command)
+    Err error => fail error
+    Ok (code, out, err) =>
+      expectEqual (0, "read 6 bytes\n", "") (code, out, err)
+
+-- On Linux a pipe on standard input makes `/dev/stdin` a link to a file with no
+-- path (`pipe:[N]`); a grant naming `/dev/stdin` still admits it.
+test "a program granted /dev/stdin reads a pipe on it on every engine" = withScratchDir
+  (dir =>
+    let program = "\{dir}/cat.mdk"
+    let policy = "\{dir}/policy.toml"
+    let binary = "\{dir}/cat"
+    let written = do
+      () <- writeFile program stdinSource
+      writeFile
+        policy
+        "[agent.capabilities]\nFileRead = true\nStdout = true\nStderr = true\n"
+    let run engine = readsPipe [
+      medakaBin (),
+      "run",
+      "--engine",
+      engine,
+      "--policy",
+      policy,
+      program,
+    ]
+    match written
+      Err error => fail error
+      Ok () => expectEach [
+        ("vm", run "vm"),
+        ("eval", run "eval"),
+        ("native", readsPipeBuilt program binary),
+      ])
+
+-- `readsPipe` over [program] built natively to [binary].
+readsPipeBuilt : String -> String -> <Exec, IO> Expectation
+readsPipeBuilt program binary =
+  match boundedVerb (medakaBin ()) ["build", program, "-o", binary]
+    Ok (0, _, _) => readsPipe [binary]
+    Ok (code, o, e) => fail "cat did not build: \{intToString code}: \{o}\{e}"
+    Err error => fail error
+
+-- A program that appends [count] records of 70000 copies of [letter] to [path]
+-- through one `file` appender.
+appenderSource : String
+appenderSource = S.join "\n" [
+  "import file.{withAppender, write}",
+  "import bytes as B",
+  "import string.{repeat, toInt}",
+  "",
+  "main : <FileWrite, Stderr> Unit",
+  "main = match args ()",
+  "  [path, letter, count] =>",
+  "    let record = B.encodeUtf8 (repeat 70000 letter ++ \"\\n\")",
+  "    match withAppender path (w => writeAll w record (optionOr 0 (toInt count)))",
+  "      Ok _ => ()",
+  "      Err e => ePutStrLn (debug e)",
+  "  _ => ePutStrLn \"usage: appender PATH LETTER COUNT\"",
+  "",
+  "writeAll w record n =",
+  "  if n <= 0 then",
+  "    Ok ()",
+  "  else",
+  "    match write w record",
+  "      Ok _ => writeAll w record (n - 1)",
+  "      Err e => Err e",
+  "",
+]
+
+-- Whether [text] is [count] lines, each one whole record of `appenderSource`
+-- ended by its newline.
+wholeRecords : Int -> String -> Expectation
+wholeRecords count text =
+  let records = lines (S.take (stringLength text - 1) text)
+  let torn =
+    filter (l => l /= S.repeat 70000 "a" && l /= S.repeat 70000 "b") records
+  expectAll [
+    expectTrue (S.endsWith "\n" text),
+    expectEqual count (length records),
+    expectEqual 0 (length torn),
+  ]
+
+-- [command] started twice at once by one shell, as `<command> <out> a 60` and
+-- `<command> <out> b 60`, then the lines of `<out>` judged whole.
+appendTwice : String -> List String -> <Exec, IO, FileRead> Expectation
+appendTwice out command =
+  let both = "\"$@\" a 60 & \"$@\" b 60 & wait"
+  match boundedVerb "sh" (["-c", both, "sh"] ++ command ++ [out])
+    Err error => fail error
+    Ok (0, _, "") => match readFile out
+      Err error => fail error
+      Ok text => wholeRecords 120 text
+    Ok (code, o, e) => fail "the appenders exited \{intToString code}: \{o}\{e}"
+
+-- A record longer than any buffer a write is staged through reaches the file in
+-- one host write, which a host puts at the end of a file opened for appending
+-- in one piece: two processes appending at once never tear each other's records.
+test "two processes appending 70000-byte records to one file never tear one" = withScratchDir
+  (dir =>
+    let program = "\{dir}/appender.mdk"
+    let policy = "\{dir}/policy.toml"
+    let binary = "\{dir}/appender"
+    let written = do
+      () <- writeFile program appenderSource
+      writeFile policy "[agent.capabilities]\nFileWrite = true\nStderr = true\n"
+    match written
+      Err error => fail error
+      Ok () => expectEach [
+        (
+          "vm",
+          appendTwice "\{dir}/vm.log" [
+            medakaBin (),
+            "run",
+            "--policy",
+            policy,
+            program,
+          ],
+        ),
+        ("native", appendTwiceBuilt dir program binary),
+      ])
+
+-- `appendTwice` over [program] built natively to [binary].
+appendTwiceBuilt : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+appendTwiceBuilt dir program binary =
+  match boundedVerb (medakaBin ()) ["build", program, "-o", binary]
+    Ok (0, _, _) => appendTwice "\{dir}/native.log" [binary]
+    Ok (code, o, e) =>
+      fail "appender did not build: \{intToString code}: \{o}\{e}"
+    Err error => fail error
 
 arrayBuilderCase : String ->
   Int ->

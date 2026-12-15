@@ -228,11 +228,13 @@ An immutable string of bytes.
 - [`all`](bytes.md#all): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`map`](bytes.md#map): `(U8 -> <e> U8) -> Bytes -> <e> Bytes`
 - [`concat`](bytes.md#concat): `List Bytes -> Bytes`
+- [`split`](bytes.md#split): `Bytes -> Bytes -> List Bytes`
 - [`equalsIgnoreCaseAscii`](bytes.md#equalsignorecaseascii): `Bytes -> Bytes -> Bool`
 - [`encodeUtf8`](bytes.md#encodeutf8): `String -> Bytes`
 - [`decodeUtf8`](bytes.md#decodeutf8): `Bytes -> Option String`
 - [`decodeUtf8Lossy`](bytes.md#decodeutf8lossy): `Bytes -> String`
 - [`writeStdoutBytes`](bytes.md#writestdoutbytes): `Bytes -> <Stdout> Unit`
+- [`writeStderrBytes`](bytes.md#writestderrbytes): `Bytes -> <Stderr> Unit`
 - [`fromByteBlockPrefix`](bytes.md#frombyteblockprefix): `Int -> ByteBlock -> Bytes`
 - [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
 - [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`
@@ -484,6 +486,7 @@ Scoped binary file access with explicit read and write failures.
 - [`Writer`](file.md#writer): `data Writer (path : Authority FileWrite)  -- abstract: the constructors are not exported`
 - [`openReader`](file.md#openreader): `(path : String) -> <FileRead path> Result FileError (Reader path)`
 - [`openWriter`](file.md#openwriter): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
+- [`openAppender`](file.md#openappender): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
 - [`read`](file.md#read): `Reader p -> Int -> <FileRead p> Result FileError Bytes`
 - [`readUntil`](file.md#readuntil): `Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)`
 - [`readLine`](file.md#readline): `Reader p -> <FileRead p> Result FileError (Option String)`
@@ -496,6 +499,7 @@ Scoped binary file access with explicit read and write failures.
 - [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result FileError Unit`
 - [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a`
 - [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
+- [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
 
 ## [`file_mode`](file_mode.md)
@@ -522,7 +526,7 @@ Filesystem helpers built on the host file primitives.
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
-- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileWrite> Result String Unit`
+- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
@@ -1100,7 +1104,9 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`RunEnd`](process.md#runend): `data RunEnd`
 - [`RunResult`](process.md#runresult): `data RunResult text`
 - [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
+- [`runStreaming`](process.md#runstreaming): `(program : String) -> RunOptions -> (OutputStream -> Bytes -> <e> Unit) -> <Exec program, Clock | e> Result ProcessError RunEnd`
 - [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
+- [`runAttached`](process.md#runattached): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError RunEnd`
 
 ## [`process_async`](process_async.md)
 
@@ -1304,6 +1310,7 @@ The host primitives.
 - [`intToString`](runtime.md#inttostring): `Int -> String`
 - [`floatToString`](runtime.md#floattostring): `Float -> String`
 - [`floatToFixed`](runtime.md#floattofixed): `Int -> Float -> String`
+- [`floatToSignificant`](runtime.md#floattosignificant): `Int -> Float -> String`
 - [`arrayLength`](runtime.md#arraylength): `Array a -> Int`
 - [`arrayMake`](runtime.md#arraymake): `Int -> a -> Array a`
 - [`arrayMakeWith`](runtime.md#arraymakewith): `Int -> (Int -> <e> a) -> <e> Array a`
@@ -1451,6 +1458,7 @@ Operations on `String` and `Char`.
 - [`toIntRadix`](string.md#tointradix): `Int -> String -> Option Int`
 - [`toFloat`](string.md#tofloat): `String -> Option Float`
 - [`toFixed`](string.md#tofixed): `Int -> Float -> String`
+- [`toSignificant`](string.md#tosignificant): `Int -> Float -> String`
 - [`groupThousands`](string.md#groupthousands): `Int -> String`
 - [`startsWith`](string.md#startswith): `String -> String -> Bool`
 - [`endsWith`](string.md#endswith): `String -> String -> Bool`
@@ -1481,6 +1489,7 @@ Operations on `String` and `Char`.
 - [`replace`](string.md#replace): `String -> String -> String -> String`
 - [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
 - [`cutBetween`](string.md#cutbetween): `String -> String -> String -> Result String (String, String, String)`
+- [`splitOnce`](string.md#splitonce): `String -> String -> Option (String, String)`
 - [`replaceAll`](string.md#replaceall): `String -> String -> String -> String`
 - [`sliceClamped`](string.md#sliceclamped): `Int -> Int -> String -> String`
 - [`take`](string.md#take): `Int -> String -> String`
@@ -1639,7 +1648,9 @@ A reader for a subset of TOML.
 - [`TomlValue`](toml.md#tomlvalue): `data TomlValue`
 - [`Toml`](toml.md#toml-1): `data Toml`
 - [`parse`](toml.md#parse): `String -> Result String Toml`
+- [`tableNames`](toml.md#tablenames): `String -> Result String (List String)`
 - [`parseKeepingRepeats`](toml.md#parsekeepingrepeats): `String -> Result String Toml`
+- [`keySegments`](toml.md#keysegments): `String -> List String`
 - [`getString`](toml.md#getstring): `String -> Toml -> Option String`
 - [`getArray`](toml.md#getarray): `String -> Toml -> Option (List String)`
 - [`getInt`](toml.md#getint): `String -> Toml -> Option Int`

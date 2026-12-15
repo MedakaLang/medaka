@@ -1,5 +1,5 @@
 # META
-source_lines=1200
+source_lines=1279
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -10,10 +10,10 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  stat, walkDir, walkFiles, walkFilesSkipping
+  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
 }
 import list.{sort}
-import string.{contains, drop, endsWith, startsWith}
+import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
@@ -1159,12 +1159,30 @@ test "findProgram answers None for a name no PATH directory holds" = expectAll [
   expectEqual None (findProgram ""),
 ]
 
-test "findProgram returns a name with a slash as given when it names a program" = expectAll
+test "findProgram returns an absolute name as given when it names a program" = expectAll
   [
     expectEqual (Some "/bin/sh") (findProgram "/bin/sh"),
     expectEqual None (findProgram "/bin/no-such-program-fs-test"),
     expectEqual None (findProgram "/bin"),
   ]
+
+-- Enough `..` to reach the root from any directory a test runs in: the root's
+-- parent is the root.
+upToRoot : String
+upToRoot = repeat 64 "../"
+
+test "findProgram takes a relative name with a slash from the current directory" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok here => expectAll [
+      expectEqual
+        (Some (joinPath here (upToRoot ++ "bin/sh")))
+        (findProgram (upToRoot ++ "bin/sh")),
+      expectEqual
+        None
+        (findProgram (upToRoot ++ "bin/no-such-program-fs-test")),
+      expectEqual None (findProgram "./no-such-program-fs-test"),
+    ]
 
 test "findProgram needs an execute permission bit" = withScratchDir (dir =>
   let runnable = joinPath dir "runnable"
@@ -1187,6 +1205,32 @@ test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
     Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
     other => fail "mkfifo failed: \{debug other}")
 
+-- A pipe reports no size, so a read sized by one would come back empty.
+pipedText : String -> String -> <Exec "sh"> Result String String
+pipedText pipe text =
+  match runVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\" &", "sh", pipe, text]
+    Ok (0, _, _) => Ok text
+    other => Err "the writer did not start: \{debug other}"
+
+test "readFile and readFileBytes of a named pipe read what was written to it" = withScratchDir
+  (dir =>
+    let pipe = joinPath dir "pipe"
+    let long = stringConcat (map (n => "line \{n}\n") [1..=3000])
+    match runVerb "mkfifo" [pipe]
+      Ok (0, _, _) => expectAll [
+        expectEqual
+          (Ok "three words here")
+          (andThen (pipedText pipe "three words here") (_ => readFile pipe)),
+        expectEqual
+          (Ok long)
+          (andThen (pipedText pipe long) (_ => readFile pipe)),
+        expectEqual
+          (Ok [|0x61, 0x62, 0x63|])
+          (andThen (pipedText pipe "abc") (_ => readFileBytes pipe)),
+        expectEqual (Ok "") (andThen (pipedText pipe "") (_ => readFile pipe)),
+      ]
+      other => fail "mkfifo failed: \{debug other}")
+
 -- Here and not with the other `file.sameContent` tests, which start no
 -- subprocess and so also run where one is refused.
 test "sameContent of a named pipe is a WrongKind Err and does not block" = withScratchDir
@@ -1198,18 +1242,53 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
         expectEqual
           (Err F.FileError {
             kind = F.WrongKind,
-            message = "\{pipe}: Not a regular file",
+            path = pipe,
+            message = "Not a regular file",
           })
           (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")
+
+test "replaceDurably keeps the permission bits of the file it replaces" = withScratchDir
+  (dir =>
+    let target = joinPath dir "kept"
+    match writeFileMode target 420 "v1"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "kept.tmp") target "v2"),
+        expectEqual (Ok "v2") (readFile target),
+        expectEqual (Ok 420) (fileMode target),
+      ])
+
+test "replaceDurably does not carry the set-user-ID bit over" = withScratchDir
+  (dir =>
+    let target = joinPath dir "setuid"
+    match (writeFileMode target 420 "v1", setFileMode target 2541)
+      (Ok _, Ok _) => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurably (joinPath dir "setuid.tmp") target "v2"),
+        expectEqual (Ok 493) (fileMode target),
+      ]
+      other => fail "setup failed: \{debug other}")
+
+test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
+  (dir =>
+    let target = joinPath dir "new"
+    expectAll [
+      expectEqual (Ok ()) (replaceDurably (joinPath dir "new.tmp") target "v1"),
+      expectEqual (Ok "v1") (readFile target),
+      expectEqual (Ok ownerOnlyMode) (fileMode target),
+    ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
@@ -1409,19 +1488,28 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
 (DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "findProgram finds sh as an absolute path to a regular file" (EMatch (EApp (EVar "findProgram") (ELit (LString "sh"))) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "sh is not on PATH")))) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "found"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "endsWith") (ELit (LString "/sh"))) (EVar "found"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isFile") (EVar "found"))))))))
 (DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
-(DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTest false "findProgram returns an absolute name as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTypeSig false "upToRoot" (TyCon "String"))
+(DFunDef false "upToRoot" () (EApp (EApp (EVar "repeat") (ELit (LInt 64))) (ELit (LString "../"))))
+(DTest false "findProgram takes a relative name with a slash from the current directory" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "here")) (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/sh")))))) (EApp (EVar "findProgram") (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/sh"))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/no-such-program-fs-test"))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "./no-such-program-fs-test")))))))))
 (DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))
 (DTest false "entryKind of a character device is SpecialFile" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (ELit (LString "/dev/null")))))
 (DTest false "entryKind of a named pipe is SpecialFile" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
-(DTest false "sameContent of a named pipe is a WrongKind Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.WrongKind")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pipe"))) (ELit (LString ": Not a regular file")))))))) (EApp (EApp (EVar "F.sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "pipedText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ((atom "Exec" "sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "pipedText" ((PVar "pipe") (PVar "text")) (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "printf '%s' \"$2\" > \"$1\" &")) (ELit (LString "sh")) (EVar "pipe") (EVar "text"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Ok") (EVar "text"))) (arm (PVar "other") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the writer did not start: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))
+(DTest false "readFile and readFileBytes of a named pipe read what was written to it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "long") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "\n"))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 3000)) true)))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "three words here")))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "three words here")))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "long"))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (EVar "long"))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 99))))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "abc")))) (ELam (PWild) (EApp (EVar "readFileBytes") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "")))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "")))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe")))))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "sameContent of a named pipe is a WrongKind Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.WrongKind")) (fa "path" (EVar "pipe")) (fa "message" (ELit (LString "Not a regular file"))))))) (EApp (EApp (EVar "F.sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "replaceDurably keeps the permission bits of the file it replaces" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "kept")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "kept.tmp")))) (EVar "target")) (ELit (LString "v2")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v2")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 420)))) (EApp (EVar "fileMode") (EVar "target"))))))))))))
+(DTest false "replaceDurably does not carry the set-user-ID bit over" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "setuid")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (EApp (EApp (EVar "setFileMode") (EVar "target")) (ELit (LInt 2541)))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "setuid.tmp")))) (EVar "target")) (ELit (LString "v2")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 493)))) (EApp (EVar "fileMode") (EVar "target")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "replaceDurably creates a new file at the owner-only mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new.tmp")))) (EVar "target")) (ELit (LString "v1")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v1")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
@@ -1621,8 +1709,17 @@ test "sameContent of a named pipe is a WrongKind Err and does not block" = withS
 (DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "findProgram finds sh as an absolute path to a regular file" (EMatch (EApp (EVar "findProgram") (ELit (LString "sh"))) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "sh is not on PATH")))) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "found"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "endsWith") (ELit (LString "/sh"))) (EVar "found"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isFile") (EVar "found"))))))))
 (DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
-(DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTest false "findProgram returns an absolute name as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTypeSig false "upToRoot" (TyCon "String"))
+(DFunDef false "upToRoot" () (EApp (EApp (EVar "repeat") (ELit (LInt 64))) (ELit (LString "../"))))
+(DTest false "findProgram takes a relative name with a slash from the current directory" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "here")) (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/sh")))))) (EApp (EVar "findProgram") (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/sh"))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (EBinOp "++" (EVar "upToRoot") (ELit (LString "bin/no-such-program-fs-test"))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "./no-such-program-fs-test")))))))))
 (DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))
 (DTest false "entryKind of a character device is SpecialFile" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (ELit (LString "/dev/null")))))
 (DTest false "entryKind of a named pipe is SpecialFile" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "SpecialFile"))) (EApp (EVar "entryKind") (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
-(DTest false "sameContent of a named pipe is a WrongKind Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.WrongKind")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pipe"))) (ELit (LString ": Not a regular file")))))))) (EApp (EApp (EVar "F.sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTypeSig false "pipedText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ((atom "Exec" "sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "pipedText" ((PVar "pipe") (PVar "text")) (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "printf '%s' \"$2\" > \"$1\" &")) (ELit (LString "sh")) (EVar "pipe") (EVar "text"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Ok") (EVar "text"))) (arm (PVar "other") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the writer did not start: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))
+(DTest false "readFile and readFileBytes of a named pipe read what was written to it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "long") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "\n"))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 3000)) true)))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "three words here")))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "three words here")))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "long"))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (EVar "long"))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 99))))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "abc")))) (ELam (PWild) (EApp (EVar "readFileBytes") (EVar "pipe"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "")))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "pipedText") (EVar "pipe")) (ELit (LString "")))) (ELam (PWild) (EApp (EVar "readFile") (EVar "pipe")))))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "mkfifo failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "sameContent of a named pipe is a WrongKind Err and does not block" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "pipe") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "pipe")))) (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (EApp (EApp (EVar "runVerb") (ELit (LString "mkfifo"))) (EListLit (EVar "pipe")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.WrongKind")) (fa "path" (EVar "pipe")) (fa "message" (ELit (LString "Not a regular file"))))))) (EApp (EApp (EVar "F.sameContent") (EVar "path")) (EVar "pipe")))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "replaceDurably keeps the permission bits of the file it replaces" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "kept")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "kept.tmp")))) (EVar "target")) (ELit (LString "v2")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v2")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 420)))) (EApp (EVar "fileMode") (EVar "target"))))))))))))
+(DTest false "replaceDurably does not carry the set-user-ID bit over" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "setuid")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (EApp (EApp (EVar "setFileMode") (EVar "target")) (ELit (LInt 2541)))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "setuid.tmp")))) (EVar "target")) (ELit (LString "v2")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 493)))) (EApp (EVar "fileMode") (EVar "target")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "replaceDurably creates a new file at the owner-only mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new.tmp")))) (EVar "target")) (ELit (LString "v1")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v1")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))

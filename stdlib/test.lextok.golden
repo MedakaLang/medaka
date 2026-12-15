@@ -220,13 +220,232 @@ IDENT "e"
 IDENT "a"
 ELSE
 UPPER "Fail"
+LPAREN
+IDENT "equalFailure"
+IDENT "e"
+IDENT "a"
+RPAREN
+IDENT "e"
+IDENT "a"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "equalFailure"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "equalFailure"
+IDENT "e"
+IDENT "a"
+INDENT
+PIPE
+IDENT "stringLength"
+IDENT "e"
+PLUS
+IDENT "stringLength"
+IDENT "a"
+LEQ
+INT 160
+EQUAL
 INTERP_OPEN "expected "
 IDENT "e"
 INTERP_MID " but got "
 IDENT "a"
 INTERP_END ""
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "k"
+EQUAL
+IDENT "firstDifference"
 IDENT "e"
 IDENT "a"
+NEWLINE
+IDENT "stringConcat"
+LBRACKET
+INTERP_OPEN "the printed forms first differ at character "
+IDENT "k"
+PLUS
+INT 1
+INTERP_END ": expected "
+COMMA
+IDENT "around"
+IDENT "k"
+IDENT "e"
+COMMA
+STRING " but got "
+COMMA
+IDENT "around"
+IDENT "k"
+IDENT "a"
+COMMA
+INTERP_OPEN "\nexpected: "
+IDENT "e"
+INTERP_MID "\ngot: "
+IDENT "a"
+INTERP_END ""
+COMMA
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "firstDifference"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "firstDifference"
+IDENT "e"
+IDENT "a"
+EQUAL
+IDENT "go"
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "ce"
+EQUAL
+IDENT "stringToChars"
+IDENT "e"
+NEWLINE
+IDENT "ca"
+EQUAL
+IDENT "stringToChars"
+IDENT "a"
+NEWLINE
+IDENT "n"
+EQUAL
+IDENT "min"
+LPAREN
+IDENT "arrayLength"
+IDENT "ce"
+RPAREN
+LPAREN
+IDENT "arrayLength"
+IDENT "ca"
+RPAREN
+NEWLINE
+IDENT "go"
+IDENT "i"
+INDENT
+PIPE
+IDENT "i"
+LT
+IDENT "n"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "ce"
+EQ_EQ
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "ca"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "i"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "around"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "around"
+IDENT "k"
+IDENT "s"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "stringLength"
+IDENT "s"
+NEWLINE
+LET
+IDENT "lo"
+EQUAL
+IDENT "max"
+INT 0
+LPAREN
+IDENT "k"
+MINUS
+INT 40
+RPAREN
+NEWLINE
+LET
+IDENT "hi"
+EQUAL
+IDENT "min"
+IDENT "n"
+LPAREN
+IDENT "k"
+PLUS
+INT 40
+RPAREN
+NEWLINE
+LET
+IDENT "before"
+EQUAL
+IF
+IDENT "lo"
+GT
+INT 0
+THEN
+STRING "…"
+ELSE
+STRING ""
+NEWLINE
+LET
+IDENT "after"
+EQUAL
+IF
+IDENT "hi"
+LT
+IDENT "n"
+THEN
+STRING "…"
+ELSE
+STRING ""
+NEWLINE
+INTERP_OPEN "`"
+IDENT "before"
+INTERP_MID ""
+IDENT "stringSlice"
+IDENT "lo"
+IDENT "hi"
+IDENT "s"
+INTERP_MID ""
+IDENT "after"
+INTERP_END "`"
 NEWLINE
 DEDENT
 NEWLINE

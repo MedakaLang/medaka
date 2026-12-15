@@ -292,6 +292,7 @@ wasmHelperKeyRows : List (String, List String)
 wasmHelperKeyRows = [
   ("ePutStr", ["mdk_write_err_byte"]),
   ("ePutStrLn", ["mdk_write_err_byte"]),
+  ("byteBlockWriteStderr", ["mdk_write_err_byte"]),
   ("panic", ["mdk_write_err_byte"]),
   ("indexError", ["mdk_write_err_byte"]),
   ("panicAt", ["mdk_write_err_byte"]),
@@ -397,6 +398,7 @@ wasmHelperKeyRows = [
     ],
   ),
   ("floatToFixed", ["mdk_float_fixed", "mdk_float_fixed_byte"]),
+  ("floatToSignificant", ["mdk_float_sig", "mdk_float_sig_byte"]),
 ]
 
 -- A file extern's grant goes to the host element by element, ahead of its path.
@@ -542,6 +544,7 @@ wasmUseRows = [
   ("floatToBytes64", [UseFloat, UseArray]),
   ("floatToString", [UseStr, UseFloat]),
   ("floatToFixed", [UseStr, UseFloat]),
+  ("floatToSignificant", [UseStr, UseFloat]),
   ("debugStringLit", [UseStr, UseStrLeaf]),
   ("debugCharLit", [UseStr, UseStrLeaf]),
   ("arrayLength", [UseArray]),
@@ -574,6 +577,7 @@ wasmUseRows = [
   ("byteBlockFromString", [UseStr, UseArray, UseByteBlock]),
   ("byteBlockToString", [UseStr, UseArray, UseByteBlock]),
   ("byteBlockWriteStdout", [UseStr, UseArray, UseByteBlock]),
+  ("byteBlockWriteStderr", [UseEPut]),
   ("sha256Native", [UseStr, UseArray, UseByteBlock]),
   ("stringToChars", [UseStr, UseStrLeaf, UseStrCodec, UseArray]),
   ("stringFromChars", [UseStr, UseStrLeaf, UseStrCodec, UseArray]),
@@ -731,6 +735,11 @@ catalogRows = [
     (NotProvided GapUnported "streaming files need a host descriptor API")
     Interpreted,
   ExternRow
+    "fileOpenAppendRaw"
+    (CSymbol LlvmFile "mdk_file_open_append")
+    (NotProvided GapUnported "streaming files need a host descriptor API")
+    Interpreted,
+  ExternRow
     "fileReadRaw"
     (CSymbol LlvmFile "mdk_file_read")
     (NotProvided GapUnported "streaming files need a host descriptor API")
@@ -738,6 +747,11 @@ catalogRows = [
   ExternRow
     "fileWriteRaw"
     (CSymbol LlvmFile "mdk_file_write")
+    (NotProvided GapUnported "streaming files need a host descriptor API")
+    Interpreted,
+  ExternRow
+    "fileWriteBlockRaw"
+    (CSymbol LlvmFile "mdk_file_write_block")
     (NotProvided GapUnported "streaming files need a host descriptor API")
     Interpreted,
   ExternRow
@@ -1596,6 +1610,11 @@ catalogRows = [
     (Inline WasmStr)
     Interpreted,
   ExternRow
+    "floatToSignificant"
+    (CSymbol LlvmNum "mdk_float_to_significant")
+    (Inline WasmStr)
+    Interpreted,
+  ExternRow
     "debugStringLit"
     (CSymbol LlvmDebugLit "mdk_debug_string_lit")
     (Inline WasmStr)
@@ -1756,6 +1775,11 @@ catalogRows = [
   ExternRow
     "byteBlockWriteStdout"
     (CSymbol LlvmIo "mdk_byteblock_write_stdout")
+    (Inline WasmByteBlock)
+    Interpreted,
+  ExternRow
+    "byteBlockWriteStderr"
+    (CSymbol LlvmIo "mdk_byteblock_write_stderr")
     (Inline WasmByteBlock)
     Interpreted,
   ExternRow

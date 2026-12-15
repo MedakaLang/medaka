@@ -1,5 +1,5 @@
 # META
-source_lines=495
+source_lines=551
 stages=DESUGAR,MARK
 # SOURCE
 {- | Manipulation of `/`-separated paths as text.
@@ -255,8 +255,13 @@ filterEmpty (s :: rest) =
    `.git/**` matches `.git/objects/x` and not `.git/.hidden/x`. `**` inside
    a longer segment acts as `*`. A pattern ending in `/` names directories
    and matches only a path ending in `/`; a pattern without one ignores a
-   trailing `/` on the path. There are no braces, character classes or
-   escapes. The empty pattern matches only the empty path.
+   trailing `/` on the path. The empty pattern matches only the empty path.
+
+   A class matches one character: `[abc]` one of those listed, `[a-z]` one
+   in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
+   the `[`, or after its `!` or `^`, is listed rather than closing the
+   class, and a `[` that no `]` closes is matched as written. There are no
+   braces or escapes.
 
    > matchGlob "*.mdk" "a.mdk"
    True
@@ -311,7 +316,19 @@ filterEmpty (s :: rest) =
    > matchGlob "" "a"
    False
    > matchGlob "*a*a*a*a*a*a*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   False -}
+   False
+   > matchGlob "*.[ch]" "main.h"
+   True
+   > matchGlob "file[0-9].txt" "file7.txt"
+   True
+   > matchGlob "[!.]*" ".hidden"
+   False
+   > matchGlob "[^a-c]x" "dx"
+   True
+   > matchGlob "[]a]" "]"
+   True
+   > matchGlob "a[" "a["
+   True -}
 export
 matchGlob : String -> String -> Bool
 matchGlob pattern path =
@@ -337,43 +354,82 @@ skipSegment dir ps (x :: xs) =
   (not (startsWith "." x) || isEmpty xs && not dir)
     && matchSegments dir ("**" :: ps) xs
 
+-- One piece of a segment's pattern: `*`, `?`, a character to match as
+-- written, or a class, negated or not, as its ranges.
+data GlobPiece = AnyRun | AnyOne | Exactly Char | OneOf Bool (List (Char, Char))
+
 -- Matches one segment by tracking every pattern position the text read so far
 -- can leave unmatched, so the cost is the text length times the pattern
 -- length however many `*` the pattern holds. A run of `*` counts as one.
 matchChars : List Char -> List Char -> Bool
 matchChars pat cs =
-  let pa = arrayFromList (collapseStars pat)
+  let pa = arrayFromList (globPieces pat)
   matchRun pa (closeStars pa [0]) cs
 
-collapseStars : List Char -> List Char
-collapseStars ('*' :: '*' :: ps) = collapseStars ('*' :: ps)
-collapseStars (p :: ps) = p :: collapseStars ps
-collapseStars [] = []
+globPieces : List Char -> List GlobPiece
+globPieces ('*' :: '*' :: ps) = globPieces ('*' :: ps)
+globPieces ('*' :: ps) = AnyRun :: globPieces ps
+globPieces ('?' :: ps) = AnyOne :: globPieces ps
+globPieces ('[' :: ps) = match classAfter ps
+  Some (piece, rest) => piece :: globPieces rest
+  None => Exactly '[' :: globPieces ps
+globPieces (p :: ps) = Exactly p :: globPieces ps
+globPieces [] = []
 
-matchRun : Array Char -> List Int -> List Char -> Bool
+-- The class whose `[` precedes `ps`, with what follows its `]`, or `None` when
+-- no `]` closes it.
+classAfter : List Char -> Option (GlobPiece, List Char)
+classAfter ('!' :: ps) = classMembers True ps
+classAfter ('^' :: ps) = classMembers True ps
+classAfter ps = classMembers False ps
+
+-- A `]` first is a member; any later one closes the class.
+classMembers : Bool -> List Char -> Option (GlobPiece, List Char)
+classMembers negated (']' :: ps) = classRanges negated [(']', ']')] ps
+classMembers negated ps = classRanges negated [] ps
+
+classRanges : Bool ->
+  List (Char, Char) ->
+  List Char ->
+  Option (GlobPiece, List Char)
+classRanges _ _ [] = None
+classRanges negated acc (']' :: rest) = Some (OneOf negated acc, rest)
+classRanges negated acc (lo :: '-' :: hi :: rest)
+  | hi /= ']' = classRanges negated ((lo, hi) :: acc) rest
+classRanges negated acc (c :: rest) = classRanges negated ((c, c) :: acc) rest
+
+matchRun : Array GlobPiece -> List Int -> List Char -> Bool
 matchRun _ [] _ = False
 matchRun pa states [] = any (== arrayLength pa) states
 matchRun pa states (c :: cs) =
   matchRun pa (closeStars pa (stepStates pa c states)) cs
 
 -- Adds, after each position at a `*`, the position that skips it.
-closeStars : Array Char -> List Int -> List Int
+closeStars : Array GlobPiece -> List Int -> List Int
 closeStars pa states = dedupeRuns (flatMap (skipStar pa) states)
 
-skipStar : Array Char -> Int -> List Int
-skipStar pa i =
-  if i < arrayLength pa && arrayGetUnsafe i pa == '*' then [i, i + 1] else [i]
+skipStar : Array GlobPiece -> Int -> List Int
+skipStar pa i = match pieceAt pa i
+  Some AnyRun => [i, i + 1]
+  _ => [i]
 
-stepStates : Array Char -> Char -> List Int -> List Int
+pieceAt : Array GlobPiece -> Int -> Option GlobPiece
+pieceAt pa i = if i < arrayLength pa then Some (arrayGetUnsafe i pa) else None
+
+stepStates : Array GlobPiece -> Char -> List Int -> List Int
 stepStates pa c states = dedupeRuns (flatMap (stepState pa c) states)
 
-stepState : Array Char -> Char -> Int -> List Int
-stepState pa c i
-  | i >= arrayLength pa = []
-  | otherwise = match arrayGetUnsafe i pa
-    '*' => [i]
-    '?' => [i + 1]
-    p => if p == c then [i + 1] else []
+stepState : Array GlobPiece -> Char -> Int -> List Int
+stepState pa c i = match pieceAt pa i
+  None => []
+  Some AnyRun => [i]
+  Some AnyOne => [i + 1]
+  Some (Exactly p) => if p == c then [i + 1] else []
+  Some (OneOf negated ranges) =>
+    if any ((lo, hi) => lo <= c && c <= hi) ranges /= negated then
+      [i + 1]
+    else
+      []
 
 -- The positions arrive in order, so equal ones are adjacent.
 dedupeRuns : List Int -> List Int
@@ -556,24 +612,42 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig false "skipSegment" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "skipSegment" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "skipSegment" ((PVar "dir") (PVar "ps") (PCons (PVar "x") (PVar "xs"))) (EBinOp "&&" (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "x"))) (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "xs")) (EApp (EVar "not") (EVar "dir")))) (EApp (EApp (EApp (EVar "matchSegments") (EVar "dir")) (EBinOp "::" (ELit (LString "**")) (EVar "ps"))) (EVar "xs"))))
+(DData Private "GlobPiece" () ((variant "AnyRun" (ConPos)) (variant "AnyOne" (ConPos)) (variant "Exactly" (ConPos (TyCon "Char"))) (variant "OneOf" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char")))))) ())
 (DTypeSig false "matchChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
-(DFunDef false "matchChars" ((PVar "pat") (PVar "cs")) (EBlock (DoLet false false (PVar "pa") (EApp (EVar "arrayFromList") (EApp (EVar "collapseStars") (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EListLit (ELit (LInt 0))))) (EVar "cs")))))
-(DTypeSig false "collapseStars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))
-(DFunDef false "collapseStars" ((PCons (PLit (LChar "*")) (PCons (PLit (LChar "*")) (PVar "ps")))) (EApp (EVar "collapseStars") (EBinOp "::" (ELit (LChar "*")) (EVar "ps"))))
-(DFunDef false "collapseStars" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (EVar "p") (EApp (EVar "collapseStars") (EVar "ps"))))
-(DFunDef false "collapseStars" ((PList)) (EListLit))
-(DTypeSig false "matchRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool")))))
+(DFunDef false "matchChars" ((PVar "pat") (PVar "cs")) (EBlock (DoLet false false (PVar "pa") (EApp (EVar "arrayFromList") (EApp (EVar "globPieces") (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EListLit (ELit (LInt 0))))) (EVar "cs")))))
+(DTypeSig false "globPieces" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "GlobPiece"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "*")) (PCons (PLit (LChar "*")) (PVar "ps")))) (EApp (EVar "globPieces") (EBinOp "::" (ELit (LChar "*")) (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "*")) (PVar "ps"))) (EBinOp "::" (EVar "AnyRun") (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "?")) (PVar "ps"))) (EBinOp "::" (EVar "AnyOne") (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "[")) (PVar "ps"))) (EMatch (EApp (EVar "classAfter") (EVar "ps")) (arm (PCon "Some" (PTuple (PVar "piece") (PVar "rest"))) () (EBinOp "::" (EVar "piece") (EApp (EVar "globPieces") (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (EApp (EVar "Exactly") (ELit (LChar "["))) (EApp (EVar "globPieces") (EVar "ps"))))))
+(DFunDef false "globPieces" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (EApp (EVar "Exactly") (EVar "p")) (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PList)) (EListLit))
+(DTypeSig false "classAfter" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "classAfter" ((PCons (PLit (LChar "!")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
+(DFunDef false "classAfter" ((PCons (PLit (LChar "^")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
+(DFunDef false "classAfter" ((PVar "ps")) (EApp (EApp (EVar "classMembers") (EVar "False")) (EVar "ps")))
+(DTypeSig false "classMembers" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char")))))))
+(DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PVar "ps"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (ELit (LChar "]"))))) (EVar "ps")))
+(DFunDef false "classMembers" ((PVar "negated") (PVar "ps")) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit)) (EVar "ps")))
+(DTypeSig false "classRanges" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char"))) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))))
+(DFunDef false "classRanges" (PWild PWild (PList)) (EVar "None"))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PLit (LChar "]")) (PVar "rest"))) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "OneOf") (EVar "negated")) (EVar "acc")) (EVar "rest"))))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PVar "lo") (PCons (PLit (LChar "-")) (PCons (PVar "hi") (PVar "rest"))))) (EIf (EBinOp "/=" (EVar "hi") (ELit (LChar "]"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EBinOp "::" (ETuple (EVar "lo") (EVar "hi")) (EVar "acc"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PVar "c") (PVar "rest"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EBinOp "::" (ETuple (EVar "c") (EVar "c")) (EVar "acc"))) (EVar "rest")))
+(DTypeSig false "matchRun" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool")))))
 (DFunDef false "matchRun" (PWild (PList) PWild) (EVar "False"))
 (DFunDef false "matchRun" ((PVar "pa") (PVar "states") (PList)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "arrayLength") (EVar "pa"))))) (EVar "states")))
 (DFunDef false "matchRun" ((PVar "pa") (PVar "states") (PCons (PVar "c") (PVar "cs"))) (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EApp (EApp (EApp (EVar "stepStates") (EVar "pa")) (EVar "c")) (EVar "states")))) (EVar "cs")))
-(DTypeSig false "closeStars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "closeStars" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "closeStars" ((PVar "pa") (PVar "states")) (EApp (EVar "dedupeRuns") (EApp (EApp (EVar "flatMap") (EApp (EVar "skipStar") (EVar "pa"))) (EVar "states"))))
-(DTypeSig false "skipStar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "skipStar" ((PVar "pa") (PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa")) (ELit (LChar "*")))) (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit (EVar "i"))))
-(DTypeSig false "stepStates" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTypeSig false "skipStar" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "skipStar" ((PVar "pa") (PVar "i")) (EMatch (EApp (EApp (EVar "pieceAt") (EVar "pa")) (EVar "i")) (arm (PCon "Some" (PCon "AnyRun")) () (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm PWild () (EListLit (EVar "i")))))
+(DTypeSig false "pieceAt" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "GlobPiece")))))
+(DFunDef false "pieceAt" ((PVar "pa") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa"))) (EVar "None")))
+(DTypeSig false "stepStates" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "stepStates" ((PVar "pa") (PVar "c") (PVar "states")) (EApp (EVar "dedupeRuns") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "stepState") (EVar "pa")) (EVar "c"))) (EVar "states"))))
-(DTypeSig false "stepState" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "stepState" ((PVar "pa") (PVar "c") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa")) (arm (PLit (LChar "*")) () (EListLit (EVar "i"))) (arm (PLit (LChar "?")) () (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PVar "p") () (EIf (EBinOp "==" (EVar "p") (EVar "c")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "stepState" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "stepState" ((PVar "pa") (PVar "c") (PVar "i")) (EMatch (EApp (EApp (EVar "pieceAt") (EVar "pa")) (EVar "i")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PCon "AnyRun")) () (EListLit (EVar "i"))) (arm (PCon "Some" (PCon "AnyOne")) () (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "Some" (PCon "Exactly" (PVar "p"))) () (EIf (EBinOp "==" (EVar "p") (EVar "c")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit))) (arm (PCon "Some" (PCon "OneOf" (PVar "negated") (PVar "ranges"))) () (EIf (EBinOp "/=" (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "lo") (PVar "hi"))) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "c")) (EBinOp "<=" (EVar "c") (EVar "hi"))))) (EVar "ranges")) (EVar "negated")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))))
 (DTypeSig false "dedupeRuns" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "dedupeRuns" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dedupeRuns") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dedupeRuns") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DFunDef false "dedupeRuns" ((PVar "xs")) (EVar "xs"))
@@ -654,24 +728,42 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig false "skipSegment" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "skipSegment" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "skipSegment" ((PVar "dir") (PVar "ps") (PCons (PVar "x") (PVar "xs"))) (EBinOp "&&" (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "x"))) (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "xs")) (EApp (EVar "not") (EVar "dir")))) (EApp (EApp (EApp (EVar "matchSegments") (EVar "dir")) (EBinOp "::" (ELit (LString "**")) (EVar "ps"))) (EVar "xs"))))
+(DData Private "GlobPiece" () ((variant "AnyRun" (ConPos)) (variant "AnyOne" (ConPos)) (variant "Exactly" (ConPos (TyCon "Char"))) (variant "OneOf" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char")))))) ())
 (DTypeSig false "matchChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
-(DFunDef false "matchChars" ((PVar "pat") (PVar "cs")) (EBlock (DoLet false false (PVar "pa") (EApp (EVar "arrayFromList") (EApp (EVar "collapseStars") (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EListLit (ELit (LInt 0))))) (EVar "cs")))))
-(DTypeSig false "collapseStars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Char"))))
-(DFunDef false "collapseStars" ((PCons (PLit (LChar "*")) (PCons (PLit (LChar "*")) (PVar "ps")))) (EApp (EVar "collapseStars") (EBinOp "::" (ELit (LChar "*")) (EVar "ps"))))
-(DFunDef false "collapseStars" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (EVar "p") (EApp (EVar "collapseStars") (EVar "ps"))))
-(DFunDef false "collapseStars" ((PList)) (EListLit))
-(DTypeSig false "matchRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool")))))
+(DFunDef false "matchChars" ((PVar "pat") (PVar "cs")) (EBlock (DoLet false false (PVar "pa") (EApp (EVar "arrayFromList") (EApp (EVar "globPieces") (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EListLit (ELit (LInt 0))))) (EVar "cs")))))
+(DTypeSig false "globPieces" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "GlobPiece"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "*")) (PCons (PLit (LChar "*")) (PVar "ps")))) (EApp (EVar "globPieces") (EBinOp "::" (ELit (LChar "*")) (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "*")) (PVar "ps"))) (EBinOp "::" (EVar "AnyRun") (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "?")) (PVar "ps"))) (EBinOp "::" (EVar "AnyOne") (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PCons (PLit (LChar "[")) (PVar "ps"))) (EMatch (EApp (EVar "classAfter") (EVar "ps")) (arm (PCon "Some" (PTuple (PVar "piece") (PVar "rest"))) () (EBinOp "::" (EVar "piece") (EApp (EVar "globPieces") (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (EApp (EVar "Exactly") (ELit (LChar "["))) (EApp (EVar "globPieces") (EVar "ps"))))))
+(DFunDef false "globPieces" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (EApp (EVar "Exactly") (EVar "p")) (EApp (EVar "globPieces") (EVar "ps"))))
+(DFunDef false "globPieces" ((PList)) (EListLit))
+(DTypeSig false "classAfter" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "classAfter" ((PCons (PLit (LChar "!")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
+(DFunDef false "classAfter" ((PCons (PLit (LChar "^")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
+(DFunDef false "classAfter" ((PVar "ps")) (EApp (EApp (EVar "classMembers") (EVar "False")) (EVar "ps")))
+(DTypeSig false "classMembers" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char")))))))
+(DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PVar "ps"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (ELit (LChar "]"))))) (EVar "ps")))
+(DFunDef false "classMembers" ((PVar "negated") (PVar "ps")) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit)) (EVar "ps")))
+(DTypeSig false "classRanges" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char"))) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))))
+(DFunDef false "classRanges" (PWild PWild (PList)) (EVar "None"))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PLit (LChar "]")) (PVar "rest"))) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "OneOf") (EVar "negated")) (EVar "acc")) (EVar "rest"))))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PVar "lo") (PCons (PLit (LChar "-")) (PCons (PVar "hi") (PVar "rest"))))) (EIf (EBinOp "/=" (EVar "hi") (ELit (LChar "]"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EBinOp "::" (ETuple (EVar "lo") (EVar "hi")) (EVar "acc"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "classRanges" ((PVar "negated") (PVar "acc") (PCons (PVar "c") (PVar "rest"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EBinOp "::" (ETuple (EVar "c") (EVar "c")) (EVar "acc"))) (EVar "rest")))
+(DTypeSig false "matchRun" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool")))))
 (DFunDef false "matchRun" (PWild (PList) PWild) (EVar "False"))
 (DFunDef false "matchRun" ((PVar "pa") (PVar "states") (PList)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "arrayLength") (EVar "pa"))))) (EVar "states")))
 (DFunDef false "matchRun" ((PVar "pa") (PVar "states") (PCons (PVar "c") (PVar "cs"))) (EApp (EApp (EApp (EVar "matchRun") (EVar "pa")) (EApp (EApp (EVar "closeStars") (EVar "pa")) (EApp (EApp (EApp (EVar "stepStates") (EVar "pa")) (EVar "c")) (EVar "states")))) (EVar "cs")))
-(DTypeSig false "closeStars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "closeStars" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "closeStars" ((PVar "pa") (PVar "states")) (EApp (EVar "dedupeRuns") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "skipStar") (EVar "pa"))) (EVar "states"))))
-(DTypeSig false "skipStar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "skipStar" ((PVar "pa") (PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa")) (ELit (LChar "*")))) (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit (EVar "i"))))
-(DTypeSig false "stepStates" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTypeSig false "skipStar" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "skipStar" ((PVar "pa") (PVar "i")) (EMatch (EApp (EApp (EVar "pieceAt") (EVar "pa")) (EVar "i")) (arm (PCon "Some" (PCon "AnyRun")) () (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm PWild () (EListLit (EVar "i")))))
+(DTypeSig false "pieceAt" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "GlobPiece")))))
+(DFunDef false "pieceAt" ((PVar "pa") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa"))) (EVar "None")))
+(DTypeSig false "stepStates" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "stepStates" ((PVar "pa") (PVar "c") (PVar "states")) (EApp (EVar "dedupeRuns") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "stepState") (EVar "pa")) (EVar "c"))) (EVar "states"))))
-(DTypeSig false "stepState" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "stepState" ((PVar "pa") (PVar "c") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pa"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pa")) (arm (PLit (LChar "*")) () (EListLit (EVar "i"))) (arm (PLit (LChar "?")) () (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PVar "p") () (EIf (EBinOp "==" (EVar "p") (EVar "c")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "stepState" (TyFun (TyApp (TyCon "Array") (TyCon "GlobPiece")) (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "stepState" ((PVar "pa") (PVar "c") (PVar "i")) (EMatch (EApp (EApp (EVar "pieceAt") (EVar "pa")) (EVar "i")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PCon "AnyRun")) () (EListLit (EVar "i"))) (arm (PCon "Some" (PCon "AnyOne")) () (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "Some" (PCon "Exactly" (PVar "p"))) () (EIf (EBinOp "==" (EVar "p") (EVar "c")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit))) (arm (PCon "Some" (PCon "OneOf" (PVar "negated") (PVar "ranges"))) () (EIf (EBinOp "/=" (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "lo") (PVar "hi"))) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "c")) (EBinOp "<=" (EVar "c") (EVar "hi"))))) (EVar "ranges")) (EVar "negated")) (EListLit (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))))
 (DTypeSig false "dedupeRuns" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "dedupeRuns" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "dedupeRuns") (EBinOp "::" (EVar "b") (EVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "dedupeRuns") (EBinOp "::" (EVar "b") (EVar "rest"))))))
 (DFunDef false "dedupeRuns" ((PVar "xs")) (EVar "xs"))

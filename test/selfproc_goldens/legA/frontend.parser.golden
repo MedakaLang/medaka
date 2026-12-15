@@ -4,6 +4,7 @@ afterExport : ParserE <> Decl
 afterNoise : ParserE <> Unit
 afterPublic : ParserE <> Decl
 afterPublicFor : Int -> Token -> ParserE <> Decl
+aliasAdvice : String -> String -> String
 aliasName : ParserE <> String
 aliasNameFor : Token -> ParserE <> String
 allNames : List EffParamTy -> List String -> Option (List String)
@@ -35,6 +36,7 @@ arrayAfterComma : Expr -> Token -> ParserE <> Expr
 arrayFor : Token -> ParserE <> Expr
 arrayRangeAfter : Expr -> Bool -> ParserE <> Expr
 arrayRest : Expr -> Token -> ParserE <> Expr
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
 assignFromLhs : Int -> Expr -> Expr -> ParserE <> DoStmt
 assignOpt : Expr -> ParserE <> Expr
 assignTail : Expr -> ParserE <> Expr
@@ -73,6 +75,7 @@ branchBlock : ParserE <> Expr
 byteBound : ParserE <> Lit
 byteBoundFor : Token -> ParserE <> Lit
 bytePatRest : Lit -> ParserE <> Pat
+capitalAfterDotMsg : Option String -> String -> String
 charBound : ParserE <> Lit
 charBoundFor : Token -> ParserE <> Lit
 charPatRest : Lit -> ParserE <> Pat
@@ -140,6 +143,7 @@ endsDecl : Token -> Bool
 eqGuardIfMsg : ParseDiagnosticKind
 eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
 eqGuardShapeP : ParserE <> Bool
+expectLetIn : ParserE <> Unit
 expectMinus : ParserE <> Unit
 expectMinusGo : Token -> ParserE <> Unit
 exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
@@ -169,6 +173,7 @@ guardFor : Int -> Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
 identNameFor : Token -> ParserE <> String
 identNameP : ParserE <> String
+ifConditionOnItsLine : String
 ifKind : Token -> ParserE <> Expr
 ifLet : ParserE <> Expr
 ifPlain : ParserE <> Expr
@@ -252,7 +257,9 @@ letIdentBody : String -> Loc -> List Pat -> Token -> ParserE <> DoStmt
 letIdentExpr : String -> ParserE <> Expr
 letIdentExprRest : String -> Loc -> List Pat -> Token -> ParserE <> Expr
 letIdentRest : String -> Loc -> List Pat -> Expr -> ParserE <> DoStmt
+letInFor : Token -> ParserE <> Unit
 letKind : Token -> ParserE <> DoStmt
+letNeedsInMsg : Token -> String -> String
 letPat : ParserE <> DoStmt
 letPatExpr : ParserE <> Expr
 letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)
@@ -452,6 +459,7 @@ payloadFor : Token -> ParserE <> ConPayload
 pipeLevel : Int
 pipeTail : ParserE <> (List String)
 pipeTailFor : Token -> ParserE <> (List String)
+plainName : Expr -> Option String
 postfixChain : Expr -> ParserE <> Expr
 postfixTail : Expr -> ParserE <> Expr
 postfixTailR : Expr -> ParseContext -> Int -> PR Expr
@@ -538,6 +546,7 @@ tyQualDoneFor : Ty -> Token -> ParserE <> Ty
 tyQualTail : Ty -> ParserE <> Ty
 tyQualTailFor : Ty -> Token -> Token -> ParserE <> Ty
 tyTupleOrSingle : List Ty -> Ty
+tyVarFor : String -> Token -> Token -> ParserE <> Ty
 unaryFor : Token -> ParserE <> Expr
 unexpectedLeftoverMsg : String -> Array Token -> Array Int -> Int -> Int -> String
 unrecordSoleStmt : List DoStmt -> ParserE <> Unit

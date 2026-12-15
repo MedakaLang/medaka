@@ -171,6 +171,7 @@ interpreted = [
   "rt_replace",
   "rt_discard",
   "rt_flags",
+  "rt_wrap",
   "hello_script",
   "inline_stdin",
   "tie",
@@ -185,7 +186,7 @@ built = ["run_compare", "cheat_proc"]
 -- Programs that supervise a child with the `process` module, which works on
 -- Linux alone.
 supervising : List String
-supervising = ["time_limit", "run_here"]
+supervising = ["time_limit", "run_here", "live_output"]
 
 -- `body` on Linux; elsewhere the program's recorded output.
 onLinux : String -> String
@@ -206,6 +207,7 @@ shownSources = [
   "run_compare",
   "time_limit",
   "run_here",
+  "live_output",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -219,6 +221,7 @@ shownSources = [
   "rt_checksum",
   "rt_stdin",
   "rt_flags",
+  "rt_wrap",
   "limit_csv",
   "float_exponent",
   "tie",
@@ -233,6 +236,7 @@ shownOutputs = [
   "run_compare",
   "time_limit",
   "run_here",
+  "live_output",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -246,6 +250,7 @@ shownOutputs = [
   "rt_checksum",
   "rt_stdin",
   "rt_flags",
+  "rt_wrap",
   "limit_csv_ok",
   "float_exponent",
   "float_exponent.py",
@@ -423,6 +428,39 @@ test "a script's flags, its --help and its refusal are what the page shows" = wi
       (expectEqual
         flagsWant
         (map (given => spawnBody bin file (flagsBuilt given)) flagsCases)),
+  ])
+
+wrapCases : List String
+wrapCases = [
+  "--env A=1 --env B=2 -- make --keep-going test",
+  "-- --env C=3",
+  "--keep-going",
+]
+
+wrapWant : List (Result String (Int, String, String))
+wrapWant = [
+  Ok (
+    0,
+    "env: [\"A=1\", \"B=2\"]\ncommand: [\"make\", \"--keep-going\", \"test\"]\n",
+    "",
+  ),
+  Ok (0, "env: []\ncommand: [\"--env\", \"C=3\"]\n", ""),
+  Ok (2, "", "wrap: unrecognized flag '--keep-going' (known: --env)\n"),
+]
+
+test "a wrapping script reads a repeated flag and leaves the command after `--` alone" = withBinAndFile
+  "rt_wrap"
+  (bin file => expectAll [
+    labelFail
+      "run"
+      (expectEqual
+        wrapWant
+        (map (given => spawnBody bin file (flagsRun given)) wrapCases)),
+    labelFail
+      "built"
+      (expectEqual
+        wrapWant
+        (map (given => spawnBody bin file (flagsBuilt given)) wrapCases)),
   ])
 
 test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
@@ -730,6 +768,7 @@ cheatRowsText =
   `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile "out.txt")`
   `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits "a1b22")))`
   `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 3.14159)`
+  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 3.14159265)`
   `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength ["ccc", "a", "bb"]))`
   `wc -l file` ==> `println (debug (map length (readLines "notes.txt")))`
   `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")`

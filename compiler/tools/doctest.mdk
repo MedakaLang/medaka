@@ -3,6 +3,7 @@
 -- `medaka test <file>` runs the examples authored in comments:
 --
 --   -- > expr          an input line (the expression to evaluate)
+--   -- >   more        a further line of it, indented under the first
 --   -- result          the expected rendering of `debug (expr)`
 --
 -- Block comments `{- … > expr … -}` are expanded to the same line form first.
@@ -21,7 +22,7 @@
 -- compiler/tools/test_cmd.mdk.
 
 import frontend.lexer.{Comment, commentLine, commentText}
-import frontend.ast.{Decl(..), UsePath(..), preludeAlias}
+import frontend.ast.{Decl(..), Expr(..), UsePath(..), preludeAlias}
 import frontend.parser.{parseLocatedResult, parseErrorMessage}
 import frontend.desugar.{desugar, moduleAliases, qualifyAliasRefsWith}
 import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
@@ -29,6 +30,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
 import string.{repeat, trimAscii}
+import list.{dropWhileEnd, takeWhile}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
 
@@ -53,6 +55,17 @@ export
 exampleLine : Example -> Int
 exampleLine (Example _ _ l) = l
 
+-- The text an example is reported under: its first line, marked when more
+-- follow.
+export
+exampleLabel : Example -> String
+exampleLabel ex = match splitNl (exampleInput ex)
+  first :: _ :: _ => first ++ " ..."
+  _ => exampleInput ex
+
+severalLines : Example -> Bool
+severalLines ex = listLen (splitNl (exampleInput ex)) > 1
+
 -- The outcome of running one example.
 public export data ExResult =
   | Pass String String
@@ -60,6 +73,48 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+
+-- [result] with what its test wrote to standard output ([out]) and standard
+-- error ([err]) under its message.  A pass carries neither: the report of a
+-- passing test is its one line.
+export
+withPrinted : String -> String -> ExResult -> ExResult
+withPrinted _ _ (Pass expected actual) = Pass expected actual
+withPrinted out err (Fail msg expected actual) =
+  Fail (printedUnder msg out err) expected actual
+withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
+
+-- [msg] with [out] and [err] under it, each stream under its heading.
+export
+printedUnder : String -> String -> String -> String
+printedUnder msg out err =
+  joinNl
+    ([msg]
+      ++ printedBlock "standard output" out
+      ++ printedBlock "standard error" err)
+
+-- A stream's lines under a heading, or nothing when it holds no text.  The
+-- blank lines that end it are dropped: a probe ends each stream's part with
+-- one of its own.
+printedBlock : String -> String -> List String
+printedBlock stream text = match dropWhileEnd (== "") (splitNl text)
+  [] => []
+  lines => printedHeading stream :: map ("  " ++ _) lines
+
+printedHeading : String -> String
+printedHeading stream = "printed on \{stream}:"
+
+-- [msg] without what `withPrinted` put under it.  A pin records a test's
+-- verdict, and what the test printed on the way is not part of it.  A message
+-- that holds a heading line of its own is cut at that line.
+export
+withoutPrinted : String -> String
+withoutPrinted msg = joinNl (takeWhile (not << isPrintedHeading) (splitNl msg))
+
+isPrintedHeading : String -> Bool
+isPrintedHeading line =
+  line == printedHeading "standard output"
+    || line == printedHeading "standard error"
 
 public export data RunResult =
   RunResult Int Int Int Int (List (Example, ExResult))
@@ -128,13 +183,13 @@ printDoctestOne : String -> Example -> ExResult -> <IO> Unit
 printDoctestOne target ex res =
   let loc = "\{target}:\{intToString (exampleLine ex)}"
   match res
-    Pass _ _ => putStrLn "  ok   \{loc}: \{exampleInput ex}"
+    Pass _ _ => putStrLn "  ok   \{loc}: \{exampleLabel ex}"
     Fail _ expected actual =>
-      putStrLn "  FAIL \{loc}: \{exampleInput ex}"
+      putStrLn "  FAIL \{loc}: \{exampleLabel ex}"
       putStrLn ("       expected: " ++ expected)
       putStrLn ("         actual: " ++ actual)
     Errored msg =>
-      putStrLn "  ERROR \{loc}: \{exampleInput ex}"
+      putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
       putStrLn ("        " ++ msg)
 
 -- ── small string helpers (compiler avoids the stdlib) ──────────────────────
@@ -202,6 +257,11 @@ isBlankComment c = clText c == "--"
 isBlockComment : (Int, String) -> Bool
 isBlockComment c = startsWith "{-" (clText c)
 
+-- A lint directive is an instruction to a tool about the code under it and no
+-- line of an example.
+isLintDirective : (Int, String) -> Bool
+isLintDirective c = startsWith "-- lint-disable-" (clText c)
+
 -- ── Block-comment expansion ────────────────────────────────────────────────
 -- A `{- … -}` lexeme is one entry with embedded newlines.  Re-shape each inner
 -- line into the line-comment form the extractor understands:
@@ -224,7 +284,8 @@ expandLines baseLine i (line :: rest) =
   (baseLine + i, text) :: expandLines baseLine (i + 1) rest
 
 -- ── Phase 1: split into adjacent blocks ─────────────────────────────────────
--- A `--` bare comment or a gap in line numbers ends the current block.
+-- A `--` bare comment, a lint directive or a gap in line numbers ends the
+-- current block.
 
 splitIntoBlocks : List (Int, String) -> List (List (Int, String))
 splitIntoBlocks comments = reverseL (blocksGo [] [] 0 comments)
@@ -237,7 +298,7 @@ blocksGo : List (List (Int, String)) ->
 blocksGo acc current _ [] =
   if isEmptyL current then acc else reverseL current :: acc
 blocksGo acc current lastLine (c :: rest)
-  | isBlankComment c =
+  | isBlankComment c || isLintDirective c =
     let acc2 = if isEmptyL current then acc else reverseL current :: acc
     blocksGo acc2 [] (clLine c) rest
   | isEmptyL current || clLine c == lastLine + 1 =
@@ -256,6 +317,17 @@ sealExample (Some (inp, ln)) expectedRev =
     lines => Some (joinNl lines)
   Some (Example inp exp ln)
 
+-- An input line indented under the input line above it is a further line of
+-- that example, as an indented line continues an expression in code. Once the
+-- example has a result line, an input line starts the next one.
+continued : Option (String, Int) ->
+  List String ->
+  String ->
+  Option (String, Int)
+continued (Some (inp, ln)) [] body
+  | startsWith " " body || startsWith "\t" body = Some ("\{inp}\n\{body}", ln)
+continued _ _ _ = None
+
 extractFromBlock : List (Int, String) -> List Example
 extractFromBlock block = reverseL (extractGo [] None [] block)
 
@@ -269,11 +341,13 @@ extractGo examples curInput expectedRev [] =
     None => examples
     Some ex => ex :: examples
 extractGo examples curInput expectedRev (c :: rest)
-  | isInputLine c =
-    let examples2 = match sealExample curInput expectedRev
-      None => examples
-      Some ex => ex :: examples
-    extractGo examples2 (Some (inputBody c, clLine c)) [] rest
+  | isInputLine c = match continued curInput expectedRev (inputBody c)
+    Some longer => extractGo examples (Some longer) [] rest
+    None =>
+      let examples2 = match sealExample curInput expectedRev
+        None => examples
+        Some ex => ex :: examples
+      extractGo examples2 (Some (inputBody c, clLine c)) [] rest
   | isExpectedLine c = match curInput
     None => extractGo examples None [] rest
     Some _ => extractGo examples curInput (expectedBody c :: expectedRev) rest
@@ -326,11 +400,20 @@ synthSrc i ex = synthSrcNamed (synthName i) ex
 -- `buildSynthResults` renames to `synthBinderName`.
 export
 synthSrcNamed : String -> Example -> String
-synthSrcNamed name ex =
-  let rhs = match exampleExpected ex
-    Some _ => "debug (" ++ exampleInput ex ++ ")"
-    None => exampleInput ex
-  "\{name} () = \{rhs}"
+synthSrcNamed name ex = match exampleExpected ex
+  Some _ =>
+    if severalLines ex then
+      "\{rawSynth (name ++ "v") ex}\n\{name} () = debug (\{name}v ())"
+    else
+      "\{name} () = debug (\{exampleInput ex})"
+  None => rawSynth name ex
+
+-- The example as the body of a function, where its later lines read by the
+-- layout rule. Between the brackets of `debug (…)` no line break ends a
+-- `match` arm or a statement, so an example of several lines is not written
+-- there.
+rawSynth : String -> Example -> String
+rawSynth name ex = "\{name} () = \{exampleInput ex}"
 
 -- Per-example synth outcome (issue #55): the compiler's panicking `parse`
 -- would abort every doctest in the file the moment ONE example is malformed
@@ -375,10 +458,24 @@ buildSynthResultsGo aliases i (ex :: rest) =
 synthOne : List String -> Int -> Example -> Result String (List Decl)
 synthOne aliases i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
-  match parseLocatedResult (pad ++ synthSrc i ex)
+  let wrap = severalLines ex && isSome (exampleExpected ex)
+  let src = if wrap then rawSynth (synthName i) ex else synthSrc i ex
+  match parseLocatedResult (pad ++ src)
     Ok ds =>
-      Ok (map (renameSynthBinder i) (desugar (qualifyAliasRefsWith aliases ds)))
+      let shown = if wrap then map (debugOf i) ds else ds
+      Ok
+        (map
+          (renameSynthBinder i)
+          (desugar (qualifyAliasRefsWith aliases shown)))
     Err e => Err ("parse error: " ++ parseErrorMessage e)
+
+-- The binding of an example of several lines is parsed from the example alone
+-- and its `debug` call is put on here: a second, named binding to hold the
+-- example would be a name the module could declare.
+debugOf : Int -> Decl -> Decl
+debugOf i (DFunDef pub name ps body loc bid)
+  | name == synthName i = DFunDef pub name ps (EApp (EVar "debug") body) loc bid
+debugOf _ d = d
 
 renameSynthBinder : Int -> Decl -> Decl
 renameSynthBinder i (DFunDef pub name ps body loc bid)

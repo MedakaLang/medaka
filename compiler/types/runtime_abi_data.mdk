@@ -147,6 +147,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "fileOpenAppendRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileWrite path> Result (Int, String) Int",
+    },
+  ),
+  (
     "fileReadRaw",
     CallableShape {
       writtenValueArity = 3,
@@ -166,6 +177,17 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:(path : String) -> Int -> Array Int -> <FileWrite path> Result (Int, String) Unit",
+    },
+  ),
+  (
+    "fileWriteBlockRaw",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "Int", "ByteBlock"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Int -> ByteBlock -> <FileWrite path> Result (Int, String) Unit",
     },
   ),
   (
@@ -1753,6 +1775,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "floatToSignificant",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["Int", "Float"],
+      resultHead = "String",
+      canonicalSignature = "v1:Int -> Float -> String",
+    },
+  ),
+  (
     "debugStringLit",
     CallableShape {
       writtenValueArity = 1,
@@ -2221,6 +2253,16 @@ runtimeAbiRows = [
       parameterHeads = ["ByteBlock"],
       resultHead = "Unit",
       canonicalSignature = "v1:ByteBlock -> <Stdout> Unit",
+    },
+  ),
+  (
+    "byteBlockWriteStderr",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["ByteBlock"],
+      resultHead = "Unit",
+      canonicalSignature = "v1:ByteBlock -> <Stderr> Unit",
     },
   ),
   (

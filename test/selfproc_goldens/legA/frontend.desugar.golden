@@ -144,6 +144,8 @@ preludeAliasDecl : Decl
 preludePrefix : String
 preludeRef : String -> Expr
 punField : Expr -> FieldAssign
+punImportedRecords : List String -> List Decl -> List Decl
+punOfLoweredSet : List String -> Expr -> Option Expr
 pureMethodName : Bool -> String
 qualifiedAt : Expr -> String -> Expr -> Expr
 qualifyAliasRefs : List Decl -> List Decl

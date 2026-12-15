@@ -16,6 +16,9 @@ the composed operations `copyFile`, `editFile`,
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
+`listDir` returns a directory's names in no particular order. `walkFiles`,
+`glob` and `fixtureFilesIn` list theirs in plain string order.
+
 Every operation returns `Result String a`, with the host's error message
 in `Err`. A message may open with an error token, `E` and then upper-case
 letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
@@ -136,13 +139,17 @@ findProgram name
 The path of a program, found as a shell finds it, or `None` when there is
 no such program.
 
-A name that contains a `/` is not searched for: it is returned as given when
-it names a program, and is `None` otherwise. Any other name is looked up in
-the directories of the `PATH` variable, in order, and the answer is the
-first directory's entry of that name that is a program. An empty `PATH`
-entry means the current directory, and a relative one is taken from it, so
-an answer found that way is still an absolute path. With `PATH` unset, or
-for the empty name, the answer is `None`.
+The answer is always an absolute path, which is what `process.run` and
+`process.start` take.
+
+A name that contains a `/` is not searched for: it is the answer when it
+names a program, and is `None` otherwise. A relative one, such as
+`./tool.sh`, is taken from the current directory, and nothing in it is
+simplified: `./tool.sh` in `/work` is `/work/./tool.sh`. Any other name is
+looked up in the directories of the `PATH` variable, in order, and the
+answer is the first directory's entry of that name that is a program. An
+empty `PATH` entry means the current directory, and a relative one is taken
+from it. With `PATH` unset, or for the empty name, the answer is `None`.
 
 A program here is a regular file with at least one execute permission bit
 set. The check does not ask whether the current user may run it, so a file
@@ -244,19 +251,21 @@ that happens to begin with such a word is read as a token too.
 ### `replaceDurably`
 
 ```
-replaceDurably : String -> String -> String -> <FileWrite> Result String Unit
+replaceDurably : String -> String -> String -> <FileRead, FileWrite> Result String Unit
 replaceDurably staged target content
 ```
 
 Replaces `target` with `content` so that a crash leaves either the
 old file or the new one, never a partial write.
 
-The content is written to `staged` at `io.ownerOnlyMode` (`0600`),
-`staged` is flushed, renamed onto `target`, and then the directory that
-holds `target` is flushed, in that order. The first step that fails
-returns its `Err` and the rest do not run. The mode is set before any
-byte is written, so neither the umask nor a leftover `staged` at a wider
-mode can widen it.
+The content is written to `staged` at the permission bits `target`
+already has, links followed, or at `io.ownerOnlyMode` (`0600`) when
+`target` does not exist or its mode cannot be read. The set-user-ID,
+set-group-ID and sticky bits are not carried over. `staged` is then
+flushed, renamed onto `target`, and the directory that holds `target` is
+flushed, in that order. The first step that fails returns its `Err` and
+the rest do not run. The mode is set before any byte is written, so
+neither the umask nor a leftover `staged` at a wider mode can widen it.
 
 `staged` must be on the same filesystem as `target`. A crash before the
 rename leaves `staged` behind, so a caller that stages into a directory

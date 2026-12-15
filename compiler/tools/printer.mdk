@@ -118,6 +118,13 @@ public export data Doc =
   -- This is how an application chooses between hugging its last argument
   -- (`f x (y =>⏎  …)`) and putting every argument on its own line.
   | Alt Doc Doc
+  -- AltBelow w a b: render `a` when its first line fits from the current
+  -- column, otherwise `b`, as `Alt` does.  It differs in what an enclosing
+  -- choice measures: `a` while a line of `w` columns fits one indent step below
+  -- the current indentation, and `b` once it does not.  So a separator moves the
+  -- text below while `a` can be whole there, and keeps it on its own line, as
+  -- `b`, when moving would not help.
+  | AltBelow Int Doc Doc
   -- Hang sep body: `sep body` on one line when that fits; else `sep` then the
   -- body one indent step below when the body then fits on ONE line; else
   -- `sep body` inline with the body breaking its own interior (so a list or
@@ -196,6 +203,7 @@ flatDoc Line = Text " "
 flatDoc Softline = Nil
 flatDoc (FlatAlt _ b) = flatDoc b
 flatDoc (Alt a _) = flatDoc a
+flatDoc (AltBelow _ a _) = flatDoc a
 flatDoc (Hang sep d) = flatDoc (hangInline sep d)
 flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
 flatDoc Nil = Nil
@@ -230,6 +238,11 @@ fits w ((Item i m (Group d)) :: z) = fits w (Item i m d :: z)
 -- fits always measures a FLAT layout → take the flat alternative.
 fits w ((Item i m (FlatAlt _ b)) :: z) = fits w (Item i m b :: z)
 fits w ((Item i m (Alt a _)) :: z) = fits w (Item i m a :: z)
+fits w ((Item i m (AltBelow n a b)) :: z) =
+  if i + 2 + n <= defaultWidth then
+    fits w (Item i m a :: z)
+  else
+    fits w (Item i m b :: z)
 fits w ((Item i m (Hang sep d)) :: z) =
   fits w (Item i m (hangInline sep d) :: z)
 -- A line comment ENDS the line.  A flat candidate that would put anything
@@ -260,6 +273,7 @@ restEndsLine ((Item _ _ BlankLine) :: _) = True
 restEndsLine ((Item i m (Group d)) :: z) = restEndsLine (Item i m d :: z)
 restEndsLine ((Item i m (FlatAlt _ b)) :: z) = restEndsLine (Item i m b :: z)
 restEndsLine ((Item i m (Alt a _)) :: z) = restEndsLine (Item i m a :: z)
+restEndsLine ((Item i m (AltBelow _ a _)) :: z) = restEndsLine (Item i m a :: z)
 restEndsLine ((Item i m (Hang sep d)) :: z) =
   restEndsLine (Item i m (hangInline sep d) :: z)
 restEndsLine ((Item _ _ (LineComment _)) :: _) = False
@@ -314,6 +328,7 @@ go col ((Item i Broken (Alt a b)) :: z) =
     go col (Item i Broken a :: z)
   else
     go col (Item i Broken b :: z)
+go col ((Item i m (AltBelow _ a b)) :: z) = go col (Item i m (Alt a b) :: z)
 go col ((Item i Flat (Hang sep d)) :: z) =
   go col (Item i Flat (hangInline sep d) :: z)
 go col ((Item i Broken (Hang sep d)) :: z) =
@@ -366,6 +381,7 @@ goFlat ((Nest _ d) :: z) = goFlat (d :: z)
 goFlat ((Group d) :: z) = goFlat (d :: z)
 goFlat ((FlatAlt _ b) :: z) = goFlat (b :: z)
 goFlat ((Alt a _) :: z) = goFlat (a :: z)
+goFlat ((AltBelow _ a _) :: z) = goFlat (a :: z)
 goFlat ((Hang sep d) :: z) = goFlat (hangInline sep d :: z)
 goFlat ((LineComment s) :: z) = "  " ++ s :: goFlat z
 goFlat ((Fill sf ds) :: z) = goFlat (fillFlatDoc sf ds :: z)
@@ -1030,26 +1046,40 @@ codeHex n =
 -- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
 -- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
 -- raw NUL once landed in this file's own source and made it invisible to grep).
+-- A string made only of characters that are hidden alone has no running text
+-- to carry them, so it is written as a char literal of each would be.
 escStringLit : String -> String
-escStringLit s = "\"" ++ stringConcat (escSChars (stringToChars s) 0) ++ "\""
+escStringLit s =
+  let cs = stringToChars s
+  let hidden = if allHiddenAlone cs 0 then hiddenAlone else hiddenInSource
+  "\"" ++ stringConcat (escSChars hidden cs) ++ "\""
 
-escSChars : Array Char -> Int -> List String
-escSChars cs i
-  | i >= arrayLength cs = []
-  | otherwise = escSOne (arrayGetUnsafe i cs) :: escSChars cs (i + 1)
+-- Every character of [cs] from [i] on is hidden alone, and there is one.
+allHiddenAlone : Array Char -> Int -> Bool
+allHiddenAlone cs i
+  | i >= arrayLength cs = i > 0
+  | otherwise =
+    hiddenAlone (charCode (arrayGetUnsafe i cs)) && allHiddenAlone cs (i + 1)
+
+escSChars : (Int -> Bool) -> Array Char -> List String
+escSChars hidden cs = go 0
+  where
+    go i
+      | i >= arrayLength cs = []
+      | otherwise = escSOne hidden (arrayGetUnsafe i cs) :: go (i + 1)
 
 -- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
 -- that module renders and stops at the C0 controls; this one writes source,
 -- where every character a reader cannot see is escaped too.
-escSOne : Char -> String
-escSOne c
+escSOne : (Int -> Bool) -> Char -> String
+escSOne hidden c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
   | c == '\n' = "\\n"
   | c == '\t' = "\\t"
   | c == '\r' = "\\r"
   | c == '\0' = "\\0"
-  | hiddenInSource (charCode c) = unicodeEscape (charCode c)
+  | hidden (charCode c) = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
 printLit : Lit -> Doc
@@ -1653,12 +1683,7 @@ interpPartDoc (InterpExpr e) =
 
 -- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
 stringEscaped : String -> String
-stringEscaped s = stringConcat (escEChars (stringToChars s) 0)
-
-escEChars : Array Char -> Int -> List String
-escEChars cs i
-  | i >= arrayLength cs = []
-  | otherwise = escSOne (arrayGetUnsafe i cs) :: escEChars cs (i + 1)
+stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
 
 -- ── Separator + body ──────────────────────────────
 
@@ -1919,7 +1944,12 @@ printMatch sc arms =
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
 -- bare `match …` header as the arms block.  An atom (already bracketed) prints
 -- normally; anything else prints flat when that fits the line, else
--- parenthesized so it may break inside.
+-- parenthesized so it may break inside.  An application that hugs a literal
+-- which breaks one element per line breaks inside that literal's own brackets
+-- instead, and needs no parentheses.  The broken literal ends with a comma,
+-- which the next run reads as a forced break, so both runs must reach the one
+-- layout: flat on the separator's line, flat one step below it, or hugged on
+-- the separator's line (`AltBelow`).
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
@@ -1943,7 +1973,43 @@ matchScrutineeDoc sc =
         else
           wrapped
       else
-        Alt (text (renderFlat d)) wrapped
+        let flat = renderFlat d
+        if hugsPerLineLiteral sc then
+          AltBelow
+            (stringLength "match " + stringLength flat)
+            (text flat)
+            (Alt d wrapped)
+        else
+          Alt (text flat) wrapped
+
+-- Does the application hug a literal that breaks one element per line and is
+-- read back as forced?  Only a literal of two or more elements is: its broken
+-- form ends with a comma the next run pins.  A packed list, a lambda and a
+-- one-element literal read the same on the next run.
+hugsPerLineLiteral : Expr -> Bool
+hugsPerLineLiteral e =
+  appHugsLast e
+    && (match collectApp [] e
+      (_, args) => any breaksPerLine (last args))
+
+breaksPerLine : Expr -> Bool
+breaksPerLine e = match stripLocE e
+  EListLit es => severalPerLine es
+  EArrayLit es => severalPerLine es
+  ETuple es => several es
+  ERecordCreate _ _ fs => several fs
+  ERecordUpdate _ fs _ => several fs
+  EVariantUpdate _ _ _ fs => several fs
+  EMapLit _ kvs => several kvs
+  ESetLit _ es => several es
+  _ => False
+
+severalPerLine : List Expr -> Bool
+severalPerLine es = several es && not (isFillable es)
+
+several : List a -> Bool
+several (_ :: _ :: _) = True
+several _ = False
 
 -- Does the document contain a break that no layout can remove?
 docHasHardline : Doc -> Bool
@@ -1955,6 +2021,7 @@ docHasHardline (Nest _ d) = docHasHardline d
 docHasHardline (Group d) = docHasHardline d
 docHasHardline (FlatAlt _ b) = docHasHardline b
 docHasHardline (Alt a _) = docHasHardline a
+docHasHardline (AltBelow _ a _) = docHasHardline a
 docHasHardline (Hang _ d) = docHasHardline d
 docHasHardline (Fill _ ds) = docsHaveHardline ds
 docHasHardline (Nil | Text _ | Line | Softline) = False

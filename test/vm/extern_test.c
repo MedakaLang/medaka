@@ -374,7 +374,7 @@ static int adapter_rows(void) {
   extern long long mdk_build_commit(long long);
   extern long long mdk_build_date(long long);
   const struct { const char *name; size_t arity; } rows[] = {
-    {"fileOpenReadRaw", 2}, {"fileOpenWriteRaw", 2}, {"fileReadRaw", 4}, {"fileWriteRaw", 4},
+    {"fileOpenReadRaw", 2}, {"fileOpenWriteRaw", 2}, {"fileReadRaw", 4}, {"fileWriteRaw", 4}, {"fileWriteBlockRaw", 4},
     {"fileSeekReadRaw", 4}, {"fileSeekWriteRaw", 4}, {"fileCloseReadRaw", 3}, {"fileCloseWriteRaw", 3},
     {"writeFileMode", 4}, {"appendFileExceptStdout", 3}, {"fileMode", 2}, {"canonicalizePath", 2},
     {"fsync", 2}, {"hashFile", 2}, {"buildFingerprint", 1}, {"buildCommit", 1}, {"buildDate", 1},
@@ -556,8 +556,57 @@ static int output_boundaries(void) {
   return output_boundary("putStr", 0, 0) && output_boundary("putStrLn", 0, 1) &&
     output_boundary("ePutStr", 1, 0) && output_boundary("ePutStrLn", 1, 1);
 }
+/* An appending stream keeps the bytes a writer left, adds to the end of the
+ * file wherever a seek points, and creates a missing file. */
+static int append_rows(void) {
+  extern long long mdk_array_make(long long, long long);
+  const mdk_vm_extern *open_write = lookup("fileOpenWriteRaw"), *open_append = lookup("fileOpenAppendRaw");
+  const mdk_vm_extern *write_raw = lookup("fileWriteRaw"), *seek_write = lookup("fileSeekWriteRaw");
+  const mdk_vm_extern *close_write = lookup("fileCloseWriteRaw");
+  if (!open_write || !open_append || !write_raw || !seek_write || !close_write || open_append->arity != 2) return 0;
+  char base[] = "/tmp/medaka-vm-append-XXXXXX";
+  if (!mkdtemp(base)) return 0;
+  char stream[180], other[180], fresh[180], content[16] = {0};
+  snprintf(stream, sizeof(stream), "%s/stream.bin", base);
+  snprintf(other, sizeof(other), "%s/other.bin", base);
+  snprintf(fresh, sizeof(fresh), "%s/fresh.bin", base);
+  int ok = 0;
+  mdk_vm_word spath = mdk_runtime_string(stream), fpath = mdk_runtime_string(fresh);
+  mdk_vm_word allow = io_grant(stream), deny = io_grant(other), fallow = io_grant(fresh), result, token, payload;
+  mdk_vm_word first = mdk_array_make(2 * 2 + 1, 97 * 2 + 1), second = mdk_array_make(1 * 2 + 1, 98 * 2 + 1);
+  mdk_vm_word third = mdk_array_make(1 * 2 + 1, 99 * 2 + 1);
+  mdk_vm_word open_args[] = {spath, allow}, open_denied[] = {spath, deny};
+  if (!open_write->invoke(open_args, &result, NULL) || !ok_payload(result, &token)) goto done;
+  mdk_vm_word write_first[] = {spath, token, first, allow}, close_args[] = {spath, token, allow};
+  if (!write_raw->invoke(write_first, &result, NULL) || !ok_payload(result, &payload) ||
+      !close_write->invoke(close_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  if (!open_append->invoke(open_denied, &result, NULL) || !denied_stream(result)) goto done;
+  if (!open_append->invoke(open_args, &result, NULL) || !ok_payload(result, &token)) goto done;
+  mdk_vm_word write_second[] = {spath, token, second, allow}, seek_args[] = {spath, token, 0 * 2 + 1, allow};
+  mdk_vm_word write_third[] = {spath, token, third, allow}, close_append[] = {spath, token, allow};
+  if (!write_raw->invoke(write_second, &result, NULL) || !ok_payload(result, &payload) ||
+      !seek_write->invoke(seek_args, &result, NULL) || !ok_payload(result, &payload) ||
+      !write_raw->invoke(write_third, &result, NULL) || !ok_payload(result, &payload) ||
+      !close_write->invoke(close_append, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  FILE *in = fopen(stream, "rb");
+  if (!in) goto done;
+  size_t count = fread(content, 1, sizeof(content) - 1, in);
+  fclose(in);
+  if (count != 4 || memcmp(content, "aabc", 4)) goto done;
+  mdk_vm_word fresh_args[] = {fpath, fallow};
+  if (access(fresh, F_OK) == 0 || !open_append->invoke(fresh_args, &result, NULL) || !ok_payload(result, &token) ||
+      access(fresh, F_OK) != 0) goto done;
+  mdk_vm_word fresh_close[] = {fpath, token, fallow};
+  if (!close_write->invoke(fresh_close, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  ok = 1;
+done:
+  (void)unlink(stream); (void)unlink(fresh); (void)rmdir(base);
+  return ok;
+}
+
 int vm_extern_tests(void) {
   if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !abort_report_inert()) goto fail;
+  if (!append_rows()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||

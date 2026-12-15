@@ -55,7 +55,7 @@ alreadyBrace x y = "a\\{" ++ x ++ "b" ++ y
 
 -- The interpolated string takes the place of the chain, which here is an argument.
 -- expect-next-line rule-concat-to-interp
-inArgument x y = show ("a\{x}b\{y}")
+inArgument x y = show "a\{x}b\{y}"
 
 -- A comment inside the chain being replaced would be lost, so the fix is only
 -- suggested.
@@ -82,3 +82,66 @@ chainInHole x y = "got \{show ("a" ++ x ++ "b" ++ y)}"
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-concat-to-interp
 suppressedChain x y = "a" ++ x ++ "b" ++ y
+
+-- A directive above a function's signature, its doc comment or its `export`
+-- line covers the finding on the first clause.
+-- lint-disable-next-line rule-concat-to-interp
+suppressedAboveSig : String -> String -> String
+suppressedAboveSig x y = "a" ++ x ++ "b" ++ y
+
+-- lint-disable-next-line rule-concat-to-interp
+-- | Joins the pieces.
+suppressedAboveDoc : String -> String -> String
+suppressedAboveDoc x y = "a" ++ x ++ "b" ++ y
+
+-- lint-disable-next-line rule-concat-to-interp
+export
+suppressedAboveExport : String -> String -> String
+suppressedAboveExport x y = "a" ++ x ++ "b" ++ y
+
+-- A directive above the signature does not reach a later clause.
+-- lint-disable-next-line rule-concat-to-interp
+laterClause : Int -> String -> String -> String
+laterClause 0 _ _ = ""
+-- expect-next-line rule-concat-to-interp
+laterClause _ x y = "a\{x}b\{y}"
+
+-- An operand that is a field access carries no location of its own, so the fix
+-- is withheld; the finding still points at the chain, not at the declaration.
+data Person = { name : String, age : Int }
+
+fieldOperand p =
+  let header = "person"
+  -- expect-next-line rule-concat-to-interp unfixed
+  let line = "name: " ++ p.name ++ ", age " ++ show p.age
+  header ++ line
+
+-- A hole renders its value with `display`, so a prelude conversion that
+-- `display` would make is dropped from the hole.
+-- expect-next-line rule-concat-to-interp
+conversionHole n x c = "n=\{n} x=\{x} c=\{c}"
+
+-- An interpolated string is atomic, so the parentheses around the chain go with
+-- it: in an operand position, doubled, around a chain nested on the left, and
+-- with a comment outside them.
+-- expect-next-line rule-concat-to-interp
+inOperand x y = x == "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+inDoubleParens x y = show "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+inNestedLeft x y = show "a\{x}b\{y}"
+
+-- expect-next-line rule-concat-to-interp
+parenCommentOutside x y = show "a\{x}b\{y}" -- kept
+
+-- A comment between the parentheses and the chain is inside the replaced span.
+-- expect-next-line rule-concat-to-interp unfixed
+parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
+
+-- A conversion the file binds is not the prelude's, so the hole keeps the call.
+-- expect-next-line rule-concat-to-interp
+localConversion n m = "a\{intToString n}b\{intToString m}"
+  where
+    intToString k = debug k

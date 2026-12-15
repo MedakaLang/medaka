@@ -3083,9 +3083,40 @@ canonPath entry whole =
           mapOption
             (d => appendComponent d final)
             (canonPath False (joinComponents absolute (reverseL revInit)))
-        else
-          canonFrom absolute cs (listLen cs)
+        else match canonFrom absolute cs (listLen cs)
+          Some canon => Some canon
+          None => descriptorLink p 40
       [] => canonFrom absolute cs 0
+
+-- The last link on the way from [p] to an open descriptor's file that has no
+-- place in the filesystem, in its canonical directory, as `mdk_canon_fd_link`
+-- (runtime/medaka_rt.c) gives it and for the reason it states: Linux names a
+-- pipe, a socket or an anonymous inode by a link whose target is no path, such
+-- as `pipe:[4026]`.  None when [p] does not end at one within [hops] links.
+descriptorLink : String -> Int -> <FileRead | e> Option String
+descriptorLink _ 0 = None
+descriptorLink p hops =
+  let parts = splitOnChar '/' p
+  let name = optionOr "" (last parts)
+  let dir = match joinWith "/" (initList parts)
+    "" => if startsWith "/" p then "/" else "."
+    d => d
+  let inDir =
+    if name == "" || name == "." || name == ".." then None else resolvePath dir
+  match inDir
+    None => None
+    Some d =>
+      let link = appendComponent d name
+      match readLink link
+        Err _ => None
+        Ok target =>
+          if startsWith "/" target then
+            descriptorLink target (hops - 1)
+          else if isSome (stringIndexOf ":[" target)
+            || startsWith "anon_inode:" target then
+            Some link
+          else
+            descriptorLink (appendComponent d target) (hops - 1)
 
 -- The realpath of the longest resolving prefix, extended by the rest.
 canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
@@ -3592,6 +3623,7 @@ externBindings _ = [
   ("floatToInt", prim1 pFloatToInt),
   ("floatToString", prim1 pFloatToString),
   ("floatToFixed", prim2 pFloatToFixed),
+  ("floatToSignificant", prim2 pFloatToSignificant),
   ("charToStr", prim1 pCharToStr),
   ("charCode", prim1 pCharCode),
   ("charFromCode", prim1 pCharFromCode),
@@ -3671,6 +3703,7 @@ externBindings _ = [
   ("putStrLn", prim1M pPutStrLn),
   ("ePutStr", prim1M pDiscard),
   ("ePutStrLn", prim1M pDiscard),
+  ("byteBlockWriteStderr", prim1M pDiscard),
   ("stashRunStdout", prim1M pStashRunStdout),
   ("setAbortReport", prim2M pSetAbortReport),
   ("enableRunStdoutFlush", prim1M pEnableRunStdoutFlush),
@@ -3914,6 +3947,10 @@ pFloatToString _ = panic "floatToString: not a Float"
 pFloatToFixed : Value e -> Value e -> <e> Value e
 pFloatToFixed (VInt n) (VFloat f) = VString (floatToFixed n f)
 pFloatToFixed _ _ = panic "floatToFixed: not an Int and a Float"
+
+pFloatToSignificant : Value e -> Value e -> <e> Value e
+pFloatToSignificant (VInt n) (VFloat f) = VString (floatToSignificant n f)
+pFloatToSignificant _ _ = panic "floatToSignificant: not an Int and a Float"
 
 pCharToStr : Value e -> <e> Value e
 pCharToStr (VChar s) = VString s
@@ -4329,6 +4366,14 @@ pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"
 pByteBlockWriteStdout : Value e -> <e> Value e
 pByteBlockWriteStdout (VByteBlock b) = appendOutput (stringFromUtf8Bytes b)
 pByteBlockWriteStdout _ = panic "byteBlockWriteStdout: not a ByteBlock"
+
+-- byteBlockWriteStderr : ByteBlock -> <Stderr> Unit.  The bytes go to the host
+-- standard error as they are, immediately, the way `pEPutStr` writes a String.
+pByteBlockWriteStderr : Value e -> <Stderr | e> Value e
+pByteBlockWriteStderr (VByteBlock b) =
+  byteBlockWriteStderr (byteBlockFromIntArray b)
+  VUnit
+pByteBlockWriteStderr _ = panic "byteBlockWriteStderr: not a ByteBlock"
 
 mkGroup : List (String, (List Pat, Expr, Loc)) ->
   String ->
@@ -5350,6 +5395,10 @@ pFileOpenWrite : Value e -> <FileWrite | e> Value e
 pFileOpenWrite (VString path) = streamResult VInt (fileOpenWriteRaw path)
 pFileOpenWrite _ = panic "fileOpenWriteRaw: expected String"
 
+pFileOpenAppend : Value e -> <FileWrite | e> Value e
+pFileOpenAppend (VString path) = streamResult VInt (fileOpenAppendRaw path)
+pFileOpenAppend _ = panic "fileOpenAppendRaw: expected String"
+
 pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
 pFileRead (VString path) (VInt token) (VInt count) =
   streamResult vIntArray (fileReadRaw path token count)
@@ -5359,6 +5408,13 @@ pFileWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
 pFileWrite (VString path) (VInt token) value =
   streamResult (_ => VUnit) (fileWriteRaw path token (unIntArray value))
 pFileWrite _ _ _ = panic "fileWriteRaw: expected String Int (Array Int)"
+
+pFileWriteBlock : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWriteBlock (VString path) (VInt token) (VByteBlock b) =
+  streamResult
+    (_ => VUnit)
+    (fileWriteBlockRaw path token (byteBlockFromIntArray b))
+pFileWriteBlock _ _ _ = panic "fileWriteBlockRaw: expected String Int ByteBlock"
 
 pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
 pFileSeekRead (VString path) (VInt token) (VInt offset) =
@@ -5669,6 +5725,7 @@ ioHostExterns _ = [
   ("allocBytes", prim1M pAllocBytesIO),
   ("ePutStr", prim1M pEPutStr),
   ("ePutStrLn", prim1M pEPutStrLn),
+  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
   -- Random: the run's own entropy-seeded stream (see runRngRef)
   ("randomInt", prim2M (pRandomInt runRngDraw)),
   ("randomBool", prim1M (pRandomBool runRngDraw)),
@@ -5680,8 +5737,10 @@ ioHostExterns _ = [
   -- File
   ("fileOpenReadRaw", grantedStream1 False pFileOpenRead),
   ("fileOpenWriteRaw", grantedStream1 True pFileOpenWrite),
+  ("fileOpenAppendRaw", grantedStream1 True pFileOpenAppend),
   ("fileReadRaw", grantedStream3 False pFileRead),
   ("fileWriteRaw", grantedStream3 True pFileWrite),
+  ("fileWriteBlockRaw", grantedStream3 True pFileWriteBlock),
   ("fileSeekReadRaw", grantedStream3 False pFileSeekRead),
   ("fileSeekWriteRaw", grantedStream3 True pFileSeekWrite),
   ("fileCloseReadRaw", grantedStreamClose pFileCloseRead),
@@ -5751,6 +5810,7 @@ testCapableExterns _ = [
   ("allocBytes", prim1M pAllocBytesIO),
   ("ePutStr", prim1M pEPutStr),
   ("ePutStrLn", prim1M pEPutStrLn),
+  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
   ("randomInt", prim2M (pRandomInt runRngDraw)),
   ("randomBool", prim1M (pRandomBool runRngDraw)),
   ("randomFloat", prim1M (pRandomFloat runRngDraw)),

@@ -190,7 +190,12 @@ test "(b) wasm: each demand has exactly its producers and implies its cofactors"
     (
       "EPut: the abort externs and the stderr writers",
       demandedBy UseEPut [
-        "ePutStr", "ePutStrLn", "panic", "indexError", "panicAt"
+        "ePutStr",
+        "ePutStrLn",
+        "byteBlockWriteStderr",
+        "panic",
+        "indexError",
+        "panicAt",
       ],
     ),
     (

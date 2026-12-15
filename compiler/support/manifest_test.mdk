@@ -36,7 +36,6 @@ pool = [
   "path = \"../j\"",
   "[[dependencies]]",
   "dependencies.json5 = \"../j\"",
-  "dependencies = { json5 = \"../j\" }",
   "\"json5\" = \"../j\"",
   "json5' = \"../j\"",
   "json5 = '../j'",
@@ -231,6 +230,53 @@ openers text =
       RefusedLine n _ _ opens => [(n, opens)]
       _ => [])
     (readManifestText text)
+
+-- What the reader gives for an inline table `value` as the value of `key`.
+inlineRefusal : String -> String -> String
+inlineRefusal key value =
+  "unsupported value for key '\{key}': \{value} (expected a quoted string, a string array, an integer, or true/false)"
+
+test "a line whose value is an inline table is refused, as a manifest has none" = expectEach
+  [
+    (
+      "one member",
+      expectEqual
+        [RefusedLine 1 "k = { a = 1 }" (inlineRefusal "k" "{ a = 1 }") None]
+        (readManifestText "k = { a = 1 }"),
+    ),
+    (
+      "several members, and a comment after it",
+      expectEqual
+        [
+          RefusedLine
+            1
+            "k = { a = \"}\", b = 2 } # c"
+            (inlineRefusal "k" "{ a = \"}\", b = 2 }")
+            None,
+        ]
+        (readManifestText "k = { a = \"}\", b = 2 } # c"),
+    ),
+    (
+      "an empty one",
+      expectEqual
+        [RefusedLine 1 "k = {}" (inlineRefusal "k" "{}") None]
+        (readManifestText "k = {}"),
+    ),
+    (
+      "the lines after it are read",
+      expectEqual
+        [
+          HeaderLine 1 "dependencies" False "[dependencies]",
+          RefusedLine
+            2
+            "j = { x = \"y\" }"
+            (inlineRefusal "j" "{ x = \"y\" }")
+            None,
+          KeyLine 3 "dependencies" "m" (TInt 1) "m = 1",
+        ]
+        (readManifestText "[dependencies]\nj = { x = \"y\" }\nm = 1"),
+    ),
+  ]
 
 test "a line that opens a multi-line value ends the reading" = expectEach [
   (

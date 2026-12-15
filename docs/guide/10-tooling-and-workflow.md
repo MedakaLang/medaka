@@ -63,7 +63,11 @@ it ([below](#a-test-file-beside-a-module)):
 
 - **Doctests.** A comment of the form `-- > expr` followed by `-- expected`, above a
   definition. `medaka test` evaluates the expression, renders the result with
-  `debug`, and compares.
+  `debug`, and compares. The expression is a single one (`let x = 1 in x + 1`,
+  not two statements). It may run over several `-- >` lines when the later ones
+  are indented under the first, as the arms of a `match` are in code. It sees
+  the names its module sees: an example that needs another import belongs in a
+  test file. `medaka check` does not read doctests; `medaka test` does.
 - **Properties.** `prop "name" (x : T) … = expr` states something that should hold
   for all inputs. It is checked against 100 generated inputs by default. `--cases`
   changes the count and `--seed` replays a particular run.
@@ -131,6 +135,17 @@ runs them under Node; it needs a Wasm emitter (`MEDAKA_WASM_EMITTER`),
 `wasm-tools` and `node`. The tree evaluator does not bind
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
+
+On the VM a test that starts a subprocess is refused, as `medaka run` refuses a
+program that does. `--policy <file>` with `--engines vm` holds the run to a policy
+file, the one `medaka run --policy` reads, and a policy that grants `Exec` lets
+those tests run. The flag is an error with any other engine, because a natively
+built test is held to nothing. The policy has to grant everything the tests
+perform, the scratch files a helper writes and the environment variables it
+reads included, and a refusal names what is missing. Writing the report,
+marking on standard error where each test starts and drawing the cases of a
+property are the runner's own work, so `Stdout`, `Stderr` and `Rand` are granted
+besides what the file grants.
 
 `--filter <substring>` narrows a run to the tests whose name, or for a doctest
 whose expression, contains the substring.

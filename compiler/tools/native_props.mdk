@@ -23,8 +23,9 @@ import driver.loader.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
-  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL
+  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL, startsWith
 }
+import tools.doctest.{printedUnder}
 import string.{stripPrefix, toInt}
 import tools.probe_backend.{
   ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
@@ -71,10 +72,16 @@ seedTag i = "\{intToString i}.seed"
 runTag : Int -> String
 runTag i = "\{intToString i}.run"
 
+-- The chunk a failed law's counterexample is run once more in, on both
+-- streams; what that run prints is shown under the property's detail.  A
+-- property that held runs nothing here, and the chunk is empty.
+replayTag : Int -> String
+replayTag i = "\{intToString i}.replay"
+
 expectedTags : Int -> List (Decl, PropRequest) -> List String
 expectedTags _ [] = [endTag]
 expectedTags i (_ :: rest) =
-  [startTag i, seedTag i, runTag i, boolTag i, detailTag i]
+  [startTag i, seedTag i, runTag i, replayTag i, boolTag i, detailTag i]
     ++ expectedTags (i + 1) rest
 
 -- The command path supplies paired raw/runtime declarations so the native
@@ -625,9 +632,18 @@ plannedRendered : ProbeBackend ->
   Result NativeFailure (List PropResult)
 plannedRendered backend nonce jobs code stdout stderr =
   let props = plannedDeclRequests jobs
-  let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout)
+  let prefix = noncedPrefix sentinelBase nonce
+  let chunks = chunksOf prefix (splitNl stdout)
+  let errLines = splitNl stderr
+  let note = abortNote backend code (filter (unmarked prefix) errLines)
   if tagsInOrder (expectedTags 0 props) chunks then
-    Ok (renderAll backend chunks (abortNote backend code stderr) 0 props)
+    Ok
+      (renderAll
+        backend
+        (Streams chunks (chunksOf prefix errLines))
+        note
+        0
+        props)
   else
     Err
       (NativeProtocolFailure
@@ -642,9 +658,13 @@ plannedDeclRequests (_ :: rest) = plannedDeclRequests rest
 scratchEntryName : String -> String
 scratchEntryName target = "prop_" ++ baseOf target
 
-abortNote : ProbeBackend -> Int -> String -> String
-abortNote backend code stderr =
-  let first = firstNonEmptyLine (splitNl stderr)
+-- Whether [line] is none of the probe's own sentinels.
+unmarked : String -> String -> Bool
+unmarked prefix line = not (startsWith prefix line)
+
+abortNote : ProbeBackend -> Int -> List String -> String
+abortNote backend code errLines =
+  let first = firstNonEmptyLine errLines
   "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
 
 data TranscriptField =
@@ -661,14 +681,28 @@ transcriptField tag chunks = match omLookup tag chunks
     Some text => FieldDecoded text
     None => FieldMalformed
 
+-- A probe's transcript on standard output, and the chunks of its standard
+-- error, which only a replay writes sentinels into.
+data Streams = Streams (List Chunk) (List Chunk)
+
+-- Two indexes of chunks by tag: standard output's, then standard error's.
+data Indexed = Indexed (OrdMap Chunk) (OrdMap Chunk)
+
 renderAll : ProbeBackend ->
-  List Chunk ->
+  Streams ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
-renderAll backend chunks note i requests =
-  renderIndexed backend (indexNativeChunks chunks omEmpty) note i requests
+renderAll backend (Streams chunks errChunks) note i requests =
+  renderIndexed
+    backend
+    (Indexed
+      (indexNativeChunks chunks omEmpty)
+      (indexNativeChunks errChunks omEmpty))
+    note
+    i
+    requests
 
 indexNativeChunks : List Chunk -> OrdMap Chunk -> OrdMap Chunk
 indexNativeChunks [] index = index
@@ -677,7 +711,7 @@ indexNativeChunks ((chunk@(Chunk tag _ _)) :: rest) index =
   indexNativeChunks rest next
 
 renderIndexed : ProbeBackend ->
-  OrdMap Chunk ->
+  Indexed ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
@@ -689,13 +723,19 @@ renderIndexed backend chunks note i ((_, request) :: rest) =
   classifyNativeFields backend chunks note request i
     :: renderIndexed backend chunks note (i + 1) rest
 
+-- What the replay of property [i] printed on [stream], one line each.
+replayed : OrdMap Chunk -> Int -> String
+replayed chunks i = match omLookup (replayTag i) chunks
+  Some (Chunk _ lines _) => joinNl lines
+  None => ""
+
 classifyNativeFields : ProbeBackend ->
-  OrdMap Chunk ->
+  Indexed ->
   String ->
   PropRequest ->
   Int ->
   PropResult
-classifyNativeFields backend chunks note request i =
+classifyNativeFields backend (Indexed chunks errChunks) note request i =
   let name = propRequestName request
   let seed = propRequestSeed request
   let cases = propRequestCases request
@@ -745,7 +785,7 @@ classifyNativeFields backend chunks note request i =
         name
         PropFailedResult
         (Some PropLawFalse)
-        detail
+        (printedUnder detail (replayed chunks i) (replayed errChunks i))
         seed
         cases
     _ =>
@@ -2239,7 +2279,7 @@ plannedRunLines : String ->
 plannedRunLines nonce _modules graph i ps plans _ =
   [
       "\{runName nonce i} \{generatedPrefix nonce}cases =",
-      "  if \{generatedPrefix nonce}cases <= 0 then (True, \"\") else",
+      "  if \{generatedPrefix nonce}cases <= 0 then (True, \"\", (_ => True)) else",
     ]
     ++ plannedBindings nonce graph i ps plans 0
     ++ [
@@ -2284,7 +2324,7 @@ plannedFailureLines : String ->
   List GenPlan ->
   List String
 plannedFailureLines nonce i [] _ = [
-  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"counterexample\")",
+  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"counterexample\", (_ => False))",
 ]
 plannedFailureLines nonce i ps plans = [
   "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else \{plannedShrinkStart nonce i ps plans}",
@@ -2293,6 +2333,12 @@ plannedFailureLines nonce i ps plans = [
 plannedShrinkStart : String -> Int -> List PropParam -> List GenPlan -> String
 plannedShrinkStart nonce i ps _plans =
   "\{shrinkName nonce i} 100 \{joinWith " " (paramSlots nonce i ps)}"
+
+-- The run of property [i] on the arguments its shrinking ended at, which the
+-- probe's `main` calls once between the replay sentinels.
+replayThunk : String -> Int -> List PropParam -> String
+replayThunk nonce i ps =
+  "(_ => \{fnName nonce i} \{joinWith " " (paramSlots nonce i ps)})"
 
 shrinkName : String -> Int -> String
 shrinkName nonce i = "\{generatedPrefix nonce}shrink_\{intToString i}"
@@ -2323,7 +2369,7 @@ shrinkTopLines nonce graph i ps plans =
     candidateExprAt nonce graph i 0 (nthPlan 0 plans) (slotName nonce i 0)
   [
     "\{shrinkName nonce i} \{generatedPrefix nonce}fuel \{joinWith " " (paramSlots nonce i ps)} =",
-    "  if \{generatedPrefix nonce}fuel <= 0 then (False, \{plannedDetailSlots nonce graph i ps plans} ++ \" (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)\") else \{shrinkTryName nonce i 0} \{generatedPrefix nonce}fuel \{startCandidates} \{joinWith " " (paramSlots nonce i ps)}",
+    "  if \{generatedPrefix nonce}fuel <= 0 then (False, \{plannedDetailSlots nonce graph i ps plans} ++ \" (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)\", \{replayThunk nonce i ps}) else \{shrinkTryName nonce i 0} \{generatedPrefix nonce}fuel \{startCandidates} \{joinWith " " (paramSlots nonce i ps)}",
     "",
   ]
 
@@ -2356,7 +2402,7 @@ shrinkTryLine nonce graph i ps plans j =
   let params = paramSlots nonce i ps
   let after =
     if j + 1 >= listLen ps then
-      "(False, \{plannedDetailSlots nonce graph i ps plans})"
+      "(False, \{plannedDetailSlots nonce graph i ps plans}, \{replayThunk nonce i ps})"
     else
       let nextCandidates =
         candidateExprAt
@@ -2466,7 +2512,11 @@ plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _) r _plans) :: rest)
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (seedTag i)}\"",
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (runtimeAlias nonce ++ ".intToString seed")}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (runTag i)}\"",
-      "  let (ok, detail) = \{runName nonce i} \{intToString (propRequestCases r)}",
+      "  let (ok, detail, again) = \{runName nonce i} \{intToString (propRequestCases r)}",
+      "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (replayTag i)}\"",
+      "  let _ = \{runtimeAlias nonce}.ePutStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (replayTag i)}\"",
+      "  let _ = if ok then True else again ()",
+      "  let _ = \{runtimeAlias nonce}.ePutStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (boolTag i)}\"",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (boolTag i)}\"",
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (coreAlias nonce ++ ".debug ok")}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (detailTag i)}\"",

@@ -25,8 +25,9 @@
 
    A writer can call `write` repeatedly and use `flush` to report a buffered
    write failure before closing. Both scoped operations report a close failure
-   when the callback succeeded. `FileError.kind` gives a portable category and
-   `FileError.message` carries the host's detail.
+   when the callback succeeded. `FileError.kind` gives a portable category,
+   `FileError.path` names the file the failure is about and `FileError.message`
+   carries the host's detail. `display` renders an error as `path: message`.
 
    Stream operations run in native programs, native tests and `medaka run`.
    The Wasm target does not provide stream handles, and its target check
@@ -49,11 +50,19 @@ public export data FileErrorKind =
   | Other
   deriving (Eq, Debug)
 
--- | A file error with a portable category and the host's diagnostic.
+-- | A file error with a portable category, the path it is about and the host's diagnostic.
 public export data FileError = FileError {
   kind : FileErrorKind,
+  path : String,
   message : String,
 } deriving (Eq, Debug)
+
+-- | `display` renders the path and the host's diagnostic.
+export impl Display FileError where
+  display e = "\{e.path}: \{e.message}"
+
+-- > display (FileError { kind = NotFound, path = "in.txt", message = "No such file or directory" })
+-- "in.txt: No such file or directory"
 
 errorKind : Int -> FileErrorKind
 errorKind 1 = NotFound
@@ -64,9 +73,9 @@ errorKind 5 = WrongKind
 errorKind 6 = Closed
 errorKind _ = Other
 
-fileError : (Int, String) -> FileError
-fileError (kind, message) =
-  FileError { kind = errorKind kind, message = message }
+fileError : String -> (Int, String) -> FileError
+fileError path (kind, message) =
+  FileError { kind = errorKind kind, path = path, message = message }
 
 -- | An open byte reader, with the authority of its path.
 export data Reader (path : Authority FileRead) =
@@ -81,7 +90,7 @@ export
 openReader : (path : String) -> <FileRead path> Result FileError (Reader path)
 openReader path =
   mapErr
-    fileError
+    (fileError path)
     (map
       (token => Reader path token (Ref (B.fromArrayAssumeByteDomain [||], 0)))
       (fileOpenReadRaw path))
@@ -91,8 +100,20 @@ export
 openWriter : (path : String) -> <FileWrite path> Result FileError (Writer path)
 openWriter path =
   mapErr
-    fileError
+    (fileError path)
     (map (token => Writer path token (Ref ([], 0))) (fileOpenWriteRaw path))
+
+{- | Opens a file for appending, creating it if needed.
+
+   Every write goes to the end of the file, whatever offset `seekWriter` last
+   set. -}
+export
+openAppender : (path : String) ->
+  <FileWrite path> Result FileError (Writer path)
+openAppender path =
+  mapErr
+    (fileError path)
+    (map (token => Writer path token (Ref ([], 0))) (fileOpenAppendRaw path))
 
 {- | Reads up to `count` bytes. A read may return fewer bytes than requested.
    An empty result means end of file when `count` is positive. A zero count
@@ -101,9 +122,13 @@ export
 read : Reader p -> Int -> <FileRead p> Result FileError Bytes
 read (Reader path token buffer) count =
   if count < 0 then
-    Err FileError { kind = InvalidInput, message = "read count out of range" }
+    Err FileError {
+      kind = InvalidInput,
+      path = path,
+      message = "read count out of range",
+    }
   else match fileReadRaw path token 0
-    Err e => Err (fileError e)
+    Err e => Err (fileError path e)
     Ok _ => readBuffered path token buffer count
 
 readBuffered : (path : String) ->
@@ -131,7 +156,7 @@ refillReader path token buffer =
   if start < B.length available then
     Ok True
   else match fileReadRaw path token 8192
-    Err error => Err (fileError error)
+    Err error => Err (fileError path error)
     Ok raw =>
       let available = B.fromArrayAssumeByteDomain raw
       buffer := (available, 0)
@@ -147,7 +172,7 @@ refillReader path token buffer =
 export
 readUntil : Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)
 readUntil (Reader path token buffer) delimiter = do
-  _ <- mapErr fileError (fileReadRaw path token 0)
+  _ <- mapErr (fileError path) (fileReadRaw path token 0)
   ready <- refillReader path token buffer
   if not ready then
     Ok None
@@ -203,7 +228,7 @@ readUntilStep path token buffer delimiter out _ = do
    The line and the reader's buffer occupy memory while the line is read. -}
 export
 readLine : Reader p -> <FileRead p> Result FileError (Option String)
-readLine reader = do
+readLine (reader@(Reader path _ _)) = do
   line <- readUntil reader 10
   match line
     None => Ok None
@@ -218,12 +243,15 @@ readLine reader = do
         Some text => Ok (Some text)
         None => Err FileError {
           kind = InvalidInput,
+          path = path,
           message = "line is not valid UTF-8",
         }
 
 -- | Folds UTF-8 lines from left to right, stopping at the first failure.
 --
--- The callback receives the accumulator and the next line. A callback error
+-- The callback receives the accumulator and the next line, read as `readLine`
+-- reads it: without its LF, and without a CR just before that LF, so a file
+-- with CRLF line ends gives the same lines as one with LF. A callback error
 -- is returned immediately, leaving the reader positioned after that line.
 -- Each line is read and released before the next one is requested, apart from
 -- values retained by the callback in its accumulator.
@@ -293,11 +321,16 @@ boundedLeaf step initial count0 = go initial count0
 {- | Buffers bytes to write, flushing when the buffer fills.
    Call `flush` or `closeWriter` to report a deferred write failure. A failure
    can occur after part of the input was written. After a host write failure
-   the writer refuses further writes and seeks, and can still be closed. -}
+   the writer refuses further writes and seeks, and can still be closed.
+
+   The bytes of one call are never split: they reach the file in one host
+   write, together with whatever was buffered before them or on their own. So
+   on a writer from `openAppender`, the bytes of one call land at the end of
+   the file in one piece even while another process appends to it. -}
 export
 write : Writer p -> Bytes -> <FileWrite p> Result FileError Unit
 write (writer@(Writer path token buffer)) bytes = do
-  () <- mapErr fileError (fileWriteRaw path token [||])
+  () <- writeBlock path token (B.fromArrayAssumeByteDomain [||])
   let (parts, size) = !buffer
   if B.length bytes == 0 then
     Ok ()
@@ -307,46 +340,36 @@ write (writer@(Writer path token buffer)) bytes = do
   else do
     () <- flush writer
     if B.length bytes >= 8192 then
-      writeChunks path token bytes
+      writeBlock path token bytes
     else
       buffer := ([bytes], B.length bytes)
       Ok ()
 
-writeChunks : (path : String) ->
+-- [bytes] to the stream [token] in one host write.
+writeBlock : (path : String) ->
   Int ->
   Bytes ->
   <FileWrite path> Result FileError Unit
-writeChunks path token bytes = go 0 (1 + (B.length bytes - 1) / 8192)
-  where
-    go lo hi =
-      if hi - lo == 1 then
-        let start = lo * 8192
-        let end = start + min 8192 (B.length bytes - start)
-        mapErr
-          fileError
-          (fileWriteRaw path token (B.toArray (B.sliceClamped start end bytes)))
-      else do
-        let mid = lo + (hi - lo) / 2
-        () <- go lo mid
-        go mid hi
+writeBlock path token bytes =
+  mapErr
+    (fileError path)
+    (fileWriteBlockRaw path token (B.lendByteBlockUnsafe bytes))
 
 -- | Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
 export
 flush : Writer p -> <FileWrite p> Result FileError Unit
 flush (Writer path token buffer) =
   let (parts, _) = !buffer
-  match fileWriteRaw path token (B.toArray (B.concat (reverse parts)))
-    Err e => Err (fileError e)
-    Ok _ =>
-      buffer := ([], 0)
-      Ok ()
+  map
+    (_ => buffer := ([], 0))
+    (writeBlock path token (B.concat (reverse parts)))
 
 -- | Moves the reader to an absolute byte offset from the start of the file.
 export
 seekReader : Reader p -> Int -> <FileRead p> Result FileError Unit
 seekReader (Reader path token buffer) offset =
   match fileSeekReadRaw path token offset
-    Err e => Err (fileError e)
+    Err e => Err (fileError path e)
     Ok _ =>
       buffer := (B.fromArrayAssumeByteDomain [||], 0)
       Ok ()
@@ -357,20 +380,20 @@ export
 seekWriter : Writer p -> Int -> <FileWrite p> Result FileError Unit
 seekWriter (writer@(Writer path token _)) offset = do
   () <- flush writer
-  mapErr fileError (fileSeekWriteRaw path token offset)
+  mapErr (fileError path) (fileSeekWriteRaw path token offset)
 
 -- | Closes the reader, reporting a close failure.
 export
 closeReader : Reader p -> <FileRead p> Result FileError Unit
 closeReader (Reader path token _) =
-  mapErr fileError (fileCloseReadRaw path token)
+  mapErr (fileError path) (fileCloseReadRaw path token)
 
 -- | Closes the writer, reporting a close failure.
 export
 closeWriter : Writer p -> <FileWrite p> Result FileError Unit
 closeWriter (writer@(Writer path token _)) =
   let flushed = flush writer
-  let closed = mapErr fileError (fileCloseWriteRaw path token)
+  let closed = mapErr (fileError path) (fileCloseWriteRaw path token)
   do
     () <- flushed
     closed
@@ -401,14 +424,26 @@ withWriter path body = do
   value <- result
   map (_ => value) closed
 
+{- | Opens an appender, runs `body`, and closes it when `body` returns.
+   A callback error takes precedence over a close error. -}
+export
+withAppender : (path : String) ->
+  (Writer path -> <FileWrite path | e> Result FileError a) ->
+  <FileWrite path | e> Result FileError a
+withAppender path body = do
+  writer <- openAppender path
+  let result = body writer
+  let closed = closeWriter writer
+  value <- result
+  map (_ => value) closed
+
 {- | Whether two regular files hold the same bytes, links followed.
 
    Files of different sizes differ without being read. Otherwise both are read
    in blocks and the answer is `False` at the first block that differs, so a
    file is never held whole. A file against itself is `Ok True`.
 
-   An `Err` names the path it is about at the head of its `message`. A
-   directory, or any other path that is not a regular file, is an `Err` of kind
+   An `Err`'s `path` names the file it is about. A directory, or any other path that is not a regular file, is an `Err` of kind
    `WrongKind`, and a missing path is one of kind `NotFound`. Both files are
    closed on every path. -}
 export
@@ -436,48 +471,41 @@ regularFileSize path = match statFile path
 
 wrongKind : String -> String -> FileError
 wrongKind path what =
-  FileError { kind = WrongKind, message = "\{path}: \{what}" }
+  FileError { kind = WrongKind, path = path, message = what }
 
 sizesDiffer : Option Int -> Option Int -> Bool
 sizesDiffer (Some x) (Some y) = x /= y
 sizesDiffer _ _ = False
 
--- The error with the path it is about at the head of its message.
-inPath : String -> FileError -> FileError
-inPath path e = { e | message = "\{path}: \{e.message}" }
-
 -- The two readers are opened one inside the other. The comparison is the
--- `Ok` payload of each `withReader`, so its own error already names its path
--- and only an open or close failure reaches `inPath` here.
+-- `Ok` payload of each `withReader`, so both readers are closed before its
+-- verdict is returned.
 readBoth : (a : String) ->
   (b : String) ->
   <FileRead a, FileRead b> Result FileError Bool
-readBoth a b = match withReader a (ra => Ok (readSecond a b ra))
-  Err e => Err (inPath a e)
-  Ok verdict => verdict
+readBoth a b = do
+  verdict <- withReader a (ra => Ok (readSecond b ra))
+  verdict
 
-readSecond : (a : String) ->
-  (b : String) ->
-  Reader a ->
-  <FileRead a, FileRead b> Result FileError Bool
-readSecond a b ra = match withReader b (rb => Ok (sameBlocks a b ra rb))
-  Err e => Err (inPath b e)
-  Ok verdict => verdict
+readSecond : (b : String) ->
+  Reader p ->
+  <FileRead p, FileRead b> Result FileError Bool
+readSecond b ra = do
+  verdict <- withReader b (rb => Ok (sameBlocks ra rb))
+  verdict
 
 -- Compares the two readers a block at a time. A reader may return fewer bytes
 -- than asked for, so what one reader returned beyond the other's block is
 -- carried to the next round as `heldA` or `heldB`. Both are empty only when
 -- the previous round used its blocks up.
-sameBlocks : (a : String) ->
-  (b : String) ->
-  Reader a ->
-  Reader b ->
-  <FileRead a, FileRead b> Result FileError Bool
-sameBlocks a b ra rb = go empty empty
+sameBlocks : Reader p ->
+  Reader q ->
+  <FileRead p, FileRead q> Result FileError Bool
+sameBlocks ra rb = go empty empty
   where
-    go heldA heldB = match nextBlock a ra heldA
+    go heldA heldB = match nextBlock ra heldA
       Err e => Err e
-      Ok blockA => match nextBlock b rb heldB
+      Ok blockA => match nextBlock rb heldB
         Err e => Err e
         Ok blockB =>
           let n = min (B.length blockA) (B.length blockB)
@@ -491,12 +519,5 @@ sameBlocks a b ra rb = go empty empty
               (B.sliceClamped n (B.length blockB) blockB)
 
 -- The bytes held over from the last round, or else the next block of the file.
-nextBlock : (path : String) ->
-  Reader p ->
-  Bytes ->
-  <FileRead p> Result FileError Bytes
-nextBlock path reader held =
-  if B.length held > 0 then
-    Ok held
-  else
-    mapErr (inPath path) (read reader 65536)
+nextBlock : Reader p -> Bytes -> <FileRead p> Result FileError Bytes
+nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536

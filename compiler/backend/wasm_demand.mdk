@@ -1302,6 +1302,7 @@ hostHelperRoots = [
   ("mdk_args_count", "ioArgsLines"),
   ("mdk_str_to_float", "floatStrLines"),
   ("mdk_float_fixed", "floatFixedLines"),
+  ("mdk_float_sig", "floatSigLines"),
 ]
 
 export
@@ -1922,6 +1923,7 @@ helperOrder = [
   "copyFileLines",
   "floatStrLines",
   "floatFixedLines",
+  "floatSigLines",
   "trapIntRuntimeLines",
   "intRuntimeLines",
   "siteRuntimeLines",
@@ -2036,7 +2038,7 @@ helperManifestWith _ _ _ "i64RuntimeLines" =
   helperFunctions [("mdk_i64_div", 2)] []
 helperManifestWith _ _ _ "stderrRuntimeLines" =
   helperFunctions
-    [("mdk_eprint_str", 1), ("mdk_eprint_strln", 1)]
+    [("mdk_eprint_str", 1), ("mdk_eprint_strln", 1), ("mdk_eprint_bytes", 1)]
     ["mdk_write_err_byte"]
 helperManifestWith _ _ _ "rngRuntimeLines" =
   helperFunctions
@@ -2311,6 +2313,10 @@ helperManifestWith _ _ _ "floatFixedLines" =
   helperFunctions
     [("mdk_float_to_fixed", 2)]
     ["mdk_float_fixed", "mdk_float_fixed_byte"]
+helperManifestWith _ _ _ "floatSigLines" =
+  helperFunctions
+    [("mdk_float_to_significant", 2)]
+    ["mdk_float_sig", "mdk_float_sig_byte"]
 helperManifestWith _ _ _ "trapIntRuntimeLines" =
   helperFunctions
     [("mdk_write_err_digits", 1), ("mdk_write_err_int", 1)]
@@ -2405,7 +2411,7 @@ helperNamedUses _ "strConcatRuntimeLines" =
 helperNamedUses _ "appendRuntimeLines" =
   [(WasmType "C_Cons", 15), (WasmType "str", 3)]
 helperNamedUses _ "stderrRuntimeLines" =
-  [(WasmType "str", 3), (WasmType "u8arr", 2)]
+  [(WasmType "str", 3), (WasmType "u8arr", 4)]
 helperNamedUses _ "hashStringRuntimeLines" =
   [(WasmType "str", 2), (WasmType "u8arr", 2)]
 helperNamedUses _ "floatRuntimeLines" =
@@ -2532,6 +2538,7 @@ helperNamedUses _ "floatStrLines" = [
 ]
 helperNamedUses _ "floatFixedLines" =
   [(WasmType "str", 2), (WasmType "u8arr", 3)]
+helperNamedUses _ "floatSigLines" = [(WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "rngRuntimeLines" =
   [(WasmGlobal "mdk_rng_seeded", 2), (WasmGlobal "mdk_rng_state", 4)]
 helperNamedUses plan "valueEqRuntimeLines" =
@@ -2700,6 +2707,7 @@ helperDependencies _ _ = []
 helperHostKeys : String -> List String
 helperHostKeys "floatFmtImportLines" = ["mdk_float_fmt", "mdk_float_fmt_byte"]
 helperHostKeys "floatFixedLines" = ["mdk_float_fixed", "mdk_float_fixed_byte"]
+helperHostKeys "floatSigLines" = ["mdk_float_sig", "mdk_float_sig_byte"]
 helperHostKeys "floatStrLines" =
   ["mdk_path_push", "mdk_path_reset", "mdk_str_to_float", "mdk_str_to_float_ok"]
 helperHostKeys "ioAppendFileLines" =
@@ -2759,6 +2767,7 @@ helperTypes "charFromCodeRuntimeLines" = ["C_Some"]
 helperTypes "closApplyLines" = ["argarr", "clos"]
 helperTypes "floatRuntimeLines" = ["float", "str", "u8arr"]
 helperTypes "floatFixedLines" = ["str", "u8arr"]
+helperTypes "floatSigLines" = ["str", "u8arr"]
 helperTypes "floatStrLines" = ["C_Some", "float", "str", "u8arr"]
 helperTypes "hashFloatRuntimeLines" = ["float"]
 helperTypes "hashStringRuntimeLines" = ["str", "u8arr"]
@@ -2950,6 +2959,8 @@ hostImportAbiOf "mdk_write_file_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_write_file_commit" = Some ([], Some "i32")
 hostImportAbiOf "mdk_float_fixed" = Some (["i32", "f64"], Some "i32")
 hostImportAbiOf "mdk_float_fixed_byte" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_float_sig" = Some (["i32", "f64"], Some "i32")
+hostImportAbiOf "mdk_float_sig_byte" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_str_to_float" = Some ([], Some "f64")
 hostImportAbiOf "mdk_str_to_float_ok" = Some ([], Some "i32")
 hostImportAbiOf "mdk_grant_reset" = Some ([], None)

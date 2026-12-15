@@ -31,7 +31,9 @@ read.
   Use them on any module with more than a screenful of entries.
 - **An example is a `> expr` line followed by its result** inside a doc
   comment. `medaka test` runs every example, so a rendered example is a
-  verified one. The same `-- > expr` form in an unmarked comment is still run
+  verified one. An expression too long for one line continues on further `>`
+  lines indented under the first. The same `-- > expr` form in an unmarked
+  comment is still run
   by `medaka test` but not rendered: put edge-case checks there, or in a
   `prop`, and keep the doc comment's examples illustrative.
 - Instances (`impl`) need no doc comment. The generator lists them under

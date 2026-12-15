@@ -22,6 +22,7 @@ dropCharsToStr : Array Char -> Int -> Int -> String
 endsWithNl : String -> Bool
 finish : List String -> String
 firstFragNl : Bool -> List String -> Bool
+fromOpening : Int -> Int -> Result LexError LiteralRead -> Result LexError LiteralRead
 hasTripleInterpOpen : List RawTok -> Bool
 hexByteEscape : Array Char -> Int -> Int -> Int -> Result LexError (Int, Int)
 indentOf : String -> Int
@@ -40,6 +41,7 @@ minIndentGo : List String -> Int -> Int
 normalizeMin : Int -> Int
 parseHex : Array Char -> Int -> Int -> Int -> Int
 plainRunEnd : Array Char -> Int -> Int -> Int
+quoteFollows : Array Char -> Int -> Int -> Bool
 rawLineGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 rawTripleGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 readByteLiteral : Array Char -> Int -> Result LexError (Int, Int)
