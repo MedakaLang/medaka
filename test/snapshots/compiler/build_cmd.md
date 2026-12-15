@@ -1,5 +1,5 @@
 # META
-source_lines=2683
+source_lines=2681
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -648,7 +648,10 @@ cleanupTempDir dir = match listDir dir
 -- swept — the age gate IS the concurrency guard.  The predicate is evaluated by
 -- `find -mmin +360`, atomic w.r.t. the filesystem and supported by BOTH GNU find
 -- (Linux) and BSD find (macOS), so no "now" primitive is needed and the module
--- stays self-contained.
+-- stays self-contained.  The root is listed in-process and `find` is handed
+-- only the `medaka_build_*` entries, and is not run when there are none: a
+-- scratch root other tools share can hold tens of thousands of entries, and
+-- `find` stats every one of them (~155 ms of CPU per build at 58,000).
 --
 -- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
 -- `find` absent, a foreign user's dir we cannot remove, a dir another process
@@ -674,25 +677,20 @@ sweepEachRoot (r :: rest) =
   sweepRoot r
   sweepEachRoot rest
 
+-- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
+-- so the sweep never follows one out of the root.
 sweepRoot : String -> <IO> Unit
-sweepRoot root =
-  let findArgs = [
-    "-H",
-    root,
-    "-mindepth",
-    "1",
-    "-maxdepth",
-    "1",
-    "-type",
-    "d",
-    "-name",
-    "medaka_build_*",
-    "-mmin",
-    "+360",
-  ]
-  match runCommand "find" findArgs
-    Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
-    Err _ => ()
+sweepRoot root = match listDir root
+  Err _ => ()
+  Ok names => match filter (startsWith "medaka_build_") names
+    [] => ()
+    built =>
+      let findArgs =
+        map (joinPath root) built
+          ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
+      match runCommand "find" findArgs
+        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Err _ => ()
 
 sweepEachStale : List String -> <IO> Unit
 sweepEachStale [] = ()
@@ -2815,7 +2813,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "sweepEachRoot" ((PList)) (ELit LUnit))
 (DFunDef false "sweepEachRoot" ((PCons (PVar "r") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "sweepRoot") (EVar "r"))) (DoExpr (EApp (EVar "sweepEachRoot") (EVar "rest")))))
 (DTypeSig false "sweepRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepRoot" ((PVar "root")) (EBlock (DoLet false false (PVar "findArgs") (EListLit (ELit (LString "-H")) (EVar "root") (ELit (LString "-mindepth")) (ELit (LString "1")) (ELit (LString "-maxdepth")) (ELit (LString "1")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-name")) (ELit (LString "medaka_build_*")) (ELit (LString "-mmin")) (ELit (LString "+360")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
+(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))
 (DTypeSig false "sweepEachStale" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "sweepEachStale" ((PList)) (ELit LUnit))
 (DFunDef false "sweepEachStale" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "cleanupTempDir") (EVar "d"))) (DoExpr (EApp (EVar "sweepEachStale") (EVar "rest")))))
@@ -3163,7 +3161,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "sweepEachRoot" ((PList)) (ELit LUnit))
 (DFunDef false "sweepEachRoot" ((PCons (PVar "r") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "sweepRoot") (EVar "r"))) (DoExpr (EApp (EVar "sweepEachRoot") (EVar "rest")))))
 (DTypeSig false "sweepRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepRoot" ((PVar "root")) (EBlock (DoLet false false (PVar "findArgs") (EListLit (ELit (LString "-H")) (EVar "root") (ELit (LString "-mindepth")) (ELit (LString "1")) (ELit (LString "-maxdepth")) (ELit (LString "1")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-name")) (ELit (LString "medaka_build_*")) (ELit (LString "-mmin")) (ELit (LString "+360")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
+(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))
 (DTypeSig false "sweepEachStale" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "sweepEachStale" ((PList)) (ELit LUnit))
 (DFunDef false "sweepEachStale" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "cleanupTempDir") (EVar "d"))) (DoExpr (EApp (EVar "sweepEachStale") (EVar "rest")))))

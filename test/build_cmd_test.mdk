@@ -205,3 +205,58 @@ spaceSetup sibling root = do
   _ <- mkdirAll sibling
   _ <- writeFile "\{sibling}/keep.txt" "keep\n"
   setup "\{root}/medaka_build_old" "\{root}/medaka_build_new"
+
+-- A `medaka_build_*` entry that is a symlink is not a build's scratch dir: the
+-- sweep must not follow it and empty the directory it points at, however old
+-- the link is.  The stale real dir beside it shows the sweep ran.
+test "build_cmd: a sweep does not follow a stale medaka_build_ symlink" =
+  withScratchDir (work => linkSweep work)
+
+linkSweep : String -> <Exec, IO, FileWrite> Expectation
+linkSweep work =
+  let target = "\{work}/linked"
+  let root = "\{work}/linkroot"
+  match linkSetup target root
+    Err e => fail "tempdir_link: setup failed: \{e}"
+    Ok _ => match boundedInTree 600 "env" [
+      "TMPDIR=\{root}",
+      medakaBin (),
+      "build",
+      fixtureSrc "arith",
+      "-o",
+      "\{work}/link.bin",
+    ]
+      Err e => fail "tempdir_link: could not spawn build: \{e}"
+      Ok (bcode, _, _) =>
+        if bcode /= 0 then
+          fail "tempdir_link: build did not succeed (exit \{intToString bcode})"
+        else match probe "-e" "\{root}/medaka_build_old"
+          Err e => fail "tempdir_link: probe failed: \{e}"
+          Ok staleLeft => match probe "-e" "\{target}/keep.txt"
+            Err e => fail "tempdir_link: probe failed: \{e}"
+            Ok targetKept => expectAll [
+              if staleLeft then
+                fail "tempdir_link: stale dir beside the link NOT swept"
+              else
+                pass,
+              if targetKept then
+                pass
+              else
+                fail "tempdir_link: the link's target directory was emptied",
+            ]
+
+linkSetup : String -> String -> <Exec, IO, FileWrite> Result String Unit
+linkSetup target root = do
+  _ <- mkdirAll target
+  _ <- writeFile "\{target}/keep.txt" "keep\n"
+  _ <- boundedVerb "touch" ["-t", "202001010000", target]
+  _ <- setup "\{root}/medaka_build_old" "\{root}/medaka_build_new"
+  _ <- boundedVerb "ln" ["-s", target, "\{root}/medaka_build_link"]
+  map
+    (_ => ())
+    (boundedVerb "touch" [
+      "-h",
+      "-t",
+      "202001010000",
+      "\{root}/medaka_build_link",
+    ])

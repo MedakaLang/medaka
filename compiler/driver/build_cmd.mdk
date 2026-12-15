@@ -644,7 +644,10 @@ cleanupTempDir dir = match listDir dir
 -- swept — the age gate IS the concurrency guard.  The predicate is evaluated by
 -- `find -mmin +360`, atomic w.r.t. the filesystem and supported by BOTH GNU find
 -- (Linux) and BSD find (macOS), so no "now" primitive is needed and the module
--- stays self-contained.
+-- stays self-contained.  The root is listed in-process and `find` is handed
+-- only the `medaka_build_*` entries, and is not run when there are none: a
+-- scratch root other tools share can hold tens of thousands of entries, and
+-- `find` stats every one of them (~155 ms of CPU per build at 58,000).
 --
 -- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
 -- `find` absent, a foreign user's dir we cannot remove, a dir another process
@@ -670,25 +673,20 @@ sweepEachRoot (r :: rest) =
   sweepRoot r
   sweepEachRoot rest
 
+-- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
+-- so the sweep never follows one out of the root.
 sweepRoot : String -> <IO> Unit
-sweepRoot root =
-  let findArgs = [
-    "-H",
-    root,
-    "-mindepth",
-    "1",
-    "-maxdepth",
-    "1",
-    "-type",
-    "d",
-    "-name",
-    "medaka_build_*",
-    "-mmin",
-    "+360",
-  ]
-  match runCommand "find" findArgs
-    Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
-    Err _ => ()
+sweepRoot root = match listDir root
+  Err _ => ()
+  Ok names => match filter (startsWith "medaka_build_") names
+    [] => ()
+    built =>
+      let findArgs =
+        map (joinPath root) built
+          ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
+      match runCommand "find" findArgs
+        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Err _ => ()
 
 sweepEachStale : List String -> <IO> Unit
 sweepEachStale [] = ()
