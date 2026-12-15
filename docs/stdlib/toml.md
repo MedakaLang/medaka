@@ -38,7 +38,9 @@ splits back into the segments written: `"lodash.merge" = "^1"` under
 `[deps.lodash]`.
 `getString`, `getInt`, `getBool` and `getArray` look a value up by that
 qualified key; `tableCount` and
-`tableEntry` work with array-of-table entries. There is no writer.
+`tableEntry` work with array-of-table entries. A table that holds no key
+leaves no key in the list; `tableNames` lists every table a document
+opens. There is no writer.
 
 A key defined twice in one table, and a `[table]` opened twice, are errors,
 as TOML has it. `parseKeepingRepeats` reads such a document.
@@ -105,6 +107,25 @@ Ok (Toml [("case.0.env.LANG", TString "C"), ("case.0.env.deep.n", TInt 1)])
 Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defines a key once"
 > parse "log = \"brief\"\n[log]\nlevel = 2"
 Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning"
+```
+
+### `tableNames`
+
+```
+tableNames : String -> Result String (List String)
+tableNames s
+```
+
+The tables a document opens, in the order written, named as `parse`
+qualifies their keys: `[a]` is `"a"` and the `i`-th `[[g]]` is `"g.i"`.
+A table that holds no key is listed too, where `parse`'s keys cannot show
+it. Refuses what `parse` refuses.
+
+```medaka
+> tableNames "[a]\n[b]\nrun = 1"
+Ok ["a", "b"]
+> tableNames "[[step]]\n[[step]]\nname = \"x\""
+Ok ["step.0", "step.1"]
 ```
 
 ### `parseKeepingRepeats`

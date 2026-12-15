@@ -2,10 +2,12 @@
 
 import toml.{
   Toml(..), TomlValue(..), parse, parseKeepingRepeats, tableCount, tableEntry,
-  tableEntries, getString
+  tableEntries, getString, tableNames
 }
 import math.{floorMod}
-import test.{expectEach, expectEqual, expectErrContains, expectOkThen}
+import test.{
+  expectAll, expectEach, expectEqual, expectErrContains, expectOkThen
+}
 
 multi : String
 multi =
@@ -1307,3 +1309,31 @@ prop "an inline table reads as the same members under a table header" (n : Int) 
   let flag = if b then "true" else "false"
   parse "[s]\nk = { a = \"\{v}\", b = \{v}, c = \{flag}, d = [\"\{v}\"] }"
     == parse "[s.k]\na = \"\{v}\"\nb = \{v}\nc = \{flag}\nd = [\"\{v}\"]"
+
+test "tableNames lists every table a document opens, an empty one included" = expectAll
+  [
+    expectEqual (Ok ["a", "b"]) (tableNames "[a]\n[b]\nrun = [\"x\"]\n"),
+    expectEqual (Ok ["a"]) (tableNames "[a]\n"),
+    expectEqual (Ok []) (tableNames "top = 1\n"),
+    expectEqual
+      (Ok ["package", "gate.0", "other.0", "gate.1", "other.1", "gate.2"])
+      (tableNames multi),
+    expectEqual (Ok ["c.d", "\"x.y\""]) (tableNames "[c.d]\n[\"x.y\"]\n"),
+    expectEqual (Ok ["step.0", "step.1"]) (tableNames "[[step]]\n[[step]]\n"),
+  ]
+
+test "tableNames refuses what parse refuses" = expectAll [
+  expectErrContains "opened twice" (tableNames "[a]\n[a]\n"),
+  expectErrContains "line 2" (tableNames "[a]\nbad line\n"),
+]
+
+test "a leading byte order mark is refused by name" = expectAll [
+  expectErrContains
+    "line 1: the document starts with a byte order mark"
+    (parse "\u{feff}[a]\nk = 1\n"),
+  expectErrContains "byte order mark" (parseKeepingRepeats "\u{feff}k = 1\n"),
+  expectErrContains "byte order mark" (tableNames "\u{feff}[a]\n"),
+  expectEqual
+    (Ok (Toml [("k", TString "\u{feff}")]))
+    (parse "k = \"\u{feff}\"\n"),
+]

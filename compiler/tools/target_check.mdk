@@ -289,6 +289,28 @@ policyRefusal terms analysis = do
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
 
+-- The lines a policy for a test file writes under `[agent.capabilities]`: one
+-- for each effect its tests perform beyond what the verb grants, as `medaka
+-- manifest` writes it.  Empty when the file's manifest is not at hand.
+testPolicyLines : TargetInputs -> List String
+testPolicyLines analysis =
+  let request = ManifestRequest {
+    entry = mainEntryKey analysis.tiModules,
+    protocol = ExecutedMain,
+  }
+  match (lookupManifest
+    request
+    analysis.tiOutputs.doManifestRequests
+    analysis.tiOutputs.doManifests)
+    Published manifest =>
+      let harness = map fst (harnessGrants TestVerb)
+      let wanted =
+        filter
+          (a => a.label /= "IO" && not (contains a.label harness))
+          manifest.atoms
+      dedup (map snd (capabilityGrants manifest.atoms wanted))
+    _ => []
+
 -- What a run is granted besides its policy.  A probe of `medaka test` writes
 -- the report to standard output, marks on standard error where each test
 -- starts, and draws the cases of a property, which are the verb's doing and
@@ -715,8 +737,8 @@ deliberateMessage : RunTerms ->
   List String ->
   List (String, String) ->
   String
-deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why alike route =
-  testRefusal name why alike (map snd route)
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ analysis name why alike route =
+  testRefusal name why alike (map snd route) (testPolicyLines analysis)
 deliberateMessage terms profile file paths analysis name why alike route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
@@ -746,15 +768,25 @@ alikeNote others =
 -- The refusal of a built-in that a probe of `medaka test` reaches.  The route
 -- is told from the first step that is the file's own: a generated step is
 -- `main` or carries the probe's `__` prefix.
-testRefusal : String -> String -> List String -> List String -> String
-testRefusal name why alike chain =
+testRefusal : String ->
+  String ->
+  List String ->
+  List String ->
+  List String ->
+  String
+testRefusal name why alike chain grants =
   let own = ownSteps chain
   let via = match own
     _ :: _ :: _ => " via `\{joinWith " → " own}`"
     _ => ""
+  let quoted = joinWith ", " (map (g => "`\{g}`") grants)
+  let needs = match grants
+    [] => ""
+    _ =>
+      "; for what this file's tests perform, the policy writes under `[agent.capabilities]`: \{quoted}"
   let held =
     if contains name policyHeld then
-      ", or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`"
+      ", or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`\{needs}"
     else
       ""
   "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`\{held}"

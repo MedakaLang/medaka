@@ -1,5 +1,5 @@
 # META
-source_lines=1784
+source_lines=1820
 stages=DESUGAR,MARK
 # SOURCE
 {- | A reader for a subset of TOML.
@@ -40,7 +40,9 @@ stages=DESUGAR,MARK
    `[deps.lodash]`.
    `getString`, `getInt`, `getBool` and `getArray` look a value up by that
    qualified key; `tableCount` and
-   `tableEntry` work with array-of-table entries. There is no writer.
+   `tableEntry` work with array-of-table entries. A table that holds no key
+   leaves no key in the list; `tableNames` lists every table a document
+   opens. There is no writer.
 
    A key defined twice in one table, and a `[table]` opened twice, are errors,
    as TOML has it. `parseKeepingRepeats` reads such a document.
@@ -1125,11 +1127,47 @@ entryPair (_, k, v) = map (value => (k, value)) v
    Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning" -}
 export
 parse : String -> Result String Toml
-parse s = do
-  (headers, entries) <- parseLinesAcc 1 (lines s) "" [] [] []
+parse s = map (read => Toml (entryPairs (snd read))) (readOnce s)
+
+-- The headers and entries of a document that defines no name twice.
+readOnce : String -> Result String (List Header, List Entry)
+readOnce s = do
+  (headers, entries) <- readDocument s
   match repeatReason headers entries
     Some why => Err why
-    None => Ok (Toml (entryPairs entries))
+    None => Ok (headers, entries)
+
+-- The headers and entries of a document, repeats included.  A leading byte
+-- order mark is refused by name: an editor does not show it, and TOML's
+-- grammar has no place for it, so it would otherwise read as a bad first line.
+readDocument : String -> Result String (List Header, List Entry)
+readDocument s
+  | startsWith "\u{feff}" s =
+    Err
+      (atLine
+        1
+        "the document starts with a byte order mark (U+FEFF), which an editor does not show and TOML does not allow; save the file without it")
+  | otherwise = parseLinesAcc 1 (lines s) "" [] [] []
+
+{- | The tables a document opens, in the order written, named as `parse`
+   qualifies their keys: `[a]` is `"a"` and the `i`-th `[[g]]` is `"g.i"`.
+   A table that holds no key is listed too, where `parse`'s keys cannot show
+   it. Refuses what `parse` refuses.
+
+   > tableNames "[a]\n[b]\nrun = 1"
+   Ok ["a", "b"]
+   > tableNames "[[step]]\n[[step]]\nname = \"x\""
+   Ok ["step.0", "step.1"] -}
+export
+tableNames : String -> Result String (List String)
+tableNames s = map (read => headerNames [] (fst read)) (readOnce s)
+
+-- Each header's name, an array table's with its index, in the order written.
+headerNames : List (String, Int) -> List Header -> List String
+headerNames _ [] = []
+headerNames counts ((HTable _ name) :: rest) = name :: headerNames counts rest
+headerNames counts ((HArrayTable _ name) :: rest) =
+  "\{name}.\{seenCount name counts}" :: headerNames (bumpCount name counts) rest
 
 {- | What `parse` reads, without its refusal of a name defined twice: the
    document keeps every key in the order written, a repeated one included,
@@ -1141,9 +1179,7 @@ parse s = do
 export
 parseKeepingRepeats : String -> Result String Toml
 parseKeepingRepeats s =
-  map
-    (read => Toml (entryPairs (snd read)))
-    (parseLinesAcc 1 (lines s) "" [] [] [])
+  map (read => Toml (entryPairs (snd read))) (readDocument s)
 
 -- > parse "[workspace]\nmembers = [\"pkg-a\", \"pkg-b\"]"
 -- Ok (Toml [("workspace.members", TArray ["pkg-a", "pkg-b"])])
@@ -1978,9 +2014,19 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "entryPair" (TyFun (TyCon "Entry") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TomlValue")))))
 (DFunDef false "entryPair" ((PTuple PWild (PVar "k") (PVar "v"))) (EApp (EApp (EVar "map") (ELam ((PVar "value")) (ETuple (EVar "k") (EVar "value")))) (EVar "v")))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))
-(DFunDef false "parse" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headers") (PVar "entries")) () (EMatch (EApp (EApp (EVar "repeatReason") (EVar "headers")) (EVar "entries")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EVar "entries")))))))))))
+(DFunDef false "parse" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EVar "readOnce") (EVar "s"))))
+(DTypeSig false "readOnce" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "Entry"))))))
+(DFunDef false "readOnce" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readDocument") (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headers") (PVar "entries")) () (EMatch (EApp (EApp (EVar "repeatReason") (EVar "headers")) (EVar "entries")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "headers") (EVar "entries"))))))))))
+(DTypeSig false "readDocument" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "Entry"))))))
+(DFunDef false "readDocument" ((PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "﻿"))) (EVar "s")) (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (ELit (LInt 1))) (ELit (LString "the document starts with a byte order mark (U+FEFF), which an editor does not show and TOML does not allow; save the file without it")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "tableNames" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tableNames" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "read")) (EApp (EApp (EVar "headerNames") (EListLit)) (EApp (EVar "fst") (EVar "read"))))) (EApp (EVar "readOnce") (EVar "s"))))
+(DTypeSig false "headerNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "headerNames" (PWild (PList)) (EListLit))
+(DFunDef false "headerNames" ((PVar "counts") (PCons (PCon "HTable" PWild (PVar "name")) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "headerNames") (EVar "counts")) (EVar "rest"))))
+(DFunDef false "headerNames" ((PVar "counts") (PCons (PCon "HArrayTable" PWild (PVar "name")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EApp (EVar "seenCount") (EVar "name")) (EVar "counts")))) (ELit (LString ""))) (EApp (EApp (EVar "headerNames") (EApp (EApp (EVar "bumpCount") (EVar "name")) (EVar "counts"))) (EVar "rest"))))
 (DTypeSig true "parseKeepingRepeats" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))
-(DFunDef false "parseKeepingRepeats" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit))))
+(DFunDef false "parseKeepingRepeats" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EVar "readDocument") (EVar "s"))))
 (DTypeSig true "keySegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "keySegments" ((PVar "name")) (EApp (EApp (EVar "map") (EVar "unquotedSegment")) (EApp (EVar "nameSegments") (EVar "name"))))
 (DTypeSig false "unquotedSegment" (TyFun (TyCon "String") (TyCon "String")))
@@ -2295,9 +2341,19 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "entryPair" (TyFun (TyCon "Entry") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TomlValue")))))
 (DFunDef false "entryPair" ((PTuple PWild (PVar "k") (PVar "v"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "value")) (ETuple (EVar "k") (EVar "value")))) (EVar "v")))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))
-(DFunDef false "parse" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headers") (PVar "entries")) () (EMatch (EApp (EApp (EVar "repeatReason") (EVar "headers")) (EVar "entries")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EVar "entries")))))))))))
+(DFunDef false "parse" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EVar "readOnce") (EVar "s"))))
+(DTypeSig false "readOnce" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "Entry"))))))
+(DFunDef false "readOnce" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readDocument") (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headers") (PVar "entries")) () (EMatch (EApp (EApp (EVar "repeatReason") (EVar "headers")) (EVar "entries")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "headers") (EVar "entries"))))))))))
+(DTypeSig false "readDocument" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "Entry"))))))
+(DFunDef false "readDocument" ((PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "﻿"))) (EVar "s")) (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (ELit (LInt 1))) (ELit (LString "the document starts with a byte order mark (U+FEFF), which an editor does not show and TOML does not allow; save the file without it")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "tableNames" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "tableNames" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "read")) (EApp (EApp (EVar "headerNames") (EListLit)) (EApp (EVar "fst") (EVar "read"))))) (EApp (EVar "readOnce") (EVar "s"))))
+(DTypeSig false "headerNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "headerNames" (PWild (PList)) (EListLit))
+(DFunDef false "headerNames" ((PVar "counts") (PCons (PCon "HTable" PWild (PVar "name")) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "headerNames") (EVar "counts")) (EVar "rest"))))
+(DFunDef false "headerNames" ((PVar "counts") (PCons (PCon "HArrayTable" PWild (PVar "name")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EApp (EVar "seenCount") (EVar "name")) (EVar "counts")))) (ELit (LString ""))) (EApp (EApp (EVar "headerNames") (EApp (EApp (EVar "bumpCount") (EVar "name")) (EVar "counts"))) (EVar "rest"))))
 (DTypeSig true "parseKeepingRepeats" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))
-(DFunDef false "parseKeepingRepeats" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "s"))) (ELit (LString ""))) (EListLit)) (EListLit)) (EListLit))))
+(DFunDef false "parseKeepingRepeats" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "read")) (EApp (EVar "Toml") (EApp (EVar "entryPairs") (EApp (EVar "snd") (EVar "read")))))) (EApp (EVar "readDocument") (EVar "s"))))
 (DTypeSig true "keySegments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "keySegments" ((PVar "name")) (EApp (EApp (EMethodRef "map") (EVar "unquotedSegment")) (EApp (EVar "nameSegments") (EVar "name"))))
 (DTypeSig false "unquotedSegment" (TyFun (TyCon "String") (TyCon "String")))

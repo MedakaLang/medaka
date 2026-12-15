@@ -2691,9 +2691,9 @@ test "a quiet doctest phase keeps every example that is not a pass" =
         (quietDoctestRows OmitPlainPasses rows)),
   ]
 
--- The lines a plain pass adds to the human report: the doctest header, the
+-- The lines `--quiet` leaves out of the human report: the doctest header, the
 -- note that a file has no doctests, an `ok` line, a passing property's row,
--- and the `running` line of a test whose very next line is its `ok`.
+-- and every test's `running` line, which its verdict line repeats.
 dropPassLines : List String -> List String
 dropPassLines [] = []
 dropPassLines (l :: rest)
@@ -2701,17 +2701,12 @@ dropPassLines (l :: rest)
   | l == "  (no doctests found)" = dropPassLines rest
   | startsWith "  ok   " l = dropPassLines rest
   | startsWith "Testing \"" l && contains "... OK (" l = dropPassLines rest
-  | startsWith "  running " l && nextIsOk rest = dropPassLines rest
+  | startsWith "  running " l = dropPassLines rest
   | otherwise = l :: dropPassLines rest
 
-nextIsOk : List String -> Bool
-nextIsOk (l :: _) = startsWith "  ok   " l
-nextIsOk [] = False
-
-test "dropPassLines removes passing lines and keeps a failing test's running line" =
+test "dropPassLines removes passing lines and every running line" =
   expectEqual
     [
-      "  running f:5: b",
       "  FAIL f:5: b",
       "       expected 1 but got 2",
       "f: 1/2 passed",
@@ -2795,12 +2790,55 @@ test "a test that starts a subprocess is refused on the VM in the test verb's wo
               out),
           expectTrue
             (contains
-              "help: run the tests natively: leave `vm` out of `--engines`, or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`"
+              "help: run the tests natively: leave `vm` out of `--engines`, or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`; for what this file's tests perform, the policy writes under `[agent.capabilities]`: `Exec = true`"
               out),
           expectTrue (not (contains "__ts" out)),
           expectTrue (not (contains "generated probe" out)),
           expectTrue (not (contains "medaka run" out)),
         ]))
+
+-- A test that starts a subprocess and also reads the clock and one variable.
+spawningClockSrc : String
+spawningClockSrc =
+  """import test.{expectEqual}
+
+capture : String -> <Exec, Clock, Env "HOME"> Result String String
+capture program =
+  let _ = wallTimeSec ()
+  let _ = getEnv "HOME"
+  match runCommand program []
+    Ok (_, out, _) => Ok out
+    Err e => Err e
+
+test "true prints nothing" = expectEqual (Ok "") (capture "true")
+"""
+
+test "the first VM refusal of a subprocess names every policy line the file needs, and those lines suffice" =
+  withFixtures
+    [
+      ("clock_test.mdk", spawningClockSrc),
+      (
+        "p.toml",
+        "[agent.capabilities]\nClock = true\nEnv = [\"HOME\"]\nExec = true\n",
+      ),
+    ]
+    (dir =>
+      let target = "\{dir}/clock_test.mdk"
+      expectAll [
+        withSpawn (seededTest (Some 7) ["--engines", "vm", target]) (ran =>
+          expectTrue
+            (contains
+              "the policy writes under `[agent.capabilities]`: `Clock = true`, `Env = [\"HOME\"]`, `Exec = true`"
+              (secondOf3 ran))),
+        withSpawn (seededTest (Some 7) [
+          "--engines",
+          "vm",
+          "--policy",
+          "\{dir}/p.toml",
+          target,
+        ]) ((code, _, _) =>
+          expectEqual 0 code),
+      ])
 
 -- Two tests over one helper that reaches two of a subprocess's built-ins.
 spawningTwiceSrc : String
@@ -3073,7 +3111,6 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
           [
             "",
             "\{target}: 2/2 passed",
-            "  running \{target}:16: third fails [eval]",
             "  FAIL \{target}:16: third fails [eval]",
             "       expected 1 but got 2",
             "",

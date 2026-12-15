@@ -2995,7 +2995,7 @@ gradedTestsForEngine engine (row :: rest) =
 -- test passed.
 printGradedTestGroup : Report -> String -> List GradedTest -> <IO> Bool
 printGradedTestGroup report target rows =
-  let passed = printGradedTestLines target (quietTestRows report rows)
+  let passed = printGradedTestLines report target (quietTestRows report rows)
   let passedCount = cliCountPassedGradedTests rows
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
@@ -3005,14 +3005,14 @@ printGradedTestGroup report target rows =
   putStr "\n"
   passed
 
-printGradedTestLines : String -> List GradedTest -> <IO> Bool
-printGradedTestLines target rows = go None rows
+printGradedTestLines : Report -> String -> List GradedTest -> <IO> Bool
+printGradedTestLines report target rows = go None rows
   where
     go _ [] = True
     go told (row :: rest) =
       let (engine, name, line, raw) = gradedTestRaw row
       let label = "\{name} [\{engine}]"
-      printTestRunning target line label
+      if report == EveryRow then printTestRunning target line label
       let _ =
         if gradedTestStatus row == "known-red" then
           putStrLn
@@ -3168,8 +3168,8 @@ joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 -- print after the whole phase has run, in the interpreter worker or the
 -- compiled probe, and a panic is uncatchable by design, so the worker or probe
 -- names the test that was running in that test's own errored row.
--- `--quiet` drops this line together with the `ok` line of a plain pass and
--- keeps both for every other row.
+-- `--quiet` drops this line for every row: a row it keeps prints its location
+-- and name on its own verdict line, which this line would only repeat.
 printTestRunning : String -> Int -> String -> <IO> Unit
 printTestRunning target line name =
   putStrLn "  running \{target}:\{intToString line}: \{name}"
@@ -5559,8 +5559,9 @@ testHelpText = stringConcat [
   "                      on all three phases)\n",
   "  --quiet              print only what is not a plain pass: a passing doctest,\n",
   "                      property or `test \"…\"` prints no line, and neither does\n",
-  "                      the `running doctests in <file>` header. A failure keeps\n",
-  "                      its `running` line, its detail and its seed; summary\n",
+  "                      the `running doctests in <file>` header or a test's\n",
+  "                      `running` line. A failure keeps its verdict line, its\n",
+  "                      detail and its seed; summary\n",
   "                      lines, refusals and the exit code do not change, on\n",
   "                      every engine. Cannot be combined with --json\n",
   "  --filter <substring> restrict to doctests/`test \"…\"`/`prop \"…\"` whose\n",
