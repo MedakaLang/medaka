@@ -499,6 +499,15 @@ export
 exitFd : Process p -> <Exec p> Result ProcessError Int
 exitFd p = mapErr rawError (processStreamFdRaw p 3)
 
+{- | The child's operating-system process id, as a process listing shows it.
+
+   The answer is `Ok` while the child's exit has not been collected. Once
+   `pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
+   because the number may by then name another process. -}
+export
+pid : Process p -> <Exec p> Result ProcessError Int
+pid p = mapErr rawError (processPidRaw p)
+
 -- # Running to the end
 
 {- | What `run` is asked to do, read from `runOptions` and changed field by

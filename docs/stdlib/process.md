@@ -425,6 +425,19 @@ The descriptor that reads as ready once the child has exited, for
 The number is only for waiting: `pollExit` collects the exit, and after
 that there is no descriptor and the answer is an `Err`.
 
+### `pid`
+
+```
+pid : Process p -> <Exec p> Result ProcessError Int
+pid p
+```
+
+The child's operating-system process id, as a process listing shows it.
+
+The answer is `Ok` while the child's exit has not been collected. Once
+`pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
+because the number may by then name another process.
+
 ## Running to the end
 
 ### `RunOptions`

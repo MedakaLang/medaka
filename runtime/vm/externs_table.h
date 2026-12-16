@@ -1046,6 +1046,14 @@ static int call_processDisposeRaw(const mdk_vm_word *args, mdk_vm_word *result, 
   return 1;
 }
 
+extern long long mdk_process_pid(long long);
+static int call_processPidRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  *result = mdk_process_pid(args[0]);
+  return 1;
+}
+
 extern long long mdk_process_poll_exit(long long);
 static int call_processPollExitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1802,6 +1810,7 @@ static const mdk_vm_extern externs[] = {
   {"processCheckStartRaw", 1, call_processCheckStartRaw, 0},
   {"processCloseStdinRaw", 1, call_processCloseStdinRaw, 0},
   {"processDisposeRaw", 1, call_processDisposeRaw, 0},
+  {"processPidRaw", 1, call_processPidRaw, 0},
   {"processPollExitRaw", 1, call_processPollExitRaw, 0},
   {"processRetryStartRaw", 1, call_processRetryStartRaw, 0},
   {"processSignalRaw", 2, call_processSignalRaw, 0},

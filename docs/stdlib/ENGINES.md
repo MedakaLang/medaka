@@ -160,6 +160,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `processTryReadRaw` | refused | refused | refused | real | refused | policy |
 | `processTryWriteRaw` | refused | refused | refused | real | refused | policy |
 | `processStreamFdRaw` | refused | refused | refused | real | refused | policy |
+| `processPidRaw` | refused | refused | refused | real | refused | policy |
 | `stdioOpenRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryReadRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryWriteRaw` | refused | refused | refused | real | refused | refused |

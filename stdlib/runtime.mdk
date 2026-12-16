@@ -1370,6 +1370,9 @@ extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
 
+-- | The primitive behind `process.pid`.
+extern processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
+
 -- # Standard streams as a channel
 
 -- `stdioOpenRaw` is the only producer and `stdioReleaseRaw` ends it. Err

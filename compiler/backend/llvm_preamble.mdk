@@ -343,6 +343,7 @@ runtimeDecls = [
   fn "i64" "mdk_process_try_read" ["i64", "i64", "i64"],
   fn "i64" "mdk_process_try_write" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_process_stream_fd" ["i64", "i64"],
+  fn "i64" "mdk_process_pid" ["i64"],
   fn "i64" "mdk_stdio_open" ["i64"],
   fn "i64" "mdk_stdio_try_read" ["i64", "i64"],
   fn "i64" "mdk_stdio_try_write" ["i64", "i64", "i64", "i64"],
