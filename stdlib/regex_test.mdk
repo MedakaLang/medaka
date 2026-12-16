@@ -22,12 +22,13 @@ import regex.{
   mustCompile,
   searchFrom,
   searchWindow,
-  shiftSlots,
-  windowBytes,
+  atOffsets,
+  bytesIn,
+  clampWindow,
   windowCodes,
 }
 import list.{get}
-import string.{fromUtf8, join, repeat}
+import string.{fromUtf8, join, repeat, sliceClamped}
 import test.{expectEqual}
 
 -- The message of a pattern that does not compile; `Ok ()` for one that does.
@@ -171,9 +172,9 @@ matchStart : Regex -> B.Bytes -> Int -> Int -> Option Int
 matchStart re bytes lo hi =
   map (m => (m : Match).start) (findBytes re bytes lo hi)
 
-test "a byte subject is searched for the literals' codes, in order, inside the window" =
+test "a byte subject is read as UTF-8 and searched in order inside the window" =
   expectEqual
-    [Some 1, Some 4, None, None, None, None, Some 0]
+    [None, Some 4, None, Some 0, Some 0, None, Some 0]
     [
       matchStart
         (mustCompile "é")
@@ -279,13 +280,14 @@ prop "a search from a position finds what a search of the whole subject finds" (
 -- search of the whole window unpacked at once gives.
 wholeWindowFind : Regex -> B.Bytes -> Int -> Int -> Option Match
 wholeWindowFind re bytes start end =
-  let (lo, codes) = windowCodes bytes start end
+  let (lo, hi) = clampWindow (B.length bytes) start end
+  let (codes, offsets) = windowCodes bytes lo hi hi
   map
     (slots =>
       mkMatchWith
-        (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
+        (from to => fromUtf8 (bytesIn bytes from to))
         re
-        (shiftSlots lo slots))
+        (atOffsets offsets slots))
     (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
 
 prop "a byte search finds what a search of the whole window finds" (xs : List Int) =
@@ -310,6 +312,43 @@ prop "a byte search finds what a search of the whole window finds" (xs : List In
           findBytes re bytes start end == wholeWindowFind re bytes start end)
         windows)
     fromPatterns
+
+prop "a byte search finds the text a string search finds, at its byte offset" (xs : List Int) =
+  let s = fromSubject xs
+  let bytes = B.encodeUtf8 s
+  all
+    (p =>
+      let re = mustCompile p
+      let onBytes = findBytes re bytes 0 (B.length bytes)
+      let onText = find re s
+      map (m => (m : Match).text) onBytes == map (m => (m : Match).text) onText
+        && map (m => (m : Match).start) onBytes
+          == map
+            (m => B.length (B.encodeUtf8 (sliceClamped 0 (m : Match).start s)))
+            onText)
+    fromPatterns
+
+test "a literal outside ASCII is found in bytes, past the required-literal check" =
+  expectEqual
+    (Some (3, 8, "café"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile "café") (B.encodeUtf8 "un café") 0 9))
+
+test "a codepoint across the first piece's end is read whole" =
+  let bytes = B.encodeUtf8 (repeat 255 "a" ++ "éb")
+  expectEqual
+    (Some (255, 258, "éb"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile "éb") bytes 0 258))
+
+test "a window that starts inside a codepoint reads its first byte as U+FFFD" =
+  expectEqual
+    (Some (1, 2, "\u{fffd}"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile ".") (B.encodeUtf8 "é") 1 2))
 
 test "a byte match may run past the first piece of its window" =
   let bytes = B.encodeUtf8 (repeat 1000 "a")

@@ -14,8 +14,10 @@ codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
 ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 
 A subject may also be a UTF-8 byte buffer rather than a `String`:
-`isFullMatchBytes` and `findBytes` match a window of a `Bytes`, with each
-byte a code from `0` to `255`.
+`isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
+UTF-8, so a pattern means the same on the bytes as on their decoded text.
+A byte that starts no valid sequence reads as U+FFFD, one byte long, as
+`string.fromUtf8` decodes it.
 
 `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
 suits a pattern written as a literal. A top-level binding is evaluated
@@ -325,10 +327,9 @@ findBytes re bytes start end
 The leftmost match in `bytes[start..end)`, or `None`.
 
 `find` over a byte buffer. `start`, `end` and the reported offsets are
-byte offsets into the whole buffer. The match's text and each group's
-text are the matched bytes decoded as UTF-8, so a span that cuts a
-codepoint decodes as `string.fromUtf8` decodes malformed input. An
-ASCII-only pattern never produces such a span.
+byte offsets into the whole buffer, and a match starts and ends on a
+codepoint's first byte. The match's text and each group's text are the
+matched bytes decoded as UTF-8.
 
 ```medaka
 > map (m => (m : Match).text) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)

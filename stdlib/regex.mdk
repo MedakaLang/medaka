@@ -12,8 +12,10 @@
    ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
-   `isFullMatchBytes` and `findBytes` match a window of a `Bytes`, with each
-   byte a code from `0` to `255`.
+   `isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
+   UTF-8, so a pattern means the same on the bytes as on their decoded text.
+   A byte that starts no valid sequence reads as U+FFFD, one byte long, as
+   `string.fromUtf8` decodes it.
 
    `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
    suits a pattern written as a literal. A top-level binding is evaluated
@@ -278,15 +280,16 @@ requiredAsString codes =
   let chars = filterMap charFromCode codes
   if length chars == length codes then Some (fromChars chars) else None
 
--- A byte subject is matched code against byte, so the literal searched for
--- in one is the codes themselves and not their UTF-8 encoding. A code above
--- 255 gives no byte literal.
+-- A byte subject is matched as UTF-8, so the literal searched for in one is
+-- the encoding of its codes. U+FFFD also stands for a byte that starts no
+-- valid sequence, so a run holding it gives no byte literal.
 requiredAsBytes : List Int -> Option Bytes
 requiredAsBytes codes =
-  if all (< 256) codes then
-    Some (B.fromArrayAssumeByteDomain (arrayFromList codes))
-  else
+  let chars = filterMap charFromCode codes
+  if any (== replacementCode) codes || length chars /= length codes then
     None
+  else
+    Some (B.encodeUtf8 (fromChars chars))
 
 -- Parser
 
@@ -1277,28 +1280,123 @@ clampWindow n start end =
   let hi = max 0 (min end n)
   (max 0 (min start hi), hi)
 
--- The clamped window of `bytes` unpacked once into the codes the VM reads,
--- with the buffer offset of its first byte. Only the window is copied.
-windowCodes : Bytes -> Int -> Int -> (Int, Array Char)
-windowCodes bytes start end =
-  let (lo, hi) = clampWindow (B.length bytes) start end
-  (lo, arrayMakeWith (hi - lo) (i => byteChar (U8.toInt bytes[lo + i])))
+-- The codepoints of `bytes` that start in `[lo, cut)`, read as UTF-8 with no
+-- read at or past `hi`, and the buffer offset each starts at, with one more
+-- for where the last one ends. Only the window is copied.
+windowCodes : Bytes -> Int -> Int -> Int -> (Array Char, Array Int)
+windowCodes bytes lo cut hi =
+  if asciiWithin bytes lo cut then
+    (
+      arrayMakeWith (cut - lo) (i => codeChar (byteAt bytes (lo + i))),
+      arrayMakeWith (cut - lo + 1) (lo + _),
+    )
+  else
+    let chars = arrayMake (cut - lo) ' '
+    let offsets = arrayMake (cut - lo + 1) 0
+    let n = decodeInto bytes cut hi chars offsets lo 0
+    (
+      arrayMakeWith n (i => arrayGetUnsafe i chars),
+      arrayMakeWith (n + 1) (i => arrayGetUnsafe i offsets),
+    )
 
--- Every code from 0 to 255 is a character, so the default is never taken.
-byteChar : Int -> Char
-byteChar code = optionOr ' ' (charFromCode code)
+-- Writes the codepoints starting at `at` and before `cut` from slot `k` on,
+-- each offset with them and the end offset after the last; their count.
+decodeInto : Bytes -> Int -> Int -> Array Char -> Array Int -> Int -> Int -> Int
+decodeInto bytes cut hi chars offsets = go
+  where
+    go at k =
+      arraySetUnsafe k at offsets
+      if at >= cut then
+        k
+      else
+        let (code, width) = utf8At bytes at hi
+        arraySetUnsafe k (codeChar code) chars
+        go (at + width) (k + 1)
 
--- The bytes of `codes[from..to)`, for a window unpacked by `windowCodes`.
-windowBytes : Array Char -> Int -> Int -> Array Int
-windowBytes codes from to =
-  arrayMakeWith (to - from) (i => charCode (arrayGetUnsafe (from + i) codes))
+asciiWithin : Bytes -> Int -> Int -> Bool
+asciiWithin bytes lo cut = go lo
+  where
+    go i = i >= cut || byteAt bytes i < 128 && go (i + 1)
 
--- Slots found over an unpacked window, moved back to buffer offsets. A group
--- that took no part in the match keeps its negative slot.
+byteAt : Bytes -> Int -> Int
+byteAt bytes i = U8.toInt bytes[i]
+
+-- Every code `utf8At` gives is a character, so the default is never taken.
+codeChar : Int -> Char
+codeChar code = optionOr ' ' (charFromCode code)
+
+replacementCode : Int
+replacementCode = 65533
+
+-- The codepoint of the UTF-8 sequence at `at`, reading no byte at or past
+-- `hi`, and its length. A byte that starts no valid sequence (a stray
+-- continuation byte, an overlong form, a surrogate, a cut-off sequence) is
+-- U+FFFD and one byte long, as `string.fromUtf8` decodes it.
+utf8At : Bytes -> Int -> Int -> (Int, Int)
+utf8At bytes at hi =
+  let b0 = byteAt bytes at
+  if b0 < 128 then
+    (b0, 1)
+  else if b0 >= 194 && b0 <= 223 then
+    utf8Seq bytes at hi 2 (b0 % 32) 128 191
+  else if b0 >= 224 && b0 <= 239 then
+    utf8Seq
+      bytes
+      at
+      hi
+      3
+      (b0 % 16)
+      (if b0 == 224 then 160 else 128)
+      (if b0 == 237 then 159 else 191)
+  else if b0 >= 240 && b0 <= 244 then
+    utf8Seq
+      bytes
+      at
+      hi
+      4
+      (b0 % 8)
+      (if b0 == 240 then 144 else 128)
+      (if b0 == 244 then 143 else 191)
+  else
+    (replacementCode, 1)
+
+-- A sequence of `width` bytes whose lead byte carries `lead`: its second
+-- byte lies in `[low, high]` and each later one is a continuation byte.
+utf8Seq : Bytes -> Int -> Int -> Int -> Int -> Int -> Int -> (Int, Int)
+utf8Seq bytes at hi width lead low high =
+  let b1 = if at + 1 < hi then byteAt bytes (at + 1) else -1
+  if at + width > hi || b1 < low || b1 > high then
+    (replacementCode, 1)
+  else match continued bytes (at + 2) (at + width) (lead * 64 + b1 % 64)
+    Some code => (code, width)
+    None => (replacementCode, 1)
+
+continued : Bytes -> Int -> Int -> Int -> Option Int
+continued bytes from end = go from
+  where
+    go at acc
+      | at >= end = Some acc
+      | otherwise =
+        let b = byteAt bytes at
+        if b < 128 || b > 191 then None else go (at + 1) (acc * 64 + b % 64)
+
+-- The bytes of `bytes[from..to)`.
+bytesIn : Bytes -> Int -> Int -> Array Int
+bytesIn bytes from to = arrayMakeWith (to - from) (i => byteAt bytes (from + i))
+
+-- Slots found over a window that starts `lo` into the subject, as subject
+-- offsets. A group that took no part in the match keeps its negative slot.
 shiftSlots : Int -> Array Int -> Array Int
 shiftSlots lo slots = arrayMakeWith (arrayLength slots) (i =>
   let slot = arrayGetUnsafe i slots
   if slot < 0 then slot else slot + lo)
+
+-- Slots found over a decoded window, as the buffer offsets of their
+-- codepoints. A group that took no part in the match keeps its negative slot.
+atOffsets : Array Int -> Array Int -> Array Int
+atOffsets offsets slots = arrayMakeWith (arrayLength slots) (i =>
+  let slot = arrayGetUnsafe i slots
+  if slot < 0 then slot else arrayGetUnsafe slot offsets)
 
 -- Threads added to a list over one `find`.  The linear-time doctest at the
 -- bottom of this module is the only caller; it exists so the bound can be
@@ -1712,7 +1810,8 @@ isFullMatchBytes re bytes start end =
   if lacksRequiredBytes re bytes start end then
     False
   else
-    let (_, codes) = windowCodes bytes start end
+    let (lo, hi) = clampWindow (B.length bytes) start end
+    let (codes, _) = windowCodes bytes lo hi hi
     isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
@@ -1733,19 +1832,23 @@ isFullMatchBytes re bytes start end =
 -- > isFullMatchBytes (mustCompile "\\bb\\b") (B.encodeUtf8 "abc") 1 2
 -- True
 
--- A byte outside ASCII is a code above 127, which no ASCII class matches.
+-- A codepoint outside ASCII is one character of the subject, however many
+-- bytes it takes, and no ASCII class matches it.
 -- > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "aé") 0 3
 -- False
+-- > isFullMatchBytes (mustCompile "a.") (B.encodeUtf8 "aé") 0 3
+-- True
 -- > isFullMatchBytes (mustCompile "a..") (B.encodeUtf8 "aé") 0 3
+-- False
+-- > isFullMatchBytes (mustCompile "aé") (B.encodeUtf8 "aé") 0 3
 -- True
 
 {- | The leftmost match in `bytes[start..end)`, or `None`.
 
    `find` over a byte buffer. `start`, `end` and the reported offsets are
-   byte offsets into the whole buffer. The match's text and each group's
-   text are the matched bytes decoded as UTF-8, so a span that cuts a
-   codepoint decodes as `string.fromUtf8` decodes malformed input. An
-   ASCII-only pattern never produces such a span.
+   byte offsets into the whole buffer, and a match starts and ends on a
+   codepoint's first byte. The match's text and each group's text are the
+   matched bytes decoded as UTF-8.
 
    > map (m => (m : Match).text) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
    Some "12"
@@ -1772,7 +1875,7 @@ searchBytesGrowing re bytes lo hi w0 = go w0
   where
     go w =
       let cut = min hi (lo + w)
-      let (_, codes) = windowCodes bytes lo cut
+      let (codes, offsets) = windowCodes bytes lo cut hi
       let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
       let found = vmSearch vm 0 (startsAtBol re)
       if cut < hi && !vm.reachedEnd then
@@ -1781,10 +1884,22 @@ searchBytesGrowing re bytes lo hi w0 = go w0
         map
           (slots =>
             mkMatchWith
-              (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
+              (from to => fromUtf8 (bytesIn bytes from to))
               re
-              (shiftSlots lo slots))
+              (atOffsets offsets slots))
           found
+
+-- A literal outside ASCII matches its UTF-8 encoding, and the offsets count
+-- its bytes.
+-- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (mustCompile "é+") (B.encodeUtf8 "caféé!") 0 8)
+-- Some (3, 7, "éé")
+
+-- A byte that starts no valid sequence is U+FFFD, one byte long, and `.`
+-- matches it as it matches any character.
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- Some (0, 3)
+-- > map (m => (m : Match).start) (findBytes (mustCompile "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- Some 1
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
