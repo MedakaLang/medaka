@@ -14,6 +14,7 @@ ir.core_opt_inline
 ir.core_opt_lift
 ir.core_opt_simplify
 ir.core_opt_static
+ir.core_opt_static_args
 ir.core_opt_unfold
 ir.core_pass
 ir.core_specialize
@@ -22,6 +23,7 @@ ir.core_walk
 ir.extern_lower
 ir.extern_types
 ir.sexp
+support.content_digest
 support.diag_codes
 support.opcount
 support.ordmap
