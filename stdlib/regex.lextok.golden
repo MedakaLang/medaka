@@ -9080,8 +9080,11 @@ NEWLINE
 IDENT "reverse"
 LPAREN
 IDENT "findAllGo"
+LPAREN
+IDENT "mkMatch"
 IDENT "re"
 IDENT "s"
+RPAREN
 IDENT "vm"
 LPAREN
 IDENT "startsAtBol"
@@ -9102,12 +9105,14 @@ DEDENT
 NEWLINE
 IDENT "findAllGo"
 COLON
-UPPER "Regex"
+LPAREN
+UPPER "Array"
+UPPER "Int"
+ARROW
+UPPER "Match"
+RPAREN
 ARROW
 INDENT
-UPPER "String"
-ARROW
-NEWLINE
 UPPER "Vm"
 ARROW
 NEWLINE
@@ -9130,8 +9135,7 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "findAllGo"
-IDENT "re"
-IDENT "s"
+IDENT "build"
 IDENT "vm"
 IDENT "anchorStart"
 IDENT "pos0"
@@ -9225,9 +9229,7 @@ EQUAL
 IF
 IDENT "keep"
 THEN
-IDENT "mkMatch"
-IDENT "re"
-IDENT "s"
+IDENT "build"
 IDENT "slots"
 CONS
 IDENT "acc"
@@ -9394,6 +9396,7 @@ IDENT "re"
 IDENT "bytes"
 IDENT "lo"
 IDENT "hi"
+INT 0
 IDENT "firstWindow"
 NEWLINE
 DEDENT
@@ -9412,6 +9415,8 @@ UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Option"
 UPPER "Match"
 NEWLINE
@@ -9420,6 +9425,7 @@ IDENT "re"
 IDENT "bytes"
 IDENT "lo"
 IDENT "hi"
+IDENT "skip"
 IDENT "w0"
 EQUAL
 IDENT "go"
@@ -9438,6 +9444,8 @@ IDENT "min"
 IDENT "hi"
 LPAREN
 IDENT "lo"
+PLUS
+IDENT "skip"
 PLUS
 IDENT "w"
 RPAREN
@@ -9478,7 +9486,7 @@ IDENT "found"
 EQUAL
 IDENT "vmSearch"
 IDENT "vm"
-INT 0
+IDENT "skip"
 LPAREN
 IDENT "startsAtBol"
 IDENT "re"
@@ -9507,8 +9515,41 @@ ELSE
 INDENT
 IDENT "map"
 LPAREN
+IDENT "bytesMatch"
+IDENT "re"
+IDENT "bytes"
+IDENT "offsets"
+RPAREN
+IDENT "found"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "bytesMatch"
+COLON
+UPPER "Regex"
+ARROW
+UPPER "Bytes"
+ARROW
+UPPER "Array"
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Int"
+ARROW
+UPPER "Match"
+NEWLINE
+IDENT "bytesMatch"
+IDENT "re"
+IDENT "bytes"
+IDENT "offsets"
 IDENT "slots"
-FAT_ARROW
+EQUAL
 INDENT
 IDENT "mkMatchWith"
 LPAREN
@@ -9531,12 +9572,209 @@ IDENT "slots"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "findBytesFrom"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Regex"
+ARROW
+UPPER "Bytes"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Match"
+NEWLINE
+IDENT "findBytesFrom"
+IDENT "from"
+IDENT "re"
+IDENT "bytes"
+IDENT "start"
+IDENT "end"
+EQUAL
+INDENT
+LET
+LPAREN
+IDENT "lo"
+COMMA
+IDENT "hi"
 RPAREN
-IDENT "found"
+EQUAL
+IDENT "clampWindow"
+LPAREN
+UPPER "B"
+DOT
+IDENT "length"
+IDENT "bytes"
+RPAREN
+IDENT "start"
+IDENT "end"
+NEWLINE
+LET
+IDENT "at"
+EQUAL
+IDENT "max"
+IDENT "lo"
+LPAREN
+IDENT "min"
+IDENT "from"
+IDENT "hi"
+RPAREN
+NEWLINE
+IF
+IDENT "at"
+EQ_EQ
+IDENT "lo"
+THEN
+INDENT
+IDENT "findBytes"
+IDENT "re"
+IDENT "bytes"
+IDENT "lo"
+IDENT "hi"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "lacksRequiredBytes"
+IDENT "re"
+IDENT "bytes"
+IDENT "at"
+IDENT "hi"
+THEN
+INDENT
+UPPER "None"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "searchBytesGrowing"
+IDENT "re"
+IDENT "bytes"
+LPAREN
+IDENT "at"
+MINUS
+INT 1
+RPAREN
+IDENT "hi"
+INT 1
+IDENT "firstWindow"
 NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "findAllBytes"
+COLON
+UPPER "Regex"
+ARROW
+UPPER "Bytes"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Match"
+NEWLINE
+IDENT "findAllBytes"
+IDENT "re"
+IDENT "bytes"
+IDENT "start"
+IDENT "end"
+EQUAL
+INDENT
+LET
+LPAREN
+IDENT "lo"
+COMMA
+IDENT "hi"
+RPAREN
+EQUAL
+IDENT "clampWindow"
+LPAREN
+UPPER "B"
+DOT
+IDENT "length"
+IDENT "bytes"
+RPAREN
+IDENT "start"
+IDENT "end"
+NEWLINE
+IF
+IDENT "lacksRequiredBytes"
+IDENT "re"
+IDENT "bytes"
+IDENT "lo"
+IDENT "hi"
+THEN
+INDENT
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+LPAREN
+IDENT "codes"
+COMMA
+IDENT "offsets"
+RPAREN
+EQUAL
+IDENT "windowCodes"
+IDENT "bytes"
+IDENT "lo"
+IDENT "hi"
+IDENT "hi"
+NEWLINE
+LET
+IDENT "vm"
+EQUAL
+IDENT "newVm"
+IDENT "re"
+IDENT "codes"
+LPAREN
+INT 0
+COMMA
+IDENT "arrayLength"
+IDENT "codes"
+RPAREN
+UPPER "False"
+LPAREN
+UPPER "Ref"
+INT 0
+RPAREN
+NEWLINE
+IDENT "reverse"
+LPAREN
+IDENT "findAllGo"
+LPAREN
+IDENT "bytesMatch"
+IDENT "re"
+IDENT "bytes"
+IDENT "offsets"
+RPAREN
+IDENT "vm"
+LPAREN
+IDENT "startsAtBol"
+IDENT "re"
+RPAREN
+INT 0
+LPAREN
+MINUS
+INT 1
+RPAREN
+LBRACKET
+RBRACKET
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
