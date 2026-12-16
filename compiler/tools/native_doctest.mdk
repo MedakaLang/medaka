@@ -76,6 +76,7 @@ import map as M
 import tools.probe_transcript.{
   Chunk(..),
   Section(..),
+  Splice,
   chunksOf,
   decodeValue,
   endTag,
@@ -83,16 +84,18 @@ import tools.probe_transcript.{
   firstNonEmptyLine,
   lookupChunk,
   mintNonce,
+  noSplice,
   noncedPrefix,
   probeNameNonce,
-  renameUserMain,
   runtimeAlias,
   runtimeDependencyName,
   runtimeDependencyPrefix,
   runtimeShimModule,
   sentinelLine,
+  spliceAfter,
   tagsInOrder,
   valuePrintExprWith,
+  withTarget,
 }
 import tools.doctest.{
   Example,
@@ -261,6 +264,7 @@ runInTmp backend target tsrc examples synthResults tmpDir nonce =
     dpTmp = tmpDir,
     dpExamples = examples,
     dpNonce = nonce,
+    dpSplice = noSplice,
   }
   match scratchProbeManifest ScratchProbe {
     spName = "medaka_native_doctest",
@@ -279,8 +283,8 @@ runInTmp backend target tsrc examples synthResults tmpDir nonce =
           "\{probeLabel backend} doctest runner: could not write the scratch manifest: \{hostText e}"
       Ok _ => writeAndRun probe True synthResults
 
--- One file's doctest probe: what it is a probe of, and where it is written
--- and built.
+-- One file's doctest probe: what it is a probe of, where it is written and
+-- built, and where the written probe holds the target's source.
 data DoctestProbe = DoctestProbe {
   dpBackend : ProbeBackend,
   dpTarget : String,
@@ -290,6 +294,7 @@ data DoctestProbe = DoctestProbe {
   dpTmp : String,
   dpExamples : List Example,
   dpNonce : String,
+  dpSplice : Splice,
 }
 
 -- Write the probe that holds the examples [synthResults] keeps, and run it.
@@ -300,13 +305,16 @@ writeAndRun : DoctestProbe ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
 writeAndRun probe mayRetry synthResults =
-  let source =
-    probeSource probe.dpNonce probe.dpSource probe.dpExamples synthResults
+  let section = doctestSection probe.dpNonce probe.dpExamples synthResults
+  let source = probeSource probe.dpSource section
+  let written = { probe |
+    dpSplice = spliceAfter section.secImports probe.dpSource,
+  }
   match writeFile probe.dpEntry source
     Err e =>
       Err
         "\{probeLabel probe.dpBackend} doctest runner: could not write the probe source: \{hostText e}"
-    Ok _ => buildAndRun probe source mayRetry synthResults
+    Ok _ => buildAndRun written source mayRetry synthResults
 
 buildAndRun : DoctestProbe ->
   String ->
@@ -332,7 +340,7 @@ buildAndRun probe source mayRetry synthResults =
   match buildProbe backend paths probe.dpTmp options
     Err rep =>
       let whole =
-        "\{probeLabel backend} doctest runner: \{probeBuildFailure backend paths target rep}"
+        "\{probeLabel backend} doctest runner: \{probeBuildFailure backend paths probe.dpSplice target rep}"
       match blamedExamples probe source mayRetry rep
         Some blames => runWithout probe blames whole synthResults
         None => Err whole
@@ -354,7 +362,7 @@ buildAndRun probe source mayRetry synthResults =
           synthResults
           code
           out
-          (probeNamed entryPath target errOut)
+          (probeNamed entryPath probe.dpSplice target errOut)
 
 -- ── a build failure that is one example's ───────────────────────────────────
 -- The probe holds every example of the file, so an example whose own line does
@@ -415,7 +423,7 @@ blameAt : DoctestProbe ->
 blameAt probe blames i rendered = match M.get i blames
   Some text =>
     Err
-      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{probeNamed probe.dpEntry probe.dpTarget text}"
+      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{probeNamed probe.dpEntry probe.dpSplice probe.dpTarget text}"
   None => rendered
 
 -- The example each line of a probe belongs to, by line number from 1: the
@@ -512,16 +520,10 @@ doctestRendered backend nonce examples synthResults code out errOut =
 -- Calling every `__dt_i__` from `main` is also what keeps `dceFilter` from
 -- dropping them: an unreferenced top-level binding is dead code, and a dropped
 -- binding is an example that never ran.
-probeSource : String ->
-  String ->
-  List Example ->
-  List (Result String (List Decl)) ->
-  String
-probeSource nonce tsrc examples synthResults =
-  let section = doctestSection nonce examples synthResults
+probeSource : String -> Section -> String
+probeSource tsrc section =
   joinNl
-    (section.secImports
-      ++ ["", renameUserMain tsrc, ""]
+    (withTarget section.secImports tsrc
       ++ section.secDecls
       ++ ["", "main ="]
       ++ section.secEntry

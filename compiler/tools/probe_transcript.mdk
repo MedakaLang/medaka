@@ -65,7 +65,7 @@ import frontend.lexer.{
   lineStartsOf,
   offsetToLineColFast,
 }
-import support.util.{joinNl, reverseL, splitNl, startsWith}
+import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{indexOf, replaceAll, toInt, trimAscii}
 import list.{last}
@@ -446,6 +446,36 @@ renameUserMain src =
     heads =>
       blankShebang
         (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
+
+-- Where a probe holds the target's source: the probe line the target's first
+-- line is on, and how many lines the target has.  The copy keeps every line of
+-- the target (`renameUserMain`), so a probe line inside it is a line of the
+-- target.
+public export data Splice = Splice Int Int deriving (Eq, Debug)
+
+-- The splice of a probe that holds no copy of the target.
+export
+noSplice : Splice
+noSplice = Splice 0 0
+
+-- A probe's first lines: [header], a blank line, the target's source with its
+-- own `main` renamed, and a blank line.
+export
+withTarget : List String -> String -> List String
+withTarget header src = header ++ ["", renameUserMain src, ""]
+
+-- Where `withTarget header src` puts the target.
+export
+spliceAfter : List String -> String -> Splice
+spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src))
+
+-- The target's line that probe line [line] is, when the probe's copy of the
+-- target holds that line.
+export
+spliceLine : Splice -> Int -> Option Int
+spliceLine (Splice first count) line
+  | line >= first && line < first + count = Some (line - first + 1)
+  | otherwise = None
 
 -- A `#!` line is only valid at offset 0 of a file, and a probe puts its own
 -- lines in front of the target, so the line is emptied (its newline and every

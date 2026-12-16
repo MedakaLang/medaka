@@ -71,6 +71,7 @@ import tools.probe_backend.{
 import tools.probe_transcript.{
   Chunk(..),
   Section(..),
+  Splice,
   chunksOf,
   decodeValue,
   endTag,
@@ -80,15 +81,16 @@ import tools.probe_transcript.{
   mintNonce,
   noncedPrefix,
   probeNameNonce,
-  renameUserMain,
   runtimeAlias,
   runtimeDependencyName,
   runtimeDependencyPrefix,
   runtimeShimModule,
   sentinelLine,
+  spliceAfter,
   startTag,
   tagsInOrder,
   valuePrintExprWith,
+  withTarget,
 }
 import tools.printer.{declToString}
 
@@ -185,6 +187,7 @@ runInTmp : ProbeBackend ->
   <IO> Result String (List ExResult)
 runInTmp backend target tsrc tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
+  let section = testSection nonce 0 tests
   let outPath = joinPath tmpDir "ts_probe"
   match scratchProbeManifest ScratchProbe {
     spName = "medaka_native_test",
@@ -201,13 +204,23 @@ runInTmp backend target tsrc tests tmpDir nonce =
       Err e =>
         Err
           "\{probeLabel backend} test runner: could not write the scratch manifest: \{hostText e}"
-      Ok _ => match writeFile entryPath (probeSource nonce tsrc tests)
+      Ok _ => match writeFile entryPath (probeSource tsrc section)
         Err e =>
           Err
             "\{probeLabel backend} test runner: could not write the probe source: \{hostText e}"
-        Ok _ => buildAndRun backend target entryPath outPath tmpDir tests nonce
+        Ok _ =>
+          buildAndRun
+            backend
+            (spliceAfter section.secImports tsrc)
+            target
+            entryPath
+            outPath
+            tmpDir
+            tests
+            nonce
 
 buildAndRun : ProbeBackend ->
+  Splice ->
   String ->
   String ->
   String ->
@@ -215,7 +228,7 @@ buildAndRun : ProbeBackend ->
   List (String, Int, Expr) ->
   String ->
   <IO> Result String (List ExResult)
-buildAndRun backend target entryPath outPath tmpDir tests nonce =
+buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
   let paths = probeBuildPaths entryPath outPath
   -- The scratch entry sits in a `mktemp -d`, so its own search roots resolve
   -- nothing; the target's real roots are passed as extraRoots.
@@ -231,7 +244,7 @@ buildAndRun backend target entryPath outPath tmpDir tests nonce =
   match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "\{probeLabel backend} test runner: \{probeBuildFailure backend paths target rep}"
+        "\{probeLabel backend} test runner: \{probeBuildFailure backend paths splice target rep}"
     Ok _ => match runProbe backend paths []
       Err e =>
         Err
@@ -244,7 +257,7 @@ buildAndRun backend target entryPath outPath tmpDir tests nonce =
           tests
           code
           out
-          (probeNamed entryPath target errOut)
+          (probeNamed entryPath splice target errOut)
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
 -- per test.  `first` is the index the section numbered its first test with
@@ -335,12 +348,10 @@ testProbePrefixes = [
   runtimeDependencyPrefix,
 ]
 
-probeSource : String -> String -> List (String, Int, Expr) -> String
-probeSource nonce tsrc tests =
-  let section = testSection nonce 0 tests
+probeSource : String -> Section -> String
+probeSource tsrc section =
   joinNl
-    (section.secImports
-      ++ ["", renameUserMain tsrc, ""]
+    (withTarget section.secImports tsrc
       ++ section.secDecls
       ++ ["main ="]
       ++ section.secEntry

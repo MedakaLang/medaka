@@ -33,9 +33,10 @@ import tools.probe_backend.{
 }
 import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
-  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
-  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
-  runtimeShimModule, sentinelLine, startTag, tagsInOrder, valuePrintExprWith
+  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, Splice, noSplice,
+  spliceAfter, withTarget, runtimeAlias, runtimeDependencyName,
+  runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
+  tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -578,19 +579,35 @@ runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
           (NativeBuildFailure
             "\{probeLabel backend} property runner: could not write the scratch manifest: \{hostText e}")
       Ok _ =>
+        let section =
+          plannedSection
+            nonce
+            (probeTarget target tsrc)
+            spellings
+            modules
+            env
+            jobs
         let written = do
           _ <- writeCoreShim tmp nonce target tsrc
-          writeFile
-            entry
-            (plannedProbeSource nonce target tsrc spellings modules env jobs)
+          writeFile entry (plannedText target tsrc section)
         match written
           Err e =>
             Err
               (NativeBuildFailure
                 "\{probeLabel backend} property runner: could not write the probe source: \{hostText e}")
-          Ok _ => buildAndRunPlanned backend target entry out tmp jobs nonce
+          Ok _ =>
+            buildAndRunPlanned
+              backend
+              (probeTargetSplice target tsrc section.secImports)
+              target
+              entry
+              out
+              tmp
+              jobs
+              nonce
 
 buildAndRunPlanned : ProbeBackend ->
+  Splice ->
   String ->
   String ->
   String ->
@@ -598,7 +615,7 @@ buildAndRunPlanned : ProbeBackend ->
   List NativePlanOutcome ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-buildAndRunPlanned backend target entry out tmp jobs nonce =
+buildAndRunPlanned backend splice target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
   let options = { probeBuildOptions |
     boExtraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target,
@@ -608,7 +625,7 @@ buildAndRunPlanned backend target entry out tmp jobs nonce =
     Err rep =>
       Err
         (NativeBuildFailure
-          "\{probeLabel backend} property runner: \{probeBuildFailure backend paths target rep}")
+          "\{probeLabel backend} property runner: \{probeBuildFailure backend paths splice target rep}")
     Ok _ => match runProbe backend paths []
       Err e =>
         Err
@@ -621,7 +638,7 @@ buildAndRunPlanned backend target entry out tmp jobs nonce =
           jobs
           code
           stdout
-          (probeNamed entry target stderr)
+          (probeNamed entry splice target stderr)
 
 plannedRendered : ProbeBackend ->
   String ->
@@ -812,20 +829,11 @@ propProbePrefixes = [
   runtimeDependencyPrefix,
 ]
 
-plannedProbeSource : String ->
-  String ->
-  String ->
-  ImportSpellings ->
-  List PlanModule ->
-  PlanEnv ->
-  List NativePlanOutcome ->
-  String
-plannedProbeSource nonce target tsrc spellings modules env jobs =
-  let section =
-    plannedSection nonce (probeTarget target tsrc) spellings modules env jobs
+-- The property probe of [target], whose source is [tsrc], around [section].
+plannedText : String -> String -> Section -> String
+plannedText target tsrc section =
   joinNl
-    (section.secImports
-      ++ [probeTargetSource target tsrc, ""]
+    (probeTargetLines target tsrc section.secImports
       ++ section.secDecls
       ++ ["main ="]
       ++ section.secEntry
@@ -2525,12 +2533,20 @@ plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _) r _plans) :: rest)
     ++ plannedMainLines nonce rest (i + 1)
 plannedMainLines nonce (_ :: rest) i = plannedMainLines nonce rest i
 
+-- [header], then the target's source when the probe holds a copy of it.
 -- `core.mdk` is the auto-prelude, so splicing its declarations into a scratch
 -- entry duplicates every prelude binding.  Its property bodies can instead be
 -- compiled in an ordinary entry where core is already the auto-prelude.
-probeTargetSource : String -> String -> String
-probeTargetSource target src =
-  if splicesTarget target then renameUserMain src else ""
+probeTargetLines : String -> String -> List String -> List String
+probeTargetLines target src header
+  | splicesTarget target = withTarget header src
+  | otherwise = header ++ [""]
+
+-- Where `probeTargetLines target src header` puts the target's source.
+probeTargetSplice : String -> String -> List String -> Splice
+probeTargetSplice target src header
+  | splicesTarget target = spliceAfter header src
+  | otherwise = noSplice
 
 splicesTarget : String -> Bool
 splicesTarget target = baseOf target /= "core.mdk"
