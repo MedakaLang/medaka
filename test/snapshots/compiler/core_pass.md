@@ -1,5 +1,5 @@
 # META
-source_lines=135
+source_lines=156
 stages=DESUGAR,MARK
 # SOURCE
 import list.{reverse}
@@ -28,13 +28,17 @@ public export data CorePass c = CorePass {
 -- top-level functions the inliner and specializer must leave alone, beyond those a
 -- `@noinline` attribute marks.  [interpreted] says the Core is run as it leaves
 -- the passes, by the bytecode VM: no later compiler inlines a call, so the
--- inliner takes every small function (`core_opt_inline`, P6).
+-- inliner takes every small function (`core_opt_inline`, P6).  [jitted] says a
+-- JIT compiles the emitted code with call feedback, as V8 compiles WasmGC: it
+-- inlines a call through a known function itself, so the static-argument pass
+-- makes no copies, which would cost the module size and compile time.
 public export data PassConfig = PassConfig {
   lint : Bool,
   dumpAfter : List String,
   wholeProgram : Bool,
   noInline : List String,
   interpreted : Bool,
+  jitted : Bool,
 }
 
 -- The library default: unlinted, because library callers (tests, tools) lower
@@ -47,7 +51,13 @@ defaultPassConfig = PassConfig {
   wholeProgram = False,
   noInline = [],
   interpreted = False,
+  jitted = False,
 }
+
+-- [config] for a backend a JIT compiles (`jitted`).
+export
+asJitted : PassConfig -> PassConfig
+asJitted config = { config | jitted = True }
 
 -- A broken invariant found after pass [faultPass].
 public export data PassFault = PassFault {
@@ -75,6 +85,17 @@ lintSwitch None = Ok True
 lintSwitch (Some "1") = Ok True
 lintSwitch (Some "0") = Ok False
 lintSwitch (Some other) = Err "unknown value `\{other}`; valid values: 0, 1"
+
+-- The jitted switch an emit entry reads: `1` lowers as for a jitted backend
+-- (`PassConfig.jitted`), `0` off, unset off.  Any other value is an error naming
+-- the valid ones.  The TMC census sets it on its LLVM arm, so that both backends
+-- emit the same Core.
+export
+jittedSwitch : Option String -> Result String Bool
+jittedSwitch None = Ok False
+jittedSwitch (Some "1") = Ok True
+jittedSwitch (Some "0") = Ok False
+jittedSwitch (Some other) = Err "unknown value `\{other}`; valid values: 0, 1"
 
 -- A comma-separated dump request against a pipeline whose passes are
 -- [passNames].  Besides those names it may use `input` (the program before the
@@ -146,9 +167,11 @@ step config ctx acc pass =
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexp" false))))
 (DUse false (UseGroup ("ir" "core_lint") ((mem "lintProgram" false))))
 (DData Public "CorePass" ("c") ((variant "CorePass" (ConNamed (field "passName" (TyCon "String")) (field "passRun" (TyFun (TyVar "c") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))))) ())
-(DData Public "PassConfig" () ((variant "PassConfig" (ConNamed (field "lint" (TyCon "Bool")) (field "dumpAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeProgram" (TyCon "Bool")) (field "noInline" (TyApp (TyCon "List") (TyCon "String"))) (field "interpreted" (TyCon "Bool"))))) ())
+(DData Public "PassConfig" () ((variant "PassConfig" (ConNamed (field "lint" (TyCon "Bool")) (field "dumpAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeProgram" (TyCon "Bool")) (field "noInline" (TyApp (TyCon "List") (TyCon "String"))) (field "interpreted" (TyCon "Bool")) (field "jitted" (TyCon "Bool"))))) ())
 (DTypeSig true "defaultPassConfig" (TyCon "PassConfig"))
-(DFunDef false "defaultPassConfig" () (ERecordCreate "PassConfig" ((fa "lint" (EVar "False")) (fa "dumpAfter" (EListLit)) (fa "wholeProgram" (EVar "False")) (fa "noInline" (EListLit)) (fa "interpreted" (EVar "False")))))
+(DFunDef false "defaultPassConfig" () (ERecordCreate "PassConfig" ((fa "lint" (EVar "False")) (fa "dumpAfter" (EListLit)) (fa "wholeProgram" (EVar "False")) (fa "noInline" (EListLit)) (fa "interpreted" (EVar "False")) (fa "jitted" (EVar "False")))))
+(DTypeSig true "asJitted" (TyFun (TyCon "PassConfig") (TyCon "PassConfig")))
+(DFunDef false "asJitted" ((PVar "config")) (ERecordUpdate (EVar "config") ((fa "jitted" (EVar "True")))))
 (DData Public "PassFault" () ((variant "PassFault" (ConNamed (field "faultPass" (TyCon "String")) (field "faultMessage" (TyCon "String"))))) ())
 (DData Public "PassRun" () ((variant "PassRun" (ConNamed (field "program" (TyCon "CProgram")) (field "dumps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "faults" (TyApp (TyCon "List") (TyCon "PassFault")))))) ())
 (DTypeSig false "wantsDump" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -158,6 +181,11 @@ step config ctx acc pass =
 (DFunDef false "lintSwitch" ((PCon "Some" (PLit (LString "1")))) (EApp (EVar "Ok") (EVar "True")))
 (DFunDef false "lintSwitch" ((PCon "Some" (PLit (LString "0")))) (EApp (EVar "Ok") (EVar "False")))
 (DFunDef false "lintSwitch" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown value `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; valid values: 0, 1")))))
+(DTypeSig true "jittedSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "jittedSwitch" ((PCon "None")) (EApp (EVar "Ok") (EVar "False")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PLit (LString "1")))) (EApp (EVar "Ok") (EVar "True")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PLit (LString "0")))) (EApp (EVar "Ok") (EVar "False")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown value `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; valid values: 0, 1")))))
 (DTypeSig true "dumpSwitch" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dumpSwitch" ((PVar "passNames") (PVar "value")) (EBlock (DoLet false false (PVar "valid") (EBinOp "++" (EVar "passNames") (EListLit (ELit (LString "input")) (ELit (LString "all"))))) (DoLet false false (PVar "names") (EMatch (EVar "value") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "valid"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PCons (PVar "bad") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown pass name `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`; valid names: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "valid")))) (ELit (LString "")))))))))
 (DTypeSig true "runPasses" (TyFun (TyCon "PassConfig") (TyFun (TyVar "c") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyVar "c"))) (TyFun (TyCon "CProgram") (TyCon "PassRun"))))))
@@ -175,9 +203,11 @@ step config ctx acc pass =
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexp" false))))
 (DUse false (UseGroup ("ir" "core_lint") ((mem "lintProgram" false))))
 (DData Public "CorePass" ("c") ((variant "CorePass" (ConNamed (field "passName" (TyCon "String")) (field "passRun" (TyFun (TyVar "c") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))))) ())
-(DData Public "PassConfig" () ((variant "PassConfig" (ConNamed (field "lint" (TyCon "Bool")) (field "dumpAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeProgram" (TyCon "Bool")) (field "noInline" (TyApp (TyCon "List") (TyCon "String"))) (field "interpreted" (TyCon "Bool"))))) ())
+(DData Public "PassConfig" () ((variant "PassConfig" (ConNamed (field "lint" (TyCon "Bool")) (field "dumpAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeProgram" (TyCon "Bool")) (field "noInline" (TyApp (TyCon "List") (TyCon "String"))) (field "interpreted" (TyCon "Bool")) (field "jitted" (TyCon "Bool"))))) ())
 (DTypeSig true "defaultPassConfig" (TyCon "PassConfig"))
-(DFunDef false "defaultPassConfig" () (ERecordCreate "PassConfig" ((fa "lint" (EVar "False")) (fa "dumpAfter" (EListLit)) (fa "wholeProgram" (EVar "False")) (fa "noInline" (EListLit)) (fa "interpreted" (EVar "False")))))
+(DFunDef false "defaultPassConfig" () (ERecordCreate "PassConfig" ((fa "lint" (EVar "False")) (fa "dumpAfter" (EListLit)) (fa "wholeProgram" (EVar "False")) (fa "noInline" (EListLit)) (fa "interpreted" (EVar "False")) (fa "jitted" (EVar "False")))))
+(DTypeSig true "asJitted" (TyFun (TyCon "PassConfig") (TyCon "PassConfig")))
+(DFunDef false "asJitted" ((PVar "config")) (ERecordUpdate (EVar "config") ((fa "jitted" (EVar "True")))))
 (DData Public "PassFault" () ((variant "PassFault" (ConNamed (field "faultPass" (TyCon "String")) (field "faultMessage" (TyCon "String"))))) ())
 (DData Public "PassRun" () ((variant "PassRun" (ConNamed (field "program" (TyCon "CProgram")) (field "dumps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "faults" (TyApp (TyCon "List") (TyCon "PassFault")))))) ())
 (DTypeSig false "wantsDump" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -187,6 +217,11 @@ step config ctx acc pass =
 (DFunDef false "lintSwitch" ((PCon "Some" (PLit (LString "1")))) (EApp (EVar "Ok") (EVar "True")))
 (DFunDef false "lintSwitch" ((PCon "Some" (PLit (LString "0")))) (EApp (EVar "Ok") (EVar "False")))
 (DFunDef false "lintSwitch" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown value `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; valid values: 0, 1")))))
+(DTypeSig true "jittedSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "jittedSwitch" ((PCon "None")) (EApp (EVar "Ok") (EVar "False")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PLit (LString "1")))) (EApp (EVar "Ok") (EVar "True")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PLit (LString "0")))) (EApp (EVar "Ok") (EVar "False")))
+(DFunDef false "jittedSwitch" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown value `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; valid values: 0, 1")))))
 (DTypeSig true "dumpSwitch" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dumpSwitch" ((PVar "passNames") (PVar "value")) (EBlock (DoLet false false (PVar "valid") (EBinOp "++" (EVar "passNames") (EListLit (ELit (LString "input")) (ELit (LString "all"))))) (DoLet false false (PVar "names") (EMatch (EVar "value") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "valid"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PCons (PVar "bad") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown pass name `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`; valid names: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "valid")))) (ELit (LString "")))))))))
 (DTypeSig true "runPasses" (TyFun (TyCon "PassConfig") (TyFun (TyVar "c") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyVar "c"))) (TyFun (TyCon "CProgram") (TyCon "PassRun"))))))

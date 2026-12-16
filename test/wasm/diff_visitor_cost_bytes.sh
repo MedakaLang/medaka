@@ -55,12 +55,7 @@ DIST="$ROOT/playground/dist"
 # (pipeline 3111041284); the three concurrency pages add 142,383 as rendered by
 # render_docs.mjs, for 10,561,903. Same ~16% headroom: 10,561,903 * 1.16 ≈
 # 12,251,800, rounded down.
-# RETUNED again (PR #5628): the optimizer copies a function for the known
-# dictionaries and functions its callers pass (dictionary workers, static-argument
-# copies), so the compiler in playground.wasm is larger; the site measured
-# 12,600,232 bytes (CI run 49700021062). Same ~16% headroom: 12,600,232 * 1.16 ≈
-# 14,616,300, rounded down.
-SITE_BYTES_CEIL=14616000
+SITE_BYTES_CEIL=12250000
 
 NODE=node
 major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)

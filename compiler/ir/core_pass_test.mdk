@@ -22,6 +22,7 @@ import ir.core_pass.{
   PassRun(..),
   defaultPassConfig,
   dumpSwitch,
+  jittedSwitch,
   lintSwitch,
   runPasses,
 }
@@ -108,6 +109,15 @@ test "an input dump is the start program and all does not include it" =
         "input"
         (map fst (runPasses everyPass "ctx" passes emptyProgram).dumps)),
   ]
+
+test "the jitted switch accepts only 0 and 1, and unset is off" = expectAll [
+  expectEqual (Ok False) (jittedSwitch None),
+  expectEqual (Ok True) (jittedSwitch (Some "1")),
+  expectEqual (Ok False) (jittedSwitch (Some "0")),
+  expectEqual
+    (Err "unknown value `yes`; valid values: 0, 1")
+    (jittedSwitch (Some "yes")),
+]
 
 test "the lint switch accepts only 0 and 1, and unset is on" = expectAll [
   expectEqual (Ok True) (lintSwitch None),

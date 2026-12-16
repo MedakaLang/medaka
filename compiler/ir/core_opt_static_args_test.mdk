@@ -1,13 +1,17 @@
 import ir.core_ir.{CBind(..), CExpr(..), CProgram(..)}
-import ir.core_ir_lower.{noInlineFnNames}
+import ir.core_ir_lower.{
+  lowerProgramEmitChecked, noInlineFnNames, wholeProgramConfig
+}
+import ir.core_pass.{asJitted}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.core_opt_unfold.{renameCapturingLocals}
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
 import ir.core_walk.{bindName, rewriteProgram}
 import list.{indexed}
-import string.{drop, startsWith}
+import string.{contains, drop, startsWith}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
+import test.{expectAll, expectFalse, expectTrue}
 -- Sibling test module for `compiler/ir/core_opt_static_args.mdk`
 -- ([P-TEST-SIBLING]).  `passCase` lowers a source program, runs the pass, then
 -- `simplify`, and returns one binding before and after with the interpreter's
@@ -277,3 +281,26 @@ test "a copy calls its function's closed local function, moved to the top level 
     "(CLetGroup ((CBind \"go$passcase$0$lb$bddfb565fdb6c8ce\" (CClause ((PList) (PVar \"acc\")) (CVar \"acc\" AGlobal)) (CClause ((PCons (PVar \"y\") (PVar \"ys\")) (PVar \"acc\")) (CApp (CVar \"go$passcase$0$lb$bddfb565fdb6c8ce\" AGlobal) ((CVar \"ys\" AGlobal) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CVar \"acc\" AGlobal))) CallExact true)))) (CApp (CVar \"rev$passcase$1$lb$fca45d942\" AGlobal) ((CApp (CVar \"go$passcase$0$lb$bddfb565fdb6c8ce\" AGlobal) ((CVar \"xs\" AGlobal) (CList)) CallExact false) (CList)) CallExact true))"
     "9"
     (passCase "$static$0$mapRev" floatSrc)
+
+-- The body of `twice` after the whole emitting lowering of `mapSrc`, with the
+-- lowering jitted when [jitted] holds.
+emittedTwice : Bool -> String
+emittedTwice jitted =
+  let (_, body, _, _) =
+    passCaseWith
+      ""
+      (_ _ p => p)
+      (facts decls _ =>
+        lowerProgramEmitChecked
+          (if jitted then asJitted wholeProgramConfig else wholeProgramConfig)
+          facts
+          []
+          decls)
+      "twice"
+      mapSrc
+  body
+
+test "a jitted lowering makes no static-argument copy" = expectAll [
+  expectTrue (contains "$static$" (emittedTwice False)),
+  expectFalse (contains "$static$" (emittedTwice True)),
+]

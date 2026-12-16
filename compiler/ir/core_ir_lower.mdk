@@ -1100,6 +1100,7 @@ lowerProgramWithFactsConfigured config facts prog =
       pcNoInline = [],
       pcWholeProgram = False,
       pcInterpreted = False,
+      pcJitted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1131,6 +1132,7 @@ lowerTypedProgramConfigured config facts prog =
       pcNoInline = [],
       pcWholeProgram = False,
       pcInterpreted = False,
+      pcJitted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1474,6 +1476,7 @@ lowerProgramEmitPasses passes config linked facts pins prog =
       pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
       pcInterpreted = config.interpreted,
+      pcJitted = config.jitted,
       pcLinked = linked,
     }
     passes
@@ -1715,6 +1718,7 @@ data PassCtx = PassCtx {
   pcNoInline : List String,
   pcWholeProgram : Bool,
   pcInterpreted : Bool,
+  pcJitted : Bool,
   pcLinked : LinkedRows,
 }
 
@@ -1786,10 +1790,15 @@ emitPassesWith specialize =
         "simplify"
         (c p => typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
       -- a loop called with a known function calls a copy made for it, which
-      -- the second round then reduces
+      -- the second round then reduces; a jitted backend inlines such a call
+      -- itself (`PassConfig.jitted`)
       namedPass
         "specialize-static-args"
-        (c p => typedOnly c.pcLowering (specializeStaticArgs c.pcNoInline) p),
+        (c p =>
+          if c.pcJitted then
+            p
+          else
+            typedOnly c.pcLowering (specializeStaticArgs c.pcNoInline) p),
       -- a second round reads each callee as the first round left it, so a call
       -- of a function whose own calls were inlined is judged by that body, as
       -- GHC's simplifier iterates over unfoldings it has already simplified

@@ -45,6 +45,7 @@ import types.typecheck.{
   preludeReturnPosDictNames,
 }
 import types.tc_types.{DriveInputs(..)}
+import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{
   lowerProgramEmitConfigured,
 }
@@ -87,7 +88,7 @@ runEmit inputs resolved =
       ++ constrainedSigNames allDecls
   let input =
     makeWasmEmitInput RawUnchecked (runtimeDomain (externDecls runtimeDecls)) []
-  let config = wholeProgramConfigOfEnv ()
+  let config = asJitted (wholeProgramConfigOfEnv ())
   let cp =
     programOfRun
       (lowerProgramEmitConfigured

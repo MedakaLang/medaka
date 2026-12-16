@@ -33,6 +33,9 @@
 #     An unannotated polymorphic builder carries a `$dict` param ONLY here, which
 #     is how TMC once silently declined on every such builder while this census
 #     stayed green (archive/design/WASM-TMC-GAP-DESIGN.md).
+#     The LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
+#     emitter uses (`PassConfig.jitted`: no static-argument copies), so both
+#     backends decide TMC over the same Core.
 #
 # COVERAGE PINS: a fixture may declare `-- EXPECT-TMC: fn1 fn2 …` in its header.
 # Every pinned fn must appear (any mode) in BOTH backends' SHIPPING sets, else
@@ -76,13 +79,6 @@ else
   mkdir -p "$OUT"
 fi
 
-# A static-argument copy (`$static$<digest>$<function>`, compiler/ir/core_opt_static_args.mdk)
-# is named by a digest of its call site's template, binder ids included, and the two
-# backends' pipelines number binders differently: the same copy carries a different
-# digest in each. Both extractors therefore drop the digest, so a copy is compared as
-# the function it copies, with the mode its copies received.
-undigest_copies() { sed -E 's/\$static\$[0-9a-f]{16}\$/$static$/g'; }
-
 # extract_ll FILE — one "<fn> <mode>" line per TMC'd source function, sorted.
 extract_ll() {
   if grep -q '^; tmc: ' "$1"; then
@@ -91,7 +87,7 @@ extract_ll() {
     awk '/^define /{fn=$0; sub(/.*@/,"",fn); sub(/\(.*/,"",fn); cur=fn}
          /br label %trmcloop/{print cur " trmc"}
          /gdispexit[0-9]*:/{print cur " group-root"}' "$1"
-  fi | sed 's/^mdk_//' | undigest_copies | sort -u
+  fi | sed 's/^mdk_//' | sort -u
 }
 
 # extract_wat FILE — same contract for a WAT artifact.
@@ -103,7 +99,7 @@ extract_wat() {
            /\$l[.]tmcloop[.]0/{print cur " trmc"}' "$1"
       grep -o '(func \$[A-Za-z0-9_]*__disploop' "$1" \
         | sed 's/(func \$//; s/__disploop//; s/$/ group-root/'; }
-  fi | sed 's/^mdk_//' | undigest_copies | sort -u
+  fi | sed 's/^mdk_//' | sort -u
 }
 
 # extract_pair NAME — both artifacts already emitted to $OUT/NAME.{ll,wat}.
@@ -128,13 +124,13 @@ run_arm() {
   be="$1"; kind="$2"; name="$3"; fx="$4"
   if [ "$kind" = G ]; then
     if [ "$be" = llvm ]; then
-      emit_to llvm "$name" "$EMITTER" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
+      emit_to llvm "$name" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     else
       emit_to wasm "$name" "$WASM_MODS" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     fi
   elif [ "$be" = llvm ]; then
     emit_to llvm "$name" "$LLVM_ONE" "$fx"
-    emit_to llvm "$name.ship" "$EMITTER" "$RUNTIME" "$CORE" "$fx"
+    emit_to llvm "$name.ship" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$fx"
   else
     emit_to wasm "$name" "$WASM_ONE" "$fx"
     emit_to wasm "$name.ship" "$WASM_MODS" "$RUNTIME" "$CORE" "$fx"

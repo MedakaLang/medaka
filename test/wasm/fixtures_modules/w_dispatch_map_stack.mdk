@@ -15,11 +15,4 @@ firstOf : List Int -> Int
 firstOf [] = 0
 firstOf (x::_) = x
 
--- `mapAll` takes the function as a parameter and is never inlined, so the call
--- reaches the impl itself, not a copy specialized on the lambda
--- (`specialize-static-args`).
-@noinline
-mapAll : (Int -> Int) -> List Int -> List Int
-mapAll g xs = map g xs
-
-main = "head=" ++ intToString (firstOf (mapAll (x => x * 2) [1..2000000]))
+main = "head=" ++ intToString (firstOf (map (x => x * 2) [1..2000000]))

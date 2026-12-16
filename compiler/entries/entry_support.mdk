@@ -34,6 +34,7 @@ import ir.core_pass.{
   PassRun(..),
   defaultPassConfig,
   dumpSwitch,
+  jittedSwitch,
   lintSwitch,
 }
 import ir.core_ir_lower.{
@@ -1075,9 +1076,10 @@ sitePath (Some base) path =
 
 -- The pass configuration the two real emit entries run with. Each entry calls
 -- this once per process, since it reads the environment: `MEDAKA_CORE_LINT` (`1` on, `0` off; unset is on, unlike
--- `defaultPassConfig`, which library callers use unlinted) and `MEDAKA_DUMP_CORE_AFTER`
--- (comma-separated names of `emitPasses`, `input`, or `all`).  A value outside
--- those is a usage error naming the valid ones.
+-- `defaultPassConfig`, which library callers use unlinted), `MEDAKA_DUMP_CORE_AFTER`
+-- (comma-separated names of `emitPasses`, `input`, or `all`) and
+-- `MEDAKA_CORE_JITTED` (`1` lowers as for a jitted backend; unset is off).  A
+-- value outside those is a usage error naming the valid ones.
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () =
@@ -1091,12 +1093,18 @@ passConfigOfEnv () =
       "MEDAKA_DUMP_CORE_AFTER"
       (dumpSwitch emitPassNames (getEnv "MEDAKA_DUMP_CORE_AFTER"))
       []
+  let jittedOn =
+    switchOrFail
+      "MEDAKA_CORE_JITTED"
+      (jittedSwitch (getEnv "MEDAKA_CORE_JITTED"))
+      False
   PassConfig {
     lint = lintOn,
     dumpAfter = dumps,
     wholeProgram = False,
     noInline = [],
     interpreted = False,
+    jitted = jittedOn,
   }
 
 -- `passConfigOfEnv` for an entry that lowers the entire program being compiled,
