@@ -8,15 +8,17 @@ import types.publish.{TcDiag(..), tcCode, tcMsg}
 import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
 import types.tc_diag_text.{
   aliasArityMsg, ambiguousFieldMsg, backticked, calleeSpelling, derivableIface,
-  discardedValueFix, discardedValueMsg, fieldOfFunctionMsg, kindName,
-  locGoalKey, locKey, missingFieldMsg, noImplFoundMsg, optionOfOtherHint,
-  ordinalWord, overAppliedMsg, prependDiagOpt, quotedNames, renderCallArgs,
-  renderKindArrow, starSpelling, unboundVarMsg, undeclaredFieldMsg,
-  unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp, writtenDiag
+  discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
+  instanceQualifiersDifferMsg, kindName, locGoalKey, locKey, missingFieldMsg,
+  noImplFoundMsg, optionOfOtherHint, ordinalWord, overAppliedMsg,
+  prependDiagOpt, quotedNames, renderCallArgs, renderKindArrow, starSpelling,
+  unboundVarMsg, undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg,
+  wideAnnotateHelp, writtenDiag
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
 import types.tc_types.{Kind(..)}
+import string.{contains}
 
 siteA : Option Loc
 siteA = Some (Loc "probe.mdk" 3 1 3 9)
@@ -193,3 +195,17 @@ test "a tuple call hint renders a byte literal argument as its U8 value" =
   expectEqual
     (Some ["97", "2"])
     (renderCallArgs [ELit (LByte 97), ELit (LInt 2)])
+
+test "an instance whose head carries no authority says how a use forgets one" =
+  let str = tconBuiltin "String"
+  let listOf t = TApp (tconFrom (OriginModule "core") "List") t
+  expectAll [
+    expectTrue
+      (contains
+        "annotate the value at `String` to forget its authority, as in `(e : String)`, or the container holding it at its type, as in `(xs : List String)`"
+        (instanceQualifiersDifferMsg "Ord" [str] [str])),
+    expectTrue
+      (contains
+        "annotate the value at `List String` to forget its authority, as in `(e : List String)`, or the container holding it at its type, as in `(xs : List (List String))`"
+        (instanceQualifiersDifferMsg "Ord" [listOf str] [listOf str])),
+  ]
