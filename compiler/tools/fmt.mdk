@@ -32,6 +32,7 @@
 
 import frontend.ast.{DataVis(..), Variant(..), ConPayload(..), Decl(..)}
 import tools.printer.{
+  hiddenInSource,
   render,
   printDecl,
   printDataDeclCommented,
@@ -831,15 +832,28 @@ interpLitBody ((TInterpOpen _) :: ts) ((s, _) :: ps) = do
     (interpLitBody ts2 ps2)
 interpLitBody (_ :: ts) (_ :: ps) = interpLitBody ts ps
 
--- Whether each literal is triple-quoted or raw, paired with its source text
--- (empty for any other literal, which is never restored).
+-- Whether each literal is kept as written, paired with its source text (empty
+-- for any other literal, which is never restored).  A triple-quoted or raw
+-- literal is kept, and so is one that spells a character as `\u{...}` and
+-- holds no character the printer escapes: the printer writes a literal from
+-- its value, and a no-break space or a combining accent written raw reads as
+-- a different string.
 verbatimLitInfo : String -> List (Int, Int) -> List (Bool, String)
 verbatimLitInfo _ [] = []
 verbatimLitInfo src ((s, e) :: ls) =
-  let triple = isTripleStringAt src s || isRawStringAt src s
   -- Bound: one slice per literal, at ascending offsets of the same source string.
   -- lint-disable-next-line rule-reslice-in-loop
-  (triple, if triple then stringSlice s e src else "") :: verbatimLitInfo src ls
+  let text = stringSlice s e src
+  let keep =
+    isTripleStringAt src s
+      || isRawStringAt src s
+      || isSome (stringIndexOf "\\u{" text) && not (holdsHidden text)
+  (keep, if keep then text else "") :: verbatimLitInfo src ls
+
+-- A character the printer always escapes, written raw: such a literal is
+-- left to the printer, which escapes it.
+holdsHidden : String -> Bool
+holdsHidden text = any (c => hiddenInSource (charCode c)) (stringToChars text)
 
 -- Zip the original literal order against the formatted output's literal
 -- spans, keeping only the ones that need restoring.  A token-count mismatch
@@ -876,10 +890,13 @@ applyTripleGo ((s, e, raw) :: rest) out cursor acc =
 
 mayHaveRestorable : String -> Bool
 mayHaveRestorable src =
-  isSome (stringIndexOf "\"\"\"" src) || isSome (stringIndexOf "r\"" src)
+  isSome (stringIndexOf "\"\"\"" src)
+    || isSome (stringIndexOf "r\"" src)
+    || isSome (stringIndexOf "\\u{" src)
 
--- A source with no `"""` or `r"` substring has no triple-quoted or raw token,
--- so there is nothing to restore and both tokenizations are skipped.
+-- A source with no `"""`, `r"` or `\u{` substring has no literal to keep
+-- as written, so there is nothing to restore and both tokenizations are
+-- skipped.
 restoreVerbatimLiterals : String -> String -> String
 restoreVerbatimLiterals src formatted = match mayHaveRestorable src
   False => formatted

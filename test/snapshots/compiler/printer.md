@@ -1,5 +1,5 @@
 # META
-source_lines=3197
+source_lines=3198
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -1006,6 +1006,7 @@ byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 -- value, so this decides the spelling whatever the author wrote. The ranges
 -- are tests in the function, not a table: a top-level value of this module is
 -- initialised after the globals of modules that reach the printer.
+export
 hiddenInSource : Int -> Bool
 hiddenInSource n
   | n < 127 = n < 32
@@ -3578,7 +3579,7 @@ effAxesDoc axes =
 (DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
-(DTypeSig false "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65533))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))
@@ -4641,7 +4642,7 @@ effAxesDoc axes =
 (DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
-(DTypeSig false "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65533))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))

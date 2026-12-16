@@ -1002,6 +1002,7 @@ byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 -- value, so this decides the spelling whatever the author wrote. The ranges
 -- are tests in the function, not a table: a top-level value of this module is
 -- initialised after the globals of modules that reach the printer.
+export
 hiddenInSource : Int -> Bool
 hiddenInSource n
   | n < 127 = n < 32
