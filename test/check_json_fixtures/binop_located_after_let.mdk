@@ -1,0 +1,13 @@
+-- A comparison whose operands are applications is located at the comparison,
+-- not at the right-hand side of the let before it.
+data Fail = Fail Int
+
+mk : Int -> Result Fail Int
+mk n = Ok n
+
+same : Int -> Bool
+same n =
+  let input = n + 1
+  mk input == Ok input
+
+main = println (same 1)

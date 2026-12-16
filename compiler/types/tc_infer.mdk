@@ -1142,19 +1142,20 @@ inferBinopE : TcEnv -> String -> Expr -> Expr -> Ref Route -> Mono
 inferBinopE env op l r dref =
   let lt = infer env l
   let rt = infer env r
-  -- The binop node carries no `ELoc` (the parser wraps its operands), so its
-  -- own checks name the whole `l <op> r` span (l's start .. r's end): the
-  -- Num-obligation errors and the comparison/Eq/Ord `typeMismatch` binop
-  -- errors squiggle the operator expression rather than a lone operand.
+  -- The binop node carries no `ELoc`, so its own checks name the whole
+  -- `l <op> r` span (l's start .. r's end): the Num-obligation errors and the
+  -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
+  -- expression rather than a lone operand.
   let at = envAtIfSome (binopSpanLoc l r) env
   recordBinopGoals at.teDyn.dcModule op dref lt
   if op == "|>" then pipeOp at l r lt rt else inferBinop at.teDyn op lt rt
 
 -- Synthesize the whole-binop span from its operand Exprs: file + start of the
--- left operand, end of the right operand.  Falls back to whichever single
--- operand loc is available (None only when neither operand is ELoc-wrapped).
+-- left operand, end of the right operand.  An operand the parser leaves
+-- unwrapped, such as an application, spans its located parts.  Falls back to
+-- whichever single operand span is available (None only when neither has one).
 binopSpanLoc : Expr -> Expr -> Option Loc
-binopSpanLoc l r = match (exprLoc l, exprLoc r)
+binopSpanLoc l r = match (exprSpanLoc l, exprSpanLoc r)
   (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
   (Some ll, None) => Some ll
   (None, Some rr) => Some rr
