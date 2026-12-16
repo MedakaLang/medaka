@@ -490,8 +490,13 @@ abortNote backend code detail =
 startedNote : String -> String
 startedNote note = "\{note}; the abort happened while this test was running"
 
-notReachedNote : String -> String
-notReachedNote note = "\{note} before this test was reported"
+-- A test the run never reached did not fail: it did not run.  [culprit] is
+-- the test the run ended in, when one had started; its own row carries the
+-- abort, so this one only points at it.
+notReachedNote : Option String -> String -> String
+notReachedNote (Some culprit) _ =
+  "not run: the run ended in the earlier test `\{culprit}`"
+notReachedNote None note = "not run: the run ended before this test (\{note})"
 
 renderAll : ProbeBackend ->
   Streams ->
@@ -499,12 +504,30 @@ renderAll : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
+renderAll backend streams abort first tests =
+  renderFrom backend streams abort (culpritOf streams first tests) first tests
+
+-- The name of the test the run ended in: the one that started and left its
+-- fields incomplete.
+culpritOf : Streams -> Int -> List (String, Int, Expr) -> Option String
+culpritOf _ _ [] = None
+culpritOf (streams@(Streams chunks _)) i ((name, _, _) :: rest)
+  | startedTest chunks i && isNone (completeField chunks i "act") = Some name
+  | otherwise = culpritOf streams (i + 1) rest
+
+renderFrom : ProbeBackend ->
+  Streams ->
+  Abort ->
+  Option String ->
+  Int ->
+  List (String, Int, Expr) ->
+  List ExResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-renderAll _ _ _ _ [] = []
-renderAll backend streams abort i (_ :: rest) =
-  renderOne backend streams abort i
-    :: renderAll backend streams abort (i + 1) rest
+renderFrom _ _ _ _ _ [] = []
+renderFrom backend streams abort culprit i (_ :: rest) =
+  renderOne backend streams abort culprit i
+    :: renderFrom backend streams abort culprit (i + 1) rest
 
 -- How the probe ended: the runtime's abort line (empty when it wrote none) and
 -- the note that quotes it.
@@ -514,8 +537,8 @@ data Abort = Abort String String
 -- wrote to each stream while it ran.  The runtime writes its abort line to the
 -- stream of the test that died, after everything that test wrote; the note
 -- quotes it, so it is not shown again as the test's own.
-renderOne : ProbeBackend -> Streams -> Abort -> Int -> ExResult
-renderOne backend (Streams chunks errChunks) (Abort abort note) i =
+renderOne : ProbeBackend -> Streams -> Abort -> Option String -> Int -> ExResult
+renderOne backend (Streams chunks errChunks) (Abort abort note) culprit i =
   let errLines = printedIn errChunks i
   let own =
     if isNone (completeField chunks i "act") then
@@ -525,7 +548,7 @@ renderOne backend (Streams chunks errChunks) (Abort abort note) i =
   withPrinted
     (joinNl (printedIn chunks i))
     (joinNl own)
-    (verdictOf backend chunks note i)
+    (verdictOf backend chunks note culprit i)
 
 -- What test [i] wrote to a stream: the lines after its start tag.
 printedIn : List Chunk -> Int -> List String
@@ -544,13 +567,18 @@ withoutFirst line (l :: rest)
   | trimAscii l == line = rest
   | otherwise = l :: withoutFirst line rest
 
-verdictOf : ProbeBackend -> List Chunk -> String -> Int -> ExResult
-verdictOf backend chunks note i = match completeField chunks i "act"
+verdictOf : ProbeBackend ->
+  List Chunk ->
+  String ->
+  Option String ->
+  Int ->
+  ExResult
+verdictOf backend chunks note culprit i = match completeField chunks i "act"
   None =>
     if startedTest chunks i then
       Errored (startedNote note)
     else
-      Errored (notReachedNote note)
+      Errored (notReachedNote culprit note)
   Some actual =>
     fromFields
       backend

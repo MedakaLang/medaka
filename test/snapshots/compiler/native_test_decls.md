@@ -1,5 +1,5 @@
 # META
-source_lines=578
+source_lines=606
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
@@ -494,8 +494,13 @@ abortNote backend code detail =
 startedNote : String -> String
 startedNote note = "\{note}; the abort happened while this test was running"
 
-notReachedNote : String -> String
-notReachedNote note = "\{note} before this test was reported"
+-- A test the run never reached did not fail: it did not run.  [culprit] is
+-- the test the run ended in, when one had started; its own row carries the
+-- abort, so this one only points at it.
+notReachedNote : Option String -> String -> String
+notReachedNote (Some culprit) _ =
+  "not run: the run ended in the earlier test `\{culprit}`"
+notReachedNote None note = "not run: the run ended before this test (\{note})"
 
 renderAll : ProbeBackend ->
   Streams ->
@@ -503,12 +508,30 @@ renderAll : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
+renderAll backend streams abort first tests =
+  renderFrom backend streams abort (culpritOf streams first tests) first tests
+
+-- The name of the test the run ended in: the one that started and left its
+-- fields incomplete.
+culpritOf : Streams -> Int -> List (String, Int, Expr) -> Option String
+culpritOf _ _ [] = None
+culpritOf (streams@(Streams chunks _)) i ((name, _, _) :: rest)
+  | startedTest chunks i && isNone (completeField chunks i "act") = Some name
+  | otherwise = culpritOf streams (i + 1) rest
+
+renderFrom : ProbeBackend ->
+  Streams ->
+  Abort ->
+  Option String ->
+  Int ->
+  List (String, Int, Expr) ->
+  List ExResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-renderAll _ _ _ _ [] = []
-renderAll backend streams abort i (_ :: rest) =
-  renderOne backend streams abort i
-    :: renderAll backend streams abort (i + 1) rest
+renderFrom _ _ _ _ _ [] = []
+renderFrom backend streams abort culprit i (_ :: rest) =
+  renderOne backend streams abort culprit i
+    :: renderFrom backend streams abort culprit (i + 1) rest
 
 -- How the probe ended: the runtime's abort line (empty when it wrote none) and
 -- the note that quotes it.
@@ -518,8 +541,8 @@ data Abort = Abort String String
 -- wrote to each stream while it ran.  The runtime writes its abort line to the
 -- stream of the test that died, after everything that test wrote; the note
 -- quotes it, so it is not shown again as the test's own.
-renderOne : ProbeBackend -> Streams -> Abort -> Int -> ExResult
-renderOne backend (Streams chunks errChunks) (Abort abort note) i =
+renderOne : ProbeBackend -> Streams -> Abort -> Option String -> Int -> ExResult
+renderOne backend (Streams chunks errChunks) (Abort abort note) culprit i =
   let errLines = printedIn errChunks i
   let own =
     if isNone (completeField chunks i "act") then
@@ -529,7 +552,7 @@ renderOne backend (Streams chunks errChunks) (Abort abort note) i =
   withPrinted
     (joinNl (printedIn chunks i))
     (joinNl own)
-    (verdictOf backend chunks note i)
+    (verdictOf backend chunks note culprit i)
 
 -- What test [i] wrote to a stream: the lines after its start tag.
 printedIn : List Chunk -> Int -> List String
@@ -548,13 +571,18 @@ withoutFirst line (l :: rest)
   | trimAscii l == line = rest
   | otherwise = l :: withoutFirst line rest
 
-verdictOf : ProbeBackend -> List Chunk -> String -> Int -> ExResult
-verdictOf backend chunks note i = match completeField chunks i "act"
+verdictOf : ProbeBackend ->
+  List Chunk ->
+  String ->
+  Option String ->
+  Int ->
+  ExResult
+verdictOf backend chunks note culprit i = match completeField chunks i "act"
   None =>
     if startedTest chunks i then
       Errored (startedNote note)
     else
-      Errored (notReachedNote note)
+      Errored (notReachedNote culprit note)
   Some actual =>
     fromFields
       backend
@@ -659,14 +687,20 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "abortNote" ((PVar "backend") (PVar "code") (PVar "detail")) (EBlock (DoLet false false (PVar "suffix") (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "detail")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test run ended (probe exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))))))
 (DTypeSig false "startedNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "startedNote" ((PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; the abort happened while this test was running"))))
-(DTypeSig false "notReachedNote" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "notReachedNote" ((PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString " before this test was reported"))))
+(DTypeSig false "notReachedNote" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "notReachedNote" ((PCon "Some" (PVar "culprit")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "not run: the run ended in the earlier test `")) (EApp (EVar "$core.display") (EVar "culprit"))) (ELit (LString "`"))))
+(DFunDef false "notReachedNote" ((PCon "None") (PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "not run: the run ended before this test (")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ")"))))
 (DTypeSig false "renderAll" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult"))))))))
-(DFunDef false "renderAll" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderAll" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderAll" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "first") (PVar "tests")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EApp (EApp (EApp (EVar "culpritOf") (EVar "streams")) (EVar "first")) (EVar "tests"))) (EVar "first")) (EVar "tests")))
+(DTypeSig false "culpritOf" (TyFun (TyCon "Streams") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "culpritOf" (PWild PWild (PList)) (EVar "None"))
+(DFunDef false "culpritOf" ((PAs "streams" (PCon "Streams" (PVar "chunks") PWild)) (PVar "i") (PCons (PTuple (PVar "name") PWild PWild) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))))) (EApp (EVar "Some") (EVar "name")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "culpritOf") (EVar "streams")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "renderFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult")))))))))
+(DFunDef false "renderFrom" (PWild PWild PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DData Private "Abort" () ((variant "Abort" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "i"))))))
+(DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
+(DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "culprit") (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "culprit")) (EVar "i"))))))
 (DTypeSig false "printedIn" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "printedIn" ((PVar "chunks") (PVar "i")) (EMatch (EApp (EApp (EVar "lookupChunk") (EApp (EVar "startTag") (EVar "i"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") PWild)) () (EVar "lines")) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "withoutLast" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -675,8 +709,8 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "withoutFirst" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "withoutFirst" (PWild (PList)) (EListLit))
 (DFunDef false "withoutFirst" ((PVar "line") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (EVar "line")) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "withoutFirst") (EVar "line")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "verdictOf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "verdictOf" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "Errored") (EApp (EVar "startedNote") (EVar "note"))) (EApp (EVar "Errored") (EApp (EVar "notReachedNote") (EVar "note"))))) (arm (PCon "Some" (PVar "actual")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fromFields") (EVar "backend")) (EVar "note")) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "tag")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "msg")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "exp")))) (EVar "actual")))))
+(DTypeSig false "verdictOf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
+(DFunDef false "verdictOf" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "culprit") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "Errored") (EApp (EVar "startedNote") (EVar "note"))) (EApp (EVar "Errored") (EApp (EApp (EVar "notReachedNote") (EVar "culprit")) (EVar "note"))))) (arm (PCon "Some" (PVar "actual")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fromFields") (EVar "backend")) (EVar "note")) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "tag")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "msg")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "exp")))) (EVar "actual")))))
 (DTypeSig false "fromFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "ExResult"))))))))
 (DFunDef false "fromFields" (PWild PWild (PCon "Some" (PLit (LString "Pass"))) PWild (PCon "Some" (PVar "expected")) (PVar "actual")) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "fromFields" (PWild PWild (PCon "Some" (PLit (LString "Fail"))) (PCon "Some" (PVar "msg")) (PCon "Some" (PVar "expected")) (PVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EVar "msg")) (EVar "expected")) (EVar "actual")))
@@ -760,14 +794,20 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "abortNote" ((PVar "backend") (PVar "code") (PVar "detail")) (EBlock (DoLet false false (PVar "suffix") (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "detail")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test run ended (probe exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))))))
 (DTypeSig false "startedNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "startedNote" ((PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; the abort happened while this test was running"))))
-(DTypeSig false "notReachedNote" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "notReachedNote" ((PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString " before this test was reported"))))
+(DTypeSig false "notReachedNote" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "notReachedNote" ((PCon "Some" (PVar "culprit")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "not run: the run ended in the earlier test `")) (EApp (EVar "$core.display") (EVar "culprit"))) (ELit (LString "`"))))
+(DFunDef false "notReachedNote" ((PCon "None") (PVar "note")) (EBinOp "++" (EBinOp "++" (ELit (LString "not run: the run ended before this test (")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ")"))))
 (DTypeSig false "renderAll" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult"))))))))
-(DFunDef false "renderAll" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderAll" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderAll" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "first") (PVar "tests")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EApp (EApp (EApp (EVar "culpritOf") (EVar "streams")) (EVar "first")) (EVar "tests"))) (EVar "first")) (EVar "tests")))
+(DTypeSig false "culpritOf" (TyFun (TyCon "Streams") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "culpritOf" (PWild PWild (PList)) (EVar "None"))
+(DFunDef false "culpritOf" ((PAs "streams" (PCon "Streams" (PVar "chunks") PWild)) (PVar "i") (PCons (PTuple (PVar "name") PWild PWild) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))))) (EApp (EVar "Some") (EVar "name")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "culpritOf") (EVar "streams")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "renderFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult")))))))))
+(DFunDef false "renderFrom" (PWild PWild PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DData Private "Abort" () ((variant "Abort" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "i"))))))
+(DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
+(DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "culprit") (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "culprit")) (EVar "i"))))))
 (DTypeSig false "printedIn" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "printedIn" ((PVar "chunks") (PVar "i")) (EMatch (EApp (EApp (EVar "lookupChunk") (EApp (EVar "startTag") (EVar "i"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") PWild)) () (EVar "lines")) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "withoutLast" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -776,8 +816,8 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "withoutFirst" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "withoutFirst" (PWild (PList)) (EListLit))
 (DFunDef false "withoutFirst" ((PVar "line") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (EVar "line")) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "withoutFirst") (EVar "line")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "verdictOf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "verdictOf" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "Errored") (EApp (EVar "startedNote") (EVar "note"))) (EApp (EVar "Errored") (EApp (EVar "notReachedNote") (EVar "note"))))) (arm (PCon "Some" (PVar "actual")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fromFields") (EVar "backend")) (EVar "note")) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "tag")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "msg")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "exp")))) (EVar "actual")))))
+(DTypeSig false "verdictOf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
+(DFunDef false "verdictOf" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "culprit") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "Errored") (EApp (EVar "startedNote") (EVar "note"))) (EApp (EVar "Errored") (EApp (EApp (EVar "notReachedNote") (EVar "culprit")) (EVar "note"))))) (arm (PCon "Some" (PVar "actual")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fromFields") (EVar "backend")) (EVar "note")) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "tag")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "msg")))) (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "exp")))) (EVar "actual")))))
 (DTypeSig false "fromFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "ExResult"))))))))
 (DFunDef false "fromFields" (PWild PWild (PCon "Some" (PLit (LString "Pass"))) PWild (PCon "Some" (PVar "expected")) (PVar "actual")) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "fromFields" (PWild PWild (PCon "Some" (PLit (LString "Fail"))) (PCon "Some" (PVar "msg")) (PCon "Some" (PVar "expected")) (PVar "actual")) (EApp (EApp (EApp (EVar "Fail") (EVar "msg")) (EVar "expected")) (EVar "actual")))
