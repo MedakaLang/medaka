@@ -1,5 +1,7 @@
 import support.ordmap.{omEmpty, omInsert}
-import test.{Expectation, expectAll, expectEqual, labelFail}
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectTrue, labelFail
+}
 import frontend.ast.{Decl, Lit(..), Addr(..), noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -14,6 +16,7 @@ import ir.core_ir.{
   CallMode(..),
   CClause(..),
   CProgram(..),
+  DeclFacts(..),
   LinkedUnfolding(..),
   UnfoldTarget(..),
   Unfolding(..),
@@ -29,8 +32,10 @@ import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
   renameCapturingLocals,
+  unfoldingRows,
 }
 import ir.core_walk.{bindName}
+import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 -- Sibling test module for `compiler/ir/core_opt_unfold.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` is the pass test vehicle: it typechecks a source program, lowers it
@@ -736,3 +741,43 @@ withChar x = worker x 'b'
 chain x = withChar x
 main = chain 4
 """)
+
+-- The top-level bindings whose unfoldings a package built from [prog] publishes.
+publishedUnfoldings : CProgram -> List String
+publishedUnfoldings prog =
+  flatMap
+    ((row : LinkedUnfolding) => match row.luTarget
+      TopLevel name => [name]
+      _ => [])
+    (unfoldingRows [] prog)
+
+-- [prog] with [name] recorded as a binding the compiler made.
+markGenerated : String -> CProgram -> CProgram
+markGenerated name (prog@(CProgram binds ca ct impls mc facts)) =
+  match facts.factSymbolOrigins
+    None => prog
+    Some origins =>
+      let made = GeneratedOrigin "static-argument-worker" [name, "wrap"]
+      CProgram binds ca ct impls mc { facts |
+        factSymbolOrigins =
+          Some ({ origins | functions = omInsert name made origins.functions }),
+      }
+
+test "an unfolding that forwards to a binding the compiler made is not published" =
+  let (decls, facts) =
+    elaboratedWith
+      prelude
+      "passcase"
+      """
+helper : Int -> Int
+helper x = unMoney (Money x)
+wrap : Int -> Int
+wrap x = helper x
+main = wrap 1
+"""
+  let prog = lowerTypedProgramWith facts decls
+  expectAll [
+    expectTrue (any (== "wrap") (publishedUnfoldings prog)),
+    expectFalse
+      (any (== "wrap") (publishedUnfoldings (markGenerated "helper" prog))),
+  ]

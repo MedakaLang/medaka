@@ -1227,6 +1227,7 @@ fieldReadsHeld W -- list of field reads and record updates awaiting their receiv
 fileBoundCandidates W -- list of values awaiting the row their slot ends with; not keyed
 fileValueFlows - -- windowed list of value flows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef
+funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef, same key and scope; emptied by every whole-table write
 funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
 heldLiveGoalsRef W -- list of goals; not keyed
@@ -1247,6 +1248,7 @@ mcLoc - -- one Option Loc value, the span of the innermost construct around the 
 methodAliasEntriesRef W -- OrdMap keyed by the alias method spelling (`A.mth`) of this module`s own imports
 methodDispatchIdxByIdRef W -- assoc list keyed ((IfaceRef, String), Int): interface identity carries the origin, so same-spelled interfaces do not collide
 methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface identity and method name)
+methodPredicateSlotsMemoRef W -- first-match memo over methodPredicateSlotsRef, same key and scope; emptied by every whole-table write
 methodScopeCtxRef W -- one Option of (decls, ordinal); not keyed
 methodScopeMemoRef W -- OrdMap keyed by the spellings this module has read; per module
 methodSiteFns W -- OrdMap keyed by function name inside this module`s own record

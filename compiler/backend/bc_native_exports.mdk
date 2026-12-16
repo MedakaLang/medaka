@@ -300,6 +300,7 @@ libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
             None => [Dead name]
     Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
       Some "dictionary-worker" => [Specialised]
+      Some "static-argument-worker" => [Specialised]
       Some _ => [Lifted]
       None => []
     _ => []
@@ -310,13 +311,15 @@ rowArity (PackageFunction arity) = arity
 rowArity PackageGlobal = 0
 
 -- The family of a copy of a library binding that stays in bytecode, a
--- `dictionary-worker` or a `lifted-local`.
+-- `dictionary-worker`, a `static-argument-worker` or a `lifted-local`.
 libraryCopy : List String -> DeclFacts -> String -> Option String
 libraryCopy libs facts name = match originOf facts name
   Some (GeneratedOrigin family _) => do
     mid <- generatedSource facts family name
     if isLibrary libs mid
-      && elem family ["dictionary-worker", "lifted-local"] then
+      && elem family [
+        "dictionary-worker", "static-argument-worker", "lifted-local"
+      ] then
       Some family
     else
       None
@@ -452,7 +455,9 @@ outsideRefPairs libs (CProgram binds _ _ impls _ facts) =
       impls
 
 -- The module a generated binding was made from: a `lifted-local` name is
--- `<local>$<module>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`.
+-- `<local>$<module>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`;
+-- a static-argument worker's origin names, after itself, the function it was
+-- copied or floated out of.
 generatedSource : DeclFacts -> String -> String -> Option String
 generatedSource _ "lifted-local" name = match reverse (S.split "$" name)
   "lb" :: _ :: mid :: _ => Some mid
@@ -462,6 +467,9 @@ generatedSource facts "dictionary-worker" name = do
   colon <- S.indexOf ":" rest
   width <- S.toInt (S.take colon rest)
   Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
+generatedSource facts "static-argument-worker" name = match originOf facts name
+  Some (GeneratedOrigin _ [_, source]) => Some (originModule facts source)
+  _ => None
 generatedSource _ _ _ = None
 
 -- A binding's owning module, or the module a generated binding came from.

@@ -23,7 +23,6 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  addMethodPredicateSlots,
   methodPredicateSlotsFor,
   OverlayHit(..),
   PredicateSlotArgs(..),
@@ -2151,7 +2150,10 @@ setMethodPredicateSlotEntry : ModuleCtx ->
   List MethodPredicateSlot ->
   Unit
 setMethodPredicateSlotEntry mctx key slots =
-  addMethodPredicateSlots mctx.mcCells key slots
+  mctx.mcCells.methodPredicateSlotsRef :=
+    (key, slots) :: mctx.mcCells.methodPredicateSlotsRef.value
+  mctx.mcCells.methodPredicateSlotsMemoRef :=
+    omInsert key (Some slots) mctx.mcCells.methodPredicateSlotsMemoRef.value
 
 methodPredicateSlotsOfType : ModuleCtx ->
   List String ->

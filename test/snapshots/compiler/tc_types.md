@@ -1,5 +1,5 @@
 # META
-source_lines=3974
+source_lines=3962
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1350,18 +1350,6 @@ setMethodPredicateSlots cells rows =
   cells.methodPredicateSlotsRef := rows
   cells.methodPredicateSlotsMemoRef := omEmpty
 
--- Add a row in front of a module's method predicate-slot table.
-export
-addMethodPredicateSlots : ModuleCells ->
-  String ->
-  List MethodPredicateSlot ->
-  Unit
-addMethodPredicateSlots cells key slots =
-  cells.methodPredicateSlotsRef :=
-    (key, slots) :: cells.methodPredicateSlotsRef.value
-  cells.methodPredicateSlotsMemoRef :=
-    omInsert key (Some slots) cells.methodPredicateSlotsMemoRef.value
-
 -- The first row of [key] in a module's method predicate-slot table.
 export
 methodPredicateSlotsFor : ModuleCells ->
@@ -2429,7 +2417,7 @@ public export data ModuleCells = ModuleCells {
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),
   methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot)),
-  methodPredicateSlotsMemoRef : Ref (OrdMap (Option (List MethodPredicateSlot))),  -- first-match lookups over methodPredicateSlotsRef; written only through setMethodPredicateSlots, addMethodPredicateSlots and methodPredicateSlotsFor
+  methodPredicateSlotsMemoRef : Ref (OrdMap (Option (List MethodPredicateSlot))),  -- first-match lookups over methodPredicateSlotsRef; written only through setMethodPredicateSlots, tc_decls.setMethodPredicateSlotEntry and methodPredicateSlotsFor
   currentFn : Ref String,
   currentImplBody : Ref Bool,
   methodSiteFns : Ref (OrdMap (List Mono)),
@@ -4086,8 +4074,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "funConstraintDeclaredFor" ((PVar "cells") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef") "value")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "found")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef") "value")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "setMethodPredicateSlots" (TyFun (TyCon "ModuleCells") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))) (TyCon "Unit"))))
 (DFunDef false "setMethodPredicateSlots" ((PVar "cells") (PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsRef")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EVar "omEmpty")))))
-(DTypeSig true "addMethodPredicateSlots" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyCon "Unit")))))
-(DFunDef false "addMethodPredicateSlots" ((PVar "cells") (PVar "key") (PVar "slots")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsRef")) (EBinOp "::" (ETuple (EVar "key") (EVar "slots")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EVar "Some") (EVar "slots"))) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value"))))))
 (DTypeSig true "methodPredicateSlotsFor" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
 (DFunDef false "methodPredicateSlotsFor" ((PVar "cells") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "found")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "predicateSlotIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex")))
@@ -4397,8 +4383,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "funConstraintDeclaredFor" ((PVar "cells") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef") "value")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "found")) (EFieldAccess (EFieldAccess (EVar "cells") "funConstraintDeclaredMemoRef") "value")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "setMethodPredicateSlots" (TyFun (TyCon "ModuleCells") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))) (TyCon "Unit"))))
 (DFunDef false "setMethodPredicateSlots" ((PVar "cells") (PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsRef")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EVar "omEmpty")))))
-(DTypeSig true "addMethodPredicateSlots" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyCon "Unit")))))
-(DFunDef false "addMethodPredicateSlots" ((PVar "cells") (PVar "key") (PVar "slots")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsRef")) (EBinOp "::" (ETuple (EVar "key") (EVar "slots")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EVar "Some") (EVar "slots"))) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value"))))))
 (DTypeSig true "methodPredicateSlotsFor" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))
 (DFunDef false "methodPredicateSlotsFor" ((PVar "cells") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "found")) (EFieldAccess (EFieldAccess (EVar "cells") "methodPredicateSlotsMemoRef") "value")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "predicateSlotIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "PredicateSlotIndex")))

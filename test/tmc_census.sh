@@ -76,6 +76,13 @@ else
   mkdir -p "$OUT"
 fi
 
+# A static-argument copy (`$static$<digest>$<function>`, compiler/ir/core_opt_static_args.mdk)
+# is named by a digest of its call site's template, binder ids included, and the two
+# backends' pipelines number binders differently: the same copy carries a different
+# digest in each. Both extractors therefore drop the digest, so a copy is compared as
+# the function it copies, with the mode its copies received.
+undigest_copies() { sed -E 's/\$static\$[0-9a-f]{16}\$/$static$/g'; }
+
 # extract_ll FILE — one "<fn> <mode>" line per TMC'd source function, sorted.
 extract_ll() {
   if grep -q '^; tmc: ' "$1"; then
@@ -84,7 +91,7 @@ extract_ll() {
     awk '/^define /{fn=$0; sub(/.*@/,"",fn); sub(/\(.*/,"",fn); cur=fn}
          /br label %trmcloop/{print cur " trmc"}
          /gdispexit[0-9]*:/{print cur " group-root"}' "$1"
-  fi | sed 's/^mdk_//' | sort -u
+  fi | sed 's/^mdk_//' | undigest_copies | sort -u
 }
 
 # extract_wat FILE — same contract for a WAT artifact.
@@ -96,7 +103,7 @@ extract_wat() {
            /\$l[.]tmcloop[.]0/{print cur " trmc"}' "$1"
       grep -o '(func \$[A-Za-z0-9_]*__disploop' "$1" \
         | sed 's/(func \$//; s/__disploop//; s/$/ group-root/'; }
-  fi | sed 's/^mdk_//' | sort -u
+  fi | sed 's/^mdk_//' | undigest_copies | sort -u
 }
 
 # extract_pair NAME — both artifacts already emitted to $OUT/NAME.{ll,wat}.

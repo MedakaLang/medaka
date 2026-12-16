@@ -99,6 +99,7 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
         byKey = omEmpty,
         copied = 0,
         copiedFrom = omEmpty,
+        sources = omEmpty,
       }
       let table = targetTable noInline binds impls
       let arities = arityTable binds
@@ -106,17 +107,27 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
       let entries = map (rewriteEntry table arities made facts) impls
       let floated =
         flatMap
-          (key => optionOr [] (map (t => t.tgFloated) (omLookup key table)))
+          (key =>
+            map
+              (b => (b, key))
+              (optionOr [] (map (t => t.tgFloated) (omLookup key table))))
           (omKeys (!made).copiedFrom)
-      let workers = floated ++ reverse (!made).workers
+      let copies =
+        map
+          (w => (w, optionOr "" (omLookup (bindName w) (!made).sources)))
+          (reverse (!made).workers)
+      let workers = floated ++ copies
       let functions =
         fold
-          (acc worker =>
+          (acc (worker, source) =>
             let name = bindName worker
-            omInsert name (GeneratedOrigin "static-argument-worker" [name]) acc)
+            omInsert
+              name
+              (GeneratedOrigin "static-argument-worker" [name, source])
+              acc)
           origins.functions
           workers
-      CProgram (rewritten ++ workers) ca ct entries mc { facts |
+      CProgram (rewritten ++ map fst workers) ca ct entries mc { facts |
         factSymbolOrigins = Some ({ origins | functions = functions }),
       }
 
@@ -460,6 +471,7 @@ data Made = Made {
   byKey : OrdMap String,
   copied : Int,
   copiedFrom : OrdMap Unit,
+  sources : OrdMap String,
 }
 
 -- A known function passed in a static position: what each application of the
@@ -687,6 +699,7 @@ workerFor made tgt p value =
         made := { m |
           workers = worker :: m.workers,
           copiedFrom = omInsert tgt.tgName () m.copiedFrom,
+          sources = omInsert name tgt.tgName m.sources,
           byKey = omInsert key name m.byKey,
           copied = m.copied + size,
         }

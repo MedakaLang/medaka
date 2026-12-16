@@ -1,5 +1,4 @@
 addFunConstraintDeclared : ModuleCells -> String -> CDeclaredPrefix -> Unit
-addMethodPredicateSlots : ModuleCells -> String -> List MethodPredicateSlot -> Unit
 drivePrelude : DriveInputs -> List Decl -> Ns -> String -> Option NameRef
 driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
 dynFor : ModuleCtx -> DynCtx
