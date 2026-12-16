@@ -1,5 +1,5 @@
 # META
-source_lines=596
+source_lines=638
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-stdlib-reimpl: a top-level function that reimplements an exported stdlib function under another name (same declared signature) (STYLE §7a).
@@ -12,7 +12,8 @@ import frontend.ast.{
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{
-  escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup
+  escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup,
+  isEmptyL
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
 import path as P
@@ -36,6 +37,7 @@ import tools.lint_core.{
 }
 import tools.lint_shared.{
   appSpineOf,
+  childExprs,
   clausesOf,
   dedupeNamesLoc,
   stdlibModuleOfFile,
@@ -58,7 +60,7 @@ rule =
       summary =
         "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)",
       doc =
-        "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib",
+        "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib",
       category = Style,
       scope = Universal,
       ratchet = Baselined,
@@ -249,10 +251,50 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
         (filterList (relaxesOnto name) names))
         None => []
         Some (modName, stdName) =>
-          if isDelegationOf prog name modName stdName then
+          if isDelegationOf prog name modName stdName
+            || buildsOn prog name stdName then
             []
           else
             [stdlibFinding name modName stdName loc]
+
+-- A def that calls `stdName` as one part of a larger body builds on it rather
+-- than reimplementing it: `errorLines text = filter keep (lines text)` keeps
+-- only some of the lines.  The call must sit below the body's root, so a
+-- forwarding call, a flipped one (`startsWithFlip s pre = startsWith pre s`,
+-- the #2312 class) or one with a literal argument is still the stdlib
+-- function under another name.  A name the file defines itself is not the
+-- stdlib one, so a recursive `reverse` still reimplements `reverse`.  A
+-- wrapper that does no real work around the call (`count s + 0`) passes as
+-- building on it; nothing short of evaluating the body tells it apart.  A
+-- reference through a module alias counts, so `S.lines` under
+-- `import string as S` is `lines`; lint has no resolver to
+-- tell a local `lines` apart, and a file that defines its own is not calling
+-- the stdlib one either way.
+buildsOn : List Decl -> String -> String -> Bool
+buildsOn prog name stdName =
+  isEmptyL (clausesOf stdName prog)
+    && anyList ((_, body) => callsBelowRoot stdName body) (clausesOf name prog)
+
+callsBelowRoot : String -> Expr -> Bool
+callsBelowRoot stdName body =
+  let (headE, _) = appSpineOf body
+  not (refersTo stdName headE) && mentionsStd stdName body
+
+mentionsStd : String -> Expr -> Bool
+mentionsStd stdName e =
+  refersTo stdName e || anyList (mentionsStd stdName) (childExprs (stripELoc e))
+
+refersTo : String -> Expr -> Bool
+refersTo stdName e = match stripELoc e
+  EVar n => n == stdName
+  EFieldAccess q field _ => field == stdName && isModuleRef q
+  _ => False
+
+-- A qualifier spelled as a capitalised name, as a module alias is (`S.lines`).
+isModuleRef : Expr -> Bool
+isModuleRef q = match stripELoc q
+  EVar m => m /= "" && isUpperAscii (charAt 0 m)
+  _ => False
 
 -- ── delegation exemption (#2620) ────────────────────────────────────────────
 -- A delegation (`take n xs = List.take n xs`) reimplements nothing — it is a
@@ -603,14 +645,14 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "qualifierSource" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
 (DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
 (DTypeSig false "ruleStdlibReimpl" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EVar "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "prog"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EVar "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
 (DTypeSig false "localTyNamesL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -640,7 +682,17 @@ indexInGo x (y :: ys) i
 (DTypeSig false "mentionsLocalTy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "mentionsLocalTy" ((PVar "locals") (PVar "ty")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "locals")))) (EApp (EVar "tyNamesOf") (EVar "ty"))))
 (DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "prog")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DTypeSig false "buildsOn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "buildsOn" ((PVar "prog") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesOf") (EVar "stdName")) (EVar "prog"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")))))
+(DTypeSig false "callsBelowRoot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "callsBelowRoot" ((PVar "stdName") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") PWild) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "headE"))) (EApp (EApp (EVar "mentionsStd") (EVar "stdName")) (EVar "body"))))))
+(DTypeSig false "mentionsStd" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "mentionsStd" ((PVar "stdName") (PVar "e")) (EBinOp "||" (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "e")) (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsStd") (EVar "stdName"))) (EApp (EVar "childExprs") (EApp (EVar "stripELoc") (EVar "e"))))))
+(DTypeSig false "refersTo" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "refersTo" ((PVar "stdName") (PVar "e")) (EMatch (EApp (EVar "stripELoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "stdName"))) (arm (PCon "EFieldAccess" (PVar "q") (PVar "field") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "field") (EVar "stdName")) (EApp (EVar "isModuleRef") (EVar "q")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isModuleRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isModuleRef" ((PVar "q")) (EMatch (EApp (EVar "stripELoc") (EVar "q")) (arm (PCon "EVar" (PVar "m")) () (EBinOp "&&" (EBinOp "/=" (EVar "m") (ELit (LString ""))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (ELit (LInt 0))) (EVar "m"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isDelegationOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "isDelegationOf" ((PVar "prog") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EApp (EVar "localNameForStdlib") (EVar "prog")) (EVar "modName")) (EVar "stdName")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "soleClauseOf") (EVar "name")) (EVar "prog")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))))))
 (DTypeSig false "soleClauseOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
@@ -749,14 +801,14 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "qualifierSource" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
 (DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
 (DTypeSig false "ruleStdlibReimpl" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EDictApp "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "prog"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EDictApp "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
 (DTypeSig false "localTyNamesL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -786,7 +838,17 @@ indexInGo x (y :: ys) i
 (DTypeSig false "mentionsLocalTy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "mentionsLocalTy" ((PVar "locals") (PVar "ty")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "locals")))) (EApp (EVar "tyNamesOf") (EVar "ty"))))
 (DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "prog")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DTypeSig false "buildsOn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "buildsOn" ((PVar "prog") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesOf") (EVar "stdName")) (EVar "prog"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")))))
+(DTypeSig false "callsBelowRoot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "callsBelowRoot" ((PVar "stdName") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") PWild) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "headE"))) (EApp (EApp (EVar "mentionsStd") (EVar "stdName")) (EVar "body"))))))
+(DTypeSig false "mentionsStd" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "mentionsStd" ((PVar "stdName") (PVar "e")) (EBinOp "||" (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "e")) (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsStd") (EVar "stdName"))) (EApp (EVar "childExprs") (EApp (EVar "stripELoc") (EVar "e"))))))
+(DTypeSig false "refersTo" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "refersTo" ((PVar "stdName") (PVar "e")) (EMatch (EApp (EVar "stripELoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "stdName"))) (arm (PCon "EFieldAccess" (PVar "q") (PVar "field") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "field") (EVar "stdName")) (EApp (EVar "isModuleRef") (EVar "q")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "isModuleRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isModuleRef" ((PVar "q")) (EMatch (EApp (EVar "stripELoc") (EVar "q")) (arm (PCon "EVar" (PVar "m")) () (EBinOp "&&" (EBinOp "/=" (EVar "m") (ELit (LString ""))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (ELit (LInt 0))) (EVar "m"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isDelegationOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "isDelegationOf" ((PVar "prog") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EApp (EVar "localNameForStdlib") (EVar "prog")) (EVar "modName")) (EVar "stdName")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "soleClauseOf") (EVar "name")) (EVar "prog")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))))))
 (DTypeSig false "soleClauseOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))

@@ -8,7 +8,8 @@ import frontend.ast.{
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{
-  escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup
+  escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup,
+  isEmptyL
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
 import path as P
@@ -32,6 +33,7 @@ import tools.lint_core.{
 }
 import tools.lint_shared.{
   appSpineOf,
+  childExprs,
   clausesOf,
   dedupeNamesLoc,
   stdlibModuleOfFile,
@@ -54,7 +56,7 @@ rule =
       summary =
         "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)",
       doc =
-        "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib",
+        "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib",
       category = Style,
       scope = Universal,
       ratchet = Baselined,
@@ -245,10 +247,50 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
         (filterList (relaxesOnto name) names))
         None => []
         Some (modName, stdName) =>
-          if isDelegationOf prog name modName stdName then
+          if isDelegationOf prog name modName stdName
+            || buildsOn prog name stdName then
             []
           else
             [stdlibFinding name modName stdName loc]
+
+-- A def that calls `stdName` as one part of a larger body builds on it rather
+-- than reimplementing it: `errorLines text = filter keep (lines text)` keeps
+-- only some of the lines.  The call must sit below the body's root, so a
+-- forwarding call, a flipped one (`startsWithFlip s pre = startsWith pre s`,
+-- the #2312 class) or one with a literal argument is still the stdlib
+-- function under another name.  A name the file defines itself is not the
+-- stdlib one, so a recursive `reverse` still reimplements `reverse`.  A
+-- wrapper that does no real work around the call (`count s + 0`) passes as
+-- building on it; nothing short of evaluating the body tells it apart.  A
+-- reference through a module alias counts, so `S.lines` under
+-- `import string as S` is `lines`; lint has no resolver to
+-- tell a local `lines` apart, and a file that defines its own is not calling
+-- the stdlib one either way.
+buildsOn : List Decl -> String -> String -> Bool
+buildsOn prog name stdName =
+  isEmptyL (clausesOf stdName prog)
+    && anyList ((_, body) => callsBelowRoot stdName body) (clausesOf name prog)
+
+callsBelowRoot : String -> Expr -> Bool
+callsBelowRoot stdName body =
+  let (headE, _) = appSpineOf body
+  not (refersTo stdName headE) && mentionsStd stdName body
+
+mentionsStd : String -> Expr -> Bool
+mentionsStd stdName e =
+  refersTo stdName e || anyList (mentionsStd stdName) (childExprs (stripELoc e))
+
+refersTo : String -> Expr -> Bool
+refersTo stdName e = match stripELoc e
+  EVar n => n == stdName
+  EFieldAccess q field _ => field == stdName && isModuleRef q
+  _ => False
+
+-- A qualifier spelled as a capitalised name, as a module alias is (`S.lines`).
+isModuleRef : Expr -> Bool
+isModuleRef q = match stripELoc q
+  EVar m => m /= "" && isUpperAscii (charAt 0 m)
+  _ => False
 
 -- ── delegation exemption (#2620) ────────────────────────────────────────────
 -- A delegation (`take n xs = List.take n xs`) reimplements nothing — it is a
