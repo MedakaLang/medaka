@@ -16,8 +16,9 @@ ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 A subject may also be a UTF-8 byte buffer rather than a `String`:
 `isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
 UTF-8, so a pattern means the same on the bytes as on their decoded text.
-A byte that starts no valid sequence reads as U+FFFD, one byte long, as
-`string.fromUtf8` decodes it.
+Bytes that are not valid UTF-8 read as U+FFFD, one for each maximal
+invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
+is a sequence cut off after its first bytes.
 
 `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
 suits a pattern written as a literal. A top-level binding is evaluated

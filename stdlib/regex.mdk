@@ -14,8 +14,9 @@
    A subject may also be a UTF-8 byte buffer rather than a `String`:
    `isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
    UTF-8, so a pattern means the same on the bytes as on their decoded text.
-   A byte that starts no valid sequence reads as U+FFFD, one byte long, as
-   `string.fromUtf8` decodes it.
+   Bytes that are not valid UTF-8 read as U+FFFD, one for each maximal
+   invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
+   is a sequence cut off after its first bytes.
 
    `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
    suits a pattern written as a literal. A top-level binding is evaluated
@@ -1329,9 +1330,10 @@ replacementCode : Int
 replacementCode = 65533
 
 -- The codepoint of the UTF-8 sequence at `at`, reading no byte at or past
--- `hi`, and its length. A byte that starts no valid sequence (a stray
--- continuation byte, an overlong form, a surrogate, a cut-off sequence) is
--- U+FFFD and one byte long, as `string.fromUtf8` decodes it.
+-- `hi`, and its length. A sequence that is not valid (a stray continuation
+-- byte, an overlong form, a surrogate, a cut-off sequence) is U+FFFD as long
+-- as its maximal subpart, as `string.fromUtf8` decodes it: the bytes already
+-- accepted when it failed, and one byte when it failed on its lead.
 utf8At : Bytes -> Int -> Int -> (Int, Int)
 utf8At bytes at hi =
   let b0 = byteAt bytes at
@@ -1365,20 +1367,24 @@ utf8At bytes at hi =
 utf8Seq : Bytes -> Int -> Int -> Int -> Int -> Int -> Int -> (Int, Int)
 utf8Seq bytes at hi width lead low high =
   let b1 = if at + 1 < hi then byteAt bytes (at + 1) else -1
-  if at + width > hi || b1 < low || b1 > high then
+  let end = min (at + width) hi
+  if b1 < low || b1 > high then
     (replacementCode, 1)
-  else match continued bytes (at + 2) (at + width) (lead * 64 + b1 % 64)
-    Some code => (code, width)
-    None => (replacementCode, 1)
+  else match continued bytes (at + 2) end (lead * 64 + b1 % 64)
+    Ok code if end == at + width => (code, width)
+    Ok _ => (replacementCode, end - at)
+    Err stop => (replacementCode, stop - at)
 
-continued : Bytes -> Int -> Int -> Int -> Option Int
+-- The code the continuation bytes `[from, end)` complete, or the offset of
+-- the first that is not one.
+continued : Bytes -> Int -> Int -> Int -> Result Int Int
 continued bytes from end = go from
   where
     go at acc
-      | at >= end = Some acc
+      | at >= end = Ok acc
       | otherwise =
         let b = byteAt bytes at
-        if b < 128 || b > 191 then None else go (at + 1) (acc * 64 + b % 64)
+        if b < 128 || b > 191 then Err at else go (at + 1) (acc * 64 + b % 64)
 
 -- The bytes of `bytes[from..to)`.
 bytesIn : Bytes -> Int -> Int -> Array Int
@@ -1894,12 +1900,15 @@ searchBytesGrowing re bytes lo hi w0 = go w0
 -- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (mustCompile "é+") (B.encodeUtf8 "caféé!") 0 8)
 -- Some (3, 7, "éé")
 
--- A byte that starts no valid sequence is U+FFFD, one byte long, and `.`
--- matches it as it matches any character.
+-- A byte that starts no valid sequence is U+FFFD, and `.` matches it as it
+-- matches any character. A sequence cut off after its first bytes is one
+-- U+FFFD, as `string.fromUtf8` reads it.
 -- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some (0, 3)
 -- > map (m => (m : Match).start) (findBytes (mustCompile "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some 1
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]) 0 4)
+-- Some (0, 4)
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.

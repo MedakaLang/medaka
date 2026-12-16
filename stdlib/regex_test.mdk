@@ -328,6 +328,24 @@ prop "a byte search finds the text a string search finds, at its byte offset" (x
             onText)
     fromPatterns
 
+-- Pieces of bytes, valid and not: a stray continuation byte, a lead with no
+-- continuation, and a sequence cut off after its first two bytes.
+invalidPieces : List (List Int)
+invalidPieces = [[97], [98], [255], [128], [195], [226, 130], [226, 130, 172]]
+
+prop "a byte search reads bytes that are not UTF-8 as decodeUtf8Lossy reads them" (xs : List Int) =
+  let bytes =
+    B.fromArrayAssumeByteDomain
+      (arrayFromList
+        (flatMap (x => optionOr [97] (get ((x % 7 + 7) % 7) invalidPieces)) xs))
+  let text = B.decodeUtf8Lossy bytes
+  all
+    (p =>
+      let re = mustCompile p
+      map (m => (m : Match).text) (findBytes re bytes 0 (B.length bytes))
+        == map (m => (m : Match).text) (find re text))
+    ["a.b", "a..b", "\\u{FFFD}+", "€", "a\\u{FFFD}b", "^.", ".$", "b.*a"]
+
 test "a literal outside ASCII is found in bytes, past the required-literal check" =
   expectEqual
     (Some (3, 8, "café"))
