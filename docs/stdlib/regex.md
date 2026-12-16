@@ -29,10 +29,11 @@ because a plain string literal accepts only `\n`, `\t`, `\r`, `\0`, `\\`,
 The syntax accepted is:
 
 - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
-`\u{HEX}`: one literal codepoint.
+`\x{HEX}`, `\u{HEX}`: one literal codepoint.
 - `.`: any codepoint but `\n`, or any at all under `(?s)`.
 - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
-complements usable inside.
+complements usable inside. A `]` first in a class, as in `[]a]` or
+`[^]a]`, is a member.
 - `\d`, `\D`, `\w`, `\W`, `\s`, `\S`: ASCII digit, word
 (`[A-Za-z0-9_]`), space (`[ \t\n\r]`), and complements.
 - `^`, `$`: start and end of the subject, or of a line under `(?m)`.
