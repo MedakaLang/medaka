@@ -729,6 +729,76 @@ f n = big n
 main = f 2
 """
 
+-- A specialized worker keeps its dictionary parameter but reads it nowhere.
+test "a constrained function that reads no dictionary is inlined" =
+  expectCase
+    "(CApp (CDict \"totalWith\" ((RKey \"core::Num|Int|\"))) ((CVar \"n\" AGlobal) (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
+    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact true)))"
+    "5"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+sumWith : (Int -> Int) -> List Int -> Int
+sumWith _ [] = 0
+sumWith g (x :: xs) = g x + sumWith g xs
+totalWith : Num a => a -> (Int -> Int) -> List Int -> Int
+totalWith x g xs = sumWith g xs
+f : Int -> Int
+f n = totalWith n (x => x + n) [1, 2]
+main = f 1
+""")
+
+test "a constrained function that reads its dictionary keeps its call" =
+  expectKept
+    "(CApp (CDict \"lift\" ((RKey \"core::Num|Int|\"))) ((CVar \"n\" AGlobal)) CallExact true)"
+    "2"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+lift : Num a => Int -> a
+lift n = fromInt n
+f : Int -> Int
+f n = lift n
+main = f 2
+""")
+
+test "P7: a call passing a lambda on to a loop is inlined" =
+  expectCase
+    "(CApp (CVar \"total\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
+    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "6"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+sumWith : (Int -> Int) -> List Int -> Int
+sumWith _ [] = 0
+sumWith g (x :: xs) = g x + sumWith g xs
+total : (Int -> Int) -> List Int -> Int
+total g xs = sumWith g xs + 1
+f : Int -> Int
+f n = total (x => x + n) [1, 2]
+main = f 1
+""")
+
+-- Inlining would save one indirect call, which clang can take as well.
+test "P7: a call passing a lambda the body only calls keeps its call" =
+  expectKept
+    "(CApp (CVar \"twiceWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 2)) \"Int\")) (CVar \"n\" AGlobal)) CallExact true)"
+    "7"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+twiceWith : (Int -> Int) -> Int -> Int
+twiceWith g n = g (g n)
+f : Int -> Int
+f n = twiceWith (x => x + 2) n
+main = f 3
+""")
+
 test "an entry over the node budget keeps its call" =
   expectKept
     "(CApp (CMethod \"big\" \"passcase::Big\" 1 (RKey \"passcase::Big|Int|\") () ()) ((CVar \"n\" AGlobal)) CallExact true)"

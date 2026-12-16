@@ -1,0 +1,12 @@
+armr7                        instr=79611455322 cpu_ms=23860.72
+polished-frolicking-finch    instr=79513423961 cpu_ms=24168.65
+armr7                        instr=79604749236 cpu_ms=23764.73
+polished-frolicking-finch    instr=79491186291 cpu_ms=24619.27
+armr7                        instr=79606634101 cpu_ms=24625.99
+polished-frolicking-finch    instr=79508871983 cpu_ms=21725.62
+armr7                        instr=79604808627 cpu_ms=22629.37
+polished-frolicking-finch    instr=79490121519 cpu_ms=24730.07
+armr7                        instr=79603540183 cpu_ms=22044.93
+polished-frolicking-finch    instr=79497900523 cpu_ms=26591.19
+armr7                        instr=79603871039 cpu_ms=25644.77
+polished-frolicking-finch    instr=79501113183 cpu_ms=24373.79

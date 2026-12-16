@@ -505,6 +505,34 @@ test "a let-group name is renamed in its clauses and the body" =
         [CBind "k" [CClause [pv "p"] (v "k")] noDeclLoc noBinderId]
         (v "k")))
 
+test "a constrained let-group function's dictionary call heads are renamed" =
+  expectEqual
+    (printed
+      (CLetGroup
+        [
+          CBind
+            "k2"
+            [CClause [pv "$dict", pv "p"] (CDict "k2" [RDict "$dict"])]
+            noDeclLoc
+            noBinderId,
+        ]
+        (CDict "k2" [RKey "Num|Int|" [] []])))
+    (renamedK
+      (CLetGroup
+        [
+          CBind
+            "k"
+            [CClause [pv "$dict", pv "p"] (CDict "k" [RDict "$dict"])]
+            noDeclLoc
+            noBinderId,
+        ]
+        (CDict "k" [RKey "Num|Int|" [] []])))
+
+test "a free dictionary call head of the renamed spelling stays" =
+  expectEqual
+    (printed (CDict "k" [RKey "Num|Int|" [] []]))
+    (renamedK (CDict "k" [RKey "Num|Int|" [] []]))
+
 test "an inner binder shadowing a renamed outer one keeps its meaning" =
   expectEqual
     (printed

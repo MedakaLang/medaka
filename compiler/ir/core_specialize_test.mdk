@@ -361,6 +361,16 @@ test "a non-recursive function called at a closed instance stays generic" =
   let p = withHelper (programWith [call])
   expectEqual 0 (length (workers (run p)))
 
+test "a non-recursive function called with a lambda at a closed instance gets a worker" =
+  let lam = CLam [pv "z" 60] (CVar "z" AGlobal)
+  let call = CApp (CDict "helper" [closed]) [lam] undecidedCall
+  match workers (run (withHelper (programWith [call])))
+    [worker] => expectAll [
+      expectTrue (startsWith "$specialize$6:helper" (workerName worker)),
+      expectEqual 1 (countClosedMethods closed (workerBody worker)),
+    ]
+    found => expectEqual 1 (length found)
+
 test "a function that only passes its given on to itself is not a candidate" =
   let body = callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal]
   expectEqual 0 (length (workers (run (withWalkBody base body))))

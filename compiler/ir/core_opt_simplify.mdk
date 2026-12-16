@@ -25,6 +25,7 @@ import ir.core_walk.{
   foldExpr,
   freeNames,
   guardBinders,
+  mapChildren,
   nodeCount,
   patBinders,
   rewriteExprScoped,
@@ -66,7 +67,11 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   arguments becomes the block that binds each parameter, a variable or a
 --   wildcard, to its argument by one `let` in order and ends in the lambda's
 --   body; a non-recursive `let` of a lambda is reduced the same way at its one
---   read, when that read is the head of such an application, and dropped;
+--   read, when that read is the head of such an application, and dropped.  A
+--   lambda read once elsewhere, outside every lambda and local function, is
+--   substituted at that read, as GHC's simplifier substitutes a binder that
+--   occurs once and not inside a lambda: it is a value, so building it later
+--   changes nothing, and it is still built at most once;
 -- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
 --   constructor is pushed into those results, each becoming the arm it selects,
 --   when no selected arm reads a name bound on the way to its result and every
@@ -506,8 +511,10 @@ data Rebound = Rebound { keepsLet : Bool, continuation : CExpr }
 -- R6 and R8 at a non-recursive `let` of [x] to [rhs] before [body].  `None`
 -- when nothing changes.
 bindingRule : ConstructorFacts -> String -> CExpr -> CExpr -> Option Rebound
-bindingRule _ x (rhs@(CLam _ _)) body =
-  map (Rebound False) (applyOnce x rhs omEmpty body)
+bindingRule _ x (rhs@(CLam _ _)) body = map (Rebound
+  False) (match applyOnce x rhs omEmpty body
+  None => placeOnce x rhs body
+  applied => applied)
 bindingRule ctors x rhs body = do
   (ctor, args) <- knownCtor ctors rhs
   let moved = isValue ctors rhs && readCount x body == 1
@@ -649,6 +656,47 @@ applyOnce x (lam@(CLam pats lamBody)) outer body =
   else
     rewriteOnce (applyAt x pats lamBody free) body
 applyOnce _ _ _ _ = None
+
+-- [body] with its one read of [x], outside every lambda and local function,
+-- replaced by [lam].  `None` when [x] is read or assigned anywhere else, the
+-- body assigns a name [lam] reads, or a binder at the read gives [x] or such a
+-- name another meaning.
+placeOnce : String -> CExpr -> CExpr -> Option CExpr
+placeOnce x lam body =
+  let free = freeNames [] lam
+  if readCount x body /= 1
+    || outsideReads x body /= 1
+    || assignsAny free body then
+    None
+  else
+    rewriteOnce (placeAt x lam free) body
+
+placeAt : String ->
+  CExpr ->
+  List String ->
+  Ref Bool ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+placeAt x lam free done scope (CVar y _)
+  | y == x && not (omHasKey x scope) && not (any (n => omHasKey n scope) free) =
+    block done lam
+placeAt _ _ _ _ _ e = e
+
+-- How many nodes of [e] outside every lambda and local function read or assign
+-- [x].
+outsideReads : String -> CExpr -> Int
+outsideReads _ (CLam _ _) = 0
+outsideReads x (CLetGroup _ body) = outsideReads x body
+outsideReads x e =
+  let n = Ref (if touches [x] e then 1 else 0)
+  let _ = mapChildren (countInto n x) e
+  !n
+
+countInto : Ref Int -> String -> CExpr -> CExpr
+countInto n x child =
+  n := !n + outsideReads x child
+  child
 
 applyAt : String ->
   List Pat ->

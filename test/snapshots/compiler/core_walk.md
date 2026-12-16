@@ -1,5 +1,5 @@
 # META
-source_lines=554
+source_lines=555
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -418,7 +418,8 @@ scopedStmts f s ((CSLet isRec pat e) :: rest) =
 -- Rename every local binder for which [f] answers `Some`, and each occurrence it
 -- binds.  Free occurrences stay.  The scope rules are `rewriteExprScoped`'s, so
 -- an occurrence is renamed exactly when `core_lint.scopeFaults` resolves it to a
--- binder; [f] depends on the name alone, so a shadowing chain keeps its shape.
+-- binder, a local constrained function's `CDict` heads included; [f] depends on
+-- the name alone, so a shadowing chain keeps its shape.
 export
 renameBinders : (String -> Option String) -> CExpr -> CExpr
 renameBinders f e = renameIn f omEmpty e
@@ -518,7 +519,7 @@ renameIn f s (CRangeArray lo hi incl) =
   CRangeArray (renameIn f s lo) (renameIn f s hi) incl
 renameIn f s (CBlock stmts) = CBlock (renameStmts f s stmts)
 renameIn _ _ (CMethod name ev) = CMethod name ev
-renameIn _ _ (CDict name rs) = CDict name rs
+renameIn f s (CDict name rs) = CDict (renameOcc f s name) rs
 renameIn f s (CStatic e) = CStatic (renameIn f s e)
 
 renameArm : (String -> Option String) -> OrdMap Unit -> CArm -> CArm
@@ -803,7 +804,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "CRangeArray") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "lo"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "hi"))) (EVar "incl")))
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "stmts"))))
 (DFunDef false "renameIn" (PWild PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
-(DFunDef false "renameIn" (PWild PWild (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "rs")))
+(DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EApp (EApp (EApp (EVar "renameOcc") (EVar "f")) (EVar "s")) (EVar "name"))) (EVar "rs")))
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "renameArm" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyCon "CArm")))))
 (DFunDef false "renameArm" ((PVar "f") (PVar "s") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "guards2") (PVar "inner")) (EApp (EApp (EApp (EVar "renameGuards") (EVar "f")) (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "s"))) (EVar "guards"))) (DoExpr (EApp (EApp (EApp (EVar "CArm") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "pat"))) (EVar "guards2")) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "inner")) (EVar "body"))))))
@@ -1064,7 +1065,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "CRangeArray") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "lo"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "hi"))) (EVar "incl")))
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "stmts"))))
 (DFunDef false "renameIn" (PWild PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))
-(DFunDef false "renameIn" (PWild PWild (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EVar "name")) (EVar "rs")))
+(DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CDict" (PVar "name") (PVar "rs"))) (EApp (EApp (EVar "CDict") (EApp (EApp (EApp (EVar "renameOcc") (EVar "f")) (EVar "s")) (EVar "name"))) (EVar "rs")))
 (DFunDef false "renameIn" ((PVar "f") (PVar "s") (PCon "CStatic" (PVar "e"))) (EApp (EVar "CStatic") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))))
 (DTypeSig false "renameArm" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyCon "CArm")))))
 (DFunDef false "renameArm" ((PVar "f") (PVar "s") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "guards2") (PVar "inner")) (EApp (EApp (EApp (EVar "renameGuards") (EVar "f")) (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "s"))) (EVar "guards"))) (DoExpr (EApp (EApp (EApp (EVar "CArm") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "pat"))) (EVar "guards2")) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "inner")) (EVar "body"))))))

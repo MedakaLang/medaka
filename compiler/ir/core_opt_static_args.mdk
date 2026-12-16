@@ -27,11 +27,12 @@ import ir.core_walk.{
   foldExpr,
   freeNames,
   nodeCount,
+  patBinders,
   renameBinders,
   rewriteExprScoped,
   rewriteProgramScoped,
 }
-import list.{get, indexed, removeAt, reverse}
+import list.{get, indexed, partition, removeAt, reverse}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -75,6 +76,11 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- runtime type; a value whose free local the caller binds more than once, under
 -- different ids, is not specialized on.
 --
+-- A local function of a copied function that reads no local but its own
+-- parameters becomes one top-level function with a name of its own, which every
+-- copy calls, as GHC floats a closed binding out: copies differ only in what
+-- reads the value.
+--
 -- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
 -- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
 -- scanned for further calls.
@@ -88,12 +94,21 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
   match facts.factSymbolOrigins
     None => prog
     Some origins =>
-      let made = Ref Made { workers = [], byKey = omEmpty, copied = 0 }
+      let made = Ref Made {
+        workers = [],
+        byKey = omEmpty,
+        copied = 0,
+        copiedFrom = omEmpty,
+      }
       let table = targetTable noInline binds impls
       let arities = arityTable binds
       let rewritten = map (rewriteBind table arities made facts) binds
       let entries = map (rewriteEntry table arities made facts) impls
-      let workers = reverse (!made).workers
+      let floated =
+        flatMap
+          (key => optionOr [] (map (t => t.tgFloated) (omLookup key table)))
+          (omKeys (!made).copiedFrom)
+      let workers = floated ++ reverse (!made).workers
       let functions =
         fold
           (acc worker =>
@@ -127,6 +142,7 @@ data Target = Target {
   tgClauses : List CClause,
   tgArity : Int,
   tgStatic : List Int,
+  tgFloated : List CBind,
 }
 
 -- The qualifying functions, keyed by top-level name and by `rowKey`.
@@ -166,17 +182,85 @@ addTarget key self clauses acc = match sharedArity clauses
     if isEmpty static then
       acc
     else
+      let (floatedClauses, floated) = floatClosed key clauses
       omInsert
         key
         Target {
           tgName = key,
           tgSelf = self,
-          tgClauses = clauses,
+          tgClauses = floatedClauses,
           tgArity = arity,
           tgStatic = static,
+          tgFloated = floated,
         }
         acc
   None => acc
+
+-- [clauses] with each closed local function moved out, and those functions,
+-- renamed with a digest of [key] so that no two targets' names meet.
+floatClosed : String -> List CClause -> (List CClause, List CBind)
+floatClosed key clauses =
+  let tag = stringSlice 0 8 (sha256Hex key)
+  let floated = Ref []
+  let out =
+    map
+      ((CClause pats body) =>
+        CClause
+          pats
+          (rewriteExprScoped
+            (floatGroup tag floated)
+            (bindPats pats omEmpty)
+            body))
+      clauses
+  (out, reverse !floated)
+
+floatGroup : String -> Ref (List CBind) -> OrdMap Unit -> CExpr -> CExpr
+floatGroup tag floated scope (e@(CLetGroup binds _)) =
+  let siblings = map bindName binds
+  let moving = map bindName (filter (closedMember scope siblings) binds)
+  if isEmpty moving then
+    e
+  else
+    let floatName x = "\{x}$f\{tag}"
+    let names = map floatName moving
+    match (renameBinders
+      (x => if elem x moving then Some (floatName x) else None)
+      e)
+      CLetGroup binds2 body2 =>
+        let (out, stay) = partition (b => elem (bindName b) names) binds2
+        floated := reverse out ++ !floated
+        if isEmpty stay then body2 else CLetGroup stay body2
+      other => other
+floatGroup _ _ _ e = e
+
+-- A local function that reads no name [scope] binds and no sibling but itself,
+-- and no dictionary but its own parameters.
+closedMember : OrdMap Unit -> List String -> CBind -> Bool
+closedMember scope siblings (CBind name clauses _ _) =
+  all
+    ((CClause pats body) =>
+      let params = flatMap patBinders pats
+      all
+          (x => x == name || not (omHasKey x scope || elem x siblings))
+          (freeNames params body)
+        && not (readsDictionaryBesides params body))
+    clauses
+
+readsDictionaryBesides : List String -> CExpr -> Bool
+readsDictionaryBesides params body =
+  foldExpr
+    (acc e =>
+      acc
+        || (match e
+          CMethod _ ev =>
+            any
+              (r => any (n => not (elem n params)) (givenNames r))
+              (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+          CDict _ routes =>
+            any (r => any (n => not (elem n params)) (givenNames r)) routes
+          _ => False))
+    False
+    body
 
 dictClause : CClause -> Bool
 dictClause (CClause pats _) = leadingDictParams pats > 0
@@ -212,15 +296,21 @@ entryRows impls =
 rowKey : String -> String -> String
 rowKey method word = "$row\{lenKey word}\{method}"
 
--- Whether parameter [p] is static in every clause, and some clause both
--- recurses and applies it.
+-- Whether parameter [p] is static in every clause, and some clause applies it
+-- in a loop: the clause recurses, or a local function applies it.
 staticAt : SelfRef -> Int -> List CClause -> Int -> Bool
 staticAt self arity clauses p =
   let audits = map (clauseAudit self arity p) clauses
-  all (a => a.auOk) audits && any (a => a.auRecursive && a.auApplied) audits
+  all (a => a.auOk) audits
+    && any (a => a.auApplied && (a.auRecursive || a.auLocal)) audits
 
 -- What one clause does with parameter [p].
-data Audit = Audit { auOk : Bool, auRecursive : Bool, auApplied : Bool }
+data Audit = Audit {
+  auOk : Bool,
+  auRecursive : Bool,
+  auApplied : Bool,
+  auLocal : Bool,
+}
 
 clauseAudit : SelfRef -> Int -> Int -> CClause -> Audit
 clauseAudit self arity p (CClause pats body) = match get p pats
@@ -244,6 +334,7 @@ clauseAudit self arity p (CClause pats body) = match get p pats
         not c.bad && c.reads == c.heads + c.passes && c.selfRefs == c.selfCalls,
       auRecursive = c.selfCalls > 0,
       auApplied = c.heads > 0,
+      auLocal = appliedLocally v body,
     }
   Some PWild =>
     let refs = Ref 0
@@ -254,8 +345,45 @@ clauseAudit self arity p (CClause pats body) = match get p pats
           e)
         (bindPats pats omEmpty)
         body
-    Audit { auOk = !refs == 0, auRecursive = False, auApplied = False }
-  _ => Audit { auOk = False, auRecursive = False, auApplied = False }
+    Audit {
+      auOk = !refs == 0,
+      auRecursive = False,
+      auApplied = False,
+      auLocal = False,
+    }
+  _ => Audit {
+    auOk = False,
+    auRecursive = False,
+    auApplied = False,
+    auLocal = False,
+  }
+
+-- A local function in [body] applies [v].  A binder that reuses the name is not
+-- told apart: the answer only says where a copy pays.
+appliedLocally : String -> CExpr -> Bool
+appliedLocally v body =
+  foldExpr
+    (acc e =>
+      acc
+        || (match e
+          CLetGroup binds _ => any (bindApplies v) binds
+          _ => False))
+    False
+    body
+
+bindApplies : String -> CBind -> Bool
+bindApplies v (CBind _ clauses _ _) =
+  any
+    ((CClause _ b) =>
+      foldExpr
+        (acc e =>
+          acc
+            || (match e
+              CApp (CVar x _) _ _ => x == v
+              _ => False))
+        False
+        b)
+    clauses
 
 data Counts = Counts {
   reads : Int,
@@ -327,7 +455,12 @@ arityTable binds =
 -- ── the call sites ────────────────────────────────────────────────────────
 
 -- The copies made so far, newest first, each made once per `copyKey`.
-data Made = Made { workers : List CBind, byKey : OrdMap String, copied : Int }
+data Made = Made {
+  workers : List CBind,
+  byKey : OrdMap String,
+  copied : Int,
+  copiedFrom : OrdMap Unit,
+}
 
 -- A known function passed in a static position: what each application of the
 -- parameter becomes, with its free locals named `$sa0`, `$sa1`, … in order, and
@@ -538,10 +671,13 @@ workerFor made tgt p value =
     Some name => Some name
     None =>
       let name = copyName tgt key
+      let tag = stringSlice 8 24 name
       let worker =
         CBind
           name
-          (map (copyClause tgt p value name) tgt.tgClauses)
+          (map
+            (c => localsApart tag (copyClause tgt p value name c))
+            tgt.tgClauses)
           noDeclLoc
           noBinderId
       let size = workerSize worker
@@ -550,6 +686,7 @@ workerFor made tgt p value =
       else
         made := { m |
           workers = worker :: m.workers,
+          copiedFrom = omInsert tgt.tgName () m.copiedFrom,
           byKey = omInsert key name m.byKey,
           copied = m.copied + size,
         }
@@ -601,6 +738,27 @@ copyClause tgt p value worker (CClause pats body) =
           (bindPats (kept ++ extra) omEmpty)
           body)
     _ => CClause (kept ++ extra) body
+
+-- The clause with each local function's name given the copy's digest [tag]: a
+-- name the program defines twice is not lifted (`core_opt_lift`), and the
+-- function a copy was made from defines the same ones.
+localsApart : String -> CClause -> CClause
+localsApart tag (clause@(CClause pats body)) =
+  let locals =
+    foldExpr
+      (acc e => match e
+        CLetGroup binds _ => map bindName binds ++ acc
+        _ => acc)
+      []
+      body
+  if isEmpty locals then
+    clause
+  else
+    CClause
+      pats
+      (renameBinders
+        (x => if elem x locals then Some "\{x}$\{tag}" else None)
+        body)
 
 copySite : Target ->
   Int ->

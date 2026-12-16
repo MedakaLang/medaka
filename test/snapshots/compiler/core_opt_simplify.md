@@ -1,5 +1,5 @@
 # META
-source_lines=1134
+source_lines=1182
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -29,6 +29,7 @@ import ir.core_walk.{
   foldExpr,
   freeNames,
   guardBinders,
+  mapChildren,
   nodeCount,
   patBinders,
   rewriteExprScoped,
@@ -70,7 +71,11 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   arguments becomes the block that binds each parameter, a variable or a
 --   wildcard, to its argument by one `let` in order and ends in the lambda's
 --   body; a non-recursive `let` of a lambda is reduced the same way at its one
---   read, when that read is the head of such an application, and dropped;
+--   read, when that read is the head of such an application, and dropped.  A
+--   lambda read once elsewhere, outside every lambda and local function, is
+--   substituted at that read, as GHC's simplifier substitutes a binder that
+--   occurs once and not inside a lambda: it is a value, so building it later
+--   changes nothing, and it is still built at most once;
 -- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
 --   constructor is pushed into those results, each becoming the arm it selects,
 --   when no selected arm reads a name bound on the way to its result and every
@@ -510,8 +515,10 @@ data Rebound = Rebound { keepsLet : Bool, continuation : CExpr }
 -- R6 and R8 at a non-recursive `let` of [x] to [rhs] before [body].  `None`
 -- when nothing changes.
 bindingRule : ConstructorFacts -> String -> CExpr -> CExpr -> Option Rebound
-bindingRule _ x (rhs@(CLam _ _)) body =
-  map (Rebound False) (applyOnce x rhs omEmpty body)
+bindingRule _ x (rhs@(CLam _ _)) body = map (Rebound
+  False) (match applyOnce x rhs omEmpty body
+  None => placeOnce x rhs body
+  applied => applied)
 bindingRule ctors x rhs body = do
   (ctor, args) <- knownCtor ctors rhs
   let moved = isValue ctors rhs && readCount x body == 1
@@ -653,6 +660,47 @@ applyOnce x (lam@(CLam pats lamBody)) outer body =
   else
     rewriteOnce (applyAt x pats lamBody free) body
 applyOnce _ _ _ _ = None
+
+-- [body] with its one read of [x], outside every lambda and local function,
+-- replaced by [lam].  `None` when [x] is read or assigned anywhere else, the
+-- body assigns a name [lam] reads, or a binder at the read gives [x] or such a
+-- name another meaning.
+placeOnce : String -> CExpr -> CExpr -> Option CExpr
+placeOnce x lam body =
+  let free = freeNames [] lam
+  if readCount x body /= 1
+    || outsideReads x body /= 1
+    || assignsAny free body then
+    None
+  else
+    rewriteOnce (placeAt x lam free) body
+
+placeAt : String ->
+  CExpr ->
+  List String ->
+  Ref Bool ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+placeAt x lam free done scope (CVar y _)
+  | y == x && not (omHasKey x scope) && not (any (n => omHasKey n scope) free) =
+    block done lam
+placeAt _ _ _ _ _ e = e
+
+-- How many nodes of [e] outside every lambda and local function read or assign
+-- [x].
+outsideReads : String -> CExpr -> Int
+outsideReads _ (CLam _ _) = 0
+outsideReads x (CLetGroup _ body) = outsideReads x body
+outsideReads x e =
+  let n = Ref (if touches [x] e then 1 else 0)
+  let _ = mapChildren (countInto n x) e
+  !n
+
+countInto : Ref Int -> String -> CExpr -> CExpr
+countInto n x child =
+  n := !n + outsideReads x child
+  child
 
 applyAt : String ->
   List Pat ->
@@ -1141,7 +1189,7 @@ touches _ _ = False
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "entryMethod" false) (mem "entryParts" false) (mem "litRuntimeType" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "mapChildren" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "group" false) (mem "indexed" false) (mem "mapWithIndex" false) (mem "sort" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -1260,7 +1308,7 @@ touches _ _ = False
 (DFunDef false "boundBlock" ((PVar "pats") (PVar "args") (PVar "body")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "pats")) (EApp (EVar "length") (EVar "args"))) (EApp (EApp (EVar "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "args"))) (EApp (EVar "Some") (EApp (EVar "CBlock") (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "args")) (EListLit (EApp (EVar "CSExpr") (EVar "body")))))) (EVar "None")))
 (DData Private "Rebound" () ((variant "Rebound" (ConNamed (field "keepsLet" (TyCon "Bool")) (field "continuation" (TyCon "CExpr"))))) ())
 (DTypeSig false "bindingRule" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Rebound")))))))
-(DFunDef false "bindingRule" (PWild (PVar "x") (PAs "rhs" (PCon "CLam" PWild PWild)) (PVar "body")) (EApp (EApp (EVar "map") (EApp (EVar "Rebound") (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "applyOnce") (EVar "x")) (EVar "rhs")) (EVar "omEmpty")) (EVar "body"))))
+(DFunDef false "bindingRule" (PWild (PVar "x") (PAs "rhs" (PCon "CLam" PWild PWild)) (PVar "body")) (EApp (EApp (EVar "map") (EApp (EVar "Rebound") (EVar "False"))) (EMatch (EApp (EApp (EApp (EApp (EVar "applyOnce") (EVar "x")) (EVar "rhs")) (EVar "omEmpty")) (EVar "body")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "placeOnce") (EVar "x")) (EVar "rhs")) (EVar "body"))) (arm (PVar "applied") () (EVar "applied")))))
 (DFunDef false "bindingRule" ((PVar "ctors") (PVar "x") (PVar "rhs") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EVar "rhs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ctor") (PVar "args")) () (ELet false (PVar "moved") (EBinOp "&&" (EApp (EApp (EVar "isValue") (EVar "ctors")) (EVar "rhs")) (EBinOp "==" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "throughBinding") (EVar "x")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EVar "map") (EApp (EVar "fieldRead") (EVar "moved"))) (EVar "args")))) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "Rebound") (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "isValue") (EVar "ctors")) (EVar "rhs"))) (EApp (EApp (EVar "mentions") (EListLit (EVar "x"))) (EVar "body2")))) (EVar "body2")))))))))))
 (DTypeSig false "bindStmts" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
 (DFunDef false "bindStmts" ((PVar "ctors") (PVar "fires") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PCons (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "x") PWild PWild) (PVar "rhs"))) (PAs "rest" (PCons PWild PWild)))) (EMatch (EApp (EApp (EApp (EApp (EVar "bindingRule") (EVar "ctors")) (EVar "x")) (EVar "rhs")) (EApp (EVar "CBlock") (EVar "rest"))) (arm (PCon "Some" (PCon "Rebound" (PCon "True") (PCon "CBlock" (PVar "rest2")))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest2"))))) (arm (PCon "Some" (PCon "Rebound" (PCon "False") (PCon "CBlock" (PVar "rest2")))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "go") (EVar "rest2")))) (arm PWild () (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "stmts"))))
@@ -1302,6 +1350,17 @@ touches _ _ = False
 (DTypeSig false "applyOnce" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr")))))))
 (DFunDef false "applyOnce" ((PVar "x") (PAs "lam" (PCon "CLam" (PVar "pats") (PVar "lamBody"))) (PVar "outer") (PVar "body")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "lam"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1))) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "outer")))) (EVar "free"))) (EApp (EApp (EVar "assignsAny") (EVar "free")) (EVar "body"))) (EVar "None") (EApp (EApp (EVar "rewriteOnce") (EApp (EApp (EApp (EApp (EVar "applyAt") (EVar "x")) (EVar "pats")) (EVar "lamBody")) (EVar "free"))) (EVar "body"))))))
 (DFunDef false "applyOnce" (PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "placeOnce" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "placeOnce" ((PVar "x") (PVar "lam") (PVar "body")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "lam"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1))) (EBinOp "/=" (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "body")) (ELit (LInt 1)))) (EApp (EApp (EVar "assignsAny") (EVar "free")) (EVar "body"))) (EVar "None") (EApp (EApp (EVar "rewriteOnce") (EApp (EApp (EApp (EVar "placeAt") (EVar "x")) (EVar "lam")) (EVar "free"))) (EVar "body"))))))
+(DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "placeAt" ((PVar "x") (PVar "lam") (PVar "free") (PVar "done") (PVar "scope") (PCon "CVar" (PVar "y") PWild)) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "y") (EVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope")))) (EVar "free")))) (EApp (EApp (EVar "block") (EVar "done")) (EVar "lam")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "placeAt" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "outsideReads" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Int"))))
+(DFunDef false "outsideReads" (PWild (PCon "CLam" PWild PWild)) (ELit (LInt 0)))
+(DFunDef false "outsideReads" ((PVar "x") (PCon "CLetGroup" PWild (PVar "body"))) (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "body")))
+(DFunDef false "outsideReads" ((PVar "x") (PVar "e")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "Ref") (EIf (EApp (EApp (EVar "touches") (EListLit (EVar "x"))) (EVar "e")) (ELit (LInt 1)) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (EApp (EApp (EVar "countInto") (EVar "n")) (EVar "x"))) (EVar "e"))) (DoExpr (EUnOp "!" (EVar "n")))))
+(DTypeSig false "countInto" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "countInto" ((PVar "n") (PVar "x") (PVar "child")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "n")) (EBinOp "+" (EUnOp "!" (EVar "n")) (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "child"))))) (DoExpr (EVar "child"))))
 (DTypeSig false "applyAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
 (DFunDef false "applyAt" ((PVar "x") (PVar "pats") (PVar "lamBody") (PVar "free") (PVar "done") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope")))) (EVar "free")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "out")) (EApp (EApp (EVar "block") (EVar "done")) (EVar "out")))) (EApp (EApp (EApp (EVar "boundBlock") (EVar "pats")) (EVar "args")) (EVar "lamBody")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "applyAt" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
@@ -1457,7 +1516,7 @@ touches _ _ = False
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Lit" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CHead" true) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "entryMethod" false) (mem "entryParts" false) (mem "litRuntimeType" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "guardBinders" false) (mem "mapChildren" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgram" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "group" false) (mem "indexed" false) (mem "mapWithIndex" false) (mem "sort" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -1576,7 +1635,7 @@ touches _ _ = False
 (DFunDef false "boundBlock" ((PVar "pats") (PVar "args") (PVar "body")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "pats")) (EApp (EMethodRef "length") (EVar "args"))) (EApp (EApp (EDictApp "all") (EVar "simpleComponent")) (EVar "pats"))) (EApp (EApp (EVar "laterFree") (EVar "pats")) (EVar "args"))) (EApp (EVar "Some") (EApp (EVar "CBlock") (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (EApp (EVar "CSLet") (EVar "False"))) (EVar "pats")) (EVar "args")) (EListLit (EApp (EVar "CSExpr") (EVar "body")))))) (EVar "None")))
 (DData Private "Rebound" () ((variant "Rebound" (ConNamed (field "keepsLet" (TyCon "Bool")) (field "continuation" (TyCon "CExpr"))))) ())
 (DTypeSig false "bindingRule" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Rebound")))))))
-(DFunDef false "bindingRule" (PWild (PVar "x") (PAs "rhs" (PCon "CLam" PWild PWild)) (PVar "body")) (EApp (EApp (EMethodRef "map") (EApp (EVar "Rebound") (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "applyOnce") (EVar "x")) (EVar "rhs")) (EVar "omEmpty")) (EVar "body"))))
+(DFunDef false "bindingRule" (PWild (PVar "x") (PAs "rhs" (PCon "CLam" PWild PWild)) (PVar "body")) (EApp (EApp (EMethodRef "map") (EApp (EVar "Rebound") (EVar "False"))) (EMatch (EApp (EApp (EApp (EApp (EVar "applyOnce") (EVar "x")) (EVar "rhs")) (EVar "omEmpty")) (EVar "body")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "placeOnce") (EVar "x")) (EVar "rhs")) (EVar "body"))) (arm (PVar "applied") () (EVar "applied")))))
 (DFunDef false "bindingRule" ((PVar "ctors") (PVar "x") (PVar "rhs") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EVar "rhs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ctor") (PVar "args")) () (ELet false (PVar "moved") (EBinOp "&&" (EApp (EApp (EVar "isValue") (EVar "ctors")) (EVar "rhs")) (EBinOp "==" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "throughBinding") (EVar "x")) (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fieldRead") (EVar "moved"))) (EVar "args")))) (EVar "body"))) (ELam ((PVar "body2")) (EApp (EVar "Some") (EApp (EApp (EVar "Rebound") (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "isValue") (EVar "ctors")) (EVar "rhs"))) (EApp (EApp (EVar "mentions") (EListLit (EVar "x"))) (EVar "body2")))) (EVar "body2")))))))))))
 (DTypeSig false "bindStmts" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
 (DFunDef false "bindStmts" ((PVar "ctors") (PVar "fires") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PCons (PAs "s" (PCon "CSLet" (PCon "False") (PCon "PVar" (PVar "x") PWild PWild) (PVar "rhs"))) (PAs "rest" (PCons PWild PWild)))) (EMatch (EApp (EApp (EApp (EApp (EVar "bindingRule") (EVar "ctors")) (EVar "x")) (EVar "rhs")) (EApp (EVar "CBlock") (EVar "rest"))) (arm (PCon "Some" (PCon "Rebound" (PCon "True") (PCon "CBlock" (PVar "rest2")))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest2"))))) (arm (PCon "Some" (PCon "Rebound" (PCon "False") (PCon "CBlock" (PVar "rest2")))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "go") (EVar "rest2")))) (arm PWild () (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "stmts"))))
@@ -1618,6 +1677,17 @@ touches _ _ = False
 (DTypeSig false "applyOnce" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr")))))))
 (DFunDef false "applyOnce" ((PVar "x") (PAs "lam" (PCon "CLam" (PVar "pats") (PVar "lamBody"))) (PVar "outer") (PVar "body")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "lam"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1))) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "outer")))) (EVar "free"))) (EApp (EApp (EVar "assignsAny") (EVar "free")) (EVar "body"))) (EVar "None") (EApp (EApp (EVar "rewriteOnce") (EApp (EApp (EApp (EApp (EVar "applyAt") (EVar "x")) (EVar "pats")) (EVar "lamBody")) (EVar "free"))) (EVar "body"))))))
 (DFunDef false "applyOnce" (PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "placeOnce" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "placeOnce" ((PVar "x") (PVar "lam") (PVar "body")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "freeNames") (EListLit)) (EVar "lam"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "readCount") (EVar "x")) (EVar "body")) (ELit (LInt 1))) (EBinOp "/=" (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "body")) (ELit (LInt 1)))) (EApp (EApp (EVar "assignsAny") (EVar "free")) (EVar "body"))) (EVar "None") (EApp (EApp (EVar "rewriteOnce") (EApp (EApp (EApp (EVar "placeAt") (EVar "x")) (EVar "lam")) (EVar "free"))) (EVar "body"))))))
+(DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "placeAt" ((PVar "x") (PVar "lam") (PVar "free") (PVar "done") (PVar "scope") (PCon "CVar" (PVar "y") PWild)) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "y") (EVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope")))) (EVar "free")))) (EApp (EApp (EVar "block") (EVar "done")) (EVar "lam")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "placeAt" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "outsideReads" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Int"))))
+(DFunDef false "outsideReads" (PWild (PCon "CLam" PWild PWild)) (ELit (LInt 0)))
+(DFunDef false "outsideReads" ((PVar "x") (PCon "CLetGroup" PWild (PVar "body"))) (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "body")))
+(DFunDef false "outsideReads" ((PVar "x") (PVar "e")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "Ref") (EIf (EApp (EApp (EVar "touches") (EListLit (EVar "x"))) (EVar "e")) (ELit (LInt 1)) (ELit (LInt 0))))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (EApp (EApp (EVar "countInto") (EVar "n")) (EVar "x"))) (EVar "e"))) (DoExpr (EUnOp "!" (EVar "n")))))
+(DTypeSig false "countInto" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "countInto" ((PVar "n") (PVar "x") (PVar "child")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "n")) (EBinOp "+" (EUnOp "!" (EVar "n")) (EApp (EApp (EVar "outsideReads") (EVar "x")) (EVar "child"))))) (DoExpr (EVar "child"))))
 (DTypeSig false "applyAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
 (DFunDef false "applyAt" ((PVar "x") (PVar "pats") (PVar "lamBody") (PVar "free") (PVar "done") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope")))) (EVar "free")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "out")) (EApp (EApp (EVar "block") (EVar "done")) (EVar "out")))) (EApp (EApp (EApp (EVar "boundBlock") (EVar "pats")) (EVar "args")) (EVar "lamBody")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "applyAt" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))

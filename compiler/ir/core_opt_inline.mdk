@@ -25,6 +25,7 @@ import ir.core_ir.{
   entryKey,
   entryMethod,
   entryParts,
+  givenNames,
   instanceWord,
   leadingDictParams,
 }
@@ -48,7 +49,7 @@ import ir.core_opt_simplify.{
   simpleComponent,
   simplifyExpr,
 }
-import list.{findMap, get, indexed, last}
+import list.{drop, findMap, get, indexed, last, take, zip}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
@@ -153,6 +154,7 @@ data Callee = Callee {
 data Inliner = Inliner {
   inReach : InlineReach,
   inCallees : OrdMap Callee,
+  inDictCallees : OrdMap (Int, Callee),
   inEntries : OrdMap Callee,
   inFacts : SimplifyFacts,
   inFresh : Ref Int,
@@ -181,6 +183,7 @@ inlineCallsFor reach noInline table prog =
   let inliner = Inliner {
     inReach = reach,
     inCallees = calleeTable noInline table facts prog,
+    inDictCallees = dictCalleeTable noInline table facts prog,
     inEntries = entryTable facts prog,
     inFacts = facts,
     inFresh = Ref 0,
@@ -213,7 +216,13 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 -- - P6 (`EverySmallCall` only): the body has at most `smallBodyBudget` nodes.
 --   The LLVM emitter's output is inlined again by clang, so there P1 to P5 are
 --   the calls only this pass can settle; bytecode runs as emitted, and a call
---   it keeps costs a frame every time it runs.
+--   it keeps costs a frame every time it runs;
+-- - P7: the callee is a function, not an impl entry (P5 judges those), and an
+--   argument is a lambda the body passes to another call, itself or inside a
+--   lambda it passes, so a loop it reaches can be copied for it
+--   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
+--   body that only calls the lambda gains one indirect call, which clang's
+--   inlining can take as well.
 profitable : Inliner -> OrdMap Unit -> Site -> Callee -> List CExpr -> Bool
 profitable inliner scope site callee args =
   returnsRaw32 callee
@@ -221,6 +230,33 @@ profitable inliner scope site callee args =
     || settledByLiterals inliner.inFacts scope callee args
     || settlesDecision inliner.inFacts scope site callee args
     || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
+    || not callee.ceEntry && passesLambda callee args
+
+passesLambda : Callee -> List CExpr -> Bool
+passesLambda callee args =
+  any
+    (pair => match pair
+      (PVar v _ _, CLam _ _) => passesOn v callee.ceBody
+      _ => False)
+    (zip callee.ceParams args)
+
+-- [v] is an argument of a call in [body], or is read in a lambda that is.
+passesOn : String -> CExpr -> Bool
+passesOn v body = foldExpr (acc e => acc || passedHere v e) False body
+
+passedHere : String -> CExpr -> Bool
+passedHere v (CApp _ args _) =
+  any (arg => namesVariable v arg || lambdaReads v arg) args
+passedHere _ _ = False
+
+lambdaReads : String -> CExpr -> Bool
+lambdaReads v (CLam _ body) =
+  foldExpr (acc e => acc || namesVariable v e) False body
+lambdaReads _ _ = False
+
+namesVariable : String -> CExpr -> Bool
+namesVariable v (CVar x _) = x == v
+namesVariable _ _ = False
 
 isTupleSite : Site -> Callee -> Bool
 isTupleSite (SiteTuple n) callee = tupleArity callee.ceBody == Some n
@@ -394,6 +430,18 @@ visit inliner depth spent scope (e@(CApp (CMethod name ev) args call)) =
       call
       (lookupEntry inliner name ev)
       args)
+visit inliner depth spent scope (e@(CApp (CDict f routes) args call)) =
+  optionOr
+    e
+    (inlineAt
+      inliner
+      depth
+      spent
+      scope
+      SitePlain
+      call
+      (lookupDictCallee inliner scope f (length routes))
+      args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -405,6 +453,15 @@ visit inliner depth spent scope (e@(CDecision (CApp (CVar f _) args _) _ _)) =
   scrutinized inliner depth spent scope (lookupFunction inliner scope f) args e
 visit inliner depth spent scope (e@(CDecision (CApp (CMethod name ev) args _) _ _)) =
   scrutinized inliner depth spent scope (lookupEntry inliner name ev) args e
+visit inliner depth spent scope (e@(CDecision (CApp (CDict f routes) args _) _ _)) =
+  scrutinized
+    inliner
+    depth
+    spent
+    scope
+    (lookupDictCallee inliner scope f (length routes))
+    args
+    e
 visit _ _ _ _ e = e
 
 -- The decision [e] with its scrutinee call, a call of [found] on [args], inlined
@@ -478,6 +535,16 @@ destructured _ _ _ _ _ rhs = rhs
 lookupFunction : Inliner -> OrdMap Unit -> String -> Option Callee
 lookupFunction inliner scope f =
   if omHasKey f scope then None else omLookup f inliner.inCallees
+
+-- The callee a constrained function [f] given [count] dictionaries names, when
+-- its body reads none of them, unless a binder in [scope] rebinds it.
+lookupDictCallee : Inliner -> OrdMap Unit -> String -> Int -> Option Callee
+lookupDictCallee inliner scope f count =
+  if omHasKey f scope then
+    None
+  else match omLookup f inliner.inDictCallees
+    Some (n, callee) if n == count => Some callee
+    _ => None
 
 -- The entry a method occurrence names: its evidence is a constant `RKey` and
 -- supplies no dictionary.
@@ -903,6 +970,66 @@ calleeRow excluded table facts (CBind name clauses loc bid) acc
       None => acc
     None => acc
 calleeRow _ _ _ _ acc = acc
+
+-- The constrained functions whose bodies read none of their dictionaries, each
+-- with its dictionary count and as a callee of its other parameters.  A call
+-- drops the dictionaries it passes, which building cannot fail or affect.  The
+-- dictionary specializer's workers are such functions: their given is a
+-- constant at every read.
+dictCalleeTable : List String ->
+  Option BinderTypeTable ->
+  SimplifyFacts ->
+  CProgram ->
+  OrdMap (Int, Callee)
+dictCalleeTable noInline table facts (CProgram binds _ _ _ _ _) =
+  let excluded = omFromNames noInline omEmpty
+  fold
+    (acc (b@(CBind name _ _ _)) => match unreadDictionaries b
+      Some (count, stripped) =>
+        match omLookup name (calleeRow excluded table facts stripped omEmpty)
+          Some callee => omInsert name (count, callee) acc
+          None => acc
+      None => acc)
+    omEmpty
+    binds
+
+-- [b] without its leading dictionary parameters, with their count, when every
+-- clause has the same number of them and reads none.
+unreadDictionaries : CBind -> Option (Int, CBind)
+unreadDictionaries (CBind name clauses loc bid) = match clauses
+  (CClause pats _) :: _ =>
+    let count = leadingDictParams pats
+    if count > 0 && all (unreadIn count) clauses then
+      Some (
+        count,
+        CBind
+          name
+          (map ((CClause ps body) => CClause (drop count ps) body) clauses)
+          loc
+          bid,
+      )
+    else
+      None
+  [] => None
+
+unreadIn : Int -> CClause -> Bool
+unreadIn count (CClause pats body) =
+  leadingDictParams pats == count
+    && not (readsDictionaries (flatMap patBinders (take count pats)) body)
+
+readsDictionaries : List String -> CExpr -> Bool
+readsDictionaries names body =
+  foldExpr (acc e => acc || readsDictionaryHere names e) False body
+
+readsDictionaryHere : List String -> CExpr -> Bool
+readsDictionaryHere names (CMethod _ ev) =
+  any
+    (r => any (n => elem n names) (givenNames r))
+    (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+readsDictionaryHere names (CDict _ routes) =
+  any (r => any (n => elem n names) (givenNames r)) routes
+readsDictionaryHere names (CVar x _) = elem x names
+readsDictionaryHere _ _ = False
 
 -- A function's clauses as one clause: its only clause, or the decision its
 -- clauses make (`mergedClauses`).

@@ -216,3 +216,64 @@ use xs =
 
 main = use [1, 2]
 """)
+
+localLoopSrc : String
+localLoopSrc =
+  """
+mapVia : (Int -> Int) -> List Int -> List Int
+mapVia f xs = go xs
+  where
+    go [] = []
+    go (y :: ys) = f y :: go ys
+
+total : List Int -> Int
+total [] = 0
+total (x :: xs) = x + total xs
+
+bump : Int -> List Int -> List Int
+bump n xs = mapVia (x => x + n) xs
+
+main = total (bump 3 [1, 2])
+"""
+
+test "a function whose local loop applies the parameter is copied" =
+  expectCase
+    "(CApp (CVar \"mapVia\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$0$mapVia\" AGlobal) ((CVar \"xs\" AGlobal) (CVar \"n\" AGlobal)) CallExact true)"
+    "9"
+    (passCase "bump" localLoopSrc)
+
+test "the copy's local loop, renamed apart, applies the lambda in place" =
+  expectCase
+    "no binding $static$0$mapVia"
+    "(CLetGroup ((CBind \"go$passcase$0$lb$11945449d7d234eb\" (CClause ((PList)) (CList)) (CClause ((PCons (PVar \"y\") (PVar \"ys\"))) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CApp (CVar \"go$passcase$0$lb$11945449d7d234eb\" AGlobal) ((CVar \"ys\" AGlobal)) CallExact false))))) (CApp (CVar \"go$passcase$0$lb$11945449d7d234eb\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true))"
+    "9"
+    (passCase "$static$0$mapVia" localLoopSrc)
+
+floatSrc : String
+floatSrc =
+  """
+mapRev : (Int -> Int) -> List Int -> List Int
+mapRev f xs = rev (go xs []) []
+  where
+    go [] acc = acc
+    go (y :: ys) acc = go ys (f y :: acc)
+    rev [] acc = acc
+    rev (y :: ys) acc = rev ys (y :: acc)
+
+total : List Int -> Int
+total [] = 0
+total (x :: xs) = x + total xs
+
+bump : Int -> List Int -> List Int
+bump n xs = mapRev (x => x + n) xs
+
+main = total (bump 3 [1, 2])
+"""
+
+test "a copy calls its function's closed local function, moved to the top level once" =
+  expectCase
+    "no binding $static$0$mapRev"
+    "(CLetGroup ((CBind \"go$passcase$0$lb$bddfb565fdb6c8ce\" (CClause ((PList) (PVar \"acc\")) (CVar \"acc\" AGlobal)) (CClause ((PCons (PVar \"y\") (PVar \"ys\")) (PVar \"acc\")) (CApp (CVar \"go$passcase$0$lb$bddfb565fdb6c8ce\" AGlobal) ((CVar \"ys\" AGlobal) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CVar \"acc\" AGlobal))) CallExact true)))) (CApp (CVar \"rev$passcase$1$lb$fca45d942\" AGlobal) ((CApp (CVar \"go$passcase$0$lb$bddfb565fdb6c8ce\" AGlobal) ((CVar \"xs\" AGlobal) (CList)) CallExact false) (CList)) CallExact true))"
+    "9"
+    (passCase "$static$0$mapRev" floatSrc)
