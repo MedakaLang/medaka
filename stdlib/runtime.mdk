@@ -281,6 +281,7 @@ extern setModifiedTime : (path : String) ->
 
 -- | The command-line arguments after the program name. Bytes that are not
 -- valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+export
 extern args : Unit -> List String
 
 -- | The value of an environment variable, or `None` when it is unset.

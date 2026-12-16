@@ -6534,8 +6534,10 @@ test "a git dependency's library is not found in its cache entry, and the remedy
 -- `medaka test` judges a file's names as `check` does, and links the libraries
 -- the project's manifests declare as `build` does.  Each row writes its tree to
 -- a scratch directory.  A position in the file's own code is the file's
--- (`t_test.mdk:3:7`); a position in the code the probe generates around it says
--- it is the probe's (`t_test.mdk (in the generated probe, LINE:COL)`).
+-- (`t_test.mdk:3:7`); one in a test's body, which the probe reprints, names the
+-- test's line (`t_test.mdk:6 (in the test there, …)`); one in the code the
+-- probe generates around them says it is the probe's
+-- (`t_test.mdk (in the generated probe, LINE:COL)`).
 
 twiceManifest : String
 twiceManifest =
@@ -6869,7 +6871,7 @@ trapTestSource =
   test "trap" = expectEqual 1 (7 / zero)
   """
 
-test "test door: a trap names the target and the probe's position, not the scratch file" = withScratchDir
+test "test door: a trap in a test's body names the target and the test's line, not the scratch file" = withScratchDir
   (dir => needs (putFiles "\{dir}/app" [
     ("medaka.toml", noGrantManifest),
     ("t_test.mdk", trapTestSource),
@@ -6881,7 +6883,7 @@ test "test door: a trap names the target and the probe's position, not the scrat
       ["test", "--native", "t_test.mdk"]
       (out => expectAll [
         expectTextContainsAll
-          ["t_test.mdk (in the generated probe,", "E-DIV-ZERO"]
+          ["t_test.mdk:6 (in the test there, reprinted at", "E-DIV-ZERO"]
           out,
         labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
       ])))

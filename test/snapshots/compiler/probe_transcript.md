@@ -1,5 +1,5 @@
 # META
-source_lines=553
+source_lines=607
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -452,15 +452,69 @@ renameUserMain src =
         (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
 
 -- Where a probe holds the target's source: the probe line the target's first
--- line is on, and how many lines the target has.  The copy keeps every line of
--- the target (`renameUserMain`), so a probe line inside it is a line of the
--- target.
-public export data Splice = Splice Int Int deriving (Eq, Debug)
+-- line is on, how many lines the target has, and the regions that reprint a
+-- declaration of the target.  The copy keeps every line of the target
+-- (`renameUserMain`), so a probe line inside it is a line of the target.
+public export data Splice = Splice Int Int (List Region) deriving (Eq, Debug)
+
+-- A stretch of the probe that reprints a declaration of the target whose body
+-- is reachable only as an `Expr`, such as a test's: its first probe line, its
+-- line count, the target line the declaration is on, and what the declaration
+-- is ("test", "property").  The reprint does not keep the target's layout, so
+-- a probe line inside it names the declaration's line and no column.
+public export data Region = Region Int Int Int String deriving (Eq, Debug)
 
 -- The splice of a probe that holds no copy of the target.
 export
 noSplice : Splice
-noSplice = Splice 0 0
+noSplice = Splice 0 0 []
+
+-- [splice] with [regions] as well.
+export
+withRegions : Splice -> List Region -> Splice
+withRegions (Splice first count regions) more =
+  Splice first count (regions ++ more)
+
+-- The probe line the sections' declarations start on: after the target and
+-- the blank line `withTarget` writes after it.
+export
+declsStart : Splice -> Int
+declsStart (Splice first count _) = first + count + 1
+
+-- How many probe lines [decls] take once joined, one per line.
+export
+linesIn : List String -> Int
+linesIn decls = sum (map (d => listLen (splitNl d)) decls)
+
+-- The target line and kind of the declaration whose reprint holds probe line
+-- [line].
+export
+regionLine : Splice -> Int -> Option (Int, String)
+regionLine (Splice _ _ regions) line =
+  map
+    ((Region _ _ source kind) => (source, kind))
+    (find
+      ((Region first count _ _) => line >= first && line < first + count)
+      regions)
+
+-- The regions of [decls], joined one per line from probe line [start], that
+-- reprint a declaration of the target: those [lineOf] gives a target line,
+-- each of kind [kind].
+export
+declRegions : String ->
+  (String -> Option Int) ->
+  Int ->
+  List String ->
+  List Region
+declRegions kind lineOf = go
+  where
+    go _ [] = []
+    go start (d :: rest) =
+      let count = linesIn [d]
+      let more = go (start + count) rest
+      match lineOf d
+        Some line => Region start count line kind :: more
+        None => more
 
 -- A probe's first lines: [header], a blank line, the target's source with its
 -- own `main` renamed, and a blank line.
@@ -471,13 +525,13 @@ withTarget header src = header ++ ["", renameUserMain src, ""]
 -- Where `withTarget header src` puts the target.
 export
 spliceAfter : List String -> String -> Splice
-spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src))
+spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src)) []
 
 -- The target's line that probe line [line] is, when the probe's copy of the
 -- target holds that line.
 export
 spliceLine : Splice -> Int -> Option Int
-spliceLine (Splice first count) line
+spliceLine (Splice first count _) line
   | line >= first && line < first + count = Some (line - first + 1)
   | otherwise = None
 
@@ -662,17 +716,30 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
-(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int")))) ())
-(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
-(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region"))))) ())
+(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))))))))
+(DData Public "Region" () ((variant "Region" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Region")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Region" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) (PCon "Region" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
+(DImpl true "Debug" ((TyCon "Region")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Region" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Region ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3")))))))))
 (DTypeSig true "noSplice" (TyCon "Splice"))
-(DFunDef false "noSplice" () (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))))
+(DFunDef false "noSplice" () (EApp (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))
+(DTypeSig true "withRegions" (TyFun (TyCon "Splice") (TyFun (TyApp (TyCon "List") (TyCon "Region")) (TyCon "Splice"))))
+(DFunDef false "withRegions" ((PCon "Splice" (PVar "first") (PVar "count") (PVar "regions")) (PVar "more")) (EApp (EApp (EApp (EVar "Splice") (EVar "first")) (EVar "count")) (EBinOp "++" (EVar "regions") (EVar "more"))))
+(DTypeSig true "declsStart" (TyFun (TyCon "Splice") (TyCon "Int")))
+(DFunDef false "declsStart" ((PCon "Splice" (PVar "first") (PVar "count") PWild)) (EBinOp "+" (EBinOp "+" (EVar "first") (EVar "count")) (ELit (LInt 1))))
+(DTypeSig true "linesIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
+(DFunDef false "linesIn" ((PVar "decls")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "d"))))) (EVar "decls"))))
+(DTypeSig true "regionLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String"))))))
+(DFunDef false "regionLine" ((PCon "Splice" PWild PWild (PVar "regions")) (PVar "line")) (EApp (EApp (EVar "map") (ELam ((PCon "Region" PWild PWild (PVar "source") (PVar "kind"))) (ETuple (EVar "source") (EVar "kind")))) (EApp (EApp (EVar "find") (ELam ((PCon "Region" (PVar "first") (PVar "count") PWild PWild)) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EVar "count")))))) (EVar "regions"))))
+(DTypeSig true "declRegions" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Region")))))))
+(DFunDef false "declRegions" ((PVar "kind") (PVar "lineOf")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EVar "d")))) (DoLet false false (PVar "more") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EVar "count"))) (EVar "rest"))) (DoExpr (EMatch (EApp (EVar "lineOf") (EVar "d")) (arm (PCon "Some" (PVar "line")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "start")) (EVar "count")) (EVar "line")) (EVar "kind")) (EVar "more"))) (arm (PCon "None") () (EVar "more")))))))) (EVar "go")))
 (DTypeSig true "withTarget" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "withTarget" ((PVar "header") (PVar "src")) (EBinOp "++" (EVar "header") (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "src")) (ELit (LString "")))))
 (DTypeSig true "spliceAfter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Splice"))))
-(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))))
+(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))) (EListLit)))
 (DTypeSig true "spliceLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count")) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EVar "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count") PWild) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EVar "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -808,17 +875,30 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
-(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int")))) ())
-(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
-(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region"))))) ())
+(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))))))))
+(DData Public "Region" () ((variant "Region" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Region")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Region" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) (PCon "Region" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
+(DImpl true "Debug" ((TyCon "Region")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Region" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Region ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3")))))))))
 (DTypeSig true "noSplice" (TyCon "Splice"))
-(DFunDef false "noSplice" () (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))))
+(DFunDef false "noSplice" () (EApp (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))
+(DTypeSig true "withRegions" (TyFun (TyCon "Splice") (TyFun (TyApp (TyCon "List") (TyCon "Region")) (TyCon "Splice"))))
+(DFunDef false "withRegions" ((PCon "Splice" (PVar "first") (PVar "count") (PVar "regions")) (PVar "more")) (EApp (EApp (EApp (EVar "Splice") (EVar "first")) (EDictApp "count")) (EBinOp "++" (EVar "regions") (EVar "more"))))
+(DTypeSig true "declsStart" (TyFun (TyCon "Splice") (TyCon "Int")))
+(DFunDef false "declsStart" ((PCon "Splice" (PVar "first") (PVar "count") PWild)) (EBinOp "+" (EBinOp "+" (EVar "first") (EDictApp "count")) (ELit (LInt 1))))
+(DTypeSig true "linesIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
+(DFunDef false "linesIn" ((PVar "decls")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "d"))))) (EVar "decls"))))
+(DTypeSig true "regionLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String"))))))
+(DFunDef false "regionLine" ((PCon "Splice" PWild PWild (PVar "regions")) (PVar "line")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Region" PWild PWild (PVar "source") (PVar "kind"))) (ETuple (EVar "source") (EVar "kind")))) (EApp (EApp (EDictApp "find") (ELam ((PCon "Region" (PVar "first") (PVar "count") PWild PWild)) (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EDictApp "count")))))) (EVar "regions"))))
+(DTypeSig true "declRegions" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Region")))))))
+(DFunDef false "declRegions" ((PVar "kind") (PVar "lineOf")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EVar "d")))) (DoLet false false (PVar "more") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EDictApp "count"))) (EVar "rest"))) (DoExpr (EMatch (EApp (EVar "lineOf") (EVar "d")) (arm (PCon "Some" (PVar "line")) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "start")) (EDictApp "count")) (EVar "line")) (EVar "kind")) (EVar "more"))) (arm (PCon "None") () (EVar "more")))))))) (EVar "go")))
 (DTypeSig true "withTarget" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "withTarget" ((PVar "header") (PVar "src")) (EBinOp "++" (EVar "header") (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "src")) (ELit (LString "")))))
 (DTypeSig true "spliceAfter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Splice"))))
-(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))))
+(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))) (EListLit)))
 (DTypeSig true "spliceLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count")) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EDictApp "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count") PWild) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EDictApp "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())

@@ -1,5 +1,5 @@
 # META
-source_lines=288
+source_lines=334
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `^` anchor, alternation and the control-character escapes in
@@ -14,6 +14,7 @@ import regex.{
   Match,
   Regex,
   codesOf,
+  compile,
   find,
   findAll,
   findBytes,
@@ -33,6 +34,12 @@ import list.{get}
 import string.{fromUtf8, join, repeat}
 import test.{expectEqual}
 
+-- The message of a pattern that does not compile; `Ok ()` for one that does.
+compileMessage : String -> Result String Unit
+compileMessage pattern = match compile pattern
+  Ok _ => Ok ()
+  Err e => Err e.message
+
 foundText : String -> String -> Option String
 foundText pattern subject =
   map (m => (m : Match).text) (find (mustCompile pattern) subject)
@@ -49,6 +56,45 @@ test "the f, v and a escapes are the form feed, the vertical tab and the bell" =
       foundText "[\\f\\v]" "a\u{0b}b",
       foundText "[\\f\\v\\a]" "a b",
     ]
+
+test "x with braces names a codepoint, as u with braces does" =
+  expectEqual
+    [Some "é", Some "é", Some "A", Some "🐟"]
+    [
+      foundText "\\x{e9}" "café",
+      foundText "[\\x{e0}-\\x{ff}]" "café",
+      foundText "\\x{41}" "BAC",
+      foundText "\\x{1F41F}" "a 🐟",
+    ]
+
+test "a bad braced x escape names x in its message" =
+  expectEqual
+    [
+      Err "\\x{} needs at least one hexadecimal digit",
+      Err "\\x{ is missing its closing brace",
+    ]
+    [compileMessage "\\x{}", compileMessage "\\x{4"]
+
+-- # Classes
+
+test "a bracket first in a class is a member" =
+  expectEqual
+    [Some "]", Some "a", None, Some "b", Some "]]"]
+    [
+      foundText "[]a]" "x]y",
+      foundText "[]a]" "xay",
+      foundText "[^]a]" "]a",
+      foundText "[^]a]" "]ab",
+      foundText "[]]+" "x]]",
+    ]
+
+test "a class holding only a bracket still needs its closing bracket" =
+  expectEqual
+    [
+      Err "character class is missing a closing ]",
+      Err "character class is missing a closing ]",
+    ]
+    [compileMessage "[]", compileMessage "[^]"]
 
 -- # Anchors
 
@@ -292,13 +338,19 @@ test "a match from a position may run past the first window" =
     ]
 # DESUGAR
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "mustCompile" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "shiftSlots" false) (mem "windowBytes" false) (mem "windowCodes" false))))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "compile" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "mustCompile" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "shiftSlots" false) (mem "windowBytes" false) (mem "windowCodes" false))))
 (DUse false (UseGroup ("list") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DTypeSig false "compileMessage" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "compileMessage" ((PVar "pattern")) (EMatch (EApp (EVar "compile") (EVar "pattern")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "message")))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EVar "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
 (DTest false "the f, v and a escapes are the form feed, the vertical tab and the bell" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "\u{0c}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EApp (EVar "Some") (ELit (LString "\u{07}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EVar "None"))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\f"))) (ELit (LString "a\u{0c}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\v"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\a"))) (ELit (LString "a\u{07}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v]"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v\\a]"))) (ELit (LString "a b"))))))
+(DTest false "x with braces names a codepoint, as u with braces does" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "é"))) (EApp (EVar "Some") (ELit (LString "é"))) (EApp (EVar "Some") (ELit (LString "A"))) (EApp (EVar "Some") (ELit (LString "🐟"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\x{e9}"))) (ELit (LString "café"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\x{e0}-\\x{ff}]"))) (ELit (LString "café"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\x{41}"))) (ELit (LString "BAC"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\x{1F41F}"))) (ELit (LString "a 🐟"))))))
+(DTest false "a bad braced x escape names x in its message" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "\\x{} needs at least one hexadecimal digit"))) (EApp (EVar "Err") (ELit (LString "\\x{ is missing its closing brace"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "\\x{}"))) (EApp (EVar "compileMessage") (ELit (LString "\\x{4"))))))
+(DTest false "a bracket first in a class is a member" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "]"))) (EApp (EVar "Some") (ELit (LString "a"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "b"))) (EApp (EVar "Some") (ELit (LString "]]"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "x]y"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "xay"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]a"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]ab"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]]+"))) (ELit (LString "x]]"))))))
+(DTest false "a class holding only a bracket still needs its closing bracket" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))) (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "[]"))) (EApp (EVar "compileMessage") (ELit (LString "[^]"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
 (DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))
@@ -336,13 +388,19 @@ test "a match from a position may run past the first window" =
 (DTest false "a match from a position may run past the first window" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 1000))) (ELit (LString "a")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LInt 1000)))) (EApp (EVar "Some") (ETuple (ELit (LInt 0)) (ELit (LInt 1000)))) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 999)) (ELit (LInt 1000)))))) (EListLit (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "a+$")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 0))) (EApp (EVar "mustCompile") (ELit (LString "a+")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "\\ba")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 999))) (EApp (EVar "mustCompile") (ELit (LString "a$")))) (EVar "s"))))))))
 # MARK
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "mustCompile" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "shiftSlots" false) (mem "windowBytes" false) (mem "windowCodes" false))))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "compile" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "mustCompile" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "shiftSlots" false) (mem "windowBytes" false) (mem "windowCodes" false))))
 (DUse false (UseGroup ("list") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DTypeSig false "compileMessage" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "compileMessage" ((PVar "pattern")) (EMatch (EApp (EVar "compile") (EVar "pattern")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "message")))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EDictApp "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
 (DTest false "the f, v and a escapes are the form feed, the vertical tab and the bell" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "\u{0c}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EApp (EVar "Some") (ELit (LString "\u{07}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EVar "None"))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\f"))) (ELit (LString "a\u{0c}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\v"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\a"))) (ELit (LString "a\u{07}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v]"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v\\a]"))) (ELit (LString "a b"))))))
+(DTest false "x with braces names a codepoint, as u with braces does" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "é"))) (EApp (EVar "Some") (ELit (LString "é"))) (EApp (EVar "Some") (ELit (LString "A"))) (EApp (EVar "Some") (ELit (LString "🐟"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\x{e9}"))) (ELit (LString "café"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\x{e0}-\\x{ff}]"))) (ELit (LString "café"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\x{41}"))) (ELit (LString "BAC"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\x{1F41F}"))) (ELit (LString "a 🐟"))))))
+(DTest false "a bad braced x escape names x in its message" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "\\x{} needs at least one hexadecimal digit"))) (EApp (EVar "Err") (ELit (LString "\\x{ is missing its closing brace"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "\\x{}"))) (EApp (EVar "compileMessage") (ELit (LString "\\x{4"))))))
+(DTest false "a bracket first in a class is a member" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "]"))) (EApp (EVar "Some") (ELit (LString "a"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "b"))) (EApp (EVar "Some") (ELit (LString "]]"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "x]y"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "xay"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]a"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]ab"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]]+"))) (ELit (LString "x]]"))))))
+(DTest false "a class holding only a bracket still needs its closing bracket" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))) (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "[]"))) (EApp (EVar "compileMessage") (ELit (LString "[^]"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
 (DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))

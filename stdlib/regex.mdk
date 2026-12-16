@@ -27,10 +27,11 @@
    The syntax accepted is:
 
    - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
-     `\u{HEX}`: one literal codepoint.
+     `\x{HEX}`, `\u{HEX}`: one literal codepoint.
    - `.`: any codepoint but `\n`, or any at all under `(?s)`.
    - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
-     complements usable inside.
+     complements usable inside. A `]` first in a class, as in `[]a]` or
+     `[^]a]`, is a member.
    - `\d`, `\D`, `\w`, `\W`, `\s`, `\S`: ASCII digit, word
      (`[A-Za-z0-9_]`), space (`[ \t\n\r]`), and complements.
    - `^`, `$`: start and end of the subject, or of a line under `(?m)`.
@@ -670,9 +671,9 @@ escapeCode st =
       else if c == 'a' then
         Some 7
       else if c == 'x' then
-        hexCode st 2
+        if isAt st '{' then braceHexCode st "x" else hexCode st 2
       else if c == 'u' then
-        braceHexCode st
+        braceHexCode st "u"
       else if c == 'p' || c == 'P' then
         failAt st "Unicode character classes are not supported"
         None
@@ -716,52 +717,57 @@ hexValue c =
   else
     None
 
-braceHexCode : PState -> Option Int
-braceHexCode st =
+-- `\u{HEX}`, and `\x{HEX}` as RE2 spells it; [letter] names the escape in
+-- the messages.
+braceHexCode : PState -> String -> Option Int
+braceHexCode st letter =
   if not (isAt st '{') then
-    failAt st "\\u must be followed by a braced hexadecimal codepoint"
+    failAt st "\\\{letter} must be followed by a braced hexadecimal codepoint"
     None
   else
     advance st
     do
-      code <- braceHexGo st 0 0
+      code <- braceHexGo st letter 0 0
       if code > maxCode then
         failAt st "codepoint is above the Unicode maximum"
         None
       else
         Some code
 
-braceHexGo : PState -> Int -> Int -> Option Int
-braceHexGo st seen acc =
-  if isAt st '}' then
-    advance st
-    if seen == 0 then
-      failAt st "\\u{} needs at least one hexadecimal digit"
-      None
-    else
-      Some acc
-  else match peekAt st 0
-    None =>
-      failAt st "\\u{ is missing its closing brace"
-      None
-    Some c => match hexValue c
-      None =>
-        failAt st "\\u{ is missing its closing brace"
-        None
-      Some v =>
+-- The braced digits of a `\u{` or `\x{` escape, after the brace.
+braceHexGo : PState -> String -> Int -> Int -> Option Int
+braceHexGo st letter = go
+  where
+    go seen acc =
+      if isAt st '}' then
         advance st
-        -- Once `acc` is already above the Unicode maximum, stop multiplying:
-        -- an unbounded `\u{...}` (any number of hex digits) would otherwise
-        -- wrap a 63-bit accumulator back into a valid-looking codepoint
-        -- instead of tripping the `code > maxCode` check below, silently
-        -- compiling a pattern that matches an unrelated character.
-        braceHexGo st (seen + 1) (if acc > maxCode then acc else acc * 16 + v)
+        if seen == 0 then
+          failAt st "\\\{letter}{} needs at least one hexadecimal digit"
+          None
+        else
+          Some acc
+      else match peekAt st 0
+        None =>
+          failAt st "\\\{letter}{ is missing its closing brace"
+          None
+        Some c => match hexValue c
+          None =>
+            failAt st "\\\{letter}{ is missing its closing brace"
+            None
+          Some v =>
+            advance st
+            -- Once `acc` is already above the Unicode maximum, stop multiplying:
+            -- an unbounded `\u{...}` (any number of hex digits) would otherwise
+            -- wrap a 63-bit accumulator back into a valid-looking codepoint
+            -- instead of tripping the `code > maxCode` check below, silently
+            -- compiling a pattern that matches an unrelated character.
+            go (seen + 1) (if acc > maxCode then acc else acc * 16 + v)
 
 parseSet : PState -> Node
 parseSet st =
   advance st
   let negated = setNegated st
-  let rs = setItems st []
+  let rs = setItems st (leadingBracket st)
   if hasErr st then
     NEmpty
   else if isEmptyRanges rs then
@@ -778,6 +784,16 @@ setNegated st =
     True
   else
     False
+
+-- A `]` right after `[` or `[^` is a member, not the end, as in RE2: `[]a]`
+-- holds `]` and `a`.
+leadingBracket : PState -> List (Int, Int)
+leadingBracket st =
+  if isAt st ']' then
+    advance st
+    optionOr [] (setRangeFrom st (charCode ']'))
+  else
+    []
 
 isEmptyRanges : List (Int, Int) -> Bool
 isEmptyRanges [] = True

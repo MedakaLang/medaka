@@ -41,6 +41,15 @@
 -- chunks are missing or unterminated is reported `Errored` naming the abort —
 -- never dropped, never counted as passing.  "This didn't run" must never look
 -- like "this passed".
+--
+-- ── resuming ────────────────────────────────────────────────────────────────
+-- A panic cannot be caught, so the probe's `main` enters a chain of per-test
+-- runners at the test its program arguments name (`runnerDecls`,
+-- `entryLines`).  When a run ends inside test j and tests remain, the driver
+-- runs the same compiled probe again from test j + 1 (`resumeAfter`): one test
+-- that aborts the process does not take the rest of the file with it.  An
+-- argument rather than an environment variable, because `args` performs no
+-- effect a policy would have to grant.
 
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
@@ -55,8 +64,8 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{targetEntryRoots}
-import support.util.{joinNl, splitNl, startsWith}
-import list.{reverse}
+import support.util.{joinNl, listLen, splitNl, startsWith}
+import list.{drop, get, reverse, take}
 import string.{trimAscii}
 import tools.doctest.{ExResult(..), withPrinted}
 import tools.probe_backend.{
@@ -66,17 +75,20 @@ import tools.probe_backend.{
   probeLabel,
   probeLinksLibraries,
   probeNamed,
-  runProbe,
+  runProbeWith,
 }
 import tools.probe_transcript.{
   Chunk(..),
+  Region(..),
   Section(..),
   Splice,
   chunksOf,
+  declsStart,
   decodeValue,
   endTag,
   freshProbeNonce,
   abortLine,
+  linesIn,
   lookupChunk,
   mintNonce,
   noncedPrefix,
@@ -90,6 +102,7 @@ import tools.probe_transcript.{
   startTag,
   tagsInOrder,
   valuePrintExprWith,
+  withRegions,
   withTarget,
 }
 import tools.printer.{declToString}
@@ -209,9 +222,10 @@ runInTmp backend target tsrc tests tmpDir nonce =
           Err
             "\{probeLabel backend} test runner: could not write the probe source: \{hostText e}"
         Ok _ =>
+          let splice = spliceAfter section.secImports tsrc
           buildAndRun
             backend
-            (spliceAfter section.secImports tsrc)
+            (withRegions splice (testRegions nonce 0 tests (declsStart splice)))
             target
             entryPath
             outPath
@@ -245,46 +259,90 @@ buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
     Err rep =>
       Err
         "\{probeLabel backend} test runner: \{probeBuildFailure backend paths splice target rep}"
-    Ok _ => match runProbe backend paths []
-      Err e =>
-        Err
-          "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
-      Ok (code, out, errOut) =>
-        testsRendered
-          backend
-          nonce
-          0
-          tests
-          code
-          out
-          (probeNamed entryPath splice target errOut)
+    Ok _ =>
+      let run arguments =
+        map
+          ((code, out, errOut) =>
+            (code, out, probeNamed entryPath splice target errOut))
+          (runProbeWith backend paths [] arguments)
+      match run []
+        Err e =>
+          Err
+            "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
+        Ok first => resumeAfter backend nonce 0 tests first run
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
--- per test.  `first` is the index the section numbered its first test with
--- (`testSection`).
-testsRendered : ProbeBackend ->
+-- per test, with the index of the test the run ended in when one had started
+-- and not finished.  `first` is the index of the run's first test: the one the
+-- section numbered first (`testSection`), or the one a resumed run began at.
+testsEnded : ProbeBackend ->
   String ->
   Int ->
   List (String, Int, Expr) ->
   Int ->
   String ->
   String ->
-  Result String (List ExResult)
-testsRendered backend nonce first tests code out errOut =
+  Result String (List ExResult, Option Int)
+testsEnded backend nonce first tests code out errOut =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl out)
   let errLines = splitNl errOut
   let abort = abortLine (filter (unmarked prefix) errLines)
   if tagsInOrder (expectedTags first tests) chunks then
-    Ok
-      (renderAll
+    let streams = Streams chunks (chunksOf prefix errLines)
+    Ok (
+      renderAll
         backend
-        (Streams chunks (chunksOf prefix errLines))
+        streams
         (Abort abort (abortNote backend code abort))
         first
-        tests)
+        tests,
+      endedIn chunks first tests,
+    )
   else
     Err (forgedTranscript backend)
+
+-- The results of the run [ran] over the tests from [first] on, with every
+-- test after one the run ended in taken from a further run, through [rerun],
+-- that starts at the next test.  A further run that cannot be read leaves the
+-- tests it would have run as this run reported them: not run.
+resumeAfter : ProbeBackend ->
+  String ->
+  Int ->
+  List (String, Int, Expr) ->
+  (Int, String, String) ->
+  (List String -> <IO> Result String (Int, String, String)) ->
+  <IO> Result String (List ExResult)
+resumeAfter backend nonce first tests (code, out, errOut) rerun = do
+  (results, ended) <- testsEnded backend nonce first tests code out errOut
+  match ended
+    Some j if j - first + 1 < listLen tests =>
+      let done = j - first + 1
+      let rest =
+        resumedFrom
+          backend
+          nonce
+          (j + 1)
+          (drop done tests)
+          rerun
+          (drop done results)
+      Ok (take done results ++ rest)
+    _ => Ok results
+
+-- The results of the tests [tests] from a further run through [rerun] that
+-- starts at test [from]; [notRun] when that run cannot be read.
+resumedFrom : ProbeBackend ->
+  String ->
+  Int ->
+  List (String, Int, Expr) ->
+  (List String -> <IO> Result String (Int, String, String)) ->
+  List ExResult ->
+  <IO> List ExResult
+resumedFrom backend nonce from tests rerun notRun =
+  match rerun (resumeArguments from)
+    Err _ => notRun
+    Ok again =>
+      resultOr notRun (resumeAfter backend nonce from tests again rerun)
 
 -- The probe's two streams as chunks: standard output, which carries every
 -- verdict, and standard error, which carries only the start tag of each test
@@ -296,19 +354,19 @@ data Streams = Streams (List Chunk) (List Chunk)
 unmarked : String -> String -> Bool
 unmarked prefix line = not (startsWith prefix line)
 
--- `testsRendered` with a whole-run error reported on every test, as
--- `runNativeTests` reports one.
+-- `resumeAfter` with a whole-run error reported on every test, as
+-- `runNativeTests` reports one.  [ran] is the first run's exit code, stdout
+-- and stderr; [rerun] runs the probe again with the program arguments given.
 export
-testResultsFromRun : ProbeBackend ->
+testResultsResumed : ProbeBackend ->
   String ->
   Int ->
   List (String, Int, Expr) ->
-  Int ->
-  String ->
-  String ->
-  List ExResult
-testResultsFromRun backend nonce first tests code out errOut =
-  match testsRendered backend nonce first tests code out errOut
+  (Int, String, String) ->
+  (List String -> <IO> Result String (Int, String, String)) ->
+  <IO> List ExResult
+testResultsResumed backend nonce first tests ran rerun =
+  match resumeAfter backend nonce first tests ran rerun
     Err reason => map (_ => Errored reason) tests
     Ok results => results
 
@@ -343,6 +401,7 @@ testProbePrefixes = [
   "__ts_",
   "__tse_",
   "__tsv_",
+  "__tsr_",
   "NpTest_",
   "NpRuntime_",
   runtimeDependencyPrefix,
@@ -370,14 +429,14 @@ testSection nonce first tests = Section {
     "import test as \{expectationAlias nonce}",
     "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
   ],
-  secDecls = testBindings nonce first tests,
-  secEntry =
-    mainLines nonce first tests
-      ++ [
-        "  let _ = \{errorMark nonce endTag}",
-        "  \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
-      ],
+  secDecls =
+    testBindings nonce first tests ++ runnerDecls nonce first (listLen tests),
+  secEntry = entryLines nonce first (listLen tests),
 }
+
+-- The program arguments of a run that starts at test [i].
+resumeArguments : Int -> List String
+resumeArguments i = [intToString i]
 
 -- The statement that writes [tag] to standard error.  It goes through the
 -- runtime catalog, as the report does: the catalog imports nothing, so a probe
@@ -397,6 +456,9 @@ printerName nonce i = "__tse_\{probeNameNonce nonce}_\{intToString i}__"
 valueName : String -> Int -> String
 valueName nonce i = "__tsv_\{probeNameNonce nonce}_\{intToString i}__"
 
+runnerName : String -> Int -> String
+runnerName nonce i = "__tsr_\{probeNameNonce nonce}_\{intToString i}__"
+
 -- Per test: the body as a binding, plus a printer that emits the constructor
 -- tag and the three rendered fields between sentinels.
 --
@@ -412,15 +474,31 @@ valueName nonce i = "__tsv_\{probeNameNonce nonce}_\{intToString i}__"
 -- undifferentiated abort.  Under a parameter the body is evaluated where it is called — inside `main`, in test
 -- order — which is what gives the abort rule its per-test attribution.
 testBindings : String -> Int -> List (String, Int, Expr) -> List String
-testBindings _ _ [] = []
-testBindings nonce i ((_, _, body) :: rest) =
-  [
-      declToString
-        (DFunDef False (bindingName nonce i) [PWild] body noDeclLoc noBinderId),
-      "",
-    ]
-    ++ printerDecl nonce i
-    ++ testBindings nonce (i + 1) rest
+testBindings nonce i tests = fst (testBindingsAt nonce i 0 tests)
+
+-- Where, in a probe whose test section's declarations start on probe line
+-- [start], each test's reprinted body runs: the regions `probeNamed` names a
+-- position in by the test's own line.
+export
+testRegions : String -> Int -> List (String, Int, Expr) -> Int -> List Region
+testRegions nonce first tests start =
+  snd (testBindingsAt nonce first start tests)
+
+-- `testBindings`, with the region each binding takes when the first of them
+-- starts on probe line [at].
+testBindingsAt : String ->
+  Int ->
+  Int ->
+  List (String, Int, Expr) ->
+  (List String, List Region)
+testBindingsAt _ _ _ [] = ([], [])
+testBindingsAt nonce i at ((_, line, body) :: rest) =
+  let binding =
+    declToString
+      (DFunDef False (bindingName nonce i) [PWild] body noDeclLoc noBinderId)
+  let decls = [binding, ""] ++ printerDecl nonce i
+  let (more, regions) = testBindingsAt nonce (i + 1) (at + linesIn decls) rest
+  (decls ++ more, Region at (linesIn [binding]) line "test" :: regions)
 
 -- The body is forced by the `let` BEFORE the first field sentinel, which is
 -- what keeps the abort rule's attribution: a body that panics leaves its own
@@ -459,15 +537,39 @@ lastEmit nonce i f expr = [
   "  \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") expr}",
 ]
 
-mainLines : String -> Int -> List (String, Int, Expr) -> List String
-mainLines _ _ [] = []
-mainLines nonce i (_ :: rest) =
-  [
-      "  let _ = \{errorMark nonce (startTag i)}",
-      "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
-      "  let _ = \{printerName nonce i} ()",
+-- The runner of test i marks its start, prints its fields and calls the runner
+-- of test i + 1; the runner after the last test writes the end tag.  [count]
+-- tests are numbered from [first].
+runnerDecls : String -> Int -> Int -> List String
+runnerDecls nonce first count =
+  flatMap (runnerDecl nonce) [first..first + count]
+    ++ [
+      "\{runnerName nonce (first + count)} _ =",
+      "  let _ = \{errorMark nonce endTag}",
+      "  \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
+      "",
     ]
-    ++ mainLines nonce (i + 1) rest
+
+runnerDecl : String -> Int -> List String
+runnerDecl nonce i = [
+  "\{runnerName nonce i} _ =",
+  "  let _ = \{errorMark nonce (startTag i)}",
+  "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
+  "  let _ = \{printerName nonce i} ()",
+  "  \{runnerName nonce (i + 1)} ()",
+  "",
+]
+
+-- The body of the probe's entry: the runner of the test its arguments name
+-- (`resumeArguments`), or of the first test when they name none of the later
+-- ones.
+entryLines : String -> Int -> Int -> List String
+entryLines nonce first count =
+  ["  match \{runtimeAlias nonce}.args ()"]
+    ++ map
+      (i => "    [\"\{intToString i}\"] => \{runnerName nonce i} ()")
+      [first + 1..first + count]
+    ++ ["    _ => \{runnerName nonce first} ()"]
 
 -- ── reading the probe's stdout back ─────────────────────────────────────────
 
@@ -515,16 +617,18 @@ renderAll : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
-renderAll backend streams abort first tests =
-  renderFrom backend streams abort (culpritOf streams first tests) first tests
+renderAll backend (streams@(Streams chunks _)) abort first tests =
+  let culprit = andThen (endedIn chunks first tests) (j =>
+    map ((name, _, _) => name) (get (j - first) tests))
+  renderFrom backend streams abort culprit first tests
 
--- The name of the test the run ended in: the one that started and left its
+-- The index of the test the run ended in: the one that started and left its
 -- fields incomplete.
-culpritOf : Streams -> Int -> List (String, Int, Expr) -> Option String
-culpritOf _ _ [] = None
-culpritOf (streams@(Streams chunks _)) i ((name, _, _) :: rest)
-  | startedTest chunks i && isNone (completeField chunks i "act") = Some name
-  | otherwise = culpritOf streams (i + 1) rest
+endedIn : List Chunk -> Int -> List a -> Option Int
+endedIn _ _ [] = None
+endedIn chunks i (_ :: rest)
+  | startedTest chunks i && isNone (completeField chunks i "act") = Some i
+  | otherwise = endedIn chunks (i + 1) rest
 
 renderFrom : ProbeBackend ->
   Streams ->

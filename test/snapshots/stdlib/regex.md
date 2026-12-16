@@ -1,5 +1,5 @@
 # META
-source_lines=2016
+source_lines=2032
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -31,10 +31,11 @@ stages=DESUGAR,MARK
    The syntax accepted is:
 
    - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
-     `\u{HEX}`: one literal codepoint.
+     `\x{HEX}`, `\u{HEX}`: one literal codepoint.
    - `.`: any codepoint but `\n`, or any at all under `(?s)`.
    - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
-     complements usable inside.
+     complements usable inside. A `]` first in a class, as in `[]a]` or
+     `[^]a]`, is a member.
    - `\d`, `\D`, `\w`, `\W`, `\s`, `\S`: ASCII digit, word
      (`[A-Za-z0-9_]`), space (`[ \t\n\r]`), and complements.
    - `^`, `$`: start and end of the subject, or of a line under `(?m)`.
@@ -674,9 +675,9 @@ escapeCode st =
       else if c == 'a' then
         Some 7
       else if c == 'x' then
-        hexCode st 2
+        if isAt st '{' then braceHexCode st "x" else hexCode st 2
       else if c == 'u' then
-        braceHexCode st
+        braceHexCode st "u"
       else if c == 'p' || c == 'P' then
         failAt st "Unicode character classes are not supported"
         None
@@ -720,52 +721,57 @@ hexValue c =
   else
     None
 
-braceHexCode : PState -> Option Int
-braceHexCode st =
+-- `\u{HEX}`, and `\x{HEX}` as RE2 spells it; [letter] names the escape in
+-- the messages.
+braceHexCode : PState -> String -> Option Int
+braceHexCode st letter =
   if not (isAt st '{') then
-    failAt st "\\u must be followed by a braced hexadecimal codepoint"
+    failAt st "\\\{letter} must be followed by a braced hexadecimal codepoint"
     None
   else
     advance st
     do
-      code <- braceHexGo st 0 0
+      code <- braceHexGo st letter 0 0
       if code > maxCode then
         failAt st "codepoint is above the Unicode maximum"
         None
       else
         Some code
 
-braceHexGo : PState -> Int -> Int -> Option Int
-braceHexGo st seen acc =
-  if isAt st '}' then
-    advance st
-    if seen == 0 then
-      failAt st "\\u{} needs at least one hexadecimal digit"
-      None
-    else
-      Some acc
-  else match peekAt st 0
-    None =>
-      failAt st "\\u{ is missing its closing brace"
-      None
-    Some c => match hexValue c
-      None =>
-        failAt st "\\u{ is missing its closing brace"
-        None
-      Some v =>
+-- The braced digits of a `\u{` or `\x{` escape, after the brace.
+braceHexGo : PState -> String -> Int -> Int -> Option Int
+braceHexGo st letter = go
+  where
+    go seen acc =
+      if isAt st '}' then
         advance st
-        -- Once `acc` is already above the Unicode maximum, stop multiplying:
-        -- an unbounded `\u{...}` (any number of hex digits) would otherwise
-        -- wrap a 63-bit accumulator back into a valid-looking codepoint
-        -- instead of tripping the `code > maxCode` check below, silently
-        -- compiling a pattern that matches an unrelated character.
-        braceHexGo st (seen + 1) (if acc > maxCode then acc else acc * 16 + v)
+        if seen == 0 then
+          failAt st "\\\{letter}{} needs at least one hexadecimal digit"
+          None
+        else
+          Some acc
+      else match peekAt st 0
+        None =>
+          failAt st "\\\{letter}{ is missing its closing brace"
+          None
+        Some c => match hexValue c
+          None =>
+            failAt st "\\\{letter}{ is missing its closing brace"
+            None
+          Some v =>
+            advance st
+            -- Once `acc` is already above the Unicode maximum, stop multiplying:
+            -- an unbounded `\u{...}` (any number of hex digits) would otherwise
+            -- wrap a 63-bit accumulator back into a valid-looking codepoint
+            -- instead of tripping the `code > maxCode` check below, silently
+            -- compiling a pattern that matches an unrelated character.
+            go (seen + 1) (if acc > maxCode then acc else acc * 16 + v)
 
 parseSet : PState -> Node
 parseSet st =
   advance st
   let negated = setNegated st
-  let rs = setItems st []
+  let rs = setItems st (leadingBracket st)
   if hasErr st then
     NEmpty
   else if isEmptyRanges rs then
@@ -782,6 +788,16 @@ setNegated st =
     True
   else
     False
+
+-- A `]` right after `[` or `[^` is a member, not the end, as in RE2: `[]a]`
+-- holds `]` and `a`.
+leadingBracket : PState -> List (Int, Int)
+leadingBracket st =
+  if isAt st ']' then
+    advance st
+    optionOr [] (setRangeFrom st (charCode ']'))
+  else
+    []
 
 isEmptyRanges : List (Int, Int) -> Bool
 isEmptyRanges [] = True
@@ -2190,21 +2206,23 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "parseEscape" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseEscape" ((PVar "st")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 1))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "NEmpty")))) (arm (PCon "Some" (PVar "c")) () (EIf (EBinOp "==" (EVar "c") (ELit (LChar "d"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "digitRanges"))) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "D"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "digitRanges"))) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "w"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EVar "wordSet")) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "W"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EVar "wordSet")) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "spaceRanges"))) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "S"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "spaceRanges"))) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EVar "NAssert") (EVar "asWordB"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "B"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EVar "NAssert") (EVar "asNotWordB"))) (EMatch (EApp (EVar "escapeCode") (EVar "st")) (arm (PCon "None") () (EVar "NEmpty")) (arm (PCon "Some" (PVar "code")) () (EApp (EApp (EVar "litNode") (EVar "st")) (EVar "code")))))))))))))))
 (DTypeSig false "escapeCode" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "escapeCode" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "Some") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "Some") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "Some") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "Some") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "v"))) (EApp (EVar "Some") (ELit (LInt 11))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "a"))) (EApp (EVar "Some") (ELit (LInt 7))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "x"))) (EApp (EApp (EVar "hexCode") (EVar "st")) (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EVar "braceHexCode") (EVar "st")) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "p"))) (EBinOp "==" (EVar "c") (ELit (LChar "P")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "Unicode character classes are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "backreferences are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "charIsAlpha") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "unknown escape sequence")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EApp (EVar "charCode") (EVar "c")))))))))))))))))))))
+(DFunDef false "escapeCode" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "Some") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "Some") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "Some") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "Some") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "v"))) (EApp (EVar "Some") (ELit (LInt 11))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "a"))) (EApp (EVar "Some") (ELit (LInt 7))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "x"))) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{"))) (EApp (EApp (EVar "braceHexCode") (EVar "st")) (ELit (LString "x"))) (EApp (EApp (EVar "hexCode") (EVar "st")) (ELit (LInt 2)))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EApp (EVar "braceHexCode") (EVar "st")) (ELit (LString "u"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "p"))) (EBinOp "==" (EVar "c") (ELit (LChar "P")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "Unicode character classes are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "backreferences are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "charIsAlpha") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "unknown escape sequence")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EApp (EVar "charCode") (EVar "c")))))))))))))))))))))
 (DTypeSig false "hexCode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "hexCode" ((PVar "st") (PVar "n")) (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EVar "n")) (ELit (LInt 0))))
 (DTypeSig false "hexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
 (DTypeSig false "hexValue" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "hexValue" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EVar "None")))))))
-(DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "braceHexCode" ((PVar "st")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u must be followed by a braced hexadecimal codepoint")))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
-(DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "braceHexGo" ((PVar "st") (PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{} needs at least one hexadecimal digit")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{ is missing its closing brace")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{ is missing its closing brace")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v"))))))))))))
+(DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "braceHexCode" ((PVar "st") (PVar "letter")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString " must be followed by a braced hexadecimal codepoint"))))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EVar "letter")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
+(DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
 (DTypeSig false "parseSet" (TyFun (TyCon "PState") (TyCon "Node")))
-(DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EListLit))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
+(DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EApp (EVar "leadingBracket") (EVar "st")))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
 (DTypeSig false "setNegated" (TyFun (TyCon "PState") (TyCon "Bool")))
 (DFunDef false "setNegated" ((PVar "st")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "^"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "True"))) (EVar "False")))
+(DTypeSig false "leadingBracket" (TyFun (TyCon "PState") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "leadingBracket" ((PVar "st")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "]"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "setRangeFrom") (EVar "st")) (EApp (EVar "charCode") (ELit (LChar "]"))))))) (EListLit)))
 (DTypeSig false "isEmptyRanges" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Bool")))
 (DFunDef false "isEmptyRanges" ((PList)) (EVar "True"))
 (DFunDef false "isEmptyRanges" (PWild) (EVar "False"))
@@ -2553,21 +2571,23 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "parseEscape" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseEscape" ((PVar "st")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 1))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "NEmpty")))) (arm (PCon "Some" (PVar "c")) () (EIf (EBinOp "==" (EVar "c") (ELit (LChar "d"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "digitRanges"))) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "D"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "digitRanges"))) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "w"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EVar "wordSet")) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "W"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EVar "wordSet")) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "spaceRanges"))) (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "S"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "spaceRanges"))) (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EVar "NAssert") (EVar "asWordB"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "B"))) (EApp (EApp (EVar "skip2") (EVar "st")) (EApp (EVar "NAssert") (EVar "asNotWordB"))) (EMatch (EApp (EVar "escapeCode") (EVar "st")) (arm (PCon "None") () (EVar "NEmpty")) (arm (PCon "Some" (PVar "code")) () (EApp (EApp (EVar "litNode") (EVar "st")) (EVar "code")))))))))))))))
 (DTypeSig false "escapeCode" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "escapeCode" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "Some") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "Some") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "Some") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "Some") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "v"))) (EApp (EVar "Some") (ELit (LInt 11))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "a"))) (EApp (EVar "Some") (ELit (LInt 7))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "x"))) (EApp (EApp (EVar "hexCode") (EVar "st")) (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EVar "braceHexCode") (EVar "st")) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "p"))) (EBinOp "==" (EVar "c") (ELit (LChar "P")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "Unicode character classes are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "backreferences are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "charIsAlpha") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "unknown escape sequence")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EApp (EVar "charCode") (EVar "c")))))))))))))))))))))
+(DFunDef false "escapeCode" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends in a backslash")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "Some") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "Some") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "Some") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "Some") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "v"))) (EApp (EVar "Some") (ELit (LInt 11))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "a"))) (EApp (EVar "Some") (ELit (LInt 7))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "x"))) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{"))) (EApp (EApp (EVar "braceHexCode") (EVar "st")) (ELit (LString "x"))) (EApp (EApp (EVar "hexCode") (EVar "st")) (ELit (LInt 2)))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EApp (EVar "braceHexCode") (EVar "st")) (ELit (LString "u"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "p"))) (EBinOp "==" (EVar "c") (ELit (LChar "P")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "Unicode character classes are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "backreferences are not supported")))) (DoExpr (EVar "None"))) (EIf (EApp (EVar "charIsAlpha") (EVar "c")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "unknown escape sequence")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EApp (EVar "charCode") (EVar "c")))))))))))))))))))))
 (DTypeSig false "hexCode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "hexCode" ((PVar "st") (PVar "n")) (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EVar "n")) (ELit (LInt 0))))
 (DTypeSig false "hexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
 (DTypeSig false "hexValue" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "hexValue" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EVar "None")))))))
-(DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "braceHexCode" ((PVar "st")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u must be followed by a braced hexadecimal codepoint")))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
-(DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "braceHexGo" ((PVar "st") (PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{} needs at least one hexadecimal digit")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{ is missing its closing brace")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "\\u{ is missing its closing brace")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v"))))))))))))
+(DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "braceHexCode" ((PVar "st") (PVar "letter")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString " must be followed by a braced hexadecimal codepoint"))))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EVar "letter")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
+(DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
 (DTypeSig false "parseSet" (TyFun (TyCon "PState") (TyCon "Node")))
-(DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EListLit))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
+(DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EApp (EVar "leadingBracket") (EVar "st")))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
 (DTypeSig false "setNegated" (TyFun (TyCon "PState") (TyCon "Bool")))
 (DFunDef false "setNegated" ((PVar "st")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "^"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "True"))) (EVar "False")))
+(DTypeSig false "leadingBracket" (TyFun (TyCon "PState") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "leadingBracket" ((PVar "st")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "]"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "setRangeFrom") (EVar "st")) (EApp (EVar "charCode") (ELit (LChar "]"))))))) (EListLit)))
 (DTypeSig false "isEmptyRanges" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Bool")))
 (DFunDef false "isEmptyRanges" ((PList)) (EVar "True"))
 (DFunDef false "isEmptyRanges" (PWild) (EVar "False"))

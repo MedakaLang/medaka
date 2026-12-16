@@ -178,7 +178,7 @@ import tools.doctest.{
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_test_decls.{runNativeTests}
-import tools.native_props.{runNativePlannedPropRequests}
+import tools.native_props.{propLines, runNativePlannedPropRequests}
 import tools.native_probe.{
   NativeArmResults(..),
   NativePropLeaf,
@@ -270,7 +270,7 @@ import tools.test_pins_report.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import tools.test_runner.{
-  collectTests, exprLine, runOneTestEnv, hasTests, uncapableExternsEnv
+  collectTests, runOneTestEnv, hasTests, uncapableExternsEnv
 }
 import driver.diagnostics.{
   frontEnd,
@@ -2723,13 +2723,7 @@ totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
 -- match, not to (b)'s duplicate-name repair — a duplicate prop name is left
 -- as is.
 propLineTests : String -> List (String, Int)
-propLineTests tsrc = collectPropLines (targetDesugared tsrc)
-
-collectPropLines : List Decl -> List (String, Int)
-collectPropLines [] = []
-collectPropLines ((DProp _ name _ body) :: rest) =
-  (name, exprLine body) :: collectPropLines rest
-collectPropLines (_ :: rest) = collectPropLines rest
+propLineTests tsrc = propLines (targetDesugared tsrc)
 
 -- ── #1292: elaborate, then rename cross-unit-colliding constructors ──────────
 -- `eval.evalModulesRootEnvFacts` / `evalModulesWith` apply this rename themselves,

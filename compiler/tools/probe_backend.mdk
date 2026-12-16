@@ -25,11 +25,11 @@ import driver.build_cmd.{
   wasmToolsRemedy,
 }
 import tools.probe_transcript.{
-  Splice, probeBuildWords, runUnderSeed, spliceLine
+  Splice, probeBuildWords, regionLine, runUnderSeed, spliceLine
 }
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
-import support.util.{envOr, joinNl, splitNl}
+import support.util.{envOr, joinNl, joinWith, splitNl}
 import string.{
   drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
   toInt
@@ -101,9 +101,19 @@ runProbe : ProbeBackend ->
   BuildPaths ->
   List String ->
   <IO> Result String (Int, String, String)
-runProbe backend paths extra =
+runProbe backend paths extra = runProbeWith backend paths extra []
+
+-- [runProbe] with [arguments] for the probe program itself: the `args` its
+-- `main` reads.
+export
+runProbeWith : ProbeBackend ->
+  BuildPaths ->
+  List String ->
+  List String ->
+  <IO> Result String (Int, String, String)
+runProbeWith backend paths extra arguments =
   let env = probeEnv paths
-  runUnderSeed (probeRunArgv backend paths (env ++ extra))
+  runUnderSeed (probeRunArgv backend paths (env ++ extra) arguments)
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
 -- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
@@ -117,13 +127,24 @@ probeEnv paths = [
 ]
 
 -- The `env` argument list after the seed assignment: the assignments, then the
--- command.  [root] is the medaka checkout the wasm host script is read from.
-probeRunArgv : ProbeBackend -> BuildPaths -> List String -> List String
-probeRunArgv NativeProbe paths assignments = assignments ++ [paths.bpOut]
-probeRunArgv WasmProbe paths assignments =
-  assignments ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
-probeRunArgv VmProbe paths assignments =
-  assignments ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
+-- command, which hands [arguments] to the probe program.  The wasm host reads
+-- a program's arguments from `MDK_ARGS`, split at spaces, which no argument
+-- here holds.
+probeRunArgv : ProbeBackend ->
+  BuildPaths ->
+  List String ->
+  List String ->
+  List String
+probeRunArgv NativeProbe paths assignments arguments =
+  assignments ++ [paths.bpOut] ++ arguments
+probeRunArgv WasmProbe paths assignments arguments =
+  assignments
+    ++ ["MDK_ARGS=\{joinWith " " arguments}"]
+    ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
+probeRunArgv VmProbe paths assignments arguments =
+  assignments
+    ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
+    ++ arguments
 
 -- How a build failure names the backend: "could not build <file> <this>".
 export
@@ -191,9 +212,17 @@ probePosition splice target s = match stripPrefix ":" s
         let (col, after) = digitRun fromCol
         if line == "" || col == "" then
           (target, s)
-        else match andThen (toInt line) (spliceLine splice)
-          Some n => ("\{target}:\{intToString n}:\{col}", after)
-          None => ("\{target} (in the generated probe, \{line}:\{col})", after)
+        else
+          let probeLine = toInt line
+          match andThen probeLine (spliceLine splice)
+            Some n => ("\{target}:\{intToString n}:\{col}", after)
+            None => match andThen probeLine (regionLine splice)
+              Some (n, kind) => (
+                "\{target}:\{intToString n} (in the \{kind} there, reprinted at \{line}:\{col} of the generated probe)",
+                after,
+              )
+              None =>
+                ("\{target} (in the generated probe, \{line}:\{col})", after)
 
 -- [text] with each source line a diagnostic echoes under a position of the
 -- probe's copy of the target numbered as the target's line.  The renderer

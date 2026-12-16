@@ -4,7 +4,14 @@
 
 import frontend.lexer.{Token, tokenizeWithOffsetPairs, tokenToString}
 import test.{expectAll, expectEqual}
-import tools.probe_transcript.{probeTokens, renameUserMain}
+import tools.probe_transcript.{
+  Region(..),
+  Splice(..),
+  declRegions,
+  probeTokens,
+  regionLine,
+  renameUserMain,
+}
 
 srcA : String
 srcA = "main = 1\n"
@@ -60,3 +67,20 @@ test "a clause whose = is on the next line still makes main a unit function" =
   expectEqual
     "__probe_user_main__ ()\n  = println \"hi\"\n"
     (renameUserMain "main\n  = println \"hi\"\n")
+
+test "a reprinted declaration's region spans its lines, from where it is joined" =
+  expectEqual
+    [Region 12 2 30 "property", Region 15 1 40 "property"]
+    (declRegions
+      "property"
+      (d => if d == "a\nb" then Some 30 else if d == "c" then Some 40 else None)
+      10
+      ["x", "", "a\nb", "", "c"])
+
+test "a probe line inside a region names its declaration's line and kind" = expectAll
+  [
+    expectEqual
+      (Some (30, "property"))
+      (regionLine (Splice 1 5 [Region 12 2 30 "property"]) 13),
+    expectEqual None (regionLine (Splice 1 5 [Region 12 2 30 "property"]) 14),
+  ]

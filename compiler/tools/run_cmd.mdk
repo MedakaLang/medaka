@@ -239,9 +239,10 @@ data RunInvocation =
 -- at the target's real path, as `check` does, before any probe is built.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
-runVmProbeCmd _ ["run", path] = match executeVmProbe path
-  Ok () => ()
-  Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd _ ("run" :: path :: arguments) =
+  match executeVmProbe path arguments
+    Ok () => ()
+    Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources

@@ -10,6 +10,7 @@ import regex.{
   Match,
   Regex,
   codesOf,
+  compile,
   find,
   findAll,
   findBytes,
@@ -29,6 +30,12 @@ import list.{get}
 import string.{fromUtf8, join, repeat}
 import test.{expectEqual}
 
+-- The message of a pattern that does not compile; `Ok ()` for one that does.
+compileMessage : String -> Result String Unit
+compileMessage pattern = match compile pattern
+  Ok _ => Ok ()
+  Err e => Err e.message
+
 foundText : String -> String -> Option String
 foundText pattern subject =
   map (m => (m : Match).text) (find (mustCompile pattern) subject)
@@ -45,6 +52,45 @@ test "the f, v and a escapes are the form feed, the vertical tab and the bell" =
       foundText "[\\f\\v]" "a\u{0b}b",
       foundText "[\\f\\v\\a]" "a b",
     ]
+
+test "x with braces names a codepoint, as u with braces does" =
+  expectEqual
+    [Some "é", Some "é", Some "A", Some "🐟"]
+    [
+      foundText "\\x{e9}" "café",
+      foundText "[\\x{e0}-\\x{ff}]" "café",
+      foundText "\\x{41}" "BAC",
+      foundText "\\x{1F41F}" "a 🐟",
+    ]
+
+test "a bad braced x escape names x in its message" =
+  expectEqual
+    [
+      Err "\\x{} needs at least one hexadecimal digit",
+      Err "\\x{ is missing its closing brace",
+    ]
+    [compileMessage "\\x{}", compileMessage "\\x{4"]
+
+-- # Classes
+
+test "a bracket first in a class is a member" =
+  expectEqual
+    [Some "]", Some "a", None, Some "b", Some "]]"]
+    [
+      foundText "[]a]" "x]y",
+      foundText "[]a]" "xay",
+      foundText "[^]a]" "]a",
+      foundText "[^]a]" "]ab",
+      foundText "[]]+" "x]]",
+    ]
+
+test "a class holding only a bracket still needs its closing bracket" =
+  expectEqual
+    [
+      Err "character class is missing a closing ]",
+      Err "character class is missing a closing ]",
+    ]
+    [compileMessage "[]", compileMessage "[^]"]
 
 -- # Anchors
 
