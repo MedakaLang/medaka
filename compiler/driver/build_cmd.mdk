@@ -472,9 +472,7 @@ writeProbeShim : ScratchProbe -> <IO> Result String String
 writeProbeShim probe =
   let dir = joinPath probe.spTmpDir probe.spRuntimeDep
   match mkdirAll dir
-    Err e =>
-      Err
-        "native probe scratch manifest: could not create \{dir}: \{hostText e}"
+    Err e => Err "native probe scratch manifest: could not create \{hostText e}"
     Ok _ => match firstWriteError [
       (
         joinPath dir "medaka.toml",

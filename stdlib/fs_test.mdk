@@ -146,7 +146,7 @@ test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
 test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
   (dir =>
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "file.txt/sub"}: Not a directory")
       (mkdirAll (joinPath dir "file.txt/sub")))
 
 test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
@@ -177,7 +177,7 @@ test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = wit
   (dir => expectAll [
     expectEqual "ENOENT" (codeOf (mkdirAllDurably (joinPath dir "dangling/x"))),
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "dangling/x"}: No such file or directory")
       (mkdirAllDurably (joinPath dir "dangling/x")),
   ])
 
@@ -187,7 +187,7 @@ test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdi
       "ENOENT"
       (codeOf (mkdirAllDurably (joinPath dir "dangling/x/y"))),
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "dangling/x/y"}: No such file or directory")
       (mkdirAllDurably (joinPath dir "dangling/x/y")),
   ])
 
@@ -205,10 +205,10 @@ test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixt
 test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
   (dir => expectAll [
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "file.txt/sub"}: Not a directory")
       (mkdirAllDurably (joinPath dir "file.txt/sub")),
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "tofile/x/y"}: Not a directory")
       (mkdirAllDurably (joinPath dir "tofile/x/y")),
   ])
 
@@ -860,10 +860,17 @@ test "fixtureFilesIn names the entry it cannot examine" = withDangling (dir =>
     (Err "ENOENT: \{joinPath deep "broken"}: No such file or directory")
     (fixtureFilesIn deep))
 
+test "examining a missing path names it" = withGlobTree (dir =>
+  let absent = joinPath dir "absent"
+  let named = "ENOENT: \{absent}: No such file or directory"
+  expectEqual
+    [Err named, Err named, Err named]
+    [isDir absent, isFile absent, map (_ => False) (stat absent)])
+
 test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
   (dir =>
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "absent"}: No such file or directory")
       (fixtureFilesIn (joinPath dir "absent")))
 
 -- The source tree of the `copyTree` rows: `buildGlobTree`'s, which holds an

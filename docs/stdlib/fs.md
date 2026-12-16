@@ -124,7 +124,7 @@ Ok Directory
 > entryKind "stdlib/fs.mdk"
 Ok RegularFile
 > entryKind "stdlib/no-such-entry-doctest"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-entry-doctest: No such file or directory"
 ```
 
 ## Programs
@@ -275,7 +275,7 @@ directory in its own parent; `mkdirAllDurably` covers that.
 
 ```medaka
 > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
 ```
 
 ### `replaceDurablyBytes`
@@ -293,7 +293,7 @@ has or `0600` when it is new, and `staged` must be on the same filesystem as
 
 ```medaka
 > replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
 ```
 
 ### `mkdirAll`
@@ -309,7 +309,8 @@ A directory that already exists, or a link to one, is not an error. A
 path that holds anything else (a regular file, a dangling link, a link to
 a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
 reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
-below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`.
+below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. The
+`Err` names `path`, as `"<TOKEN>: <path>: <message>"`.
 
 ### `mkdirAllDurably`
 
@@ -332,9 +333,9 @@ flush, so a crash after that can still lose it.
 
 ```medaka
 > mkdirAllDurably "/dev/null"
-Err "EEXIST: File exists"
+Err "EEXIST: /dev/null: File exists"
 > mkdirAllDurably "/dev/null/sub"
-Err "ENOTDIR: Not a directory"
+Err "ENOTDIR: /dev/null/sub: Not a directory"
 ```
 
 ### `walkDir`
@@ -574,7 +575,7 @@ joined with a file's name.
 
 ```medaka
 > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 ```
 
 ### `fixtureDirs`
@@ -593,7 +594,7 @@ Every result is a path under `root`.
 
 ```medaka
 > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
 Ok True
 ```

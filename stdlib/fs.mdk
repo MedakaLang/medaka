@@ -60,7 +60,7 @@ stat : (path : String) -> <FileRead path> Result String FileStat
 stat p =
   map
     ((sz, d, f, m) => FileStat { size = sz, isDir = d, isFile = f, mtime = m })
-    (statFile p)
+    (mapErr (namePath p) (statFile p))
 
 {- | Whether a path is a directory, or `Err` when the path cannot be
    examined, for instance because it does not exist. -}
@@ -101,17 +101,18 @@ public export data FileKind =
    > entryKind "stdlib/fs.mdk"
    Ok RegularFile
    > entryKind "stdlib/no-such-entry-doctest"
-   Err "ENOENT: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-entry-doctest: No such file or directory" -}
 export
 entryKind : (path : String) -> <FileRead path> Result String FileKind
 entryKind path = do
-  link <- isSymlink path
-  if link then Ok SymbolicLink else map kindOfStat (statFile path)
+  link <- mapErr (namePath path) (isSymlink path)
+  if link then Ok SymbolicLink else map kindOfStat (stat path)
 
-kindOfStat : (Int, Bool, Bool, Float) -> FileKind
-kindOfStat (_, True, _, _) = Directory
-kindOfStat (_, _, True, _) = RegularFile
-kindOfStat _ = SpecialFile
+kindOfStat : FileStat -> FileKind
+kindOfStat st
+  | st.isDir = Directory
+  | st.isFile = RegularFile
+  | otherwise = SpecialFile
 
 -- # Programs
 
@@ -373,17 +374,17 @@ namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
    directory in its own parent; `mkdirAllDurably` covers that.
 
    > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-   Err "ENOENT: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
 export
 replaceDurably : String ->
   String ->
   String ->
   <FileRead, FileWrite> Result String Unit
 replaceDurably staged target content = do
-  () <- writeFileMode staged (keptMode target) content
-  () <- fsync staged
-  () <- rename staged target
-  fsync (dirname target)
+  () <- mapErr
+    (namePath staged)
+    (writeFileMode staged (keptMode target) content)
+  commitStaged staged target
 
 {- | Replaces `target` with the bytes `content`, `0` to `255` each, as
    `replaceDurably` replaces it with a string: a crash leaves either the old
@@ -392,7 +393,7 @@ replaceDurably staged target content = do
    `target`.
 
    > replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
-   Err "ENOENT: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
 export
 replaceDurablyBytes : String ->
   String ->
@@ -401,11 +402,18 @@ replaceDurablyBytes : String ->
 replaceDurablyBytes staged target content = do
   -- The empty write leaves `staged` at its mode before any byte of `content`
   -- is written, and the byte write truncates it without changing that mode.
-  () <- writeFileMode staged (keptMode target) ""
-  () <- writeFileBytes staged content
-  () <- fsync staged
-  () <- rename staged target
-  fsync (dirname target)
+  () <- mapErr (namePath staged) (writeFileMode staged (keptMode target) "")
+  () <- mapErr (namePath staged) (writeFileBytes staged content)
+  commitStaged staged target
+
+-- Flushes `staged`, renames it onto `target` and flushes `target`'s
+-- directory. A failed rename names both paths, as `staged -> target`.
+commitStaged : String -> String -> <FileRead, FileWrite> Result String Unit
+commitStaged staged target = do
+  () <- mapErr (namePath staged) (fsync staged)
+  () <- mapErr (namePath "\{staged} -> \{target}") (rename staged target)
+  let dir = dirname target
+  mapErr (namePath dir) (fsync dir)
 
 -- The permission bits of `target`, or the owner-only mode for a new file.
 keptMode : String -> <FileRead> Int
@@ -419,17 +427,22 @@ keptMode target = match fileMode target
    path that holds anything else (a regular file, a dangling link, a link to
    a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
    reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
-   below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. -}
+   below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. The
+   `Err` names `path`, as `"<TOKEN>: <path>: <message>"`. -}
 export
 mkdirAll : String -> <FileRead, FileWrite> Result String Unit
-mkdirAll path =
+mkdirAll path = mapErr (namePath path) (makeDirs path)
+
+-- `mkdirAll` with the host's text unnamed, which the walk reads codes from.
+makeDirs : String -> <FileRead, FileWrite> Result String Unit
+makeDirs path =
   if path == "" || path == "." || path == "/" then
     Ok ()
   else match makeDir path
     Ok _ => Ok ()
     Err e => match errCode e
       "EEXIST" => existingDir path e
-      "ENOENT" => match mkdirAll (dirname path)
+      "ENOENT" => match makeDirs (dirname path)
         Ok _ => match makeDir path
           Ok _ => Ok ()
           Err e2 =>
@@ -457,9 +470,9 @@ existingDir path e = match isDir path
    flush, so a crash after that can still lose it.
 
    > mkdirAllDurably "/dev/null"
-   Err "EEXIST: File exists"
+   Err "EEXIST: /dev/null: File exists"
    > mkdirAllDurably "/dev/null/sub"
-   Err "ENOTDIR: Not a directory" -}
+   Err "ENOTDIR: /dev/null/sub: Not a directory" -}
 export
 mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
 mkdirAllDurably path = match durableWalk path
@@ -480,7 +493,7 @@ durableWalk path =
     Ok () => match mkdirAll path
       Err e => Err (Unmade e)
       Ok () => match fsync (dirname path)
-        Err e => Err (Unflushed e)
+        Err e => Err (Unflushed (namePath (dirname path) e))
         Ok () => Ok ()
     Err (Unflushed e) => Err (Unflushed e)
     Err (Unmade pe) => match mkdirAll path
@@ -1038,11 +1051,11 @@ nonEmptyFiles root paths = match filesOnly paths
    joined with a file's name.
 
    > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory" -}
 export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
-  names <- listDir root
+  names <- mapErr (namePath root) (listDir root)
   nonEmptyFiles root (sort (map (joinPath root) names))
 
 dirsOnly : List String -> <FileRead> Result String (List String)
@@ -1060,13 +1073,13 @@ dirsOnly (p :: rest) = match isDir p
    Every result is a path under `root`.
 
    > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: No such file or directory"
+   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
    > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
    Ok True -}
 export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do
-  names <- listDir root
+  names <- mapErr (namePath root) (listDir root)
   match dirsOnly (map (joinPath root) names)
     Err e => Err e
     Ok [] => Err "ENOENT: \{root}: no fixture directories found"
