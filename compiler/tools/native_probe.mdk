@@ -48,15 +48,17 @@ import tools.probe_backend.{
 }
 import tools.probe_transcript.{
   Section(..),
+  Splice,
   freshProbeNonce,
   mintNonce,
   probeNameNonce,
-  renameUserMain,
   runtimeAlias,
   runtimeDependencyName,
   runtimeShimModule,
   ioAlias,
   ioShimModule,
+  spliceAfter,
+  withTarget,
 }
 import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
 import tools.native_doctest.{
@@ -218,7 +220,17 @@ runMerged backend target tsrc userDecls arms tmpDir nonce =
   let sections = map (armSection nonce) arms
   let outPath = joinPath tmpDir "np_probe"
   if buildMerged backend target tsrc nonce sections tmpDir outPath then
-    runSections backend target tsrc userDecls nonce outPath 0 arms sections
+    runSections
+      backend
+      (spliceAfter (mergedHeader nonce sections) tsrc)
+      target
+      tsrc
+      userDecls
+      nonce
+      outPath
+      0
+      arms
+      sections
   else
     map (armAlone backend target tsrc userDecls) arms
 
@@ -268,14 +280,7 @@ mergedEntryPath tmpDir target = joinPath tmpDir ("np_" ++ baseOf target)
 mergedSource : String -> String -> List Section -> String
 mergedSource nonce tsrc sections =
   joinNl
-    (distinctLines
-        ([
-            "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
-            "import \{ioShimModule nonce} as \{ioAlias nonce}",
-          ]
-          ++ flatMap sectionImports sections)
-        omEmpty
-      ++ ["", renameUserMain tsrc, ""]
+    (withTarget (mergedHeader nonce sections) tsrc
       ++ flatMap sectionDecls sections
       ++ entryLines nonce 0 sections
       ++ [
@@ -283,6 +288,17 @@ mergedSource nonce tsrc sections =
       ]
       ++ dispatchLines nonce 0 sections
       ++ ["  _ => ()", ""])
+
+-- The probe's own imports and those of every section, each once.
+mergedHeader : String -> List Section -> List String
+mergedHeader nonce sections =
+  distinctLines
+    ([
+        "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
+        "import \{ioShimModule nonce} as \{ioAlias nonce}",
+      ]
+      ++ flatMap sectionImports sections)
+    omEmpty
 
 sectionImports : Section -> List String
 sectionImports section = section.secImports
@@ -320,6 +336,7 @@ selectorVar : String -> String
 selectorVar nonce = "MEDAKA_NATIVE_PROBE_SECTION_\{probeNameNonce nonce}"
 
 runSections : ProbeBackend ->
+  Splice ->
   String ->
   String ->
   List Decl ->
@@ -331,10 +348,11 @@ runSections : ProbeBackend ->
   <IO> List ArmOut
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-runSections backend target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
+runSections backend splice target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
   let out =
     runSection
       backend
+      splice
       target
       tsrc
       userDecls
@@ -346,6 +364,7 @@ runSections backend target tsrc userDecls nonce outPath k (arm :: arms) (section
   out
     :: runSections
       backend
+      splice
       target
       tsrc
       userDecls
@@ -354,11 +373,12 @@ runSections backend target tsrc userDecls nonce outPath k (arm :: arms) (section
       (k + 1)
       arms
       sections
-runSections _ _ _ _ _ _ _ _ _ = []
+runSections _ _ _ _ _ _ _ _ _ _ = []
 
 -- The probe gets the environment every per-arm probe gets, plus the selector.
 -- Only the root, `medaka` and the probe's path are read from the build paths.
 runSection : ProbeBackend ->
+  Splice ->
   String ->
   String ->
   List Decl ->
@@ -368,7 +388,7 @@ runSection : ProbeBackend ->
   Arm ->
   String ->
   <IO> ArmOut
-runSection backend target tsrc userDecls nonce outPath k arm prefix =
+runSection backend splice target tsrc userDecls nonce outPath k arm prefix =
   let paths = probeBuildPaths target outPath
   match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
     Ok (code, out, errOut) =>
@@ -380,7 +400,7 @@ runSection backend target tsrc userDecls nonce outPath k arm prefix =
           arm
           code
           out
-          (probeNamed probePath target errOut)
+          (probeNamed probePath splice target errOut)
       else
         armAlone backend target tsrc userDecls arm
     Err _ => armAlone backend target tsrc userDecls arm

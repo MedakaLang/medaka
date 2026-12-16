@@ -1,5 +1,5 @@
 # META
-source_lines=523
+source_lines=553
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -69,7 +69,7 @@ import frontend.lexer.{
   lineStartsOf,
   offsetToLineColFast,
 }
-import support.util.{joinNl, reverseL, splitNl, startsWith}
+import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{indexOf, replaceAll, toInt, trimAscii}
 import list.{last}
@@ -451,6 +451,36 @@ renameUserMain src =
       blankShebang
         (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
 
+-- Where a probe holds the target's source: the probe line the target's first
+-- line is on, and how many lines the target has.  The copy keeps every line of
+-- the target (`renameUserMain`), so a probe line inside it is a line of the
+-- target.
+public export data Splice = Splice Int Int deriving (Eq, Debug)
+
+-- The splice of a probe that holds no copy of the target.
+export
+noSplice : Splice
+noSplice = Splice 0 0
+
+-- A probe's first lines: [header], a blank line, the target's source with its
+-- own `main` renamed, and a blank line.
+export
+withTarget : List String -> String -> List String
+withTarget header src = header ++ ["", renameUserMain src, ""]
+
+-- Where `withTarget header src` puts the target.
+export
+spliceAfter : List String -> String -> Splice
+spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src))
+
+-- The target's line that probe line [line] is, when the probe's copy of the
+-- target holds that line.
+export
+spliceLine : Splice -> Int -> Option Int
+spliceLine (Splice first count) line
+  | line >= first && line < first + count = Some (line - first + 1)
+  | otherwise = None
+
 -- A `#!` line is only valid at offset 0 of a file, and a probe puts its own
 -- lines in front of the target, so the line is emptied (its newline and every
 -- later line number kept).
@@ -528,7 +558,7 @@ applyEdit (UnitArg _ col) l =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -632,6 +662,17 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
+(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DTypeSig true "noSplice" (TyCon "Splice"))
+(DFunDef false "noSplice" () (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))))
+(DTypeSig true "withTarget" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "withTarget" ((PVar "header") (PVar "src")) (EBinOp "++" (EVar "header") (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "src")) (ELit (LString "")))))
+(DTypeSig true "spliceAfter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Splice"))))
+(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))))
+(DTypeSig true "spliceLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count")) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EVar "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -663,7 +704,7 @@ applyEdit (UnitArg _ col) l =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "toInt" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -767,6 +808,17 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
+(DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DTypeSig true "noSplice" (TyCon "Splice"))
+(DFunDef false "noSplice" () (EApp (EApp (EVar "Splice") (ELit (LInt 0))) (ELit (LInt 0))))
+(DTypeSig true "withTarget" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "withTarget" ((PVar "header") (PVar "src")) (EBinOp "++" (EVar "header") (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "src")) (ELit (LString "")))))
+(DTypeSig true "spliceAfter" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Splice"))))
+(DFunDef false "spliceAfter" ((PVar "header") (PVar "src")) (EApp (EApp (EVar "Splice") (EBinOp "+" (EApp (EVar "listLen") (EVar "header")) (ELit (LInt 2)))) (EApp (EVar "listLen") (EApp (EVar "splitNl") (EVar "src")))))
+(DTypeSig true "spliceLine" (TyFun (TyCon "Splice") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "spliceLine" ((PCon "Splice" (PVar "first") (PVar "count")) (PVar "line")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "line") (EVar "first")) (EBinOp "<" (EVar "line") (EBinOp "+" (EVar "first") (EDictApp "count")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "-" (EVar "line") (EVar "first")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "blankShebang" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "blankShebang" ((PVar "src")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "#!"))) (EVar "src")) (EMatch (EApp (EVar "splitNl") (EVar "src")) (arm (PCons PWild (PVar "rest")) () (EApp (EVar "joinNl") (EBinOp "::" (ELit (LString "")) (EVar "rest")))) (arm (PList) () (EVar "src"))) (EIf (EVar "otherwise") (EVar "src") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "MainHead" () ((variant "DefHead" (ConPos (TyCon "Int"))) (variant "SigHead" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())

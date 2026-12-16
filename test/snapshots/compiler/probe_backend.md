@@ -1,5 +1,5 @@
 # META
-source_lines=262
+source_lines=290
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -28,10 +28,12 @@ import driver.build_cmd.{
   wasmEmitterUnset,
   wasmToolsRemedy,
 }
-import tools.probe_transcript.{runUnderSeed, probeBuildWords}
+import tools.probe_transcript.{
+  Splice, probeBuildWords, runUnderSeed, spliceLine
+}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
-import support.util.{envOr}
+import support.util.{envOr, joinNl, splitNl}
 import string.{
   drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
   toInt
@@ -148,49 +150,75 @@ probeLinksLibraries VmProbe = False
 -- report of building `paths.bpInput` for [backend], which names [target], the
 -- file the user gave.  The probe is a copy in a scratch directory that is gone
 -- when the run ends, so every spelling of its path in the report is rewritten
--- by [probeNamed].
+-- by [probeNamed]; [splice] says where the probe holds the target's source.
 export
 probeBuildFailure : ProbeBackend ->
   BuildPaths ->
+  Splice ->
   String ->
   BuildReport ->
   String
-probeBuildFailure backend paths target rep =
-  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput target (ppBuildReport rep)}"
+probeBuildFailure backend paths splice target rep =
+  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput splice target (ppBuildReport rep)}"
 
 -- [text], from a tool run on the probe at [probePath], with each spelling of
 -- that path rewritten to [target], the file the user gave.  A `:LINE:COL` after
--- the path is a position in the generated probe, which has more lines than the
--- user's file, so it is kept apart from the name: `<target> (in the generated
--- probe, LINE:COL)`.  A path with no position becomes `<target>`.
+-- the path on a line of the probe's copy of the target ([splice]) is that
+-- position in the target: `<target>:LINE:COL`.  Any other position is one in
+-- the generated code around the copy, so it is kept apart from the name:
+-- `<target> (in the generated probe, LINE:COL)`.  A path with no position
+-- becomes `<target>`.  The source line a diagnostic echoes under a position of
+-- the copy is numbered as the target's line (`renumbered`).
 export
-probeNamed : String -> String -> String -> String
-probeNamed probePath target text
+probeNamed : String -> Splice -> String -> String -> String
+probeNamed probePath splice target text
   | probePath == "" = text
-  | otherwise = go text
+  | otherwise = go (renumbered probePath splice text)
   where
     go s = match indexOf probePath s
       None => s
       Some at =>
-        let (position, after) =
-          probePosition (drop (at + stringLength probePath) s)
-        take at s ++ target ++ position ++ go after
+        let (named, after) =
+          probePosition splice target (drop (at + stringLength probePath) s)
+        take at s ++ named ++ go after
 
--- The ` (in the generated probe, LINE:COL)` that a leading `:LINE:COL` of [s]
--- is, and the text after it; `("", s)` when [s] does not begin with one.
-probePosition : String -> (String, String)
-probePosition s = match stripPrefix ":" s
-  None => ("", s)
+-- [target] with the position a leading `:LINE:COL` of [s] names, and the text
+-- after it; `(target, s)` when [s] does not begin with one.
+probePosition : Splice -> String -> String -> (String, String)
+probePosition splice target s = match stripPrefix ":" s
+  None => (target, s)
   Some fromLine =>
     let (line, afterLine) = digitRun fromLine
     match stripPrefix ":" afterLine
-      None => ("", s)
+      None => (target, s)
       Some fromCol =>
         let (col, after) = digitRun fromCol
         if line == "" || col == "" then
-          ("", s)
-        else
-          (" (in the generated probe, \{line}:\{col})", after)
+          (target, s)
+        else match andThen (toInt line) (spliceLine splice)
+          Some n => ("\{target}:\{intToString n}:\{col}", after)
+          None => ("\{target} (in the generated probe, \{line}:\{col})", after)
+
+-- [text] with each source line a diagnostic echoes under a position of the
+-- probe's copy of the target numbered as the target's line.  The renderer
+-- (`ppDiagCliLines`) echoes it two lines below its header, as `N | <source>`.
+renumbered : String -> Splice -> String -> String
+renumbered probePath splice text = joinNl (go "" "" (splitNl text))
+  where
+    go _ _ [] = []
+    go header above (line :: rest) =
+      renumberedLine probePath splice header line :: go above line rest
+
+renumberedLine : String -> Splice -> String -> String -> String
+renumberedLine probePath splice header line =
+  let (digits, rest) = digitRun line
+  let echoed =
+    startsWith " | " rest && isSome (indexOf "\{probePath}:\{digits}:" header)
+  if not echoed then
+    line
+  else match andThen (toInt digits) (spliceLine splice)
+    Some n => intToString n ++ rest
+    None => line
 
 -- The line of the first `<probePath>:LINE:` in [text]: where in the generated
 -- probe a tool's message stands.  `None` when [text] names the probe at no
@@ -267,10 +295,10 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "probeBuildWords" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "probeBuildWords" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false) (mem "toInt" false))))
 (DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
@@ -307,12 +335,16 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeLinksLibraries" ((PCon "NativeProbe")) (EVar "True"))
 (DFunDef false "probeLinksLibraries" ((PCon "WasmProbe")) (EVar "False"))
 (DFunDef false "probeLinksLibraries" ((PCon "VmProbe")) (EVar "False"))
-(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String"))))))
-(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
-(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String")))))))
+(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "splice") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
+(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "probeNamed" ((PVar "probePath") (PVar "splice") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "named") (PVar "after")) (EApp (EApp (EApp (EVar "probePosition") (EVar "splice")) (EVar "target")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "named")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EApp (EApp (EApp (EVar "renumbered") (EVar "probePath")) (EVar "splice")) (EVar "text"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "probePosition" (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "probePosition" ((PVar "splice") (PVar "target") (PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (EVar "target") (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (EVar "target") (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (EVar "target") (EVar "s")) (EMatch (EApp (EApp (EVar "andThen") (EApp (EVar "toInt") (EVar "line"))) (EApp (EVar "spliceLine") (EVar "splice"))) (arm (PCon "Some" (PVar "n")) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ""))) (EVar "after"))) (arm (PCon "None") () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " (in the generated probe, "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))))
+(DTypeSig false "renumbered" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "renumbered" ((PVar "probePath") (PVar "splice") (PVar "text")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "header") (PVar "above") (PCons (PVar "line") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renumberedLine") (EVar "probePath")) (EVar "splice")) (EVar "header")) (EVar "line")) (EApp (EApp (EApp (EVar "go") (EVar "above")) (EVar "line")) (EVar "rest")))))) (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "go") (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "splitNl") (EVar "text"))))))
+(DTypeSig false "renumberedLine" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "renumberedLine" ((PVar "probePath") (PVar "splice") (PVar "header") (PVar "line")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EVar "digitRun") (EVar "line"))) (DoLet false false (PVar "echoed") (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString " | "))) (EVar "rest")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "probePath"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "digits"))) (ELit (LString ":")))) (EVar "header"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "echoed")) (EVar "line") (EMatch (EApp (EApp (EVar "andThen") (EApp (EVar "toInt") (EVar "digits"))) (EApp (EVar "spliceLine") (EVar "splice"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EApp (EVar "intToString") (EVar "n")) (EVar "rest"))) (arm (PCon "None") () (EVar "line")))))))
 (DTypeSig true "probeLineIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "probeLineIn" ((PVar "probePath") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "text"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "text")))) (ELam ((PVar "fromLine")) (ELet false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "afterLine")) (EApp (EVar "toInt") (EVar "line")) (EVar "None"))))))))
 (DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
@@ -333,10 +365,10 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "probeBuildWords" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "probeBuildWords" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false) (mem "toInt" false))))
 (DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
@@ -373,12 +405,16 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeLinksLibraries" ((PCon "NativeProbe")) (EVar "True"))
 (DFunDef false "probeLinksLibraries" ((PCon "WasmProbe")) (EVar "False"))
 (DFunDef false "probeLinksLibraries" ((PCon "VmProbe")) (EVar "False"))
-(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String"))))))
-(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
-(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String")))))))
+(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "splice") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
+(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "probeNamed" ((PVar "probePath") (PVar "splice") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "named") (PVar "after")) (EApp (EApp (EApp (EVar "probePosition") (EVar "splice")) (EVar "target")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "named")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EApp (EApp (EApp (EVar "renumbered") (EVar "probePath")) (EVar "splice")) (EVar "text"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "probePosition" (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "probePosition" ((PVar "splice") (PVar "target") (PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (EVar "target") (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (EVar "target") (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (EVar "target") (EVar "s")) (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EVar "toInt") (EVar "line"))) (EApp (EVar "spliceLine") (EVar "splice"))) (arm (PCon "Some" (PVar "n")) () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ""))) (EVar "after"))) (arm (PCon "None") () (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " (in the generated probe, "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))))
+(DTypeSig false "renumbered" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "renumbered" ((PVar "probePath") (PVar "splice") (PVar "text")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "header") (PVar "above") (PCons (PVar "line") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renumberedLine") (EVar "probePath")) (EVar "splice")) (EVar "header")) (EVar "line")) (EApp (EApp (EApp (EVar "go") (EVar "above")) (EVar "line")) (EVar "rest")))))) (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "go") (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "splitNl") (EVar "text"))))))
+(DTypeSig false "renumberedLine" (TyFun (TyCon "String") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "renumberedLine" ((PVar "probePath") (PVar "splice") (PVar "header") (PVar "line")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EVar "digitRun") (EVar "line"))) (DoLet false false (PVar "echoed") (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString " | "))) (EVar "rest")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "probePath"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "digits"))) (ELit (LString ":")))) (EVar "header"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "echoed")) (EVar "line") (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EVar "toInt") (EVar "digits"))) (EApp (EVar "spliceLine") (EVar "splice"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EApp (EVar "intToString") (EVar "n")) (EVar "rest"))) (arm (PCon "None") () (EVar "line")))))))
 (DTypeSig true "probeLineIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "probeLineIn" ((PVar "probePath") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "text"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "text")))) (ELam ((PVar "fromLine")) (ELet false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "afterLine")) (EApp (EVar "toInt") (EVar "line")) (EVar "None"))))))))
 (DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
