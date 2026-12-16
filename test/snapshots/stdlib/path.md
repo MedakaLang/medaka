@@ -1,5 +1,5 @@
 # META
-source_lines=551
+source_lines=557
 stages=DESUGAR,MARK
 # SOURCE
 {- | Manipulation of `/`-separated paths as text.
@@ -452,12 +452,18 @@ isAbsolute path = startsWith "/" path
 {- | The path with `prefix` removed from its front, or `None` when the path
    does not start with `prefix` at a component boundary.
 
-   The empty prefix always matches.
+   The empty prefix always matches. The prefix is whole components, so a
+   prefix that ends in `/` matches nothing: to drop a leading `./`, strip
+   `"."`, or use `normalize`, which drops it too.
 
    > stripPrefix "a/b" "a/b/c.txt"
    Some "c.txt"
    > stripPrefix "a/x" "a/b/c.txt"
-   None -}
+   None
+   > stripPrefix "./" "./a/b"
+   None
+   > stripPrefix "." "./a/b"
+   Some "a/b" -}
 export
 stripPrefix : String -> String -> Option String
 -- Same declared signature as `string.stripPrefix`, but component-boundary

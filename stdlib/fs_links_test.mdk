@@ -7,7 +7,7 @@
 
 import fs.{
   FileKind(..), entryKind, errCode, isDir, mkdirAll, removeTree, walkFiles,
-  walkFilesLenient, withTempDir
+  walkFilesLenient, walkFilesLenientSkipping, withTempDir
 }
 import path.{joinPath}
 import string.{startsWith}
@@ -45,6 +45,16 @@ test "walkFilesLenient lists a link to a file, reports a dangling link and does 
           -- The text after the code and the path is the host's own.
           expectTrue (startsWith "ENOENT: \{joinPath dir "dangling"}: " message),
         ]
+      other => fail "expected one message, got \{debug other}")
+
+test "walkFilesLenientSkipping leaves out a skipped directory and still reports a dangling link" = withScratchDir
+  (dir => match buildLinkTree dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => match walkFilesLenientSkipping (== joinPath dir "nested") dir
+      (files, [message]) => expectAll [
+        expectEqual [joinPath dir "a.txt", joinPath dir "tofile"] files,
+        expectTrue (startsWith "ENOENT: \{joinPath dir "dangling"}: " message),
+      ]
       other => fail "expected one message, got \{debug other}")
 
 test "walkFiles gives up on the tree that walkFilesLenient walks" = withScratchDir

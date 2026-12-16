@@ -206,6 +206,19 @@ export impl Display ProcessError where
   display SubmissionQueueFull = "too many launches are pending"
   display ProcessBusy = "another operation on this process is in progress"
 
+{- | A failed start as a sentence: the `ProcessError` it carries, as its
+   `display` gives it, and for `StartCleanupPending` that the launch is not
+   settled yet.
+
+   > display (StartRejected ProcessBusy : StartError Unit)
+   "another operation on this process is in progress"
+   > display (StartCleanupPending LaunchCancelled () : StartError Unit)
+   "the launch was cancelled; a child may still exist until the launch is settled with retryStart, checkStart or abortStart" -}
+export impl Display (StartError ticket) where
+  display (StartRejected e) = display e
+  display (StartCleanupPending e _) =
+    "\{display e}; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"
+
 stepText : ProcessOperation -> String
 stepText Validate = "checking the options"
 stepText Pipe = "connecting its streams"
