@@ -4858,6 +4858,97 @@ RBRACKET
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "inLastElement"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Int"
+RPAREN
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "inLastElement"
+IDENT "name"
+IDENT "counts"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "nameSegments"
+IDENT "name"
+RPAREN
+STRING ""
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LBRACKET
+RBRACKET
+IDENT "before"
+EQUAL
+IDENT "before"
+NEWLINE
+IDENT "go"
+LBRACKET
+IDENT "own"
+RBRACKET
+IDENT "before"
+EQUAL
+IDENT "qualifyKey"
+IDENT "before"
+IDENT "own"
+NEWLINE
+IDENT "go"
+LPAREN
+IDENT "segment"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "before"
+EQUAL
+INDENT
+LET
+IDENT "here"
+EQUAL
+IDENT "qualifyKey"
+IDENT "before"
+IDENT "segment"
+NEWLINE
+LET
+IDENT "seen"
+EQUAL
+IDENT "seenCount"
+IDENT "here"
+IDENT "counts"
+NEWLINE
+IDENT "go"
+IDENT "rest"
+LPAREN
+IF
+IDENT "seen"
+GT
+INT 0
+THEN
+INTERP_OPEN ""
+IDENT "here"
+INTERP_MID "."
+IDENT "seen"
+MINUS
+INT 1
+INTERP_END ""
+ELSE
+IDENT "here"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "seenCount"
 COLON
 UPPER "String"
@@ -5121,11 +5212,18 @@ UPPER "Ok"
 LPAREN
 UPPER "HTable"
 UNDERSCORE
-IDENT "hdr"
+IDENT "written"
 RPAREN
 RPAREN
 FAT_ARROW
 INDENT
+LET
+IDENT "hdr"
+EQUAL
+IDENT "inLastElement"
+IDENT "written"
+IDENT "counts"
+NEWLINE
 IDENT "parseLinesAcc"
 LPAREN
 IDENT "ln"
@@ -5152,11 +5250,18 @@ UPPER "Ok"
 LPAREN
 UPPER "HArrayTable"
 UNDERSCORE
-IDENT "hdr"
+IDENT "written"
 RPAREN
 RPAREN
 FAT_ARROW
 INDENT
+LET
+IDENT "hdr"
+EQUAL
+IDENT "inLastElement"
+IDENT "written"
+IDENT "counts"
+NEWLINE
 LET
 IDENT "idx"
 EQUAL
@@ -5930,13 +6035,11 @@ IDENT "atLine"
 IDENT "ln"
 INTERP_OPEN "table '"
 IDENT "name"
-INTERP_MID "' is opened twice (first on line "
-IDENT "first"
-INTERP_MID ") (`["
-IDENT "name"
-INTERP_MID "]`); a table inside an element of `[["
+INTERP_MID "' is opened twice in one element of `[["
 IDENT "array"
-INTERP_END "]]` is not read, so give each element its keys directly"
+INTERP_MID "]]` (first on line "
+IDENT "first"
+INTERP_END "); an element opens each of its tables once"
 NEWLINE
 DEDENT
 NEWLINE

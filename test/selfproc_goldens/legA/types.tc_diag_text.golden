@@ -9,6 +9,7 @@ ambiguousAliasUseMsg : String -> Int -> List String -> String
 ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
 ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldMsg : String -> List String -> String
+ambiguousGoalMsg : String -> List String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
 ambiguousShadowHelp : String
@@ -38,6 +39,7 @@ binderDomainTypeMsg : String -> String -> String
 binderNoDomainMsg : String -> String
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
 binderTypeMsg : String -> String -> String
+boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
 calleeLabel : Option String -> String

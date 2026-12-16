@@ -325,7 +325,7 @@ test "a quoted key holding a dot is not a dotted table path" = expectEach [
   (
     "a table written twice under a dotted segment",
     expectErrContains
-      "inside an element of `[[a]]`"
+      "in one element of `[[a]]`"
       (parse "[[a]]\n[a.\"b.c\"]\n[a.\"b.c\"]"),
   ),
   (
@@ -778,10 +778,44 @@ test "one name is a table or an array of tables, not both" = expectEach [
   ),
 ]
 
-test "a table repeated under each element of an array says it is not read" =
-  expectErrContains
-    "a table inside an element of `[[gate]]` is not read"
-    (parse "[[gate]]\n[gate.env]\nk = 1\n[[gate]]\n[gate.env]\nk = 2")
+test "a table under an array of tables belongs to its last element" = expectEach
+  [
+    (
+      "one element",
+      expectEqual
+        (Ok (Toml [("s.0.name", TString "a"), ("s.0.t.q", TBool True)]))
+        (parse "[[s]]\nname = \"a\"\n[s.t]\nq = true"),
+    ),
+    (
+      "the same table under each element",
+      expectEqual
+        (Ok (Toml [("gate.0.env.k", TInt 1), ("gate.1.env.k", TInt 2)]))
+        (parse "[[gate]]\n[gate.env]\nk = 1\n[[gate]]\n[gate.env]\nk = 2"),
+    ),
+    (
+      "an array of tables inside an element",
+      expectEqual
+        (Ok
+          (Toml [
+            ("a.0.b.0.k", TInt 1),
+            ("a.0.b.1.k", TInt 2),
+            ("a.1.b.0.k", TInt 3),
+          ]))
+        (parse "[[a]]\n[[a.b]]\nk = 1\n[[a.b]]\nk = 2\n[[a]]\n[[a.b]]\nk = 3"),
+    ),
+    (
+      "the table names",
+      expectEqual
+        (Ok ["s.0", "s.0.t", "s.1", "s.1.t"])
+        (tableNames "[[s]]\n[s.t]\n[[s]]\n[s.t]"),
+    ),
+    (
+      "a table opened twice in one element",
+      expectErrContains
+        "line 3: table 'gate.0.env' is opened twice in one element of `[[gate]]` (first on line 2)"
+        (parse "[[gate]]\n[gate.env]\n[gate.env]"),
+    ),
+  ]
 
 test "parseKeepingRepeats reads what parse refuses, in the order written" = expectEach
   [
@@ -907,11 +941,11 @@ test "a repeat is reported at its second definition and names the first" = expec
           "# t\n[task.build]\na = 1\n\n[other]\nb = 2\n\n# again\n[task.build]\nc = 3"),
     ),
     (
-      "a table inside an element of an array of tables",
+      "a table opened twice in one element of an array of tables",
       expectEqual
         (Err
-          "line 5: table 'gate.env' is opened twice (first on line 2) (`[gate.env]`); a table inside an element of `[[gate]]` is not read, so give each element its keys directly")
-        (parse "[[gate]]\n[gate.env]\nk = 1\n[[gate]]\n[gate.env]\nk = 2"),
+          "line 4: table 'gate.0.env' is opened twice in one element of `[[gate]]` (first on line 2); an element opens each of its tables once")
+        (parse "[[gate]]\n[gate.env]\nk = 1\n[gate.env]\nk = 2"),
     ),
     (
       "a table, then an array of tables",

@@ -24,6 +24,7 @@ import types.tc_mono.{
   headIdConflict,
   headTyconNameMono,
   isPreludeOrigin,
+  isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
 }
@@ -69,10 +70,11 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{take}
+import list.{filterMap, lookup, take}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
+  anyList,
   contains,
   dedup,
   dedupBy,
@@ -1280,6 +1282,29 @@ ambiguousImplMsg iface =
   "ambiguous instance for `"
     ++ iface
     ++ "`: the type here does not determine which impl applies; add a type annotation"
+
+-- `ambiguousImplMsg` for a goal that is more than one bare variable: [goal] is
+-- the constraint as a signature writes it (`Debug (Result String a)`) and
+-- [open] the variables in it that nothing fixes.
+ambiguousGoalMsg : String -> List String -> String
+ambiguousGoalMsg goal open =
+  let named = joinAnd (map (v => "`\{v}`") open)
+  "ambiguous instance for `\{goal}`: nothing here fixes \{named}, so the type does not determine which impl applies; add a type annotation"
+
+-- A goal that is one bare variable reads as `ambiguousImplMsg`; one whose type
+-- holds an open variable inside a larger type (`Result String a`) names that
+-- type and the variables in it that nothing fixes.
+export
+boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
+boundaryAmbiguityMsg iface args ids
+  | isEmptyL ids || not (anyList (a => not (isUnboundTvar a)) args) =
+    ambiguousImplMsg iface
+  | otherwise =
+    let ctx = Ref []
+    let cnt = Ref 0
+    let shown = map (ppGo ctx cnt 3) args
+    let open = dedup (filterMap (i => lookup i ctx.value) ids)
+    ambiguousGoalMsg (joinWith " " (iface :: shown)) open
 
 -- An interface's name qualified by its declaring module (`mb.Sz`), for a diagnostic
 -- that must say WHICH declaration lacks an impl when two modules declare the same

@@ -30,7 +30,10 @@ quotes (`a.b = 1`) is a dotted key, which is not read.
 
 The parsed `Toml` is a flat list of keys and values, with every key
 qualified by its section: `name` under `[package]` is `"package.name"`,
-and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`. A
+header that continues the name of an array of tables belongs to its last
+element: after a `[[gate]]`, a key under `[gate.env]` is `"gate.0.env.k"`,
+and `[[gate.step]]` opens `"gate.0.step.0"`.
 A key or header segment that holds a `.` or starts with a `"` is written in quotes
 inside the qualified name, with `\` and `"` escaped by a `\`, so the name
 splits back into the segments written: `"lodash.merge" = "^1"` under

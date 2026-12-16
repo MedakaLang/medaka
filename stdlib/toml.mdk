@@ -28,7 +28,10 @@
 
    The parsed `Toml` is a flat list of keys and values, with every key
    qualified by its section: `name` under `[package]` is `"package.name"`,
-   and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+   and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`. A
+   header that continues the name of an array of tables belongs to its last
+   element: after a `[[gate]]`, a key under `[gate.env]` is `"gate.0.env.k"`,
+   and `[[gate.step]]` opens `"gate.0.step.0"`.
    A key or header segment that holds a `.` or starts with a `"` is written in quotes
    inside the qualified name, with `\` and `"` escaped by a `\`, so the name
    splits back into the segments written: `"lodash.merge" = "^1"` under
@@ -915,6 +918,20 @@ qualifyKey section key
   | section == "" = key
   | otherwise = stringConcat [section, ".", key]
 
+-- The table a header names: each run of its leading segments that names an
+-- array of tables stands for that array's last element, so after `[[s]]` the
+-- header `[s.t]` names `s.0.t`, and `[[s.u]]` the array `s.0.u`.  The last
+-- segment is the header's own name and is never an element.
+inLastElement : String -> List (String, Int) -> String
+inLastElement name counts = go (nameSegments name) ""
+  where
+    go [] before = before
+    go [own] before = qualifyKey before own
+    go (segment :: rest) before =
+      let here = qualifyKey before segment
+      let seen = seenCount here counts
+      go rest (if seen > 0 then "\{here}.\{seen - 1}" else here)
+
 -- How many `[[name]]` elements have been opened so far, per table name.
 seenCount : String -> List (String, Int) -> Int
 seenCount _ [] = 0
@@ -949,9 +966,11 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
     parseLinesAcc (ln + 1) ls section counts headers acc
   else match parseHeader ln trimmed
     Some (Err e) => Err (atLine ln e)
-    Some (Ok (HTable _ hdr)) =>
+    Some (Ok (HTable _ written)) =>
+      let hdr = inLastElement written counts
       parseLinesAcc (ln + 1) ls hdr counts (HTable ln hdr :: headers) acc
-    Some (Ok (HArrayTable _ hdr)) =>
+    Some (Ok (HArrayTable _ written)) =>
+      let hdr = inLastElement written counts
       let idx = seenCount hdr counts
       parseLinesAcc
         (ln + 1)
@@ -1044,8 +1063,8 @@ repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
     else
       set name ln arrays)
 
--- The array of tables whose element the table `name` would sit in: the
--- shortest run of its leading segments that `[[…]]` opens.
+-- The array of tables whose element holds the table `name`: the shortest run
+-- of its leading segments that `[[…]]` opens.
 enclosingArray : String -> Map String Int -> Option String
 enclosingArray name arrays = go (nameSegments name) ""
   where
@@ -1076,7 +1095,7 @@ tableTwice name None ln first =
 tableTwice name (Some array) ln first =
   atLine
     ln
-    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
+    "table '\{name}' is opened twice in one element of `[[\{array}]]` (first on line \{first}); an element opens each of its tables once"
 
 keyAndTable : String -> String -> Int -> Int -> String
 keyAndTable key table keyLine tableLine =

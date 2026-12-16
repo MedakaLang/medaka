@@ -1791,13 +1791,7 @@ reportUndeterminedGoal mctx rigidIds window iface args loc =
     [] => reportUndeterminedNoImpl mctx iface args loc
     unifying =>
       match goalReach mctx args (verdictCandidates mctx window args unifying)
-        ReachMany =>
-          pushBoundaryAmbiguity
-            mctx
-            rigidIds
-            args
-            loc
-            (ambiguousImplMsg iface.irName)
+        ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A one-position
@@ -1909,13 +1903,7 @@ reportMixedGoalAmbiguity : ModuleCtx ->
 reportMixedGoalAmbiguity mctx rigidIds window iface args loc =
   let unifying = goalCandidates mctx omEmpty args (goalRows mctx iface args)
   match goalReach mctx args (verdictCandidates mctx window args unifying)
-    ReachMany =>
-      pushBoundaryAmbiguity
-        mctx
-        rigidIds
-        args
-        loc
-        (ambiguousImplMsg iface.irName)
+    ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
     _ => ()
 
 -- A prerequisite entered on its parent's walk; a repeated or out-of-fuel one is
@@ -1975,13 +1963,7 @@ withheldVectorVerdict mctx rigidIds window o =
   if not (undeterminedGoalExempt mctx iface args o.uoScope) then
     let unifying = goalCandidates mctx rigidIds args (goalRows mctx iface args)
     match goalReach mctx args (verdictCandidates mctx window args unifying)
-      ReachMany =>
-        pushBoundaryAmbiguity
-          mctx
-          rigidIds
-          args
-          o.loc
-          (ambiguousImplMsg iface.irName)
+      ReachMany => pushBoundaryAmbiguity mctx rigidIds args o.loc iface.irName
       _ => ()
 
 hasVectorArgs : GraphCtx -> UObligation -> Bool
