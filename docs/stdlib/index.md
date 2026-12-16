@@ -1170,6 +1170,8 @@ Regular expressions, matched in linear time.
 - [`findAll`](regex.md#findall): `Regex -> String -> List Match`
 - [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Regex -> Bytes -> Int -> Int -> Bool`
 - [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
+- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Regex -> Bytes -> Int -> Int -> Option Match`
+- [`findAllBytes`](regex.md#findallbytes): `Regex -> Bytes -> Int -> Int -> List Match`
 - [`replace`](regex.md#replace): `Regex -> String -> String -> String`
 - [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`

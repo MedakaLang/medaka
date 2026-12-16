@@ -1,5 +1,5 @@
 # META
-source_lines=6947
+source_lines=6950
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1934,13 +1934,16 @@ optStrEq (Some x) sug = x == sug
 optStrEq None _ = False
 
 -- The CLI-text parenthetical appended after a did-you-mean hint when it came
--- from a curated Haskell alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".
--- Empty string (no-op append) when the hint is a plain edit-distance
--- suggestion.
+-- from a curated alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".  A
+-- Rust `Ordering` spelling names the type, since `Eq` alone reads as the
+-- interface.  Empty string (no-op append) when the hint is a plain
+-- edit-distance suggestion.
 haskellNote : String -> String -> String
 haskellNote bad sug =
   if isHaskellAliasPair bad sug then
     " (Haskell's `\{bad}` is `\{sug}` in Medaka)"
+  else if optStrEq (lookupAssoc bad foreignCtorAliases) sug then
+    " (Rust's `Ordering::\{bad}` is the `Ordering` constructor `\{sug}` in Medaka)"
   else
     ""
 
@@ -7330,7 +7333,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "optStrEq" ((PCon "Some" (PVar "x")) (PVar "sug")) (EBinOp "==" (EVar "x") (EVar "sug")))
 (DFunDef false "optStrEq" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "haskellNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString ""))))
+(DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (EIf (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "foreignCtorAliases"))) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Rust's `Ordering::")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is the `Ordering` constructor `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString "")))))
 (DTypeSig false "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -8961,7 +8964,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "optStrEq" ((PCon "Some" (PVar "x")) (PVar "sug")) (EBinOp "==" (EVar "x") (EVar "sug")))
 (DFunDef false "optStrEq" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "haskellNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString ""))))
+(DFunDef false "haskellNote" ((PVar "bad") (PVar "sug")) (EIf (EApp (EApp (EVar "isHaskellAliasPair") (EVar "bad")) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Haskell's `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (EIf (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "foreignCtorAliases"))) (EVar "sug")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (Rust's `Ordering::")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "` is the `Ordering` constructor `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "` in Medaka)"))) (ELit (LString "")))))
 (DTypeSig false "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))

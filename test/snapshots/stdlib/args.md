@@ -1,5 +1,5 @@
 # META
-source_lines=853
+source_lines=911
 stages=DESUGAR,MARK
 # SOURCE
 {- | A command-line argument parser.
@@ -13,7 +13,12 @@ stages=DESUGAR,MARK
 
    A flag with a value accepts both `--flag v` and `--flag=v`. Every name
    in a flag's `names` list is accepted; the first is the canonical name
-   the query functions use. -}
+   the query functions use.
+
+   Single-letter flags can share one token, as `-in` gives `-i` and `-n`,
+   and a single-letter flag with a value takes the rest of its token, as
+   `-C3` gives `-C` the value `3`. A token is read this way only when its
+   first letter is a declared flag. -}
 
 -- See `docs/design/ARGS-DESIGN.md` for the decision and the rejected shapes.
 -- `helpBlockOf` and `flagLabel` exist as part of the frozen API surface but
@@ -501,6 +506,21 @@ operandsAllowed _ _ = Ok ()
 -- > map (a => a.positionals) (parseArgs (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
 -- Ok ["-zzz", "f.mdk"]
 --
+-- Declared single-letter flags share a token, and a value flag takes the
+-- rest of its token; a later letter nothing declares rejects the token:
+-- > map (a => (flag "--ignore" a, flag "--number" a)) (parseArgs (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
+-- Ok (True, True)
+-- > map (a => flagValue "--context" a) (parseArgs (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
+-- Ok (Some "3")
+-- > map (a => (flag "--ignore" a, flagValue "--context" a)) (parseArgs (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
+-- Ok (False, Some "3")
+-- > map (a => flagValue "-D" a) (parseArgs (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
+-- Ok (Some "mode=fast")
+-- > map (_ => "ok") (parseArgs (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
+-- Err "medaka g: unrecognized flag '-iz' (known: --ignore, -i)"
+-- > map (_ => "ok") (parseArgs (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
+-- Err "medaka g: -C: expected an integer, got 'x'"
+--
 -- `OneOf` and `IntValue` check the value they took, in either spelling:
 -- > map (a => flagValue "--engine" a) (parseArgs (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
 -- Ok (Some "native")
@@ -564,8 +584,12 @@ isFlagToken sp t
 
 isDeclaredShort : ArgSpec -> String -> Bool
 isDeclaredShort sp t = match splitEq t
-  Some (nm, _) => declares nm sp.flags
-  None => declares t sp.flags
+  Some (nm, _) => declares nm sp.flags || declares (leadLetter t) sp.flags
+  None => declares t sp.flags || declares (leadLetter t) sp.flags
+
+-- The single-letter flag a `-xyz` token starts with: `-x`.
+leadLetter : String -> String
+leadLetter t = stringSlice 0 2 t
 
 declares : String -> List FlagSpec -> Bool
 declares nm fs = isSome (findFlag nm fs)
@@ -588,8 +612,42 @@ scanFlag : ArgSpec -> String -> List String -> Scan
 scanFlag sp t rest = match findFlag t sp.flags
   Some f => scanKnown sp t f rest
   None => match splitEq t
-    Some (nm, v) => scanEqForm sp t nm v rest
-    None => scanUnclaimed sp t rest
+    Some (nm, v) if declares nm sp.flags => scanEqForm sp t nm v rest
+    _ =>
+      if isBundle sp t then
+        scanBundle sp t rest
+      else match splitEq t
+        Some (nm, v) => scanEqForm sp t nm v rest
+        None => scanUnclaimed sp t rest
+
+-- A single-dash token of several letters whose first is a declared flag.
+isBundle : ArgSpec -> String -> Bool
+isBundle sp t =
+  not (startsWith "--" t)
+    && stringLength t > 2
+    && declares (leadLetter t) sp.flags
+
+-- `-abc`: a switch `-a` and then `-bc`, or `-a` with the value `bc`.  A
+-- later letter no flag declares rejects the token as it is written.
+scanBundle : ArgSpec -> String -> List String -> Scan
+scanBundle sp t rest = go (stringSlice 1 (stringLength t) t)
+  where
+    go letters = match findFlag ("-" ++ stringSlice 0 1 letters) sp.flags
+      None => scanUnclaimed sp t rest
+      Some f =>
+        let more = stringSlice 1 (stringLength letters) letters
+        let short = "-" ++ stringSlice 0 1 letters
+        match f.arity
+          Switch =>
+            consGiven
+              (canonical f, None)
+              (if more == "" then scanArgs sp rest else go more)
+          arity =>
+            if more == "" then
+              scanKnown sp short f rest
+            else do
+              _ <- checkValue sp short arity more
+              consGiven (canonical f, Some more) (scanArgs sp rest)
 
 -- The space spelling: `--flag` on its own, or `--flag v`.
 scanKnown : ArgSpec -> String -> FlagSpec -> List String -> Scan
@@ -962,7 +1020,9 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "isFlagToken" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isFlagToken" ((PVar "sp") (PVar "t")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "t")) (EVar "True") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "t")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 1)))) (EBinOp "||" (EApp (EApp (EVar "isDeclaredShort") (EVar "sp")) (EVar "t")) (EFieldAccess (EVar "sp") "strictDash")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isDeclaredShort" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isDeclaredShort" ((PVar "sp") (PVar "t")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") PWild)) () (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags"))) (arm (PCon "None") () (EApp (EApp (EVar "declares") (EVar "t")) (EFieldAccess (EVar "sp") "flags")))))
+(DFunDef false "isDeclaredShort" ((PVar "sp") (PVar "t")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") PWild)) () (EBinOp "||" (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags")) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags")))) (arm (PCon "None") () (EBinOp "||" (EApp (EApp (EVar "declares") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags"))))))
+(DTypeSig false "leadLetter" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "leadLetter" ((PVar "t")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 2))) (EVar "t")))
 (DTypeSig false "declares" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "Bool"))))
 (DFunDef false "declares" ((PVar "nm") (PVar "fs")) (EApp (EVar "isSome") (EApp (EApp (EVar "findFlag") (EVar "nm")) (EVar "fs"))))
 (DTypeSig false "isAfterSeparator" (TyFun (TyCon "Trailing") (TyCon "Bool")))
@@ -976,7 +1036,11 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "consGiven" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Scan") (TyCon "Scan"))))
 (DFunDef false "consGiven" ((PVar "g") (PVar "r")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "gs") (PVar "ps") (PVar "rs"))) (ETuple (EBinOp "::" (EVar "g") (EVar "gs")) (EVar "ps") (EVar "rs")))) (EVar "r")))
 (DTypeSig false "scanFlag" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
-(DFunDef false "scanFlag" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "t")) (EVar "f")) (EVar "rest"))) (arm (PCon "None") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest")))))))
+(DFunDef false "scanFlag" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "t")) (EVar "f")) (EVar "rest"))) (arm (PCon "None") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) ((GBool (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags")))) (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm PWild () (EIf (EApp (EApp (EVar "isBundle") (EVar "sp")) (EVar "t")) (EApp (EApp (EApp (EVar "scanBundle") (EVar "sp")) (EVar "t")) (EVar "rest")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest"))))))))))
+(DTypeSig false "isBundle" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isBundle" ((PVar "sp") (PVar "t")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "t"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 2)))) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags"))))
+(DTypeSig false "scanBundle" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
+(DFunDef false "scanBundle" ((PVar "sp") (PVar "t") (PVar "rest")) (ELetGroup ((lgb "go" (clause ((PVar "letters")) (EMatch (EApp (EApp (EVar "findFlag") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest"))) (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PVar "more") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "letters"))) (EVar "letters"))) (DoLet false false (PVar "short") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (DoExpr (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EVar "None"))) (EIf (EBinOp "==" (EVar "more") (ELit (LString ""))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")) (EApp (EVar "go") (EVar "more"))))) (arm (PVar "arity") () (EIf (EBinOp "==" (EVar "more") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "short")) (EVar "f")) (EVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkValue") (EVar "sp")) (EVar "short")) (EVar "arity")) (EVar "more"))) (ELam (PWild) (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EApp (EVar "Some") (EVar "more")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest"))))))))))))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t")))))
 (DTypeSig false "scanKnown" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "FlagSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan"))))))
 (DFunDef false "scanKnown" ((PVar "sp") (PVar "t") (PVar "f") (PVar "rest")) (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EVar "None"))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")))) (arm PWild () (EMatch (EVar "rest") (arm (PList) () (EApp (EVar "Err") (EApp (EApp (EVar "missingValueMessage") (EVar "sp")) (EVar "t")))) (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkValue") (EVar "sp")) (EVar "t")) (EFieldAccess (EVar "f") "arity")) (EVar "v"))) (ELam (PWild) (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest2"))))))))))
 (DTypeSig false "scanEqForm" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))))
@@ -1142,7 +1206,9 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "isFlagToken" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isFlagToken" ((PVar "sp") (PVar "t")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "t")) (EVar "True") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "t")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 1)))) (EBinOp "||" (EApp (EApp (EVar "isDeclaredShort") (EVar "sp")) (EVar "t")) (EFieldAccess (EVar "sp") "strictDash")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isDeclaredShort" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isDeclaredShort" ((PVar "sp") (PVar "t")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") PWild)) () (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags"))) (arm (PCon "None") () (EApp (EApp (EVar "declares") (EVar "t")) (EFieldAccess (EVar "sp") "flags")))))
+(DFunDef false "isDeclaredShort" ((PVar "sp") (PVar "t")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") PWild)) () (EBinOp "||" (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags")) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags")))) (arm (PCon "None") () (EBinOp "||" (EApp (EApp (EVar "declares") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags"))))))
+(DTypeSig false "leadLetter" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "leadLetter" ((PVar "t")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 2))) (EVar "t")))
 (DTypeSig false "declares" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyCon "Bool"))))
 (DFunDef false "declares" ((PVar "nm") (PVar "fs")) (EApp (EVar "isSome") (EApp (EApp (EVar "findFlag") (EVar "nm")) (EVar "fs"))))
 (DTypeSig false "isAfterSeparator" (TyFun (TyCon "Trailing") (TyCon "Bool")))
@@ -1156,7 +1222,11 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "consGiven" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Scan") (TyCon "Scan"))))
 (DFunDef false "consGiven" ((PVar "g") (PVar "r")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "gs") (PVar "ps") (PVar "rs"))) (ETuple (EBinOp "::" (EVar "g") (EVar "gs")) (EVar "ps") (EVar "rs")))) (EVar "r")))
 (DTypeSig false "scanFlag" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
-(DFunDef false "scanFlag" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "t")) (EVar "f")) (EVar "rest"))) (arm (PCon "None") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest")))))))
+(DFunDef false "scanFlag" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "t")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "t")) (EVar "f")) (EVar "rest"))) (arm (PCon "None") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) ((GBool (EApp (EApp (EVar "declares") (EVar "nm")) (EFieldAccess (EVar "sp") "flags")))) (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm PWild () (EIf (EApp (EApp (EVar "isBundle") (EVar "sp")) (EVar "t")) (EApp (EApp (EApp (EVar "scanBundle") (EVar "sp")) (EVar "t")) (EVar "rest")) (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanEqForm") (EVar "sp")) (EVar "t")) (EVar "nm")) (EVar "v")) (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest"))))))))))
+(DTypeSig false "isBundle" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isBundle" ((PVar "sp") (PVar "t")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "t"))) (EBinOp ">" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 2)))) (EApp (EApp (EVar "declares") (EApp (EVar "leadLetter") (EVar "t"))) (EFieldAccess (EVar "sp") "flags"))))
+(DTypeSig false "scanBundle" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
+(DFunDef false "scanBundle" ((PVar "sp") (PVar "t") (PVar "rest")) (ELetGroup ((lgb "go" (clause ((PVar "letters")) (EMatch (EApp (EApp (EVar "findFlag") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "scanUnclaimed") (EVar "sp")) (EVar "t")) (EVar "rest"))) (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PVar "more") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "letters"))) (EVar "letters"))) (DoLet false false (PVar "short") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (DoExpr (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EVar "None"))) (EIf (EBinOp "==" (EVar "more") (ELit (LString ""))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")) (EApp (EVar "go") (EVar "more"))))) (arm (PVar "arity") () (EIf (EBinOp "==" (EVar "more") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "scanKnown") (EVar "sp")) (EVar "short")) (EVar "f")) (EVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkValue") (EVar "sp")) (EVar "short")) (EVar "arity")) (EVar "more"))) (ELam (PWild) (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EApp (EVar "Some") (EVar "more")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest"))))))))))))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t")))))
 (DTypeSig false "scanKnown" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "FlagSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan"))))))
 (DFunDef false "scanKnown" ((PVar "sp") (PVar "t") (PVar "f") (PVar "rest")) (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EVar "None"))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")))) (arm PWild () (EMatch (EVar "rest") (arm (PList) () (EApp (EVar "Err") (EApp (EApp (EVar "missingValueMessage") (EVar "sp")) (EVar "t")))) (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkValue") (EVar "sp")) (EVar "t")) (EFieldAccess (EVar "f") "arity")) (EVar "v"))) (ELam (PWild) (EApp (EApp (EVar "consGiven") (ETuple (EApp (EVar "canonical") (EVar "f")) (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest2"))))))))))
 (DTypeSig false "scanEqForm" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))))

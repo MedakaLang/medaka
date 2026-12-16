@@ -5,6 +5,7 @@
 -- search to the start of the subject, and alternation branches keep their
 -- source order.
 
+import bytes.{Bytes}
 import bytes as B
 import regex.{
   Match,
@@ -13,7 +14,9 @@ import regex.{
   compile,
   find,
   findAll,
+  findAllBytes,
   findBytes,
+  findBytesFrom,
   findFrom,
   isMatch,
   matchOnce,
@@ -27,9 +30,10 @@ import regex.{
   clampWindow,
   windowCodes,
 }
-import list.{get}
+import list.{get, reverse}
 import string.{fromUtf8, join, repeat, sliceClamped}
 import test.{expectEqual}
+import u8 as U8
 
 -- The message of a pattern that does not compile; `Ok ()` for one that does.
 compileMessage : String -> Result String Unit
@@ -327,6 +331,93 @@ prop "a byte search finds the text a string search finds, at its byte offset" (x
             (m => B.length (B.encodeUtf8 (sliceClamped 0 (m : Match).start s)))
             onText)
     fromPatterns
+
+-- A match as its byte offsets and text, for comparing searches.
+spanOf : Match -> (Int, Int, String)
+spanOf m = (m.start, m.end, m.text)
+
+-- The matches a loop of `findBytesFrom` finds, each search from where the
+-- last match ended, one codepoint on after an empty match.
+loopBytesFrom : Regex -> Bytes -> List Match
+loopBytesFrom re bytes = go 0 (-1) []
+  where
+    n = B.length bytes
+    go at prevEnd acc
+      | at > n = reverse acc
+      | otherwise = match findBytesFrom at re bytes 0 n
+        None => reverse acc
+        Some m =>
+          let keep = not (m.end == m.start && m.start == prevEnd)
+          let next = if m.end == m.start then nextStart bytes m.start else m.end
+          go next m.end (if keep then m :: acc else acc)
+
+-- The offset of the codepoint after the one at `at`, in valid UTF-8.
+nextStart : Bytes -> Int -> Int
+nextStart bytes at
+  | at >= B.length bytes = at + 1
+  | otherwise =
+    let b = U8.toInt bytes[at]
+    at
+      + (if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4)
+
+prop "findAllBytes finds what findAll finds in the text, at byte offsets" (xs : List Int) =
+  let s = fromSubject xs
+  let bytes = B.encodeUtf8 s
+  let byteAt i = B.length (B.encodeUtf8 (sliceClamped 0 i s))
+  all
+    (p =>
+      let re = mustCompile p
+      map spanOf (findAllBytes re bytes 0 (B.length bytes))
+        == map
+          (m => (
+            byteAt (m : Match).start,
+            byteAt (m : Match).end,
+            (m : Match).text,
+          ))
+          (findAll re s))
+    fromPatterns
+
+prop "a loop of findBytesFrom finds what findAllBytes finds" (xs : List Int) =
+  let bytes = B.encodeUtf8 (fromSubject xs)
+  all
+    (p =>
+      let re = mustCompile p
+      map spanOf (loopBytesFrom re bytes)
+        == map spanOf (findAllBytes re bytes 0 (B.length bytes)))
+    fromPatterns
+
+test "a search from a position keeps the window's anchors" =
+  expectEqual
+    [Some 0, None, Some 2]
+    [
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 0 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 1 (mustCompile "(?m)^b") (B.encodeUtf8 "a\nb") 0 3),
+    ]
+
+-- Pieces of bytes, valid and not: a stray continuation byte, a lead with no
+-- continuation, and a sequence cut off after its first two bytes.
+invalidPieces : List (List Int)
+invalidPieces = [[97], [98], [255], [128], [195], [226, 130], [226, 130, 172]]
+
+prop "a byte search reads bytes that are not UTF-8 as decodeUtf8Lossy reads them" (xs : List Int) =
+  let bytes =
+    B.fromArrayAssumeByteDomain
+      (arrayFromList
+        (flatMap (x => optionOr [97] (get ((x % 7 + 7) % 7) invalidPieces)) xs))
+  let text = B.decodeUtf8Lossy bytes
+  all
+    (p =>
+      let re = mustCompile p
+      map (m => (m : Match).text) (findBytes re bytes 0 (B.length bytes))
+        == map (m => (m : Match).text) (find re text))
+    ["a.b", "a..b", "\\u{FFFD}+", "€", "a\\u{FFFD}b", "^.", ".$", "b.*a"]
 
 test "a literal outside ASCII is found in bytes, past the required-literal check" =
   expectEqual

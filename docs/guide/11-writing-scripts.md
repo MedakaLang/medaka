@@ -803,7 +803,7 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-file: No such file or directory"
 Err "ENOENT: no-such-dir: No such file or directory"
 ```
 

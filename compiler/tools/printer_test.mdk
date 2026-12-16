@@ -151,6 +151,29 @@ test "the formatter writes a hidden character of a literal as its escape" = expe
     ),
   ]
 
+test "the formatter keeps a string literal's escapes as the author spelled them" = expectEach
+  [
+    (
+      "a no-break space, a combining accent, a plain letter",
+      expectEqual
+        "main = println [\"a\\u{a0}b\", \"cafe\\u{301}\", \"\\u{78}\"]\n"
+        (formatSource
+          "main =   println [\"a\\u{a0}b\",\"cafe\\u{301}\",\"\\u{78}\"]\n"),
+    ),
+    (
+      "interpolated",
+      expectEqual
+        "f x = \"\\u{1f600} \\{x}\"\n"
+        (formatSource "f x =  \"\\u{1f600} \\{x}\"\n"),
+    ),
+    (
+      "beside a hidden character written raw, which is escaped",
+      expectEqual
+        "x = \"a\\u{200b}\u{a0}\"\n"
+        (formatSource "x = \"a\{one 0x200B}\\u{a0}\"\n"),
+    ),
+  ]
+
 -- A source that is already laid out as the formatter lays it out.
 unchanged : String -> List String -> (String, Expectation)
 unchanged name sourceLines =

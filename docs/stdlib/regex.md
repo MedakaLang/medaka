@@ -14,10 +14,12 @@ codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
 ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 
 A subject may also be a UTF-8 byte buffer rather than a `String`:
-`isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
-UTF-8, so a pattern means the same on the bytes as on their decoded text.
-A byte that starts no valid sequence reads as U+FFFD, one byte long, as
-`string.fromUtf8` decodes it.
+`isFullMatchBytes`, `findBytes`, `findBytesFrom` and `findAllBytes` match
+a window of a `Bytes` read as UTF-8, so a pattern means the same on the
+bytes as on their decoded text.
+Bytes that are not valid UTF-8 read as U+FFFD, one for each maximal
+invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
+is a sequence cut off after its first bytes.
 
 `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
 suits a pattern written as a literal. A top-level binding is evaluated
@@ -295,18 +297,14 @@ isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
 isFullMatchBytes re bytes start end
 ```
 
-Whether the pattern matches the whole of `bytes[start..end)`, each byte
-taken as a code from 0 to 255.
+Whether the pattern matches the whole of `bytes[start..end)`, read as
+UTF-8.
 
-Only the window is read, and it is copied once; the rest of `bytes` is
-not. A bound in the pattern counts bytes rather than codepoints. `start`
+Only the window is read; the rest of `bytes` is not. The window is read
+as the module's introduction says, so a pattern means on the bytes what
+it means on their decoded text, and a bound counts codepoints. `start`
 and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
 ends of the window.
-
-A pattern applied to bytes should name only ASCII: `[a-z]` matches the
-byte 97, and a non-ASCII codepoint arrives as two or more UTF-8 bytes, none
-of which any ASCII class matches. `B.encodeUtf8 "abc"` is the bytes 97, 98
-and 99.
 
 ```medaka
 > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc") 0 3
@@ -338,6 +336,52 @@ Some "12"
 Some 1
 > findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 1
 None
+```
+
+### `findBytesFrom`
+
+```
+findBytesFrom : Int -> Regex -> Bytes -> Int -> Int -> Option Match
+findBytesFrom from re bytes start end
+```
+
+The leftmost match in `bytes[start..end)` that starts at or after
+`from`.
+
+`findFrom` over a byte buffer. `^`, `$` and `\b` still mean the ends of
+the window, not of the searched tail, so a loop that searches again at
+the end of each match finds the matches `findAllBytes` finds, in time
+proportional to how far it reads. `from` is clamped to the window and is
+expected to be a codepoint's first byte, such as the end of a match.
+
+```medaka
+> map (m => (m : Match).start) (findBytesFrom 2 (mustCompile "ab") (B.encodeUtf8 "ababab") 0 6)
+Some 2
+> findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6
+None
+> map (m => (m : Match).start) (findBytesFrom 1 (mustCompile "\\bb") (B.encodeUtf8 "ab b") 0 4)
+Some 3
+```
+
+### `findAllBytes`
+
+```
+findAllBytes : Regex -> Bytes -> Int -> Int -> List Match
+findAllBytes re bytes start end
+```
+
+Every match in `bytes[start..end)`, left to right, none of them
+overlapping.
+
+`findAll` over a byte buffer: the window is decoded once, and an empty
+match is kept as `findAll` keeps it. Offsets are byte offsets into the
+whole buffer, and `^`, `$` and `\b` mean the ends of the window.
+
+```medaka
+> map (m => (m : Match).start) (findAllBytes (mustCompile "^ab|b") (B.encodeUtf8 "abab") 0 4)
+[0, 3]
+> map (m => (m : Match).text) (findAllBytes (mustCompile "é+") (B.encodeUtf8 "éaéé") 0 7)
+["é", "éé"]
 ```
 
 ## Replacing and splitting

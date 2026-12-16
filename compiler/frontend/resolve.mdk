@@ -1930,13 +1930,16 @@ optStrEq (Some x) sug = x == sug
 optStrEq None _ = False
 
 -- The CLI-text parenthetical appended after a did-you-mean hint when it came
--- from a curated Haskell alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".
--- Empty string (no-op append) when the hint is a plain edit-distance
--- suggestion.
+-- from a curated alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".  A
+-- Rust `Ordering` spelling names the type, since `Eq` alone reads as the
+-- interface.  Empty string (no-op append) when the hint is a plain
+-- edit-distance suggestion.
 haskellNote : String -> String -> String
 haskellNote bad sug =
   if isHaskellAliasPair bad sug then
     " (Haskell's `\{bad}` is `\{sug}` in Medaka)"
+  else if optStrEq (lookupAssoc bad foreignCtorAliases) sug then
+    " (Rust's `Ordering::\{bad}` is the `Ordering` constructor `\{sug}` in Medaka)"
   else
     ""
 

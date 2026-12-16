@@ -136,8 +136,13 @@ cloneTypeFinding : Option Loc -> String -> String -> Finding
 cloneTypeFinding loc n shape = Finding {
   rule = ruleNameCloneType,
   message =
-    "'\{n}' re-declares `\{shape}`'s constructor shape and its file writes no `impl` for it -- prefer the stdlib `\{shape}`, whose combinators come with it",
+    "'\{n}' re-declares `\{shape}`'s constructor shape and its file writes no `impl` for it -- prefer the stdlib `\{shape}`, whose combinators come with it; if its cases are domain states rather than \{shapeMeaning shape}, keep it and put `-- lint-disable-next-line rule-clone-type` above it with a line saying so",
   severity = SevWarning,
   loc = loc,
   fix = noFix,
 }
+
+-- What the cases of a clone of `shape` mean.
+shapeMeaning : String -> String
+shapeMeaning "Option" = "absence and presence"
+shapeMeaning _ = "failure and success"

@@ -207,8 +207,9 @@ Notes:
   byte as a code 0..255, which is exactly right for the ASCII grammars those
   sites validate (RFC 7230 tokens, DNS labels, DIDs). It now reads the bytes
   as UTF-8, as Go's `regexp` and Rust's `regex::bytes` do, so a non-ASCII
-  literal matches its encoding; a byte that starts no valid sequence is
-  U+FFFD, one byte long, and the ASCII grammars are unaffected. One engine, two front
+  literal matches its encoding; bytes that are not valid UTF-8 read as one
+  U+FFFD per maximal invalid subpart, as `string.fromUtf8` decodes them, and
+  the ASCII grammars are unaffected. One engine, two front
   doors, not two engines. Whether the byte door ships in v1 or v2 is the
   implementer's call after measuring `http.mdk`; the VM shape must allow it
   from the start.

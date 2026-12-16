@@ -3201,6 +3201,13 @@ c o = fromMaybe 0 o
 d o = isJust o
 """)))
 
+test "an ordering constructor in Rust's spelling names the type it belongs to" =
+  expectEqual
+    [
+      "unbound variable `Equal`; did you mean `Eq`? (Rust's `Ordering::Equal` is the `Ordering` constructor `Eq` in Medaka)",
+    ]
+    (map ppResError (resolveProgram [] [] (parse "f = Equal\n")))
+
 test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
   expectEqual
     [

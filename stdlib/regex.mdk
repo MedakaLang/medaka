@@ -12,10 +12,12 @@
    ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
-   `isFullMatchBytes` and `findBytes` match a window of a `Bytes` read as
-   UTF-8, so a pattern means the same on the bytes as on their decoded text.
-   A byte that starts no valid sequence reads as U+FFFD, one byte long, as
-   `string.fromUtf8` decodes it.
+   `isFullMatchBytes`, `findBytes`, `findBytesFrom` and `findAllBytes` match
+   a window of a `Bytes` read as UTF-8, so a pattern means the same on the
+   bytes as on their decoded text.
+   Bytes that are not valid UTF-8 read as U+FFFD, one for each maximal
+   invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
+   is a sequence cut off after its first bytes.
 
    `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
    suits a pattern written as a literal. A top-level binding is evaluated
@@ -1329,9 +1331,10 @@ replacementCode : Int
 replacementCode = 65533
 
 -- The codepoint of the UTF-8 sequence at `at`, reading no byte at or past
--- `hi`, and its length. A byte that starts no valid sequence (a stray
--- continuation byte, an overlong form, a surrogate, a cut-off sequence) is
--- U+FFFD and one byte long, as `string.fromUtf8` decodes it.
+-- `hi`, and its length. A sequence that is not valid (a stray continuation
+-- byte, an overlong form, a surrogate, a cut-off sequence) is U+FFFD as long
+-- as its maximal subpart, as `string.fromUtf8` decodes it: the bytes already
+-- accepted when it failed, and one byte when it failed on its lead.
 utf8At : Bytes -> Int -> Int -> (Int, Int)
 utf8At bytes at hi =
   let b0 = byteAt bytes at
@@ -1365,20 +1368,24 @@ utf8At bytes at hi =
 utf8Seq : Bytes -> Int -> Int -> Int -> Int -> Int -> Int -> (Int, Int)
 utf8Seq bytes at hi width lead low high =
   let b1 = if at + 1 < hi then byteAt bytes (at + 1) else -1
-  if at + width > hi || b1 < low || b1 > high then
+  let end = min (at + width) hi
+  if b1 < low || b1 > high then
     (replacementCode, 1)
-  else match continued bytes (at + 2) (at + width) (lead * 64 + b1 % 64)
-    Some code => (code, width)
-    None => (replacementCode, 1)
+  else match continued bytes (at + 2) end (lead * 64 + b1 % 64)
+    Ok code if end == at + width => (code, width)
+    Ok _ => (replacementCode, end - at)
+    Err stop => (replacementCode, stop - at)
 
-continued : Bytes -> Int -> Int -> Int -> Option Int
+-- The code the continuation bytes `[from, end)` complete, or the offset of
+-- the first that is not one.
+continued : Bytes -> Int -> Int -> Int -> Result Int Int
 continued bytes from end = go from
   where
     go at acc
-      | at >= end = Some acc
+      | at >= end = Ok acc
       | otherwise =
         let b = byteAt bytes at
-        if b < 128 || b > 191 then None else go (at + 1) (acc * 64 + b % 64)
+        if b < 128 || b > 191 then Err at else go (at + 1) (acc * 64 + b % 64)
 
 -- The bytes of `bytes[from..to)`.
 bytesIn : Bytes -> Int -> Int -> Array Int
@@ -1744,20 +1751,19 @@ findAll re s =
   else
     let codes = codesOf s
     let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
-    reverse (findAllGo re s vm (startsAtBol re) 0 (-1) [])
+    reverse (findAllGo (mkMatch re s) vm (startsAtBol re) 0 (-1) [])
 
 -- An empty match advances the cursor one codepoint, and one sitting exactly
 -- where the previous match ended is dropped, so `a*` over "abc" reports "a"
 -- and then the empties at 2 and 3 but not the one at 1.
-findAllGo : Regex ->
-  String ->
+findAllGo : (Array Int -> Match) ->
   Vm ->
   Bool ->
   Int ->
   Int ->
   List Match ->
   List Match
-findAllGo re s vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
+findAllGo build vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
   where
     go pos prevEnd acc =
       if pos > vm.subjEnd then
@@ -1769,7 +1775,7 @@ findAllGo re s vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
           let hi = arrayGetUnsafe 1 slots
           let keep = not (hi == lo && lo == prevEnd)
           let next = if hi == lo then lo + 1 else hi
-          let acc2 = if keep then mkMatch re s slots :: acc else acc
+          let acc2 = if keep then build slots :: acc else acc
           go next hi acc2
 
 -- > map (m => (m : Match).text) (findAll (mustCompile "a*") "baaab")
@@ -1781,22 +1787,18 @@ findAllGo re s vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
 
 -- # Byte subjects
 --
--- One engine, two front doors.  A site holding a UTF-8 byte buffer grades a
--- window of it directly, with each byte taken as a code 0..255, rather than
--- decoding back to a String to be re-encoded as codepoints.
+-- One engine, two front doors.  A site holding a UTF-8 byte buffer searches
+-- a window of it directly, decoding only the window, rather than decoding
+-- the whole buffer back to a String.
 
-{- | Whether the pattern matches the whole of `bytes[start..end)`, each byte
-   taken as a code from 0 to 255.
+{- | Whether the pattern matches the whole of `bytes[start..end)`, read as
+   UTF-8.
 
-   Only the window is read, and it is copied once; the rest of `bytes` is
-   not. A bound in the pattern counts bytes rather than codepoints. `start`
+   Only the window is read; the rest of `bytes` is not. The window is read
+   as the module's introduction says, so a pattern means on the bytes what
+   it means on their decoded text, and a bound counts codepoints. `start`
    and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
    ends of the window.
-
-   A pattern applied to bytes should name only ASCII: `[a-z]` matches the
-   byte 97, and a non-ASCII codepoint arrives as two or more UTF-8 bytes, none
-   of which any ASCII class matches. `B.encodeUtf8 "abc"` is the bytes 97, 98
-   and 99.
 
    > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc") 0 3
    True
@@ -1863,43 +1865,99 @@ findBytes re bytes start end =
     None
   else
     let (lo, hi) = clampWindow (B.length bytes) start end
-    searchBytesGrowing re bytes lo hi firstWindow
+    searchBytesGrowing re bytes lo hi 0 firstWindow
 
--- A search of `bytes[lo..hi)` that unpacks the bytes from `lo` up to `w` past
--- it and doubles `w` while the search reaches the end of what it unpacked. The
--- window keeps its start, so `^` and `\b` read it as `findBytes` says; `$`
--- at the cut sends the search on, as any read of the cut does. A match a
--- distance d past `lo` costs O(d), not the window's length.
-searchBytesGrowing : Regex -> Bytes -> Int -> Int -> Int -> Option Match
-searchBytesGrowing re bytes lo hi w0 = go w0
+-- A search of `bytes[lo..hi)` from its `skip`th codepoint, that unpacks the
+-- bytes from `lo` up to `w` past it and doubles `w` while the search reaches
+-- the end of what it unpacked. The decoded text keeps its start, so `^` and
+-- `\b` read it as `findBytes` says; `$` at the cut sends the search on, as
+-- any read of the cut does. A match a distance d past `lo` costs O(d), not
+-- the window's length.
+searchBytesGrowing : Regex -> Bytes -> Int -> Int -> Int -> Int -> Option Match
+searchBytesGrowing re bytes lo hi skip w0 = go w0
   where
     go w =
-      let cut = min hi (lo + w)
+      let cut = min hi (lo + skip + w)
       let (codes, offsets) = windowCodes bytes lo cut hi
       let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
-      let found = vmSearch vm 0 (startsAtBol re)
+      let found = vmSearch vm skip (startsAtBol re)
       if cut < hi && !vm.reachedEnd then
         go (2 * w)
       else
-        map
-          (slots =>
-            mkMatchWith
-              (from to => fromUtf8 (bytesIn bytes from to))
-              re
-              (atOffsets offsets slots))
-          found
+        map (bytesMatch re bytes offsets) found
+
+-- A match over decoded bytes, its slots turned into buffer offsets.
+bytesMatch : Regex -> Bytes -> Array Int -> Array Int -> Match
+bytesMatch re bytes offsets slots =
+  mkMatchWith
+    (from to => fromUtf8 (bytesIn bytes from to))
+    re
+    (atOffsets offsets slots)
+
+{- | The leftmost match in `bytes[start..end)` that starts at or after
+   `from`.
+
+   `findFrom` over a byte buffer. `^`, `$` and `\b` still mean the ends of
+   the window, not of the searched tail, so a loop that searches again at
+   the end of each match finds the matches `findAllBytes` finds, in time
+   proportional to how far it reads. `from` is clamped to the window and is
+   expected to be a codepoint's first byte, such as the end of a match.
+
+   > map (m => (m : Match).start) (findBytesFrom 2 (mustCompile "ab") (B.encodeUtf8 "ababab") 0 6)
+   Some 2
+   > findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6
+   None
+   > map (m => (m : Match).start) (findBytesFrom 1 (mustCompile "\\bb") (B.encodeUtf8 "ab b") 0 4)
+   Some 3 -}
+export
+findBytesFrom : Int -> Regex -> Bytes -> Int -> Int -> Option Match
+findBytesFrom from re bytes start end =
+  let (lo, hi) = clampWindow (B.length bytes) start end
+  let at = max lo (min from hi)
+  if at == lo then
+    findBytes re bytes lo hi
+  else if lacksRequiredBytes re bytes at hi then
+    None
+  else
+    searchBytesGrowing re bytes (at - 1) hi 1 firstWindow
+
+{- | Every match in `bytes[start..end)`, left to right, none of them
+   overlapping.
+
+   `findAll` over a byte buffer: the window is decoded once, and an empty
+   match is kept as `findAll` keeps it. Offsets are byte offsets into the
+   whole buffer, and `^`, `$` and `\b` mean the ends of the window.
+
+   > map (m => (m : Match).start) (findAllBytes (mustCompile "^ab|b") (B.encodeUtf8 "abab") 0 4)
+   [0, 3]
+   > map (m => (m : Match).text) (findAllBytes (mustCompile "é+") (B.encodeUtf8 "éaéé") 0 7)
+   ["é", "éé"] -}
+export
+findAllBytes : Regex -> Bytes -> Int -> Int -> List Match
+findAllBytes re bytes start end =
+  let (lo, hi) = clampWindow (B.length bytes) start end
+  if lacksRequiredBytes re bytes lo hi then
+    []
+  else
+    let (codes, offsets) = windowCodes bytes lo hi hi
+    let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
+    reverse
+      (findAllGo (bytesMatch re bytes offsets) vm (startsAtBol re) 0 (-1) [])
 
 -- A literal outside ASCII matches its UTF-8 encoding, and the offsets count
 -- its bytes.
 -- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (mustCompile "é+") (B.encodeUtf8 "caféé!") 0 8)
 -- Some (3, 7, "éé")
 
--- A byte that starts no valid sequence is U+FFFD, one byte long, and `.`
--- matches it as it matches any character.
+-- A byte that starts no valid sequence is U+FFFD, and `.` matches it as it
+-- matches any character. A sequence cut off after its first bytes is one
+-- U+FFFD, as `string.fromUtf8` reads it.
 -- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some (0, 3)
 -- > map (m => (m : Match).start) (findBytes (mustCompile "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some 1
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]) 0 4)
+-- Some (0, 4)
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
