@@ -5,11 +5,19 @@
 -- Then the layout of a declaration's `where`: whose comments are whose, and
 -- where the body goes.
 
+import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
-import string.{join}
-import test.{Expectation, expectEach, expectEqual}
+import frontend.parser.{parse, parseWithPositionsOpt}
+import string.{contains, join}
+import test.{Expectation, expectEach, expectEqual, expectTrue}
 import tools.fmt.{formatSource}
-import tools.printer.{escStringLit, escapeByteLit, escapeCharLit, hiddenAlone}
+import tools.printer.{
+  escStringLit,
+  escapeByteLit,
+  escapeCharLit,
+  exprToLexableString,
+  hiddenAlone,
+}
 
 -- The one-character string of a code point.
 one : Int -> String
@@ -355,3 +363,30 @@ test "a scrutinee that hugs a list reaches its layout in one run" = expectEach [
     "      Ok _ => 2",
   ],
 ]
+
+-- A `where` under a `prop` reaches the probe as an expression, `let rec … in`,
+-- and the probe spells it after `name params = `. A `match` on the right of
+-- `=` keeps `in` off its last arm.
+propBodyText : String -> String
+propBodyText src = match parse src
+  [DProp _ _ _ body] => exprToLexableString body
+  _ => panic "propBodyText: expected one prop"
+
+test "a let rec whose right side ends in a match reads back" =
+  let printed =
+    propBodyText
+      (join "\n" [
+        "prop \"p\" (x : Int) = ok x",
+        "  where",
+        "    ok y = match y",
+        "      0 => True",
+        "      _ => False",
+        "",
+      ])
+  expectEach [
+    ("the match is bracketed", expectTrue (contains "= (match y" printed)),
+    (
+      "the probe binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "g x = \{printed}\n")),
+    ),
+  ]

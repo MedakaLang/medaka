@@ -1859,12 +1859,22 @@ annotSuffixDoc ty = Cat (text " : ") (printType ty)
 
 letInDoc : Doc -> Expr -> Expr -> Doc
 letInDoc headD rhs e2 =
-  let rhsD = noClaimDoc (_ => printExprBody rhs)
+  let rhsD = closedBeforeIn rhs (noClaimDoc (_ => printExprBody rhs))
   let bodyD = soloDoc e2 (_ => printExprBody e2)
   group
     (Cat
       headD
       (Cat (text " = ") (Cat rhsD (Cat (text " in") (nest (Cat Line bodyD))))))
+
+-- The right side of `let … = rhs in`, bracketed when it breaks over lines and
+-- its last line sits inside a block it opens (`endsInLayoutBlock`): `in` on
+-- that line would join the block's last arm or statement.
+closedBeforeIn : Expr -> Doc -> Doc
+closedBeforeIn rhs rhsD =
+  if docHasHardline rhsD && endsInLayoutBlock rhs then
+    Cat (text "(") (Cat rhsD (text ")"))
+  else
+    rhsD
 
 unwrapLams : List Pat -> Expr -> (List Pat, Expr)
 unwrapLams acc (ELoc _ e) = unwrapLams acc e
@@ -1895,7 +1905,9 @@ letRecInDocWith final xs0 body = go xs0
                 (text name)
                 (concatD (map (p => Cat (text " ") (printPatAtom p)) pats)))
           let rhsD =
-            withBound (spanStart (exprSpan body)) (_ => printExprBody rhs)
+            closedBeforeIn
+              rhs
+              (withBound (spanStart (exprSpan body)) (_ => printExprBody rhs))
           group
             (Cat
               headD
