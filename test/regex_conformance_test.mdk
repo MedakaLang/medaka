@@ -378,7 +378,8 @@ errRows = [
   ("(a", Some "pattern is missing a closing )"),
   ("a)", Some "unbalanced closing )"),
   ("[a", Some "character class is missing a closing ]"),
-  ("[]", Some "empty character class"),
+  -- A `]` first in a class is a member, as in RE2, so `[]` is unclosed.
+  ("[]", Some "character class is missing a closing ]"),
   ("[z-a]", Some "character class range is reversed"),
   ("*a", Some "repetition operator with nothing to repeat"),
   ("a{3,2}", Some "repetition bounds are out of order"),
