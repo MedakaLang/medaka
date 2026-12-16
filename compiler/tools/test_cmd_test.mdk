@@ -3124,6 +3124,20 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
           ]
           (lines out)))
 
+test "a run whose filter leaves no property prints no property count" =
+  withFixtures
+    [("quiet_mixed.mdk", quietMixedSrc)]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "eval",
+      "--filter",
+      "third",
+      "\{dir}/quiet_mixed.mdk",
+    ]) ((_, out, _) => expectAll [
+      expectTrue (contains "third fails [eval]" out),
+      expectFalse (contains ": properties " out),
+    ]))
+
 test "--quiet keeps the panicking test named: failing rows on a compiled engine, the runtime's own error under the interpreter" =
   withFixtures
     [("quiet_panic.mdk", quietPanicSrc)]

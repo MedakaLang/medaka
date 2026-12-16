@@ -2830,6 +2830,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
 -- as the doctest and `test` phases close with theirs; under `--quiet` it is
 -- the only line a passing property leaves.
 printPropSummary : String -> List GradedProp -> <IO> Unit
+printPropSummary _ [] = ()
 printPropSummary target rows =
   putStr
     ("\n"

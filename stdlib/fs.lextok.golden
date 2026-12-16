@@ -1351,6 +1351,45 @@ INTERP_END ""
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "entryError"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "entryError"
+IDENT "full"
+IDENT "e"
+EQUAL
+INDENT
+IF
+IDENT "contains"
+STRING "�"
+IDENT "full"
+AND
+IDENT "errCode"
+IDENT "e"
+EQ_EQ
+STRING "ENOENT"
+THEN
+INDENT
+INTERP_OPEN "EILSEQ: "
+IDENT "full"
+INTERP_END ": the name of this entry is not UTF-8, so no path names it"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "namePath"
+IDENT "full"
+IDENT "e"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "namePath0"
 COLON
 UPPER "String"
@@ -2261,7 +2300,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "entryError"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -2794,7 +2833,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "LenientBad"
 LPAREN
-IDENT "namePath"
+IDENT "entryError"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -2811,7 +2850,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "LenientBad"
 LPAREN
-IDENT "namePath"
+IDENT "entryError"
 IDENT "full"
 IDENT "e"
 RPAREN

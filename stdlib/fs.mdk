@@ -341,6 +341,16 @@ namePath path e = match splitCode e
   ("", _) => namePath0 path e
   (code, rest) => "\{code}: \{namePath0 path rest}"
 
+-- `namePath` for an entry a walk listed. `listDir` spells a name that is not
+-- UTF-8 with U+FFFD for its bad bytes, and the path that spells names
+-- nothing, so its `ENOENT` would blame a file that is there.
+entryError : String -> String -> String
+entryError full e =
+  if contains "�" full && errCode e == "ENOENT" then
+    "EILSEQ: \{full}: the name of this entry is not UTF-8, so no path names it"
+  else
+    namePath full e
+
 namePath0 : String -> String -> String
 namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
 
@@ -503,10 +513,14 @@ walkEntries root (name :: rest) =
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
    to a directory is walked and a link loop reports an `Err`. An `Err` names
    the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-   `"<path>: <message>"` when the host text has no token. A dangling link
-   is such an entry, so a tree an editor works in (whose lock files are
-   dangling links) needs `walkFilesLenient`, which goes on past an entry it
-   cannot read and does not enter a link to a directory;
+   `"<path>: <message>"` when the host text has no token.
+
+   A working tree can hold two kinds of entry that cannot be examined. A
+   dangling link is one, which an editor leaves as a lock file. An entry whose name
+   is not UTF-8 is the other: no `String` path names it, and its `Err` is
+   `EILSEQ`, naming it as `listDir` spells it. A tree that may hold either
+   needs `walkFilesLenient`, which goes on past an entry it cannot read and
+   does not enter a link to a directory;
    `walkFilesLenientSkipping` also skips directories.
 
    > walkFiles "stdlib/no-such-walk-doctest-dir"
@@ -576,7 +590,7 @@ collectEntries kind levels skip root names0 = go names0
     go (name :: rest) =
       let full = joinPath root name
       match stat full
-        Err e => Err (namePath full e)
+        Err e => Err (entryError full e)
         Ok st =>
           if st.isDir then
             if skip full || levels == 1 && not (listsDirs kind) then
@@ -647,7 +661,8 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    `"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
    directory that cannot be read, an entry that cannot be examined and a
    symbolic link whose target cannot be examined (a dangling link) are each
-   reported, and the walk goes on. A symbolic link to a file is listed as a
+   reported, and the walk goes on; so is an entry whose name is not UTF-8,
+   as `EILSEQ`. A symbolic link to a file is listed as a
    file. A symbolic link to a directory is neither listed nor entered, so a
    link that points at its own parent cannot trap the walk. A `root` that
    cannot be read gives no files and one message.
@@ -683,9 +698,9 @@ type LenientEntry = (String, String, LenientKind)
 
 lenientKind : String -> <FileRead> LenientKind
 lenientKind full = match isSymlink full
-  Err e => LenientBad (namePath full e)
+  Err e => LenientBad (entryError full e)
   Ok linked => match stat full
-    Err e => LenientBad (namePath full e)
+    Err e => LenientBad (entryError full e)
     Ok st =>
       if st.isFile then
         LenientFile
