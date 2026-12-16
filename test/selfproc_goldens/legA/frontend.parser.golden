@@ -146,6 +146,7 @@ eqGuardShapeP : ParserE <> Bool
 expectLetIn : ParserE <> Unit
 expectMinus : ParserE <> Unit
 expectMinusGo : Token -> ParserE <> Unit
+expectWhereIndent : ParserE <> Unit
 exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
 exprToParams : Expr -> Option (List Pat)
 exprToPat : Expr -> Option Pat
@@ -565,6 +566,7 @@ whereBindRest : String -> List Pat -> Token -> ParserE <> (String, List Pat, Exp
 whereBindingsCons : ParserE <> (List (String, List Pat, Expr, Loc))
 whereBindingsLoop : ParserE <> (List (String, List Pat, Expr, Loc))
 whereEol : Expr -> ParserE <> Expr
+whereIndentFor : Token -> ParserE <> Unit
 whereTail : Expr -> ParserE <> Expr
 widePatMsg : String -> ParseDiagnosticKind
 withAllFor : Int -> String -> Token -> ParserE <> UseMember

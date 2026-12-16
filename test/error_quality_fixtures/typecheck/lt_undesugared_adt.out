@@ -1,8 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/lt_undesugared_adt.mdk:6:16: no impl of Ord for Color; add `deriving Ord` to `Color` or write `impl Ord Color`
+error: test/error_quality_fixtures/typecheck/lt_undesugared_adt.mdk:6:16: no impl of Ord for Color; add `deriving (Ord)` to `Color` or write `impl Ord Color`
   |
 6 | lessColor a b = a < b
   |                 ^
-  help: add `deriving Ord` to `Color` or write `impl Ord Color`
+  help: add `deriving (Ord)` to `Color` or write `impl Ord Color`

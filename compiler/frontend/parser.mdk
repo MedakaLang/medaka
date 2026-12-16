@@ -4582,7 +4582,7 @@ whereEol e = defer
   p <- getPos
   expectTok TWhere
   recordUnitStart 5 p
-  expectTok TIndent
+  expectWhereIndent
   binds <- parseWhereBindings
   expectTok TDedent
   deferPure (ELetGroup (coalesceClauses binds) e)
@@ -4593,12 +4593,26 @@ whereTail e = defer
   p <- getPos
   expectTok TWhere
   recordUnitStart 5 p
-  expectTok TIndent
+  expectWhereIndent
   binds <- parseWhereBindings
   expectTok TDedent
   skipNewlines
   expectTok TDedent
   deferPure (ELetGroup (coalesceClauses binds) e)
+
+-- The definitions of a `where` go on the lines after it, indented deeper than
+-- the `where` itself. Haskell also takes them at the column of `where`, so a
+-- line break or a dedent here says so rather than only naming the token.
+expectWhereIndent : Parser Unit
+expectWhereIndent = defer
+  t <- peekP
+  whereIndentFor t
+
+whereIndentFor : Token -> Parser Unit
+whereIndentFor (t@(TNewline | TDedent)) =
+  failP
+    "\{unexpectedTokenMsg t} after `where`: the definitions of a `where` go on the lines after it, indented deeper than the `where`"
+whereIndentFor _ = expectTok TIndent
 
 parseWhereBindings : Parser (List (String, List Pat, Expr, Loc))
 parseWhereBindings = defer

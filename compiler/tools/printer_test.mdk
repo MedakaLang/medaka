@@ -58,6 +58,10 @@ test "a string literal escapes what cannot be seen and keeps running text" = exp
       "byte order mark",
       expectEqual "\"\\u{feff}\"" (escStringLit (one 0xFEFF)),
     ),
+    (
+      "replacement character",
+      expectEqual "\"h\\u{fffd}i\"" (escStringLit "h\{one 0xFFFD}i"),
+    ),
     ("joiner", expectEqual "\"\{couple}\"" (escStringLit couple)),
     (
       "no-break space",
