@@ -13,6 +13,11 @@ A flag with a value accepts both `--flag v` and `--flag=v`. Every name
 in a flag's `names` list is accepted; the first is the canonical name
 the query functions use.
 
+Single-letter flags can share one token, as `-in` gives `-i` and `-n`,
+and a single-letter flag with a value takes the rest of its token, as
+`-C3` gives `-C` the value `3`. A token is read this way only when its
+first letter is a declared flag.
+
 ## Specifications
 
 ### `Arity`
