@@ -8,4 +8,6 @@ test/compiler_test_fixtures/user_arbitrary.mdk: 4/4 passed
 Testing "user generator is honored" [eval] ... OK (100 tests passed)
 Testing "user generator is honored at a nested field" [eval] ... OK (100 tests passed)
 
+test/compiler_test_fixtures/user_arbitrary.mdk: properties 2/2 passed
+
 test/compiler_test_fixtures/user_arbitrary.mdk: total 6/6 passed

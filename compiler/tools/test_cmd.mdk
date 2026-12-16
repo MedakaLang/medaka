@@ -2687,6 +2687,9 @@ plainKind = ""
 totalKind : String
 totalKind = "total "
 
+propertyKind : String
+propertyKind = "properties "
+
 summaryCounts : Int -> Int -> String
 summaryCounts passed total =
   "\{intToString passed}\{countsSep}\{intToString total} passed"
@@ -2813,6 +2816,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               file
               index))
       let ok = printGradedPropRows None (quietPropRows report rows)
+      printPropSummary target rows
       (
         ok,
         Tally {
@@ -2821,6 +2825,25 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
           tallyKnownRed = knownRedCountProps rows,
         },
       )
+
+-- The `<target>: properties P/T passed` line that closes the property phase,
+-- as the doctest and `test` phases close with theirs; under `--quiet` it is
+-- the only line a passing property leaves.
+printPropSummary : String -> List GradedProp -> <IO> Unit
+printPropSummary target rows =
+  putStr
+    ("\n"
+      ++ summaryLineText
+        target
+        propertyKind
+        (cliCountPassedGradedProps rows)
+        (listLen rows))
+  putStr
+    (gradedTestSummarySuffix
+      (cliCountFailedGradedProps rows)
+      0
+      (knownRedCountProps rows))
+  putStr "\n"
 
 -- `told` is the long detail the rows above last printed in full, with the
 -- name of the property that printed it.  A file that does not build gives
@@ -6384,13 +6407,12 @@ childDied file code out
   | otherwise =
     code /= 1 || not (anyList (reportClosingLine file) (splitNl out))
 
--- A summary line for `file`, or a property result row (the prop phase prints
--- no summary line, and its rows are the report).
+-- A summary line for `file`, or a property result row.
 reportClosingLine : String -> String -> Bool
 reportClosingLine file line =
   anyList
       (kind => summaryLineFor (summaryLead file kind) line)
-      [plainKind, totalKind]
+      [plainKind, totalKind, propertyKind]
     || startsWith propRowLead line && substringMatch propRowArrow line
 
 summaryLineFor : String -> String -> Bool

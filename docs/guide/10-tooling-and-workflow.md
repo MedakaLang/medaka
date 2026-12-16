@@ -110,6 +110,8 @@ running doctests in total.mdk
 
 total.mdk: 2/2 passed
 Testing "total splits over ++" [native] ... OK (100 tests passed)
+
+total.mdk: properties 1/1 passed
   running total.mdk:12: total of an empty list is 0 [native]
   ok   total.mdk:12: total of an empty list is 0 [native]
 
@@ -119,7 +121,8 @@ total.mdk: total 4/4 passed
 ```
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
-test passed. The last line counts all four. The `main` at the bottom is there
+test passed. Each kind of test closes with its own count, and the last line
+counts all four. The `main` at the bottom is there
 only so the file also runs with `medaka run`. That command executes `main`
 on the bytecode VM. To compare its result with the tree evaluator, run
 `medaka run --engine eval total.mdk`.

@@ -105,4 +105,6 @@ Testing "link2 rejoins a split without its key" [eval] ... OK (100 tests passed)
 Testing "entriesFrom is the limited run of entries from the start key" [eval] ... OK (100 tests passed)
 Testing "entriesFrom bounded on one side only still agrees with entries" [eval] ... OK (100 tests passed)
 
+stdlib/map.mdk: properties 41/41 passed
+
 stdlib/map.mdk: total 103/103 passed

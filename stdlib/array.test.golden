@@ -68,4 +68,6 @@ Testing "partitionPoint on empty, one-element, all-true and all-false arrays" [e
 Testing "partitionPoint calls the predicate at most floor(log2 n) + 2 times" [eval] ... OK (100 tests passed)
 Testing "partitionPoint over 100000 elements finds the bound in at most 18 calls" [eval] ... OK (100 tests passed)
 
+stdlib/array.mdk: properties 22/22 passed
+
 stdlib/array.mdk: total 66/66 passed

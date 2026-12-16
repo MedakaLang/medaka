@@ -36,4 +36,6 @@ Testing "insertAtInPlace lands at the clamped index and removeAtInPlace undoes i
 Testing "removeAtInPlace out of range is a no-op" [eval] ... OK (100 tests passed)
 Testing "Display Vector shows only the live range and agrees with Eq" [eval] ... OK (100 tests passed)
 
+stdlib/vector.mdk: properties 6/6 passed
+
 stdlib/vector.mdk: total 34/34 passed

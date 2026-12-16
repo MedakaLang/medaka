@@ -193,4 +193,6 @@ Testing "isSorted holds for every sorted list" [eval] ... OK (100 tests passed)
 Testing "isSorted allows equal neighbours" [eval] ... OK (100 tests passed)
 Testing "isSorted agrees with isSortedBy (<=)" [eval] ... OK (100 tests passed)
 
+stdlib/list.mdk: properties 30/30 passed
+
 stdlib/list.mdk: total 191/191 passed

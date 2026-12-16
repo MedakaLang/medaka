@@ -3111,6 +3111,8 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
           [
             "",
             "\{target}: 2/2 passed",
+            "",
+            "\{target}: properties 1/1 passed",
             "  FAIL \{target}:16: third fails [eval]",
             "       expected 1 but got 2",
             "",
