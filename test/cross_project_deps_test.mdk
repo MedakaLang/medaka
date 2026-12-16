@@ -539,7 +539,7 @@ jsonSays env entry diagCode file text =
           out))
 
 jsonEscaped : String -> String
-jsonEscaped s = replaceAll "\"" "\\\"" s
+jsonEscaped s = replaceAll "\"" "\\\"" (replaceAll "\\" "\\\\" s)
 
 -- [rel] is rejected on `check` and `check --json` with [text]; [file] is where
 -- `--json` places it.
@@ -2364,7 +2364,7 @@ test "forms: a single-quoted package value is a fault at its line" =
   formRejected
     "description = '../j'\n"
     4
-    "the line `description = '../j'` is not read (unsupported value for key 'description': '../j' (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+    "the line `description = '../j'` is not read (unsupported value for key 'description': '../j' (a literal string is not read; write it in double quotes, escaping each \\ and \")). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: a bare package value is a fault at its line" =
   formRejected
