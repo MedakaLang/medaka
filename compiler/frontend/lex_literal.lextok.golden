@@ -135,10 +135,6 @@ IDENT "literalLeadingRawLf"
 COLON
 UPPER "Bool"
 COMMA
-IDENT "literalInsideHole"
-COLON
-UPPER "Bool"
-COMMA
 RBRACE
 NEWLINE
 PUBLIC
@@ -960,6 +956,8 @@ IDENT "rest"
 NEWLINE
 IDENT "splitInterpGroup"
 COLON
+UPPER "Int"
+ARROW
 UPPER "List"
 UPPER "RawTok"
 ARROW
@@ -975,6 +973,7 @@ UPPER "RawTok"
 RPAREN
 NEWLINE
 IDENT "splitInterpGroup"
+UNDERSCORE
 LBRACKET
 RBRACKET
 EQUAL
@@ -990,6 +989,7 @@ RBRACKET
 RPAREN
 NEWLINE
 IDENT "splitInterpGroup"
+INT 0
 LPAREN
 LPAREN
 UPPER "RTok"
@@ -1015,6 +1015,7 @@ IDENT "after"
 RPAREN
 EQUAL
 IDENT "splitInterpGroup"
+INT 0
 IDENT "rest"
 NEWLINE
 LPAREN
@@ -1038,6 +1039,7 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "splitInterpGroup"
+INT 0
 LPAREN
 LPAREN
 UPPER "RTok"
@@ -1074,6 +1076,7 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "splitInterpGroup"
+IDENT "depth"
 LPAREN
 IDENT "t"
 CONS
@@ -1091,6 +1094,12 @@ IDENT "after"
 RPAREN
 EQUAL
 IDENT "splitInterpGroup"
+LPAREN
+IDENT "depth"
+PLUS
+IDENT "nestingStep"
+IDENT "t"
+RPAREN
 IDENT "rest"
 NEWLINE
 LPAREN
@@ -1104,9 +1113,59 @@ IDENT "after"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "nestingStep"
+COLON
+UPPER "RawTok"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "nestingStep"
+LPAREN
+UPPER "RTok"
+LPAREN
+UPPER "TInterpOpen"
+UNDERSCORE
+RPAREN
+UNDERSCORE
+UNDERSCORE
+RPAREN
+EQUAL
+INT 1
+NEWLINE
+IDENT "nestingStep"
+LPAREN
+UPPER "RTripleInterpOpen"
+UNDERSCORE
+UNDERSCORE
+UNDERSCORE
+RPAREN
+EQUAL
+INT 1
+NEWLINE
+IDENT "nestingStep"
+LPAREN
+UPPER "RTok"
+LPAREN
+UPPER "TInterpEnd"
+UNDERSCORE
+RPAREN
+UNDERSCORE
+UNDERSCORE
+RPAREN
+EQUAL
+MINUS_TIGHT
+INT 1
+NEWLINE
+IDENT "nestingStep"
+UNDERSCORE
+EQUAL
+INT 0
 NEWLINE
 IDENT "substituteOwn"
 COLON
+UPPER "Int"
+ARROW
 UPPER "List"
 UPPER "String"
 ARROW
@@ -1118,6 +1177,7 @@ UPPER "RawTok"
 NEWLINE
 IDENT "substituteOwn"
 UNDERSCORE
+UNDERSCORE
 LBRACKET
 RBRACKET
 EQUAL
@@ -1125,6 +1185,7 @@ LBRACKET
 RBRACKET
 NEWLINE
 IDENT "substituteOwn"
+INT 0
 LPAREN
 IDENT "v"
 CONS
@@ -1154,12 +1215,14 @@ IDENT "mo"
 IDENT "me"
 CONS
 IDENT "substituteOwn"
+INT 0
 IDENT "vs"
 IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "substituteOwn"
+INT 0
 LPAREN
 IDENT "v"
 CONS
@@ -1189,12 +1252,14 @@ IDENT "eo"
 IDENT "ee"
 CONS
 IDENT "substituteOwn"
+INT 0
 IDENT "vs"
 IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "substituteOwn"
+IDENT "depth"
 IDENT "vals"
 LPAREN
 IDENT "t"
@@ -1202,27 +1267,20 @@ CONS
 IDENT "rest"
 RPAREN
 EQUAL
+INDENT
 IDENT "t"
 CONS
 IDENT "substituteOwn"
+LPAREN
+IDENT "depth"
+PLUS
+IDENT "nestingStep"
+IDENT "t"
+RPAREN
 IDENT "vals"
 IDENT "rest"
 NEWLINE
-IDENT "substituteOwn"
-LBRACKET
-RBRACKET
-LPAREN
-IDENT "t"
-CONS
-IDENT "rest"
-RPAREN
-EQUAL
-IDENT "t"
-CONS
-IDENT "substituteOwn"
-LBRACKET
-RBRACKET
-IDENT "rest"
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -1326,6 +1384,7 @@ IDENT "afterEnd"
 RPAREN
 EQUAL
 IDENT "splitInterpGroup"
+INT 0
 IDENT "rest"
 NEWLINE
 IDENT "dedentTripleGroup"
@@ -1425,9 +1484,13 @@ RPAREN
 IDENT "so"
 IDENT "eo"
 CONS
+IDENT "dedentTripleGo"
+LPAREN
 IDENT "substituteOwn"
+INT 0
 IDENT "restVals"
 IDENT "midToks"
+RPAREN
 PLUSPLUS
 IDENT "dedentTripleGo"
 IDENT "afterEnd"
@@ -1437,6 +1500,7 @@ NEWLINE
 LBRACKET
 RBRACKET
 FAT_ARROW
+INDENT
 UPPER "RTok"
 LPAREN
 UPPER "TInterpOpen"
@@ -1445,10 +1509,13 @@ RPAREN
 IDENT "so"
 IDENT "eo"
 CONS
+IDENT "dedentTripleGo"
 IDENT "midToks"
 PLUSPLUS
 IDENT "dedentTripleGo"
 IDENT "afterEnd"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -1466,6 +1533,7 @@ RPAREN
 IDENT "so"
 IDENT "eo"
 CONS
+IDENT "dedentTripleGo"
 IDENT "midToks"
 PLUSPLUS
 IDENT "dedentTripleGo"
@@ -2776,7 +2844,6 @@ IDENT "quote"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 RPAREN
 EQUAL
 INDENT
@@ -2797,7 +2864,6 @@ IDENT "p"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 LBRACKET
 RBRACKET
 RPAREN
@@ -2872,9 +2938,6 @@ NEWLINE
 UPPER "Bool"
 ARROW
 NEWLINE
-UPPER "Bool"
-ARROW
-NEWLINE
 UPPER "List"
 UPPER "String"
 ARROW
@@ -2892,7 +2955,6 @@ IDENT "p"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 IDENT "acc"
 INDENT
 PIPE
@@ -3020,7 +3082,6 @@ IDENT "p"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 IDENT "acc"
 LPAREN
 IDENT "at"
@@ -3086,7 +3147,6 @@ IDENT "firstFragNl"
 IDENT "leading"
 IDENT "acc"
 RPAREN
-IDENT "inside"
 LPAREN
 STRING "\n"
 CONS
@@ -3121,7 +3181,6 @@ RPAREN
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 LPAREN
 STRING "\""
 CONS
@@ -3175,7 +3234,6 @@ IDENT "q"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 LPAREN
 IDENT "copyCharRange"
 IDENT "src"
@@ -3210,9 +3268,6 @@ NEWLINE
 UPPER "Bool"
 ARROW
 NEWLINE
-UPPER "Bool"
-ARROW
-NEWLINE
 UPPER "List"
 UPPER "String"
 ARROW
@@ -3233,26 +3288,9 @@ IDENT "p"
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 IDENT "acc"
 IDENT "e"
 INDENT
-PIPE
-IDENT "e"
-EQ_EQ
-CHAR "{"
-AND
-IDENT "inside"
-EQUAL
-IDENT "lexFailure"
-IDENT "p"
-LPAREN
-IDENT "p"
-PLUS
-INT 2
-RPAREN
-UPPER "NestedInterpolation"
-NEWLINE
 PIPE
 IDENT "e"
 EQ_EQ
@@ -3310,7 +3348,6 @@ RPAREN
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 LPAREN
 IDENT "charToStr"
 IDENT "c"
@@ -3372,7 +3409,6 @@ RPAREN
 IDENT "flavor"
 IDENT "part"
 IDENT "leading"
-IDENT "inside"
 LPAREN
 IDENT "s"
 CONS

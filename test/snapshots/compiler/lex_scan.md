@@ -1,5 +1,5 @@
 # META
-source_lines=1181
+source_lines=1178
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
@@ -16,8 +16,9 @@ import support.char.{
 import support.util.{compareDecMag, listLen, anyList}
 
 -- A `HoleFrame` holds the flavor of the literal the hole is in, the offset of
--- that literal's opening quote, and the depth of braces open inside the hole.
-data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int
+-- that literal's opening quote, the depth of braces open inside the hole, and
+-- the frame the literal itself was read in, which closing the hole returns to.
+data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int LexFrame
 
 at : Array Char -> Int -> Char
 at src i = arrayGetUnsafe i src
@@ -681,10 +682,6 @@ isTripleAt : Array Char -> Int -> Int -> Bool
 isTripleAt src len p =
   p + 2 < len && isQuote (at src (p + 1)) && isQuote (at src (p + 2))
 
-inHole : LexFrame -> Bool
-inHole CodeFrame = False
-inHole _ = True
-
 scanLiteral : ScanCursor ->
   Array Char ->
   Int ->
@@ -695,7 +692,7 @@ scanLiteral : ScanCursor ->
   LiteralPart ->
   RawTok
 scanLiteral ctx src p quote depth frame flavor part =
-  match readLiteral src (LiteralCursor p quote flavor part False (inHole frame))
+  match readLiteral src (LiteralCursor p quote flavor part False)
     Err (LexError kind start end) => lexErrorTok ctx start end kind
     Ok (LiteralRead s next stop leading) => match stop
       LiteralClose =>
@@ -720,7 +717,7 @@ scanLiteral ctx src p quote depth frame flavor part =
             RTripleInterpOpen s quote next
           else
             RTok (TInterpOpen s) quote next
-        emitOne ctx token next depth (HoleFrame flavor quote 1)
+        emitOne ctx token next depth (HoleFrame flavor quote 1 frame)
 
 singleDedent : String -> String
 -- Dedents one lexed segment; unrelated to string.dedent, which works on whole text.
@@ -1034,24 +1031,24 @@ minusTok src len pos
 openBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 openBrace ctx _src _len pos depth CodeFrame =
   emitOne ctx (RTok TLBrace pos (pos + 1)) (pos + 1) (depth + 1) CodeFrame
-openBrace ctx _src _len pos depth (HoleFrame flavor opener braces) =
+openBrace ctx _src _len pos depth (HoleFrame flavor opener braces outer) =
   emitOne
     ctx
     (RTok TLBrace pos (pos + 1))
     (pos + 1)
     depth
-    (HoleFrame flavor opener (braces + 1))
+    (HoleFrame flavor opener (braces + 1) outer)
 closeBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 closeBrace ctx _src _len pos depth CodeFrame =
   emitOne ctx (RTok TRBrace pos (pos + 1)) (pos + 1) (depth - 1) CodeFrame
-closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
+closeBrace ctx src _len pos depth (HoleFrame flavor opener braces outer)
   | braces > 1 =
     emitOne
       ctx
       (RTok TRBrace pos (pos + 1))
       (pos + 1)
       depth
-      (HoleFrame flavor opener (braces - 1))
+      (HoleFrame flavor opener (braces - 1) outer)
   | otherwise = match flavor
     PlainLiteral =>
       scanLiteral
@@ -1060,7 +1057,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         (pos + 1)
         opener
         depth
-        CodeFrame
+        outer
         PlainLiteral
         ContinuedLiteral
     TripleLiteral =>
@@ -1070,7 +1067,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         (pos + 1)
         opener
         depth
-        CodeFrame
+        outer
         TripleLiteral
         ContinuedLiteral
 
@@ -1190,7 +1187,7 @@ emitOne cursor token next depth frame =
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false) (mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "compareDecMag" false) (mem "listLen" false) (mem "anyList" false))))
-(DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int")))) ())
+(DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int") (TyCon "LexFrame")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "at" ((PVar "src") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")))
 (DTypeSig false "is2" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyCon "Bool")))))))
@@ -1367,11 +1364,8 @@ emitOne cursor token next depth frame =
 (DFunDef false "floatTokEnd" ((PVar "ctx") (PVar "src") (PVar "pos") (PVar "endp") (PVar "depth") (PVar "id")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "optionOr") (ELit (LFloat 0.0))) (EApp (EVar "stringToFloat") (EApp (EApp (EApp (EVar "substrNoUs") (EVar "src")) (EVar "pos")) (EVar "endp"))))) (DoExpr (EIf (EApp (EVar "floatIsFinite") (EVar "f")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TFloat") (EVar "f"))) (EVar "pos")) (EVar "endp"))) (EVar "endp")) (EVar "depth")) (EVar "id")) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EVar "endp")) (EVar "FloatOverflow"))))))
 (DTypeSig false "isTripleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isTripleAt" ((PVar "src") (PVar "len") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))))))
-(DTypeSig false "inHole" (TyFun (TyCon "LexFrame") (TyCon "Bool")))
-(DFunDef false "inHole" ((PCon "CodeFrame")) (EVar "False"))
-(DFunDef false "inHole" (PWild) (EVar "True"))
 (DTypeSig false "scanLiteral" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyCon "RawTok"))))))))))
-(DFunDef false "scanLiteral" ((PVar "ctx") (PVar "src") (PVar "p") (PVar "quote") (PVar "depth") (PVar "frame") (PVar "flavor") (PVar "part")) (EMatch (EApp (EApp (EVar "readLiteral") (EVar "src")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "LiteralCursor") (EVar "p")) (EVar "quote")) (EVar "flavor")) (EVar "part")) (EVar "False")) (EApp (EVar "inHole") (EVar "frame")))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind"))) (arm (PCon "Ok" (PCon "LiteralRead" (PVar "s") (PVar "next") (PVar "stop") (PVar "leading"))) () (EMatch (EVar "stop") (arm (PCon "LiteralClose") () (EBlock (DoLet false false (PVar "closeStart") (EIf (EApp (EVar "not") (EApp (EVar "isTriple") (EVar "flavor"))) (EBinOp "-" (EVar "next") (ELit (LInt 1))) (EBinOp "-" (EVar "next") (ELit (LInt 3))))) (DoLet false false (PVar "value") (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part")))) (EVar "leading")) (EApp (EVar "singleDedent") (EVar "s")) (EVar "s"))) (DoLet false false (PVar "token") (EIf (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part"))) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "value"))) (EVar "closeStart")) (EVar "next")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EVar "frame"))))) (arm (PCon "LiteralHole") () (EBlock (DoLet false false (PVar "start") (EBinOp "-" (EVar "next") (ELit (LInt 2)))) (DoLet false false (PVar "token") (EIf (EApp (EVar "isContinued") (EVar "part")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "start")) (EVar "next")) (EIf (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EApp (EApp (EVar "RTripleInterpOpen") (EVar "s")) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "s"))) (EVar "quote")) (EVar "next"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "quote")) (ELit (LInt 1)))))))))))
+(DFunDef false "scanLiteral" ((PVar "ctx") (PVar "src") (PVar "p") (PVar "quote") (PVar "depth") (PVar "frame") (PVar "flavor") (PVar "part")) (EMatch (EApp (EApp (EVar "readLiteral") (EVar "src")) (EApp (EApp (EApp (EApp (EApp (EVar "LiteralCursor") (EVar "p")) (EVar "quote")) (EVar "flavor")) (EVar "part")) (EVar "False"))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind"))) (arm (PCon "Ok" (PCon "LiteralRead" (PVar "s") (PVar "next") (PVar "stop") (PVar "leading"))) () (EMatch (EVar "stop") (arm (PCon "LiteralClose") () (EBlock (DoLet false false (PVar "closeStart") (EIf (EApp (EVar "not") (EApp (EVar "isTriple") (EVar "flavor"))) (EBinOp "-" (EVar "next") (ELit (LInt 1))) (EBinOp "-" (EVar "next") (ELit (LInt 3))))) (DoLet false false (PVar "value") (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part")))) (EVar "leading")) (EApp (EVar "singleDedent") (EVar "s")) (EVar "s"))) (DoLet false false (PVar "token") (EIf (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part"))) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "value"))) (EVar "closeStart")) (EVar "next")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EVar "frame"))))) (arm (PCon "LiteralHole") () (EBlock (DoLet false false (PVar "start") (EBinOp "-" (EVar "next") (ELit (LInt 2)))) (DoLet false false (PVar "token") (EIf (EApp (EVar "isContinued") (EVar "part")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "start")) (EVar "next")) (EIf (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EApp (EApp (EVar "RTripleInterpOpen") (EVar "s")) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "s"))) (EVar "quote")) (EVar "next"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "quote")) (ELit (LInt 1))) (EVar "frame"))))))))))
 (DTypeSig false "singleDedent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "singleDedent" ((PVar "s")) (EMatch (EApp (EVar "dedentSegments") (EListLit (EVar "s"))) (arm (PList (PVar "v")) () (EVar "v")) (arm PWild () (EVar "s"))))
 (DTypeSig false "scanChar" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
@@ -1481,10 +1475,10 @@ emitOne cursor token next depth frame =
 (DFunDef false "minusTok" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len"))) (EApp (EVar "isSpace") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "isDigit") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EVar "TMinusTight") (EIf (EVar "otherwise") (EVar "TMinus") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "openBrace" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "CodeFrame")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "CodeFrame")))
-(DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "+" (EVar "braces") (ELit (LInt 1))))))
+(DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces") (PVar "outer"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "+" (EVar "braces") (ELit (LInt 1)))) (EVar "outer"))))
 (DTypeSig false "closeBrace" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "closeBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "CodeFrame")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "CodeFrame")))
-(DFunDef false "closeBrace" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces"))) (EIf (EBinOp ">" (EVar "braces") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "-" (EVar "braces") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EMatch (EVar "flavor") (arm (PCon "PlainLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "CodeFrame")) (EVar "PlainLiteral")) (EVar "ContinuedLiteral"))) (arm (PCon "TripleLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "CodeFrame")) (EVar "TripleLiteral")) (EVar "ContinuedLiteral")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "closeBrace" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces") (PVar "outer"))) (EIf (EBinOp ">" (EVar "braces") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "-" (EVar "braces") (ELit (LInt 1)))) (EVar "outer"))) (EIf (EVar "otherwise") (EMatch (EVar "flavor") (arm (PCon "PlainLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "outer")) (EVar "PlainLiteral")) (EVar "ContinuedLiteral"))) (arm (PCon "TripleLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "outer")) (EVar "TripleLiteral")) (EVar "ContinuedLiteral")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "handleNewline" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "handleNewline" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "indent") (PVar "np")) (EApp (EApp (EApp (EApp (EVar "consumeNl") (EVar "src")) (EVar "len")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "afterNl") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "np")) (EVar "depth")) (EVar "id")) (EVar "indent")) (EVar "pos")))))
 (DTypeSig false "consumeNl" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))))
@@ -1513,7 +1507,7 @@ emitOne cursor token next depth frame =
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false) (mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "compareDecMag" false) (mem "listLen" false) (mem "anyList" false))))
-(DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int")))) ())
+(DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int") (TyCon "LexFrame")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "at" ((PVar "src") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")))
 (DTypeSig false "is2" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Char") (TyCon "Bool")))))))
@@ -1690,11 +1684,8 @@ emitOne cursor token next depth frame =
 (DFunDef false "floatTokEnd" ((PVar "ctx") (PVar "src") (PVar "pos") (PVar "endp") (PVar "depth") (PVar "id")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "optionOr") (ELit (LFloat 0.0))) (EApp (EVar "stringToFloat") (EApp (EApp (EApp (EVar "substrNoUs") (EVar "src")) (EVar "pos")) (EVar "endp"))))) (DoExpr (EIf (EApp (EVar "floatIsFinite") (EVar "f")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TFloat") (EVar "f"))) (EVar "pos")) (EVar "endp"))) (EVar "endp")) (EVar "depth")) (EVar "id")) (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EVar "endp")) (EVar "FloatOverflow"))))))
 (DTypeSig false "isTripleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isTripleAt" ((PVar "src") (PVar "len") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))))))
-(DTypeSig false "inHole" (TyFun (TyCon "LexFrame") (TyCon "Bool")))
-(DFunDef false "inHole" ((PCon "CodeFrame")) (EVar "False"))
-(DFunDef false "inHole" (PWild) (EVar "True"))
 (DTypeSig false "scanLiteral" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyCon "RawTok"))))))))))
-(DFunDef false "scanLiteral" ((PVar "ctx") (PVar "src") (PVar "p") (PVar "quote") (PVar "depth") (PVar "frame") (PVar "flavor") (PVar "part")) (EMatch (EApp (EApp (EVar "readLiteral") (EVar "src")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "LiteralCursor") (EVar "p")) (EVar "quote")) (EVar "flavor")) (EVar "part")) (EVar "False")) (EApp (EVar "inHole") (EVar "frame")))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind"))) (arm (PCon "Ok" (PCon "LiteralRead" (PVar "s") (PVar "next") (PVar "stop") (PVar "leading"))) () (EMatch (EVar "stop") (arm (PCon "LiteralClose") () (EBlock (DoLet false false (PVar "closeStart") (EIf (EApp (EVar "not") (EApp (EVar "isTriple") (EVar "flavor"))) (EBinOp "-" (EVar "next") (ELit (LInt 1))) (EBinOp "-" (EVar "next") (ELit (LInt 3))))) (DoLet false false (PVar "value") (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part")))) (EVar "leading")) (EApp (EVar "singleDedent") (EVar "s")) (EVar "s"))) (DoLet false false (PVar "token") (EIf (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part"))) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "value"))) (EVar "closeStart")) (EVar "next")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EVar "frame"))))) (arm (PCon "LiteralHole") () (EBlock (DoLet false false (PVar "start") (EBinOp "-" (EVar "next") (ELit (LInt 2)))) (DoLet false false (PVar "token") (EIf (EApp (EVar "isContinued") (EVar "part")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "start")) (EVar "next")) (EIf (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EApp (EApp (EVar "RTripleInterpOpen") (EVar "s")) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "s"))) (EVar "quote")) (EVar "next"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "quote")) (ELit (LInt 1)))))))))))
+(DFunDef false "scanLiteral" ((PVar "ctx") (PVar "src") (PVar "p") (PVar "quote") (PVar "depth") (PVar "frame") (PVar "flavor") (PVar "part")) (EMatch (EApp (EApp (EVar "readLiteral") (EVar "src")) (EApp (EApp (EApp (EApp (EApp (EVar "LiteralCursor") (EVar "p")) (EVar "quote")) (EVar "flavor")) (EVar "part")) (EVar "False"))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind"))) (arm (PCon "Ok" (PCon "LiteralRead" (PVar "s") (PVar "next") (PVar "stop") (PVar "leading"))) () (EMatch (EVar "stop") (arm (PCon "LiteralClose") () (EBlock (DoLet false false (PVar "closeStart") (EIf (EApp (EVar "not") (EApp (EVar "isTriple") (EVar "flavor"))) (EBinOp "-" (EVar "next") (ELit (LInt 1))) (EBinOp "-" (EVar "next") (ELit (LInt 3))))) (DoLet false false (PVar "value") (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part")))) (EVar "leading")) (EApp (EVar "singleDedent") (EVar "s")) (EVar "s"))) (DoLet false false (PVar "token") (EIf (EApp (EVar "not") (EApp (EVar "isContinued") (EVar "part"))) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "value"))) (EVar "closeStart")) (EVar "next")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EVar "frame"))))) (arm (PCon "LiteralHole") () (EBlock (DoLet false false (PVar "start") (EBinOp "-" (EVar "next") (ELit (LInt 2)))) (DoLet false false (PVar "token") (EIf (EApp (EVar "isContinued") (EVar "part")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "start")) (EVar "next")) (EIf (EApp (EVar "isTriple") (EVar "flavor")) (EApp (EApp (EApp (EVar "RTripleInterpOpen") (EVar "s")) (EVar "quote")) (EVar "next")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "s"))) (EVar "quote")) (EVar "next"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EVar "token")) (EVar "next")) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "quote")) (ELit (LInt 1))) (EVar "frame"))))))))))
 (DTypeSig false "singleDedent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "singleDedent" ((PVar "s")) (EMatch (EApp (EVar "dedentSegments") (EListLit (EVar "s"))) (arm (PList (PVar "v")) () (EVar "v")) (arm PWild () (EVar "s"))))
 (DTypeSig false "scanChar" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
@@ -1804,10 +1795,10 @@ emitOne cursor token next depth frame =
 (DFunDef false "minusTok" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "pos") (ELit (LInt 0))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len"))) (EApp (EVar "isSpace") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "isDigit") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EVar "TMinusTight") (EIf (EVar "otherwise") (EVar "TMinus") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "openBrace" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "CodeFrame")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "CodeFrame")))
-(DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "+" (EVar "braces") (ELit (LInt 1))))))
+(DFunDef false "openBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces") (PVar "outer"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TLBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "+" (EVar "braces") (ELit (LInt 1)))) (EVar "outer"))))
 (DTypeSig false "closeBrace" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "closeBrace" ((PVar "ctx") (PVar "_src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "CodeFrame")) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "CodeFrame")))
-(DFunDef false "closeBrace" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces"))) (EIf (EBinOp ">" (EVar "braces") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "-" (EVar "braces") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EMatch (EVar "flavor") (arm (PCon "PlainLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "CodeFrame")) (EVar "PlainLiteral")) (EVar "ContinuedLiteral"))) (arm (PCon "TripleLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "CodeFrame")) (EVar "TripleLiteral")) (EVar "ContinuedLiteral")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "closeBrace" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "depth") (PCon "HoleFrame" (PVar "flavor") (PVar "opener") (PVar "braces") (PVar "outer"))) (EIf (EBinOp ">" (EVar "braces") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EVar "TRBrace")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "depth")) (EApp (EApp (EApp (EApp (EVar "HoleFrame") (EVar "flavor")) (EVar "opener")) (EBinOp "-" (EVar "braces") (ELit (LInt 1)))) (EVar "outer"))) (EIf (EVar "otherwise") (EMatch (EVar "flavor") (arm (PCon "PlainLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "outer")) (EVar "PlainLiteral")) (EVar "ContinuedLiteral"))) (arm (PCon "TripleLiteral") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanLiteral") (EVar "ctx")) (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "opener")) (EVar "depth")) (EVar "outer")) (EVar "TripleLiteral")) (EVar "ContinuedLiteral")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "handleNewline" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
 (DFunDef false "handleNewline" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "indent") (PVar "np")) (EApp (EApp (EApp (EApp (EVar "consumeNl") (EVar "src")) (EVar "len")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "afterNl") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "np")) (EVar "depth")) (EVar "id")) (EVar "indent")) (EVar "pos")))))
 (DTypeSig false "consumeNl" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))))

@@ -35,6 +35,7 @@ import support.util.{anyList, filterList}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
+  boundaryAmbiguityMsg,
   findTupleCand,
   helpText,
   locKey,
@@ -281,6 +282,7 @@ replaceAmbiguityAt mctx site d =
 -- excluded) identify the cause: two goals that share only a rigid variable are two
 -- defects.  The selector and the obligation check cannot tell a rigid variable
 -- from an open one, so they fold on the span alone (`pushAmbiguityAt`).
+-- [iface] names the goal's interface.
 export
 pushBoundaryAmbiguity : ModuleCtx ->
   OrdMap Unit ->
@@ -288,7 +290,7 @@ pushBoundaryAmbiguity : ModuleCtx ->
   Option Loc ->
   String ->
   Unit
-pushBoundaryAmbiguity mctx rigidIds args loc msg =
+pushBoundaryAmbiguity mctx rigidIds args loc iface =
   let reported = mctx.mcCells.ambiguityVarsRef
   let ids =
     filterList (boundaryOwnsOpen mctx rigidIds) (flatMap monoUnboundIds args)
@@ -296,7 +298,7 @@ pushBoundaryAmbiguity mctx rigidIds args loc msg =
     noteTypeErrorDetected mctx ()
   else
     reported := fold (m i => IdMap.set i () m) reported.value ids
-    pushAmbiguityAt mctx False loc msg
+    pushAmbiguityAt mctx False loc (boundaryAmbiguityMsg iface args ids)
 
 -- Push a deduped type error (same dedup rule as pushTypeErrorOnceAt) that also
 -- carries a human `help` string and an optional machine-applicable `fix`

@@ -1,5 +1,5 @@
 # META
-source_lines=1777
+source_lines=1802
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -28,6 +28,7 @@ import types.tc_mono.{
   headIdConflict,
   headTyconNameMono,
   isPreludeOrigin,
+  isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
 }
@@ -73,10 +74,11 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{take}
+import list.{filterMap, lookup, take}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
+  anyList,
   contains,
   dedup,
   dedupBy,
@@ -1285,6 +1287,29 @@ ambiguousImplMsg iface =
     ++ iface
     ++ "`: the type here does not determine which impl applies; add a type annotation"
 
+-- `ambiguousImplMsg` for a goal that is more than one bare variable: [goal] is
+-- the constraint as a signature writes it (`Debug (Result String a)`) and
+-- [open] the variables in it that nothing fixes.
+ambiguousGoalMsg : String -> List String -> String
+ambiguousGoalMsg goal open =
+  let named = joinAnd (map (v => "`\{v}`") open)
+  "ambiguous instance for `\{goal}`: nothing here fixes \{named}, so the type does not determine which impl applies; add a type annotation"
+
+-- A goal that is one bare variable reads as `ambiguousImplMsg`; one whose type
+-- holds an open variable inside a larger type (`Result String a`) names that
+-- type and the variables in it that nothing fixes.
+export
+boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
+boundaryAmbiguityMsg iface args ids
+  | isEmptyL ids || not (anyList (a => not (isUnboundTvar a)) args) =
+    ambiguousImplMsg iface
+  | otherwise =
+    let ctx = Ref []
+    let cnt = Ref 0
+    let shown = map (ppGo ctx cnt 3) args
+    let open = dedup (filterMap (i => lookup i ctx.value) ids)
+    ambiguousGoalMsg (joinWith " " (iface :: shown)) open
+
 -- An interface's name qualified by its declaring module (`mb.Sz`), for a diagnostic
 -- that must say WHICH declaration lacks an impl when two modules declare the same
 -- spelling.  An interface with no module origin renders bare, and so does one
@@ -1781,14 +1806,14 @@ helpText "" = None
 helpText help = Some help
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "lookup" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2153,6 +2178,10 @@ helpText help = Some help
 (DFunDef false "implHeadLabel" ((PVar "iface") (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "itys") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "itys"))))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousImplMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ambiguousImplMsg" ((PVar "iface")) (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EVar "iface")) (ELit (LString "`: the type here does not determine which impl applies; add a type annotation"))))
+(DTypeSig false "ambiguousGoalMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "ambiguousGoalMsg" ((PVar "goal") (PVar "open")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "`"))))) (EVar "open")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`: nothing here fixes "))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", so the type does not determine which impl applies; add a type annotation"))))))
+(DTypeSig true "boundaryAmbiguityMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))))
+(DFunDef false "boundaryAmbiguityMsg" ((PVar "iface") (PVar "args") (PVar "ids")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "ids")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "isUnboundTvar") (EVar "a"))))) (EVar "args")))) (EApp (EVar "ambiguousImplMsg") (EVar "iface")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EVar "args"))) (DoLet false false (PVar "open") (EApp (EVar "dedup") (EApp (EApp (EVar "filterMap") (ELam ((PVar "i")) (EApp (EApp (EVar "lookup") (EVar "i")) (EFieldAccess (EVar "ctx") "value")))) (EVar "ids")))) (DoExpr (EApp (EApp (EVar "ambiguousGoalMsg") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "iface") (EVar "shown")))) (EVar "open")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "qualifiedIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
 (DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PLit (LString "__user__"))) () (EFieldAccess (EVar "ir") "irName")) (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "ir") "irName"))))
 (DTypeSig true "sigVarGoalMsg" (TyFun (TyCon "DeclaringBinder") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))))
@@ -2321,14 +2350,14 @@ helpText help = Some help
 (DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "lookup" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2693,6 +2722,10 @@ helpText help = Some help
 (DFunDef false "implHeadLabel" ((PVar "iface") (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "itys") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppTyAtom")) (EVar "itys"))))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousImplMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ambiguousImplMsg" ((PVar "iface")) (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EVar "iface")) (ELit (LString "`: the type here does not determine which impl applies; add a type annotation"))))
+(DTypeSig false "ambiguousGoalMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "ambiguousGoalMsg" ((PVar "goal") (PVar "open")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "`"))))) (EVar "open")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`: nothing here fixes "))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", so the type does not determine which impl applies; add a type annotation"))))))
+(DTypeSig true "boundaryAmbiguityMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))))
+(DFunDef false "boundaryAmbiguityMsg" ((PVar "iface") (PVar "args") (PVar "ids")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "ids")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "isUnboundTvar") (EVar "a"))))) (EVar "args")))) (EApp (EVar "ambiguousImplMsg") (EVar "iface")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "shown") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EVar "args"))) (DoLet false false (PVar "open") (EApp (EVar "dedup") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "i")) (EApp (EApp (EVar "lookup") (EVar "i")) (EFieldAccess (EVar "ctx") "value")))) (EVar "ids")))) (DoExpr (EApp (EApp (EVar "ambiguousGoalMsg") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "iface") (EVar "shown")))) (EVar "open")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "qualifiedIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
 (DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PLit (LString "__user__"))) () (EFieldAccess (EVar "ir") "irName")) (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "ir") "irName"))))
 (DTypeSig true "sigVarGoalMsg" (TyFun (TyCon "DeclaringBinder") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))))

@@ -533,6 +533,7 @@ Filesystem helpers built on the host file primitives.
 - [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result String (List String)`
 - [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
 - [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
+- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> Bool) -> String -> <FileRead> (List String, List String)`
 - [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
 - [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`

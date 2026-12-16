@@ -78,11 +78,12 @@ and diagnostic/recovery callers retain their lazy index provider.
   `scanRawChars : Array Char -> List RawTok`, and
   `scanRawUndedentedChars : Array Char -> List RawTok`; the last serves comment
   collection without dedent or layout. There is no separate recovering scanner.
-  A finite CodeFrame or HoleFrame (literal flavor, opener offset and positive
-  brace depth) replaces signed-depth flavor encoding. An inner plain or triple
-  string is read synchronously in a hole; an actual nested interpolation opener
-  is a terminal local error at its two-character span. Sequential outer holes
-  remain supported. Triple interpolation opener metadata survives dedent.
+  A CodeFrame or HoleFrame (literal flavor, opener offset, positive brace depth
+  and the frame the literal was read in) replaces signed-depth flavor encoding.
+  A string inside a hole opens holes of its own: its HoleFrame wraps the outer
+  one, and closing its last hole returns there. Triple interpolation opener
+  metadata survives dedent, and the dedent pass (`dedentTripleInterp`) skips a
+  literal nested in a hole when it groups the outer literal's segments.
   Each scan owns a cursor with the source length and three refs for position,
   delimiter depth and frame. The `scan` loop takes one raw token from `scanOne`
   per iteration. Tail-modulo-cons bounds its stack use in native and Wasm.

@@ -253,13 +253,10 @@ p3 = "result: \{1 + 2}"  -- arbitrary expression
 p4 = "multi \{name}"  -- works in triple-quoted too
 ```
 
-Nested interpolation is unsupported: a quoted string inside an interpolation
-hole cannot itself open a `\{` hole. The lexer rejects the
-actual inner opener with `L-NESTED-INTERPOLATION`, located at the backslash and
-opening brace. Ordinary plain and
-triple-quoted strings inside holes remain supported, including braces, Unicode
-escapes and escaped backslashes such as `\\{`, which are not openers.
-Multiple sequential holes in the outer string remain supported.
+A string inside a hole is an expression like any other, so it may interpolate
+too: `"a \{"[\{n}]"} c"` is `"a [" ++ display n ++ "] c"`, at any depth and with
+plain and triple-quoted strings mixed. A triple-quoted string inside a hole
+dedents by its own lines. An escaped backslash such as `\\{` opens no hole.
 
 ## Type annotations & signatures
 

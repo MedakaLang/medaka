@@ -181,7 +181,8 @@ concatChainOf _ = None
 
 -- One rewritten node per maximal chain, with the chain's span.  The search
 -- ends at a chain that fired and at an interpolated string, which answers no
--- hit: a chain inside a hole could only become a nested interpolation.
+-- hit: a chain inside a hole is left as written, since rewriting it would nest
+-- one interpolated string inside another.
 -- A hit is the rewritten chain, the span its fix replaces, where the finding
 -- points, and the brackets around the chain when it is written in parentheses.
 -- The span comes from the operands and is missing when one of them carries no

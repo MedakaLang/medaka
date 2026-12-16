@@ -12,8 +12,9 @@ import support.char.{
 import support.util.{compareDecMag, listLen, anyList}
 
 -- A `HoleFrame` holds the flavor of the literal the hole is in, the offset of
--- that literal's opening quote, and the depth of braces open inside the hole.
-data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int
+-- that literal's opening quote, the depth of braces open inside the hole, and
+-- the frame the literal itself was read in, which closing the hole returns to.
+data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int LexFrame
 
 at : Array Char -> Int -> Char
 at src i = arrayGetUnsafe i src
@@ -677,10 +678,6 @@ isTripleAt : Array Char -> Int -> Int -> Bool
 isTripleAt src len p =
   p + 2 < len && isQuote (at src (p + 1)) && isQuote (at src (p + 2))
 
-inHole : LexFrame -> Bool
-inHole CodeFrame = False
-inHole _ = True
-
 scanLiteral : ScanCursor ->
   Array Char ->
   Int ->
@@ -691,7 +688,7 @@ scanLiteral : ScanCursor ->
   LiteralPart ->
   RawTok
 scanLiteral ctx src p quote depth frame flavor part =
-  match readLiteral src (LiteralCursor p quote flavor part False (inHole frame))
+  match readLiteral src (LiteralCursor p quote flavor part False)
     Err (LexError kind start end) => lexErrorTok ctx start end kind
     Ok (LiteralRead s next stop leading) => match stop
       LiteralClose =>
@@ -716,7 +713,7 @@ scanLiteral ctx src p quote depth frame flavor part =
             RTripleInterpOpen s quote next
           else
             RTok (TInterpOpen s) quote next
-        emitOne ctx token next depth (HoleFrame flavor quote 1)
+        emitOne ctx token next depth (HoleFrame flavor quote 1 frame)
 
 singleDedent : String -> String
 -- Dedents one lexed segment; unrelated to string.dedent, which works on whole text.
@@ -1030,24 +1027,24 @@ minusTok src len pos
 openBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 openBrace ctx _src _len pos depth CodeFrame =
   emitOne ctx (RTok TLBrace pos (pos + 1)) (pos + 1) (depth + 1) CodeFrame
-openBrace ctx _src _len pos depth (HoleFrame flavor opener braces) =
+openBrace ctx _src _len pos depth (HoleFrame flavor opener braces outer) =
   emitOne
     ctx
     (RTok TLBrace pos (pos + 1))
     (pos + 1)
     depth
-    (HoleFrame flavor opener (braces + 1))
+    (HoleFrame flavor opener (braces + 1) outer)
 closeBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 closeBrace ctx _src _len pos depth CodeFrame =
   emitOne ctx (RTok TRBrace pos (pos + 1)) (pos + 1) (depth - 1) CodeFrame
-closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
+closeBrace ctx src _len pos depth (HoleFrame flavor opener braces outer)
   | braces > 1 =
     emitOne
       ctx
       (RTok TRBrace pos (pos + 1))
       (pos + 1)
       depth
-      (HoleFrame flavor opener (braces - 1))
+      (HoleFrame flavor opener (braces - 1) outer)
   | otherwise = match flavor
     PlainLiteral =>
       scanLiteral
@@ -1056,7 +1053,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         (pos + 1)
         opener
         depth
-        CodeFrame
+        outer
         PlainLiteral
         ContinuedLiteral
     TripleLiteral =>
@@ -1066,7 +1063,7 @@ closeBrace ctx src _len pos depth (HoleFrame flavor opener braces)
         (pos + 1)
         opener
         depth
-        CodeFrame
+        outer
         TripleLiteral
         ContinuedLiteral
 

@@ -129,7 +129,7 @@ The tables below stay as narrative.
 | `L-INT-OVERFLOW` | live | an integer literal that does not fit its type |
 | `L-MALFORMED-FLOAT` | live | A `.` next to digits with no valid float on the other side |
 | `L-MALFORMED-RADIX` | live | `0x`/`0b`/`0o` immediately followed by the digit separator `_` (`0x_FF`) |
-| `L-NESTED-INTERPOLATION` | live | nested interpolation opener inside a string in an active interpolation hole |
+| `L-NESTED-INTERPOLATION` | retired | a string inside an interpolation hole opened a hole of its own; such a string is read as an interpolation like any other |
 | `L-QUOTE-AFTER-BLOCK` | live | a `"` directly after the closing `"""` of a block, plain or raw |
 | `L-SEMICOLON` | live | trailing `;` statement terminator (suggest newline/indentation separation) |
 | `L-UNTERMINATED-COMMENT` | live | unterminated block comment |
@@ -522,7 +522,6 @@ kebab-case; never renumber (append only).
 |---|---|
 | `L-UNTERMINATED-STRING` | unterminated string literal |
 | `L-QUOTE-AFTER-BLOCK` | A `"` directly after the closing `"""` of a `"""` or `r"""` block. A block ends at its first `"""`, so the fourth quote would open a second literal and the error would land wherever that literal stopped; it is refused at the quote instead. The help says how to end a block's text with a quote (`\"` in a plain block; outside the block for a raw one) |
-| `L-NESTED-INTERPOLATION` | nested interpolation opener inside a string in an interpolation hole |
 | `L-UNTERMINATED-COMMENT` | unterminated block comment |
 | `L-BAD-ESCAPE` | invalid escape sequence |
 | `L-BAD-UNICODE-ESCAPE` | Any `\u{…}` escape the lexer must reject. Two families: **ill-formed** — the digit run is empty, is not closed by `}`, or contains a `_` (a digit separator in *integer* literals, deliberately not here — #592); and **well-formed but naming no character** — out of range (`> 10FFFF`), or a UTF-16 surrogate (`D800`–`DFFF`), which is never a scalar value. **The enumeration of causes lives in the guard clauses of `uniEscWellFormed`/`uniEscTermErr`/`uniEscErr` (`compiler/frontend/lex_literal.mdk`), not in this cell** — read them there. This row used to say "Covers **both**… the two messages", which #592 silently made wrong by adding four more; a list written down here has no derivation and no expiry, so it is stated as a rule instead: *every* `\u{…}` defect shares this one code (as `L-INT-OVERFLOW` does across its two stages) because they are one user-facing defect — "this escape is not a character" — and *every* message therefore opens with the `"unicode escape"` prefix that `parseErrCode` (`compiler/driver/diagnostics.mdk`) keys on, while still naming its specific cause in prose. Three checks are independently load-bearing and none is redundant: shape (an ill-formed run has no codepoint to check at all, and its terminator is not where the scanner assumed — the #592 S0), digit count (`parseHex` accumulates in a wrapping 63-bit `Int`, so `\u{8000000000000041}` = 2^63+65 once wrapped to `65` and lexed as `A`, which no range check can see), and range (which no digit count can see — `\u{110000}` is 6 digits). Raised from all five `\u{…}` scan sites (char literal, plain/triple string, both interpolation continuations) |

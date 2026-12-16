@@ -77,6 +77,7 @@ import types.tc_types.{
 import types.module_interface_test_support.{noValueMain}
 import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
 import types.tc_solve_test_support.{
+  checkDiags,
   beginAssumptionTrace,
   beginEvidenceObservation,
   beginMethodReturnTrace,
@@ -139,7 +140,7 @@ import support.util.{
   contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc, splitNl,
   splitOnChar, startsWith
 }
-import list.{get, last, nub, sort, reverse}
+import list.{get, last, nub, sort, reverse, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{TcReport(..)}
 import types.tc_solve_test.{
@@ -6672,6 +6673,32 @@ test "a return-position goal that two instances answer is an ambiguous instance"
   expectRejectedWith
     ["T-AMBIGUOUS-INSTANCE"]
     (joinNl [makeable, "f : Int", "f = sz (make ())"])
+
+test "an ambiguous goal inside a larger type names that type and its open variable" =
+  let src = joinNl [
+    "data Box b = Box b",
+    "interface Thing a where",
+    "  make : Int -> a",
+    "  reveal : a -> Int",
+    "impl Thing (Box Int) where",
+    "  make n = Box n",
+    "  reveal _ = 1",
+    "impl Thing (Box Bool) where",
+    "  make _ = Box True",
+    "  reveal _ = 2",
+    "boxed : Box b -> Box b",
+    "boxed x = x",
+    "h : Int -> Int",
+    "h k = reveal (boxed (make k))",
+  ]
+  expectEqual
+    [
+      (
+        "T-AMBIGUOUS-INSTANCE",
+        "ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+      ),
+    ]
+    (take 1 (checkDiags src))
 
 test "a return-position goal is settled by the one instance a consumer allows" =
   expectChecks

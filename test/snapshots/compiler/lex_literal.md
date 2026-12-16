@@ -1,5 +1,5 @@
 # META
-source_lines=647
+source_lines=649
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
@@ -20,7 +20,6 @@ public export data LiteralCursor = LiteralCursor {
   literalFlavor : LiteralFlavor,
   literalPart : LiteralPart,
   literalLeadingRawLf : Bool,
-  literalInsideHole : Bool,
 }
 public export data LiteralStop = LiteralClose | LiteralHole
 public export data LiteralRead = LiteralRead String Int LiteralStop Bool
@@ -143,25 +142,37 @@ stripFirstAware minInd True (l :: rest) =
   stripLine minInd l :: stripLines minInd rest
 stripFirstAware minInd False (l :: rest) = l :: stripLines minInd rest
 
-splitInterpGroup : List RawTok -> (List String, List RawTok, List RawTok)
-splitInterpGroup [] = ([], [], [])
-splitInterpGroup ((RTok (TInterpMid s) mo me) :: rest) =
-  let (segs, mid, after) = splitInterpGroup rest
+-- The segments of one interpolated literal after its opener, the tokens up to
+-- and including its closing `TInterpEnd`, and the tokens after it. A literal
+-- opened inside one of its holes is skipped whole: [depth] counts those open.
+splitInterpGroup : Int -> List RawTok -> (List String, List RawTok, List RawTok)
+splitInterpGroup _ [] = ([], [], [])
+splitInterpGroup 0 ((RTok (TInterpMid s) mo me) :: rest) =
+  let (segs, mid, after) = splitInterpGroup 0 rest
   (s :: segs, RTok (TInterpMid s) mo me :: mid, after)
-splitInterpGroup ((RTok (TInterpEnd s) eo ee) :: rest) =
+splitInterpGroup 0 ((RTok (TInterpEnd s) eo ee) :: rest) =
   ([s], [RTok (TInterpEnd s) eo ee], rest)
-splitInterpGroup (t :: rest) =
-  let (segs, mid, after) = splitInterpGroup rest
+splitInterpGroup depth (t :: rest) =
+  let (segs, mid, after) = splitInterpGroup (depth + nestingStep t) rest
   (segs, t :: mid, after)
 
-substituteOwn : List String -> List RawTok -> List RawTok
-substituteOwn _ [] = []
-substituteOwn (v :: vs) ((RTok (TInterpMid _) mo me) :: rest) =
-  RTok (TInterpMid v) mo me :: substituteOwn vs rest
-substituteOwn (v :: vs) ((RTok (TInterpEnd _) eo ee) :: rest) =
-  RTok (TInterpEnd v) eo ee :: substituteOwn vs rest
-substituteOwn vals (t :: rest) = t :: substituteOwn vals rest
-substituteOwn [] (t :: rest) = t :: substituteOwn [] rest
+-- How a token moves the count of literals open inside a hole.
+nestingStep : RawTok -> Int
+nestingStep (RTok (TInterpOpen _) _ _) = 1
+nestingStep (RTripleInterpOpen _ _ _) = 1
+nestingStep (RTok (TInterpEnd _) _ _) = -1
+nestingStep _ = 0
+
+-- Puts [vals] into the literal's own `TInterpMid` and `TInterpEnd` tokens,
+-- leaving those of a literal inside a hole as they are.
+substituteOwn : Int -> List String -> List RawTok -> List RawTok
+substituteOwn _ _ [] = []
+substituteOwn 0 (v :: vs) ((RTok (TInterpMid _) mo me) :: rest) =
+  RTok (TInterpMid v) mo me :: substituteOwn 0 vs rest
+substituteOwn 0 (v :: vs) ((RTok (TInterpEnd _) eo ee) :: rest) =
+  RTok (TInterpEnd v) eo ee :: substituteOwn 0 vs rest
+substituteOwn depth vals (t :: rest) =
+  t :: substituteOwn (depth + nestingStep t) vals rest
 
 export
 dedentTripleInterp : List RawTok -> List RawTok
@@ -177,7 +188,7 @@ hasTripleInterpOpen (_ :: rest) = hasTripleInterpOpen rest
 dedentTripleGo : List RawTok -> List RawTok
 dedentTripleGo [] = []
 dedentTripleGo ((RTripleInterpOpen s so eo) :: rest) =
-  let (rawSegs, midToks, afterEnd) = splitInterpGroup rest
+  let (rawSegs, midToks, afterEnd) = splitInterpGroup 0 rest
   dedentTripleGroup s so eo rawSegs midToks afterEnd
 dedentTripleGo (t :: rest) = t :: dedentTripleGo rest
 
@@ -195,10 +206,14 @@ dedentTripleGroup sReal so eo rawSegs midToks afterEnd
     match dedentGroupSegs minInd allRaw
       openStr' :: restVals =>
         RTok (TInterpOpen openStr') so eo
-          :: substituteOwn restVals midToks ++ dedentTripleGo afterEnd
-      [] => RTok (TInterpOpen sReal) so eo :: midToks ++ dedentTripleGo afterEnd
+          :: dedentTripleGo (substituteOwn 0 restVals midToks)
+            ++ dedentTripleGo afterEnd
+      [] =>
+        RTok (TInterpOpen sReal) so eo
+          :: dedentTripleGo midToks ++ dedentTripleGo afterEnd
   | otherwise =
-    RTok (TInterpOpen sReal) so eo :: midToks ++ dedentTripleGo afterEnd
+    RTok (TInterpOpen sReal) so eo
+      :: dedentTripleGo midToks ++ dedentTripleGo afterEnd
 
 finish : List String -> String
 finish [] = ""
@@ -370,9 +385,9 @@ parseHex src p0 end acc0 = go p0 acc0
 
 export
 readLiteral : Array Char -> LiteralCursor -> Result LexError LiteralRead
-readLiteral src (LiteralCursor p quote flavor part leading inside) =
+readLiteral src (LiteralCursor p quote flavor part leading) =
   let len = arrayLength src
-  fromOpening quote len (literalGo src len p flavor part leading inside [])
+  fromOpening quote len (literalGo src len p flavor part leading [])
 
 -- A literal that runs to the end of the source is reported from its opening
 -- quote, as a raw literal is from its `r`.  The end of the source is where the
@@ -392,12 +407,11 @@ literalGo : Array Char ->
   LiteralFlavor ->
   LiteralPart ->
   Bool ->
-  Bool ->
   List String ->
   Result LexError LiteralRead
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-literalGo src len p flavor part leading inside acc
+literalGo src len p flavor part leading acc
   | p >= len = lexFailure p p UnterminatedString
   | isPlain flavor && isQuote (at src p) =
     Ok (LiteralRead (finish acc) (p + 1) LiteralClose leading)
@@ -407,7 +421,7 @@ literalGo src len p flavor part leading inside acc
     else
       Ok (LiteralRead (finish acc) (p + 3) LiteralClose leading)
   | isBackslash (at src p) && p + 1 < len =
-    literalEscape src len p flavor part leading inside acc (at src (p + 1))
+    literalEscape src len p flavor part leading acc (at src (p + 1))
   | isPlain flavor && isBackslash (at src p) && isInitial part =
     lexFailure p len UnterminatedString
   | not (isPlain flavor) && isNL (at src p) =
@@ -418,25 +432,16 @@ literalGo src len p flavor part leading inside acc
       flavor
       part
       (firstFragNl leading acc)
-      inside
       ("\n" :: acc)
   | not (isPlain flavor) && isQuote (at src p) =
-    literalGo src len (p + 1) flavor part leading inside ("\"" :: acc)
+    literalGo src len (p + 1) flavor part leading ("\"" :: acc)
   | otherwise =
     let q =
       if isPlain flavor then
         plainRunEnd src len (p + 1)
       else
         tripleRunEnd src len (p + 1)
-    literalGo
-      src
-      len
-      q
-      flavor
-      part
-      leading
-      inside
-      (copyCharRange src p q :: acc)
+    literalGo src len q flavor part leading (copyCharRange src p q :: acc)
 
 literalEscape : Array Char ->
   Int ->
@@ -444,12 +449,10 @@ literalEscape : Array Char ->
   LiteralFlavor ->
   LiteralPart ->
   Bool ->
-  Bool ->
   List String ->
   Char ->
   Result LexError LiteralRead
-literalEscape src len p flavor part leading inside acc e
-  | e == '{' && inside = lexFailure p (p + 2) NestedInterpolation
+literalEscape src len p flavor part leading acc e
   | e == '{' = Ok (LiteralRead (finish acc) (p + 2) LiteralHole leading)
   | isUnicodeEsc src len p e = match uniEscChar src len p
     None => uniEscErr src len p
@@ -461,12 +464,11 @@ literalEscape src len p flavor part leading inside acc e
         flavor
         part
         leading
-        inside
         (charToStr c :: acc)
   | isBareUnicodeEsc src len p e =
     lexFailure p (uHexEnd src len (p + 2)) (bareUnicodeEscMsgStr src len p)
   | otherwise = match commonEscDecode e
-    Some s => literalGo src len (p + 2) flavor part leading inside (s :: acc)
+    Some s => literalGo src len (p + 2) flavor part leading (s :: acc)
     None => lexFailure p (p + 2) (InvalidEscape ("\\" ++ charToStr e) False)
 
 isTripleAt : Array Char -> Int -> Int -> Bool
@@ -662,7 +664,7 @@ rawTripleGo src len open p0 = go p0
 (DData Public "LiteralFlavor" () ((variant "PlainLiteral" (ConPos)) (variant "TripleLiteral" (ConPos))) ())
 (DData Public "LiteralPart" () ((variant "InitialLiteral" (ConPos)) (variant "ContinuedLiteral" (ConPos))) ())
 (DData Public "LexError" () ((variant "LexError" (ConPos (TyCon "ParseDiagnosticKind") (TyCon "Int") (TyCon "Int")))) ())
-(DData Public "LiteralCursor" () ((variant "LiteralCursor" (ConNamed (field "literalPosition" (TyCon "Int")) (field "literalQuoteOpen" (TyCon "Int")) (field "literalFlavor" (TyCon "LiteralFlavor")) (field "literalPart" (TyCon "LiteralPart")) (field "literalLeadingRawLf" (TyCon "Bool")) (field "literalInsideHole" (TyCon "Bool"))))) ())
+(DData Public "LiteralCursor" () ((variant "LiteralCursor" (ConNamed (field "literalPosition" (TyCon "Int")) (field "literalQuoteOpen" (TyCon "Int")) (field "literalFlavor" (TyCon "LiteralFlavor")) (field "literalPart" (TyCon "LiteralPart")) (field "literalLeadingRawLf" (TyCon "Bool"))))) ())
 (DData Public "LiteralStop" () ((variant "LiteralClose" (ConPos)) (variant "LiteralHole" (ConPos))) ())
 (DData Public "LiteralRead" () ((variant "LiteralRead" (ConPos (TyCon "String") (TyCon "Int") (TyCon "LiteralStop") (TyCon "Bool")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
@@ -712,17 +714,21 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "stripFirstAware" (PWild PWild (PList)) (EListLit))
 (DFunDef false "stripFirstAware" ((PVar "minInd") (PCon "True") (PCons (PVar "l") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "stripLine") (EVar "minInd")) (EVar "l")) (EApp (EApp (EVar "stripLines") (EVar "minInd")) (EVar "rest"))))
 (DFunDef false "stripFirstAware" ((PVar "minInd") (PCon "False") (PCons (PVar "l") (PVar "rest"))) (EBinOp "::" (EVar "l") (EApp (EApp (EVar "stripLines") (EVar "minInd")) (EVar "rest"))))
-(DTypeSig false "splitInterpGroup" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))
-(DFunDef false "splitInterpGroup" ((PList)) (ETuple (EListLit) (EListLit) (EListLit)))
-(DFunDef false "splitInterpGroup" ((PCons (PCon "RTok" (PCon "TInterpMid" (PVar "s")) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "s") (EVar "segs")) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "mo")) (EVar "me")) (EVar "mid")) (EVar "after")))))
-(DFunDef false "splitInterpGroup" ((PCons (PCon "RTok" (PCon "TInterpEnd" (PVar "s")) (PVar "eo") (PVar "ee")) (PVar "rest"))) (ETuple (EListLit (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "s"))) (EVar "eo")) (EVar "ee"))) (EVar "rest")))
-(DFunDef false "splitInterpGroup" ((PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (ETuple (EVar "segs") (EBinOp "::" (EVar "t") (EVar "mid")) (EVar "after")))))
-(DTypeSig false "substituteOwn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))
-(DFunDef false "substituteOwn" (PWild (PList)) (EListLit))
-(DFunDef false "substituteOwn" ((PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpMid" PWild) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "v"))) (EVar "mo")) (EVar "me")) (EApp (EApp (EVar "substituteOwn") (EVar "vs")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpEnd" PWild) (PVar "eo") (PVar "ee")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "v"))) (EVar "eo")) (EVar "ee")) (EApp (EApp (EVar "substituteOwn") (EVar "vs")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PVar "vals") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EVar "substituteOwn") (EVar "vals")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PList) (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EVar "substituteOwn") (EListLit)) (EVar "rest"))))
+(DTypeSig false "splitInterpGroup" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))))
+(DFunDef false "splitInterpGroup" (PWild (PList)) (ETuple (EListLit) (EListLit) (EListLit)))
+(DFunDef false "splitInterpGroup" ((PLit (LInt 0)) (PCons (PCon "RTok" (PCon "TInterpMid" (PVar "s")) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EApp (EVar "splitInterpGroup") (ELit (LInt 0))) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "s") (EVar "segs")) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "mo")) (EVar "me")) (EVar "mid")) (EVar "after")))))
+(DFunDef false "splitInterpGroup" ((PLit (LInt 0)) (PCons (PCon "RTok" (PCon "TInterpEnd" (PVar "s")) (PVar "eo") (PVar "ee")) (PVar "rest"))) (ETuple (EListLit (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "s"))) (EVar "eo")) (EVar "ee"))) (EVar "rest")))
+(DFunDef false "splitInterpGroup" ((PVar "depth") (PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EApp (EVar "splitInterpGroup") (EBinOp "+" (EVar "depth") (EApp (EVar "nestingStep") (EVar "t")))) (EVar "rest"))) (DoExpr (ETuple (EVar "segs") (EBinOp "::" (EVar "t") (EVar "mid")) (EVar "after")))))
+(DTypeSig false "nestingStep" (TyFun (TyCon "RawTok") (TyCon "Int")))
+(DFunDef false "nestingStep" ((PCon "RTok" (PCon "TInterpOpen" PWild) PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "nestingStep" ((PCon "RTripleInterpOpen" PWild PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "nestingStep" ((PCon "RTok" (PCon "TInterpEnd" PWild) PWild PWild)) (EUnOp "-" (ELit (LInt 1))))
+(DFunDef false "nestingStep" (PWild) (ELit (LInt 0)))
+(DTypeSig false "substituteOwn" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))))
+(DFunDef false "substituteOwn" (PWild PWild (PList)) (EListLit))
+(DFunDef false "substituteOwn" ((PLit (LInt 0)) (PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpMid" PWild) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "v"))) (EVar "mo")) (EVar "me")) (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "vs")) (EVar "rest"))))
+(DFunDef false "substituteOwn" ((PLit (LInt 0)) (PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpEnd" PWild) (PVar "eo") (PVar "ee")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "v"))) (EVar "eo")) (EVar "ee")) (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "vs")) (EVar "rest"))))
+(DFunDef false "substituteOwn" ((PVar "depth") (PVar "vals") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EApp (EVar "substituteOwn") (EBinOp "+" (EVar "depth") (EApp (EVar "nestingStep") (EVar "t")))) (EVar "vals")) (EVar "rest"))))
 (DTypeSig true "dedentTripleInterp" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "dedentTripleInterp" ((PVar "toks")) (EIf (EApp (EVar "hasTripleInterpOpen") (EVar "toks")) (EApp (EVar "dedentTripleGo") (EVar "toks")) (EIf (EVar "otherwise") (EVar "toks") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "hasTripleInterpOpen" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyCon "Bool")))
@@ -731,10 +737,10 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "hasTripleInterpOpen" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasTripleInterpOpen") (EVar "rest")))
 (DTypeSig false "dedentTripleGo" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "dedentTripleGo" ((PList)) (EListLit))
-(DFunDef false "dedentTripleGo" ((PCons (PCon "RTripleInterpOpen" (PVar "s") (PVar "so") (PVar "eo")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dedentTripleGroup") (EVar "s")) (EVar "so")) (EVar "eo")) (EVar "rawSegs")) (EVar "midToks")) (EVar "afterEnd")))))
+(DFunDef false "dedentTripleGo" ((PCons (PCon "RTripleInterpOpen" (PVar "s") (PVar "so") (PVar "eo")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EApp (EApp (EVar "splitInterpGroup") (ELit (LInt 0))) (EVar "rest"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dedentTripleGroup") (EVar "s")) (EVar "so")) (EVar "eo")) (EVar "rawSegs")) (EVar "midToks")) (EVar "afterEnd")))))
 (DFunDef false "dedentTripleGo" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "dedentTripleGo") (EVar "rest"))))
 (DTypeSig false "dedentTripleGroup" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))))))
-(DFunDef false "dedentTripleGroup" ((PVar "sReal") (PVar "so") (PVar "eo") (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EIf (EApp (EVar "startsWithNl") (EVar "sReal")) (EBlock (DoLet false false (PVar "allRaw") (EBinOp "::" (EVar "sReal") (EVar "rawSegs"))) (DoLet false false (PVar "minInd") (EApp (EVar "computeMinIndent") (EApp (EVar "concat") (EVar "allRaw")))) (DoExpr (EMatch (EApp (EApp (EVar "dedentGroupSegs") (EVar "minInd")) (EVar "allRaw")) (arm (PCons (PVar "openStr'") (PVar "restVals")) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "openStr'"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EApp (EVar "substituteOwn") (EVar "restVals")) (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd"))))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EVar "midToks") (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EVar "midToks") (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "dedentTripleGroup" ((PVar "sReal") (PVar "so") (PVar "eo") (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EIf (EApp (EVar "startsWithNl") (EVar "sReal")) (EBlock (DoLet false false (PVar "allRaw") (EBinOp "::" (EVar "sReal") (EVar "rawSegs"))) (DoLet false false (PVar "minInd") (EApp (EVar "computeMinIndent") (EApp (EVar "concat") (EVar "allRaw")))) (DoExpr (EMatch (EApp (EApp (EVar "dedentGroupSegs") (EVar "minInd")) (EVar "allRaw")) (arm (PCons (PVar "openStr'") (PVar "restVals")) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "openStr'"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "restVals")) (EVar "midToks"))) (EApp (EVar "dedentTripleGo") (EVar "afterEnd"))))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "finish" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "finish" ((PList)) (ELit (LString "")))
 (DFunDef false "finish" ((PList (PVar "s"))) (EVar "s"))
@@ -787,14 +793,14 @@ rawTripleGo src len open p0 = go p0
 (DTypeSig false "parseHex" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "parseHex" ((PVar "src") (PVar "p0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "p") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "end")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (DoLet false false (PVar "d") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "f")))) (EBinOp "+" (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "a")))) (ELit (LInt 10))) (EBinOp "+" (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "A")))) (ELit (LInt 10)))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "d"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "p0")) (EVar "acc0"))))
 (DTypeSig true "readLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "LiteralCursor") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))
-(DFunDef false "readLiteral" ((PVar "src") (PCon "LiteralCursor" (PVar "p") (PVar "quote") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside"))) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "fromOpening") (EVar "quote")) (EVar "len")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EListLit))))))
+(DFunDef false "readLiteral" ((PVar "src") (PCon "LiteralCursor" (PVar "p") (PVar "quote") (PVar "flavor") (PVar "part") (PVar "leading"))) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "fromOpening") (EVar "quote")) (EVar "len")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EListLit))))))
 (DTypeSig false "fromOpening" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))
 (DFunDef false "fromOpening" ((PVar "quote") (PVar "len") (PCon "Err" (PCon "LexError" (PCon "UnterminatedString") PWild PWild))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "quote")) (EVar "len")) (EVar "UnterminatedString")))
 (DFunDef false "fromOpening" (PWild PWild (PVar "read")) (EVar "read"))
-(DTypeSig false "literalGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))))))))
-(DFunDef false "literalGo" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "LiteralClose")) (EVar "leading"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EApp (EApp (EApp (EVar "quoteFollows") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "lexFailure") (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EBinOp "+" (EVar "p") (ELit (LInt 4)))) (EApp (EVar "QuoteAfterBlock") (EVar "False"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EVar "LiteralClose")) (EVar "leading")))) (EIf (EBinOp "&&" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "len"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalEscape") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EVar "acc")) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isInitial") (EVar "part"))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EApp (EApp (EVar "firstFragNl") (EVar "leading")) (EVar "acc"))) (EVar "inside")) (EBinOp "::" (ELit (LString "\n")) (EVar "acc"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (ELit (LString "\"")) (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EIf (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EApp (EApp (EVar "plainRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tripleRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "q")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "p")) (EVar "q")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
-(DTypeSig false "literalEscape" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))))))))
-(DFunDef false "literalEscape" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside") (PVar "acc") (PVar "e")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EVar "inside")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "NestedInterpolation")) (EIf (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "LiteralHole")) (EVar "leading"))) (EIf (EApp (EApp (EApp (EApp (EVar "isUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EMatch (EApp (EApp (EApp (EVar "uniEscChar") (EVar "src")) (EVar "len")) (EVar "p")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "uniEscErr") (EVar "src")) (EVar "len")) (EVar "p"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "uniEscEnd") (EVar "src")) (EVar "len")) (EVar "p"))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))) (EIf (EApp (EApp (EApp (EApp (EVar "isBareUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EApp (EApp (EApp (EVar "uHexEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "bareUnicodeEscMsgStr") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "commonEscDecode") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EVar "s") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EApp (EApp (EVar "InvalidEscape") (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "e")))) (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "literalGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))))))
+(DFunDef false "literalGo" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "LiteralClose")) (EVar "leading"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EApp (EApp (EApp (EVar "quoteFollows") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "lexFailure") (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EBinOp "+" (EVar "p") (ELit (LInt 4)))) (EApp (EVar "QuoteAfterBlock") (EVar "False"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EVar "LiteralClose")) (EVar "leading")))) (EIf (EBinOp "&&" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "len"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalEscape") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "acc")) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isInitial") (EVar "part"))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EApp (EApp (EVar "firstFragNl") (EVar "leading")) (EVar "acc"))) (EBinOp "::" (ELit (LString "\n")) (EVar "acc"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (ELit (LString "\"")) (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EIf (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EApp (EApp (EVar "plainRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tripleRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "q")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "p")) (EVar "q")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DTypeSig false "literalEscape" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))))))))
+(DFunDef false "literalEscape" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "LiteralHole")) (EVar "leading"))) (EIf (EApp (EApp (EApp (EApp (EVar "isUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EMatch (EApp (EApp (EApp (EVar "uniEscChar") (EVar "src")) (EVar "len")) (EVar "p")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "uniEscErr") (EVar "src")) (EVar "len")) (EVar "p"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "uniEscEnd") (EVar "src")) (EVar "len")) (EVar "p"))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))) (EIf (EApp (EApp (EApp (EApp (EVar "isBareUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EApp (EApp (EApp (EVar "uHexEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "bareUnicodeEscMsgStr") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "commonEscDecode") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EVar "s") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EApp (EApp (EVar "InvalidEscape") (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "e")))) (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "isTripleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isTripleAt" ((PVar "src") (PVar "len") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))))))
 (DTypeSig false "plainRunEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -856,7 +862,7 @@ rawTripleGo src len open p0 = go p0
 (DData Public "LiteralFlavor" () ((variant "PlainLiteral" (ConPos)) (variant "TripleLiteral" (ConPos))) ())
 (DData Public "LiteralPart" () ((variant "InitialLiteral" (ConPos)) (variant "ContinuedLiteral" (ConPos))) ())
 (DData Public "LexError" () ((variant "LexError" (ConPos (TyCon "ParseDiagnosticKind") (TyCon "Int") (TyCon "Int")))) ())
-(DData Public "LiteralCursor" () ((variant "LiteralCursor" (ConNamed (field "literalPosition" (TyCon "Int")) (field "literalQuoteOpen" (TyCon "Int")) (field "literalFlavor" (TyCon "LiteralFlavor")) (field "literalPart" (TyCon "LiteralPart")) (field "literalLeadingRawLf" (TyCon "Bool")) (field "literalInsideHole" (TyCon "Bool"))))) ())
+(DData Public "LiteralCursor" () ((variant "LiteralCursor" (ConNamed (field "literalPosition" (TyCon "Int")) (field "literalQuoteOpen" (TyCon "Int")) (field "literalFlavor" (TyCon "LiteralFlavor")) (field "literalPart" (TyCon "LiteralPart")) (field "literalLeadingRawLf" (TyCon "Bool"))))) ())
 (DData Public "LiteralStop" () ((variant "LiteralClose" (ConPos)) (variant "LiteralHole" (ConPos))) ())
 (DData Public "LiteralRead" () ((variant "LiteralRead" (ConPos (TyCon "String") (TyCon "Int") (TyCon "LiteralStop") (TyCon "Bool")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
@@ -906,17 +912,21 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "stripFirstAware" (PWild PWild (PList)) (EListLit))
 (DFunDef false "stripFirstAware" ((PVar "minInd") (PCon "True") (PCons (PVar "l") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "stripLine") (EVar "minInd")) (EVar "l")) (EApp (EApp (EVar "stripLines") (EVar "minInd")) (EVar "rest"))))
 (DFunDef false "stripFirstAware" ((PVar "minInd") (PCon "False") (PCons (PVar "l") (PVar "rest"))) (EBinOp "::" (EVar "l") (EApp (EApp (EVar "stripLines") (EVar "minInd")) (EVar "rest"))))
-(DTypeSig false "splitInterpGroup" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))
-(DFunDef false "splitInterpGroup" ((PList)) (ETuple (EListLit) (EListLit) (EListLit)))
-(DFunDef false "splitInterpGroup" ((PCons (PCon "RTok" (PCon "TInterpMid" (PVar "s")) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "s") (EVar "segs")) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "mo")) (EVar "me")) (EVar "mid")) (EVar "after")))))
-(DFunDef false "splitInterpGroup" ((PCons (PCon "RTok" (PCon "TInterpEnd" (PVar "s")) (PVar "eo") (PVar "ee")) (PVar "rest"))) (ETuple (EListLit (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "s"))) (EVar "eo")) (EVar "ee"))) (EVar "rest")))
-(DFunDef false "splitInterpGroup" ((PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (ETuple (EVar "segs") (EBinOp "::" (EVar "t") (EVar "mid")) (EVar "after")))))
-(DTypeSig false "substituteOwn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))
-(DFunDef false "substituteOwn" (PWild (PList)) (EListLit))
-(DFunDef false "substituteOwn" ((PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpMid" PWild) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "v"))) (EVar "mo")) (EVar "me")) (EApp (EApp (EVar "substituteOwn") (EVar "vs")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpEnd" PWild) (PVar "eo") (PVar "ee")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "v"))) (EVar "eo")) (EVar "ee")) (EApp (EApp (EVar "substituteOwn") (EVar "vs")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PVar "vals") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EVar "substituteOwn") (EVar "vals")) (EVar "rest"))))
-(DFunDef false "substituteOwn" ((PList) (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EVar "substituteOwn") (EListLit)) (EVar "rest"))))
+(DTypeSig false "splitInterpGroup" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))))
+(DFunDef false "splitInterpGroup" (PWild (PList)) (ETuple (EListLit) (EListLit) (EListLit)))
+(DFunDef false "splitInterpGroup" ((PLit (LInt 0)) (PCons (PCon "RTok" (PCon "TInterpMid" (PVar "s")) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EApp (EVar "splitInterpGroup") (ELit (LInt 0))) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "s") (EVar "segs")) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "s"))) (EVar "mo")) (EVar "me")) (EVar "mid")) (EVar "after")))))
+(DFunDef false "splitInterpGroup" ((PLit (LInt 0)) (PCons (PCon "RTok" (PCon "TInterpEnd" (PVar "s")) (PVar "eo") (PVar "ee")) (PVar "rest"))) (ETuple (EListLit (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "s"))) (EVar "eo")) (EVar "ee"))) (EVar "rest")))
+(DFunDef false "splitInterpGroup" ((PVar "depth") (PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "segs") (PVar "mid") (PVar "after")) (EApp (EApp (EVar "splitInterpGroup") (EBinOp "+" (EVar "depth") (EApp (EVar "nestingStep") (EVar "t")))) (EVar "rest"))) (DoExpr (ETuple (EVar "segs") (EBinOp "::" (EVar "t") (EVar "mid")) (EVar "after")))))
+(DTypeSig false "nestingStep" (TyFun (TyCon "RawTok") (TyCon "Int")))
+(DFunDef false "nestingStep" ((PCon "RTok" (PCon "TInterpOpen" PWild) PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "nestingStep" ((PCon "RTripleInterpOpen" PWild PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "nestingStep" ((PCon "RTok" (PCon "TInterpEnd" PWild) PWild PWild)) (EUnOp "-" (ELit (LInt 1))))
+(DFunDef false "nestingStep" (PWild) (ELit (LInt 0)))
+(DTypeSig false "substituteOwn" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))))
+(DFunDef false "substituteOwn" (PWild PWild (PList)) (EListLit))
+(DFunDef false "substituteOwn" ((PLit (LInt 0)) (PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpMid" PWild) (PVar "mo") (PVar "me")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpMid") (EVar "v"))) (EVar "mo")) (EVar "me")) (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "vs")) (EVar "rest"))))
+(DFunDef false "substituteOwn" ((PLit (LInt 0)) (PCons (PVar "v") (PVar "vs")) (PCons (PCon "RTok" (PCon "TInterpEnd" PWild) (PVar "eo") (PVar "ee")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpEnd") (EVar "v"))) (EVar "eo")) (EVar "ee")) (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "vs")) (EVar "rest"))))
+(DFunDef false "substituteOwn" ((PVar "depth") (PVar "vals") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EApp (EApp (EVar "substituteOwn") (EBinOp "+" (EVar "depth") (EApp (EVar "nestingStep") (EVar "t")))) (EVar "vals")) (EVar "rest"))))
 (DTypeSig true "dedentTripleInterp" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "dedentTripleInterp" ((PVar "toks")) (EIf (EApp (EVar "hasTripleInterpOpen") (EVar "toks")) (EApp (EVar "dedentTripleGo") (EVar "toks")) (EIf (EVar "otherwise") (EVar "toks") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "hasTripleInterpOpen" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyCon "Bool")))
@@ -925,10 +935,10 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "hasTripleInterpOpen" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasTripleInterpOpen") (EVar "rest")))
 (DTypeSig false "dedentTripleGo" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "dedentTripleGo" ((PList)) (EListLit))
-(DFunDef false "dedentTripleGo" ((PCons (PCon "RTripleInterpOpen" (PVar "s") (PVar "so") (PVar "eo")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EApp (EVar "splitInterpGroup") (EVar "rest"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dedentTripleGroup") (EVar "s")) (EVar "so")) (EVar "eo")) (EVar "rawSegs")) (EVar "midToks")) (EVar "afterEnd")))))
+(DFunDef false "dedentTripleGo" ((PCons (PCon "RTripleInterpOpen" (PVar "s") (PVar "so") (PVar "eo")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EApp (EApp (EVar "splitInterpGroup") (ELit (LInt 0))) (EVar "rest"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dedentTripleGroup") (EVar "s")) (EVar "so")) (EVar "eo")) (EVar "rawSegs")) (EVar "midToks")) (EVar "afterEnd")))))
 (DFunDef false "dedentTripleGo" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "dedentTripleGo") (EVar "rest"))))
 (DTypeSig false "dedentTripleGroup" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok")))))))))
-(DFunDef false "dedentTripleGroup" ((PVar "sReal") (PVar "so") (PVar "eo") (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EIf (EApp (EVar "startsWithNl") (EVar "sReal")) (EBlock (DoLet false false (PVar "allRaw") (EBinOp "::" (EVar "sReal") (EVar "rawSegs"))) (DoLet false false (PVar "minInd") (EApp (EVar "computeMinIndent") (EApp (EVar "concat") (EVar "allRaw")))) (DoExpr (EMatch (EApp (EApp (EVar "dedentGroupSegs") (EVar "minInd")) (EVar "allRaw")) (arm (PCons (PVar "openStr'") (PVar "restVals")) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "openStr'"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EApp (EVar "substituteOwn") (EVar "restVals")) (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd"))))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EVar "midToks") (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EVar "midToks") (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "dedentTripleGroup" ((PVar "sReal") (PVar "so") (PVar "eo") (PVar "rawSegs") (PVar "midToks") (PVar "afterEnd")) (EIf (EApp (EVar "startsWithNl") (EVar "sReal")) (EBlock (DoLet false false (PVar "allRaw") (EBinOp "::" (EVar "sReal") (EVar "rawSegs"))) (DoLet false false (PVar "minInd") (EApp (EVar "computeMinIndent") (EApp (EVar "concat") (EVar "allRaw")))) (DoExpr (EMatch (EApp (EApp (EVar "dedentGroupSegs") (EVar "minInd")) (EVar "allRaw")) (arm (PCons (PVar "openStr'") (PVar "restVals")) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "openStr'"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EApp (EApp (EApp (EVar "substituteOwn") (ELit (LInt 0))) (EVar "restVals")) (EVar "midToks"))) (EApp (EVar "dedentTripleGo") (EVar "afterEnd"))))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TInterpOpen") (EVar "sReal"))) (EVar "so")) (EVar "eo")) (EBinOp "++" (EApp (EVar "dedentTripleGo") (EVar "midToks")) (EApp (EVar "dedentTripleGo") (EVar "afterEnd")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "finish" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "finish" ((PList)) (ELit (LString "")))
 (DFunDef false "finish" ((PList (PVar "s"))) (EVar "s"))
@@ -981,14 +991,14 @@ rawTripleGo src len open p0 = go p0
 (DTypeSig false "parseHex" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "parseHex" ((PVar "src") (PVar "p0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "p") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "end")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (DoLet false false (PVar "d") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "f")))) (EBinOp "+" (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "a")))) (ELit (LInt 10))) (EBinOp "+" (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "A")))) (ELit (LInt 10)))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "d"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "p0")) (EVar "acc0"))))
 (DTypeSig true "readLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "LiteralCursor") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))
-(DFunDef false "readLiteral" ((PVar "src") (PCon "LiteralCursor" (PVar "p") (PVar "quote") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside"))) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "fromOpening") (EVar "quote")) (EVar "len")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EListLit))))))
+(DFunDef false "readLiteral" ((PVar "src") (PCon "LiteralCursor" (PVar "p") (PVar "quote") (PVar "flavor") (PVar "part") (PVar "leading"))) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "fromOpening") (EVar "quote")) (EVar "len")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EListLit))))))
 (DTypeSig false "fromOpening" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))
 (DFunDef false "fromOpening" ((PVar "quote") (PVar "len") (PCon "Err" (PCon "LexError" (PCon "UnterminatedString") PWild PWild))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "quote")) (EVar "len")) (EVar "UnterminatedString")))
 (DFunDef false "fromOpening" (PWild PWild (PVar "read")) (EVar "read"))
-(DTypeSig false "literalGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))))))))
-(DFunDef false "literalGo" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "LiteralClose")) (EVar "leading"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EApp (EApp (EApp (EVar "quoteFollows") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "lexFailure") (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EBinOp "+" (EVar "p") (ELit (LInt 4)))) (EApp (EVar "QuoteAfterBlock") (EVar "False"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EVar "LiteralClose")) (EVar "leading")))) (EIf (EBinOp "&&" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "len"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalEscape") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EVar "acc")) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isInitial") (EVar "part"))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EApp (EApp (EVar "firstFragNl") (EVar "leading")) (EVar "acc"))) (EVar "inside")) (EBinOp "::" (ELit (LString "\n")) (EVar "acc"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (ELit (LString "\"")) (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EIf (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EApp (EApp (EVar "plainRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tripleRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "q")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "p")) (EVar "q")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
-(DTypeSig false "literalEscape" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))))))))
-(DFunDef false "literalEscape" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "inside") (PVar "acc") (PVar "e")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EVar "inside")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "NestedInterpolation")) (EIf (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "LiteralHole")) (EVar "leading"))) (EIf (EApp (EApp (EApp (EApp (EVar "isUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EMatch (EApp (EApp (EApp (EVar "uniEscChar") (EVar "src")) (EVar "len")) (EVar "p")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "uniEscErr") (EVar "src")) (EVar "len")) (EVar "p"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "uniEscEnd") (EVar "src")) (EVar "len")) (EVar "p"))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))) (EIf (EApp (EApp (EApp (EApp (EVar "isBareUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EApp (EApp (EApp (EVar "uHexEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "bareUnicodeEscMsgStr") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "commonEscDecode") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "inside")) (EBinOp "::" (EVar "s") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EApp (EApp (EVar "InvalidEscape") (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "e")))) (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "literalGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead"))))))))))
+(DFunDef false "literalGo" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "LiteralClose")) (EVar "leading"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EApp (EApp (EApp (EVar "quoteFollows") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "lexFailure") (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EBinOp "+" (EVar "p") (ELit (LInt 4)))) (EApp (EVar "QuoteAfterBlock") (EVar "False"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 3)))) (EVar "LiteralClose")) (EVar "leading")))) (EIf (EBinOp "&&" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "len"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalEscape") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EVar "acc")) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isInitial") (EVar "part"))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EApp (EApp (EVar "firstFragNl") (EVar "leading")) (EVar "acc"))) (EBinOp "::" (ELit (LString "\n")) (EVar "acc"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPlain") (EVar "flavor"))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (ELit (LString "\"")) (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EIf (EApp (EVar "isPlain") (EVar "flavor")) (EApp (EApp (EApp (EVar "plainRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tripleRunEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EVar "q")) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "p")) (EVar "q")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DTypeSig false "literalEscape" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LiteralFlavor") (TyFun (TyCon "LiteralPart") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyCon "LiteralRead")))))))))))
+(DFunDef false "literalEscape" ((PVar "src") (PVar "len") (PVar "p") (PVar "flavor") (PVar "part") (PVar "leading") (PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EVar "e") (ELit (LChar "{"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "LiteralRead") (EApp (EVar "finish") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "LiteralHole")) (EVar "leading"))) (EIf (EApp (EApp (EApp (EApp (EVar "isUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EMatch (EApp (EApp (EApp (EVar "uniEscChar") (EVar "src")) (EVar "len")) (EVar "p")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "uniEscErr") (EVar "src")) (EVar "len")) (EVar "p"))) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "uniEscEnd") (EVar "src")) (EVar "len")) (EVar "p"))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))) (EIf (EApp (EApp (EApp (EApp (EVar "isBareUnicodeEsc") (EVar "src")) (EVar "len")) (EVar "p")) (EVar "e")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EApp (EApp (EApp (EVar "uHexEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "bareUnicodeEscMsgStr") (EVar "src")) (EVar "len")) (EVar "p"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "commonEscDecode") (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "literalGo") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "flavor")) (EVar "part")) (EVar "leading")) (EBinOp "::" (EVar "s") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lexFailure") (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EApp (EApp (EVar "InvalidEscape") (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "e")))) (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "isTripleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isTripleAt" ((PVar "src") (PVar "len") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "p") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))))) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))))))
 (DTypeSig false "plainRunEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))

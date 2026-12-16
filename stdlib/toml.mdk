@@ -5,7 +5,9 @@
    escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
    strings, integers, booleans, or inline tables of these, with `#` comments.
    Anything else is an error, never silently dropped: literal strings
-   (`'..'`) as values, multi-line strings, floats, dates, dotted keys, any
+   (`'..'`) as values, multi-line strings, an array written over more than
+   one line, an integer with `_` between its digits or in hexadecimal, octal
+   or binary, floats, dates, dotted keys, any
    other escape (including TOML 1.1's `\e` and `\xHH`), and a raw control
    character other than tab inside a string.
 
@@ -28,7 +30,10 @@
 
    The parsed `Toml` is a flat list of keys and values, with every key
    qualified by its section: `name` under `[package]` is `"package.name"`,
-   and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+   and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`. A
+   header that continues the name of an array of tables belongs to its last
+   element: after a `[[gate]]`, a key under `[gate.env]` is `"gate.0.env.k"`,
+   and `[[gate.step]]` opens `"gate.0.step.0"`.
    A key or header segment that holds a `.` or starts with a `"` is written in quotes
    inside the qualified name, with `\` and `"` escaped by a `\`, so the name
    splits back into the segments written: `"lodash.merge" = "^1"` under
@@ -296,7 +301,7 @@ parseArrayItems : String ->
 parseArrayItems key arr i0 acc = go i0
   where
     go i
-      | i >= arrayLength arr = Err "unterminated array"
+      | i >= arrayLength arr = Err (unclosedArrayMsg key)
       | arrayGetUnsafe i arr == ']' = Ok (reverse acc, i + 1)
       | arrayGetUnsafe i arr == ' ' = go (i + 1)
       | arrayGetUnsafe i arr == '\t' = go (i + 1)
@@ -325,6 +330,12 @@ parseArrayItemStr key arr i acc = do
 -- commonly another quoted item with no comma between, `["x" "y"]`, is a
 -- malformed array and must be rejected loudly rather than silently accepted
 -- as two adjacent items.
+-- An array whose `]` is not on its own line: either never closed, or written
+-- over several lines, which this reader does not read.
+unclosedArrayMsg : String -> String
+unclosedArrayMsg key =
+  "array for key '\{key}' is not closed on its line; an array written over more than one line is not read"
+
 parseArraySep : String ->
   Array Char ->
   Int ->
@@ -333,7 +344,7 @@ parseArraySep : String ->
 parseArraySep key arr i0 acc = go i0
   where
     go i
-      | i >= arrayLength arr = Err "unterminated array"
+      | i >= arrayLength arr = Err (unclosedArrayMsg key)
       | arrayGetUnsafe i arr == ' ' = go (i + 1)
       | arrayGetUnsafe i arr == '\t' = go (i + 1)
       | arrayGetUnsafe i arr == ',' = parseArrayItems key arr (i + 1) acc
@@ -540,6 +551,12 @@ parseKvPlain : Array Char ->
   String ->
   Result String (String, TomlValue)
 parseKvPlain arr n i key
+  | tripleQuoteAt arr i =
+    Err
+      (unsupportedMsg
+        key
+        (restOfLine arr n i)
+        "a multi-line string is not read; write it in one basic string, with \\n for each line break")
   | arrayGetUnsafe i arr == '"' = parseKvStr arr i key
   | arrayGetUnsafe i arr == '[' = parseKvArr arr i key
   | otherwise = parseKvScalar (restOfLine arr n i) key
@@ -737,10 +754,9 @@ inlineNext arr n i name groups
 -- After a value parser returns, the rest of the line must be
 -- empty (once trimmed); comments are already stripped upstream
 -- (`stripComment`, called in `parseLinesAcc` before `parseKv` ever runs).
--- Anything left over is trailing garbage: `name = "abc" this is garbage`, a
--- missing comma between array items (`["x" "y"]`), or, the same root cause,
--- a triple-quoted string, whose second `"` of the opening `"""` reads as the
--- closing quote and leaves `"x"""` unconsumed.
+-- Anything left over is trailing garbage: `name = "abc" this is garbage`, or
+-- a missing comma between array items (`["x" "y"]`).  A triple-quoted string
+-- never reaches here: `parseKvPlain` refuses it by name.
 checkLineConsumed : Array Char -> Int -> String -> Result String Unit
 checkLineConsumed arr j key =
   let trailing = restOfLine arr (arrayLength arr) j
@@ -762,6 +778,16 @@ parseKvArr arr i key = do
   (xs, j) <- parseArrayValue key arr i
   map (_ => (key, TArray xs)) (checkLineConsumed arr j key)
 
+-- Whether `"""` starts at `i`.
+tripleQuoteAt : Array Char -> Int -> Bool
+tripleQuoteAt arr i =
+  isCharAt '"' arr i && isCharAt '"' arr (i + 1) && isCharAt '"' arr (i + 2)
+
+-- The refusal of the value `tok` of `key`, with why it is not read.
+unsupportedMsg : String -> String -> String -> String
+unsupportedMsg key tok why =
+  "unsupported value for key '\{key}': \{tok} (\{why})"
+
 -- The remaining characters of the line from `i`, trimmed.  Used for the
 -- unquoted scalar forms (integer / boolean), which run to end-of-line.
 restOfLine : Array Char -> Int -> Int -> String
@@ -776,17 +802,7 @@ parseKvScalar tok key
   | tok == "false" = Ok (key, TBool False)
   | otherwise = match toInt tok
     Some n => Ok (key, TInt n)
-    None =>
-      Err
-        (stringConcat [
-          "unsupported value for key '",
-          key,
-          "': ",
-          tok,
-          " (",
-          unreadForm tok,
-          ")",
-        ])
+    None => Err (unsupportedMsg key tok (unreadForm tok))
 
 -- Why an unquoted token that is no boolean and no integer in range is not
 -- read, by the TOML form it has.
@@ -795,8 +811,18 @@ unreadForm tok =
   let body =
     if startsWith "+" tok || startsWith "-" tok then drop 1 tok else tok
   let chars = stringToChars body
-  if digitAt chars 0 && all isDigit chars then
+  if startsWith "'" tok then
+    "a literal string is not read; write it in double quotes, escaping each \\ and \""
+  else if digitAt chars 0 && all isDigit chars then
     "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+  else if startsWith "0x" body
+    || startsWith "0o" body
+    || startsWith "0b" body then
+    "a hexadecimal, octal or binary integer is not read; write it in decimal"
+  else if digitAt chars 0
+    && all (c => isDigit c || c == '_') chars
+    && any (== '_') chars then
+    "an integer with `_` between its digits is not read; write it without the `_`"
   else if dateShaped chars then
     "a date or a time is not read; quote it to carry its text"
   else if floatShaped body chars then
@@ -915,6 +941,20 @@ qualifyKey section key
   | section == "" = key
   | otherwise = stringConcat [section, ".", key]
 
+-- The table a header names: each run of its leading segments that names an
+-- array of tables stands for that array's last element, so after `[[s]]` the
+-- header `[s.t]` names `s.0.t`, and `[[s.u]]` the array `s.0.u`.  The last
+-- segment is the header's own name and is never an element.
+inLastElement : String -> List (String, Int) -> String
+inLastElement name counts = go (nameSegments name) ""
+  where
+    go [] before = before
+    go [own] before = qualifyKey before own
+    go (segment :: rest) before =
+      let here = qualifyKey before segment
+      let seen = seenCount here counts
+      go rest (if seen > 0 then "\{here}.\{seen - 1}" else here)
+
 -- How many `[[name]]` elements have been opened so far, per table name.
 seenCount : String -> List (String, Int) -> Int
 seenCount _ [] = 0
@@ -949,9 +989,11 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
     parseLinesAcc (ln + 1) ls section counts headers acc
   else match parseHeader ln trimmed
     Some (Err e) => Err (atLine ln e)
-    Some (Ok (HTable _ hdr)) =>
+    Some (Ok (HTable _ written)) =>
+      let hdr = inLastElement written counts
       parseLinesAcc (ln + 1) ls hdr counts (HTable ln hdr :: headers) acc
-    Some (Ok (HArrayTable _ hdr)) =>
+    Some (Ok (HArrayTable _ written)) =>
+      let hdr = inLastElement written counts
       let idx = seenCount hdr counts
       parseLinesAcc
         (ln + 1)
@@ -1044,8 +1086,8 @@ repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
     else
       set name ln arrays)
 
--- The array of tables whose element the table `name` would sit in: the
--- shortest run of its leading segments that `[[…]]` opens.
+-- The array of tables whose element holds the table `name`: the shortest run
+-- of its leading segments that `[[…]]` opens.
 enclosingArray : String -> Map String Int -> Option String
 enclosingArray name arrays = go (nameSegments name) ""
   where
@@ -1076,7 +1118,7 @@ tableTwice name None ln first =
 tableTwice name (Some array) ln first =
   atLine
     ln
-    "table '\{name}' is opened twice (first on line \{first}) (`[\{name}]`); a table inside an element of `[[\{array}]]` is not read, so give each element its keys directly"
+    "table '\{name}' is opened twice in one element of `[[\{array}]]` (first on line \{first}); an element opens each of its tables once"
 
 keyAndTable : String -> String -> Int -> Int -> String
 keyAndTable key table keyLine tableLine =
@@ -1245,12 +1287,10 @@ parseKeepingRepeats s =
    > parse "oracles = [\"x\", \"y\"]"
    Ok (Toml [("oracles", TArray ["x", "y"])])
 
-   A triple-quoted (multiline) string is rejected loudly rather than
-   mis-parsing to a wrong value; this is the same "line fully consumed" check
-   as the two trailing-garbage cases above:
+   A triple-quoted (multi-line) string is refused by name:
 
    > parse "name = \"\"\"x\"\"\""
-   Err "line 1: trailing content after value for key 'name': \"x\"\"\""
+   Err "line 1: unsupported value for key 'name': \"\"\"x\"\"\" (a multi-line string is not read; write it in one basic string, with \\n for each line break)"
 
    A dotted key is rejected loudly:
 
