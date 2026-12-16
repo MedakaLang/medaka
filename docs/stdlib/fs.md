@@ -10,7 +10,7 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 and `setModifiedTime`. This module adds a `FileStat` record over
 `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
 the composed operations `copyFile`, `editFile`,
-`replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
+`replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
 `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
 `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
@@ -275,6 +275,24 @@ directory in its own parent; `mkdirAllDurably` covers that.
 
 ```medaka
 > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
+Err "ENOENT: No such file or directory"
+```
+
+### `replaceDurablyBytes`
+
+```
+replaceDurablyBytes : String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit
+replaceDurablyBytes staged target content
+```
+
+Replaces `target` with the bytes `content`, `0` to `255` each, as
+`replaceDurably` replaces it with a string: a crash leaves either the old
+file or the new one, the new file has the permission bits `target` already
+has or `0600` when it is new, and `staged` must be on the same filesystem as
+`target`.
+
+```medaka
+> replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
 Err "ENOENT: No such file or directory"
 ```
 

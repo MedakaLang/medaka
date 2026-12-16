@@ -6,7 +6,8 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  replaceDurably, stat, walkDir, walkFiles, walkFilesLenient, walkFilesSkipping
+  replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
+  walkFilesLenient, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -437,7 +438,7 @@ withByteNamedFile check = withScratchDir (dir =>
 test "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" = withByteNamedFile
   (dir =>
     let said =
-      "EILSEQ: \{joinPath dir "�"}: the name of this entry is not UTF-8, so no path names it"
+      "EILSEQ: \{joinPath dir "\u{fffd}"}: the name of this entry is not UTF-8, so no path names it"
     expectAll [
       expectEqual (Err said) (walkFiles dir),
       expectEqual ([joinPath dir "ok.txt"], [said]) (walkFilesLenient dir),
@@ -1292,6 +1293,33 @@ test "replaceDurably does not carry the set-user-ID bit over" = withScratchDir
         expectEqual (Ok 493) (fileMode target),
       ]
       other => fail "setup failed: \{debug other}")
+
+test "replaceDurablyBytes writes bytes that are not UTF-8 and keeps the mode" = withScratchDir
+  (dir =>
+    let target = joinPath dir "bytes"
+    let payload = [|0, 10, 195, 40, 254, 255|]
+    match writeFileMode target 420 "v1"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurablyBytes (joinPath dir "bytes.tmp") target payload),
+        expectEqual (Ok payload) (readFileBytes target),
+        expectEqual (Ok 420) (fileMode target),
+        expectFalse (fileExists (joinPath dir "bytes.tmp")),
+      ])
+
+test "replaceDurablyBytes does not widen a leftover staged file" = withScratchDir
+  (dir =>
+    let target = joinPath dir "narrow"
+    let staged = joinPath dir "narrow.tmp"
+    match writeFileMode staged 511 "left over"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual (Ok ()) (replaceDurablyBytes staged target [|1, 2|]),
+        expectEqual (Ok [|1, 2|]) (readFileBytes target),
+        expectEqual (Ok ownerOnlyMode) (fileMode target),
+      ])
 
 test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
   (dir =>
