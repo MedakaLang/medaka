@@ -1,5 +1,5 @@
 # META
-source_lines=3830
+source_lines=3833
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -383,10 +383,13 @@ sourceStalenessVerdict _ = match buildSources ()
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
 checkSourceStaleness : BuildSources -> List String -> <IO> Unit
--- The interpreter worker child (`test --eval-worker`) of the `medaka test` CLI
--- is the binary its parent just checked, and the parent forwards the child's
--- stderr to the user. MEDAKA_STRICT still stops it.
+-- The interpreter worker and the VM probe builder (`test --eval-worker`,
+-- `test --vm-probe`) are children of the `medaka test` CLI, the binary their
+-- parent just checked; the parent has already warned. MEDAKA_STRICT, which a
+-- child inherits, still stops them.
 checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
@@ -3913,6 +3916,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4404,6 +4408,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))

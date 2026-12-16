@@ -379,10 +379,13 @@ sourceStalenessVerdict _ = match buildSources ()
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
 checkSourceStaleness : BuildSources -> List String -> <IO> Unit
--- The interpreter worker child (`test --eval-worker`) of the `medaka test` CLI
--- is the binary its parent just checked, and the parent forwards the child's
--- stderr to the user. MEDAKA_STRICT still stops it.
+-- The interpreter worker and the VM probe builder (`test --eval-worker`,
+-- `test --vm-probe`) are children of the `medaka test` CLI, the binary their
+-- parent just checked; the parent has already warned. MEDAKA_STRICT, which a
+-- child inherits, still stops them.
 checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =

@@ -80,12 +80,7 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
   Some target =>
     let argv =
       probeEnv paths
-        ++ [
-          "MEDAKA_STRICT=1",
-          paths.bpMedaka,
-          "test",
-          "--vm-probe",
-        ]
+        ++ [paths.bpMedaka, "test", "--vm-probe"]
         ++ probeBuildWords ()
         ++ [paths.bpInput, paths.bpOut, target]
         ++ options.boExtraRoots
