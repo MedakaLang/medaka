@@ -867,6 +867,16 @@ test "examining a missing path names it" = withGlobTree (dir =>
     [Err named, Err named, Err named]
     [isDir absent, isFile absent, map (_ => False) (stat absent)])
 
+test "an error that already names the path is not named twice" =
+  let refused =
+    "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"
+  expectEqual
+    [refused, "ENOENT: cfg/y: No such file or directory"]
+    [
+      namePath "cfg/../x" refused,
+      namePath "cfg/y" "ENOENT: No such file or directory",
+    ]
+
 test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
   (dir =>
     expectEqual

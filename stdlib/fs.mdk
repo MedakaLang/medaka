@@ -336,7 +336,9 @@ isCodeToken token = match stripPrefix "E" token
 isCodeChar : Char -> Bool
 isCodeChar c = isUpperAscii c || isDigit c || c == '_'
 
--- `e` led by `path: `, unless it already is. A token stays first.
+-- `e` led by `path: `, unless it already starts with the path, as a
+-- confinement refusal (`p is outside the granted authority`) does. A token
+-- stays first.
 namePath : String -> String -> String
 namePath path e = match splitCode e
   ("", _) => namePath0 path e
@@ -353,7 +355,11 @@ entryError full e =
     namePath full e
 
 namePath0 : String -> String -> String
-namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
+namePath0 path e =
+  if startsWith "\{path}: " e || startsWith "\{path} " e then
+    e
+  else
+    "\{path}: \{e}"
 
 {- | Replaces `target` with `content` so that a crash leaves either the
    old file or the new one, never a partial write.
