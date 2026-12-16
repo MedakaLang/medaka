@@ -1155,11 +1155,19 @@ inferBinopE env op l r dref =
 -- unwrapped, such as an application, spans its located parts.  Falls back to
 -- whichever single operand span is available (None only when neither has one).
 binopSpanLoc : Expr -> Expr -> Option Loc
-binopSpanLoc l r = match (exprSpanLoc l, exprSpanLoc r)
+binopSpanLoc l r = match (operandSpan l, operandSpan r)
   (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
   (Some ll, None) => Some ll
   (None, Some rr) => Some rr
   (None, None) => None
+
+-- An operand's span: its own `ELoc`, or the span of an application's located
+-- parts.  An unwrapped operator operand is not walked: in `a + b + c + ...`
+-- the left operand is the whole chain so far, so walking it at every operator
+-- is quadratic in the chain's length.
+operandSpan : Expr -> Option Loc
+operandSpan (e@(EApp _ _)) = exprSpanLoc e
+operandSpan e = exprLoc e
 
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual

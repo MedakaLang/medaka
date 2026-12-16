@@ -1,5 +1,5 @@
 # META
-source_lines=3169
+source_lines=3177
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -1159,11 +1159,19 @@ inferBinopE env op l r dref =
 -- unwrapped, such as an application, spans its located parts.  Falls back to
 -- whichever single operand span is available (None only when neither has one).
 binopSpanLoc : Expr -> Expr -> Option Loc
-binopSpanLoc l r = match (exprSpanLoc l, exprSpanLoc r)
+binopSpanLoc l r = match (operandSpan l, operandSpan r)
   (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
   (Some ll, None) => Some ll
   (None, Some rr) => Some rr
   (None, None) => None
+
+-- An operand's span: its own `ELoc`, or the span of an application's located
+-- parts.  An unwrapped operator operand is not walked: in `a + b + c + ...`
+-- the left operand is the whole chain so far, so walking it at every operator
+-- is quadratic in the chain's length.
+operandSpan : Expr -> Option Loc
+operandSpan (e@(EApp _ _)) = exprSpanLoc e
+operandSpan e = exprLoc e
 
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual
@@ -3370,7 +3378,10 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "inferBinopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono")))))))
 (DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EVar "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EVar "lt")) (EVar "rt")) (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EVar "lt")) (EVar "rt"))))))
 (DTypeSig false "binopSpanLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "binopSpanLoc" ((PVar "l") (PVar "r")) (EMatch (ETuple (EApp (EVar "exprSpanLoc") (EVar "l")) (EApp (EVar "exprSpanLoc") (EVar "r"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "ll")) (PCon "None")) () (EApp (EVar "Some") (EVar "ll"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rr"))) () (EApp (EVar "Some") (EVar "rr"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
+(DFunDef false "binopSpanLoc" ((PVar "l") (PVar "r")) (EMatch (ETuple (EApp (EVar "operandSpan") (EVar "l")) (EApp (EVar "operandSpan") (EVar "r"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "ll")) (PCon "None")) () (EApp (EVar "Some") (EVar "ll"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rr"))) () (EApp (EVar "Some") (EVar "rr"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
+(DTypeSig false "operandSpan" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "operandSpan" ((PAs "e" (PCon "EApp" PWild PWild))) (EApp (EVar "exprSpanLoc") (EVar "e")))
+(DFunDef false "operandSpan" ((PVar "e")) (EApp (EVar "exprLoc") (EVar "e")))
 (DTypeSig false "inferUnopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))))))
 (DFunDef false "inferUnopE" ((PVar "env") (PVar "op") (PVar "e") (PVar "dref")) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordUnopSite") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EVar "t"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EApp (EVar "recordNegatedLitRange") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "t")) (EVar "e")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "inferUnop") (EFieldAccess (EVar "env") "teDyn")) (EVar "op")) (EVar "t")))))
 (DTypeSig false "inferBinop" (TyFun (TyCon "DynCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
@@ -3882,7 +3893,10 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "inferBinopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono")))))))
 (DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EMethodRef "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EMethodRef "lt")) (EVar "rt")) (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EMethodRef "lt")) (EVar "rt"))))))
 (DTypeSig false "binopSpanLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "binopSpanLoc" ((PVar "l") (PVar "r")) (EMatch (ETuple (EApp (EVar "exprSpanLoc") (EVar "l")) (EApp (EVar "exprSpanLoc") (EVar "r"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "ll")) (PCon "None")) () (EApp (EVar "Some") (EVar "ll"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rr"))) () (EApp (EVar "Some") (EVar "rr"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
+(DFunDef false "binopSpanLoc" ((PVar "l") (PVar "r")) (EMatch (ETuple (EApp (EVar "operandSpan") (EVar "l")) (EApp (EVar "operandSpan") (EVar "r"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "ll")) (PCon "None")) () (EApp (EVar "Some") (EVar "ll"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rr"))) () (EApp (EVar "Some") (EVar "rr"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
+(DTypeSig false "operandSpan" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "operandSpan" ((PAs "e" (PCon "EApp" PWild PWild))) (EApp (EVar "exprSpanLoc") (EVar "e")))
+(DFunDef false "operandSpan" ((PVar "e")) (EApp (EVar "exprLoc") (EVar "e")))
 (DTypeSig false "inferUnopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))))))
 (DFunDef false "inferUnopE" ((PVar "env") (PVar "op") (PVar "e") (PVar "dref")) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordUnopSite") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EVar "t"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "-"))) (EApp (EApp (EApp (EVar "recordNegatedLitRange") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "t")) (EVar "e")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "inferUnop") (EFieldAccess (EVar "env") "teDyn")) (EVar "op")) (EVar "t")))))
 (DTypeSig false "inferBinop" (TyFun (TyCon "DynCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
