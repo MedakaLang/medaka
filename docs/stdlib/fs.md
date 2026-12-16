@@ -11,8 +11,8 @@ and `setModifiedTime`. This module adds a `FileStat` record over
 `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
 the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
-`withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+`walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
+`glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
@@ -350,9 +350,11 @@ does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
 the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token. `walkFilesLenient`
-goes on past an entry it cannot read, and does not enter a link to a
-directory.
+`"<path>: <message>"` when the host text has no token. A dangling link
+is such an entry, so a tree an editor works in (whose lock files are
+dangling links) needs `walkFilesLenient`, which goes on past an entry it
+cannot read and does not enter a link to a directory;
+`walkFilesLenientSkipping` also skips directories.
 
 ```medaka
 > walkFiles "stdlib/no-such-walk-doctest-dir"
@@ -400,6 +402,23 @@ cannot be read gives no files and one message.
 
 ```medaka
 > walkFilesLenient "stdlib/no-such-walk-doctest-dir"
+([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+```
+
+### `walkFilesLenientSkipping`
+
+```
+walkFilesLenientSkipping : (String -> Bool) -> String -> <FileRead> (List String, List String)
+walkFilesLenientSkipping skip root
+```
+
+`walkFilesLenient`, but a directory whose path satisfies `skip` is not
+entered, as `walkFilesSkipping` skips one: the predicate sees the path
+joined onto `root`, and `root` itself is never tested. A skipped
+directory adds no files and no messages.
+
+```medaka
+> walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
 ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
 ```
 

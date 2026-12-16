@@ -102,6 +102,23 @@ test "debug of an array of a derived type" =
 test "debug of an array of arrays" =
   expectEqual "[[|1, 2|], [||]]" (debug [[|1, 2|], [||]])
 
+-- # Interpolation inside an interpolation hole
+
+test "a string in a hole interpolates its own holes" =
+  let n = 2
+  expectAll [
+    expectEqual "a [b2] c" "a \{"[b\{n}]"} c",
+    expectEqual "1 (2 (3) 2) 1" "1 \{"(2 \{"(3)"} 2)"} 1",
+    expectEqual "x y,z w" "x \{"y\{","}z"} w",
+    expectEqual "n=4 m=3" "n=\{"\{n * 2}"} m=\{n + 1}",
+  ]
+
+test "a triple-quoted string in a hole keeps its own layout" =
+  let inner = """
+    k \{"v\{1}"}
+    """
+  expectEqual "<k v1\n>" "<\{inner}>"
+
 -- # Indexing a string
 
 test "indexing a string reads a codepoint" = expectEqual 'é' "héllo"[1]

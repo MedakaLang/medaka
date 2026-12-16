@@ -25,7 +25,6 @@ floatTokEnd : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTo
 handleNewline : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 identEnd : Array Char -> Int -> Int -> Int
 identToken : Array Char -> Int -> Int -> Token
-inHole : LexFrame -> Bool
 intLitOverflows : Array Char -> Int -> Int -> Bool
 is2 : Array Char -> Int -> Int -> Char -> Char -> Bool
 is3 : Array Char -> Int -> Int -> Char -> Char -> Char -> Bool

@@ -8,15 +8,13 @@ import frontend.parse_diagnostic.{
 }
 import test.{expectEqual, expectAll}
 
-literalResult : String -> Bool -> String
-literalResult source inside =
-  let cursor = LiteralCursor 0 0 PlainLiteral InitialLiteral False inside
+literalResult : String -> String
+literalResult source =
+  let cursor = LiteralCursor 0 0 PlainLiteral InitialLiteral False
   match readLiteral (stringToChars source) cursor
     Ok (LiteralRead s n LiteralHole _) => "hole:\{s}:\{intToString n}"
     Ok (LiteralRead s n LiteralClose _) => "close:\{s}:\{intToString n}"
-    Err (LexError NestedInterpolation s e) =>
-      "nested:\{intToString s}:\{intToString e}"
-    Err _ => "other error"
+    Err _ => "error"
 
 characterResult : String -> String
 characterResult source = match readCharacter (stringToChars source) 0
@@ -25,11 +23,10 @@ characterResult source = match readCharacter (stringToChars source) 0
     "out-of-range:\{text}:\{intToString start}:\{intToString end}"
   Err _ => "other error"
 
-test "literal reader preserves escapes and reports the nested opener" = expectAll
+test "literal reader stops at a hole and keeps an escaped backslash" = expectAll
   [
-    expectEqual "hole:a:3" (literalResult "a\\{1}" False),
-    expectEqual "nested:1:3" (literalResult "a\\{1}" True),
-    expectEqual "close:a\\{b}:7" (literalResult "a\\\\{b}\"" True),
+    expectEqual "hole:a:3" (literalResult "a\\{1}"),
+    expectEqual "close:a\\{b}:7" (literalResult "a\\\\{b}\""),
     expectEqual "A:8" (characterResult "'\\u{41}'"),
     expectEqual
       "out-of-range:\\u{110000}:1:11"

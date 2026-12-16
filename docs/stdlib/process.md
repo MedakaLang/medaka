@@ -216,7 +216,7 @@ been cleaned up. `StartCleanupPending` hands back a ticket for a child
 that may still exist. Keep the ticket and pass it to `retryStart`,
 `checkStart` or `abortStart` until one of them settles it.
 
-Instances: `Debug`
+Instances: `Debug`, [`Display`](#display-starterror-ticket)
 
 ### `LaunchProgress`
 
@@ -629,5 +629,22 @@ one, its reason.
 "could not start the program: running it failed (child setup): no such file or directory"
 > display ProcessBusy
 "another operation on this process is in progress"
+```
+
+### `Display (StartError ticket)`
+
+```
+impl Display (StartError ticket)
+```
+
+A failed start as a sentence: the `ProcessError` it carries, as its
+`display` gives it, and for `StartCleanupPending` that the launch is not
+settled yet.
+
+```medaka
+> display (StartRejected ProcessBusy : StartError Unit)
+"another operation on this process is in progress"
+> display (StartCleanupPending LaunchCancelled () : StartError Unit)
+"the launch was cancelled; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"
 ```
 

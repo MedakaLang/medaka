@@ -16,7 +16,6 @@ public export data LiteralCursor = LiteralCursor {
   literalFlavor : LiteralFlavor,
   literalPart : LiteralPart,
   literalLeadingRawLf : Bool,
-  literalInsideHole : Bool,
 }
 public export data LiteralStop = LiteralClose | LiteralHole
 public export data LiteralRead = LiteralRead String Int LiteralStop Bool
@@ -139,25 +138,37 @@ stripFirstAware minInd True (l :: rest) =
   stripLine minInd l :: stripLines minInd rest
 stripFirstAware minInd False (l :: rest) = l :: stripLines minInd rest
 
-splitInterpGroup : List RawTok -> (List String, List RawTok, List RawTok)
-splitInterpGroup [] = ([], [], [])
-splitInterpGroup ((RTok (TInterpMid s) mo me) :: rest) =
-  let (segs, mid, after) = splitInterpGroup rest
+-- The segments of one interpolated literal after its opener, the tokens up to
+-- and including its closing `TInterpEnd`, and the tokens after it. A literal
+-- opened inside one of its holes is skipped whole: [depth] counts those open.
+splitInterpGroup : Int -> List RawTok -> (List String, List RawTok, List RawTok)
+splitInterpGroup _ [] = ([], [], [])
+splitInterpGroup 0 ((RTok (TInterpMid s) mo me) :: rest) =
+  let (segs, mid, after) = splitInterpGroup 0 rest
   (s :: segs, RTok (TInterpMid s) mo me :: mid, after)
-splitInterpGroup ((RTok (TInterpEnd s) eo ee) :: rest) =
+splitInterpGroup 0 ((RTok (TInterpEnd s) eo ee) :: rest) =
   ([s], [RTok (TInterpEnd s) eo ee], rest)
-splitInterpGroup (t :: rest) =
-  let (segs, mid, after) = splitInterpGroup rest
+splitInterpGroup depth (t :: rest) =
+  let (segs, mid, after) = splitInterpGroup (depth + nestingStep t) rest
   (segs, t :: mid, after)
 
-substituteOwn : List String -> List RawTok -> List RawTok
-substituteOwn _ [] = []
-substituteOwn (v :: vs) ((RTok (TInterpMid _) mo me) :: rest) =
-  RTok (TInterpMid v) mo me :: substituteOwn vs rest
-substituteOwn (v :: vs) ((RTok (TInterpEnd _) eo ee) :: rest) =
-  RTok (TInterpEnd v) eo ee :: substituteOwn vs rest
-substituteOwn vals (t :: rest) = t :: substituteOwn vals rest
-substituteOwn [] (t :: rest) = t :: substituteOwn [] rest
+-- How a token moves the count of literals open inside a hole.
+nestingStep : RawTok -> Int
+nestingStep (RTok (TInterpOpen _) _ _) = 1
+nestingStep (RTripleInterpOpen _ _ _) = 1
+nestingStep (RTok (TInterpEnd _) _ _) = -1
+nestingStep _ = 0
+
+-- Puts [vals] into the literal's own `TInterpMid` and `TInterpEnd` tokens,
+-- leaving those of a literal inside a hole as they are.
+substituteOwn : Int -> List String -> List RawTok -> List RawTok
+substituteOwn _ _ [] = []
+substituteOwn 0 (v :: vs) ((RTok (TInterpMid _) mo me) :: rest) =
+  RTok (TInterpMid v) mo me :: substituteOwn 0 vs rest
+substituteOwn 0 (v :: vs) ((RTok (TInterpEnd _) eo ee) :: rest) =
+  RTok (TInterpEnd v) eo ee :: substituteOwn 0 vs rest
+substituteOwn depth vals (t :: rest) =
+  t :: substituteOwn (depth + nestingStep t) vals rest
 
 export
 dedentTripleInterp : List RawTok -> List RawTok
@@ -173,7 +184,7 @@ hasTripleInterpOpen (_ :: rest) = hasTripleInterpOpen rest
 dedentTripleGo : List RawTok -> List RawTok
 dedentTripleGo [] = []
 dedentTripleGo ((RTripleInterpOpen s so eo) :: rest) =
-  let (rawSegs, midToks, afterEnd) = splitInterpGroup rest
+  let (rawSegs, midToks, afterEnd) = splitInterpGroup 0 rest
   dedentTripleGroup s so eo rawSegs midToks afterEnd
 dedentTripleGo (t :: rest) = t :: dedentTripleGo rest
 
@@ -191,10 +202,14 @@ dedentTripleGroup sReal so eo rawSegs midToks afterEnd
     match dedentGroupSegs minInd allRaw
       openStr' :: restVals =>
         RTok (TInterpOpen openStr') so eo
-          :: substituteOwn restVals midToks ++ dedentTripleGo afterEnd
-      [] => RTok (TInterpOpen sReal) so eo :: midToks ++ dedentTripleGo afterEnd
+          :: dedentTripleGo (substituteOwn 0 restVals midToks)
+            ++ dedentTripleGo afterEnd
+      [] =>
+        RTok (TInterpOpen sReal) so eo
+          :: dedentTripleGo midToks ++ dedentTripleGo afterEnd
   | otherwise =
-    RTok (TInterpOpen sReal) so eo :: midToks ++ dedentTripleGo afterEnd
+    RTok (TInterpOpen sReal) so eo
+      :: dedentTripleGo midToks ++ dedentTripleGo afterEnd
 
 finish : List String -> String
 finish [] = ""
@@ -366,9 +381,9 @@ parseHex src p0 end acc0 = go p0 acc0
 
 export
 readLiteral : Array Char -> LiteralCursor -> Result LexError LiteralRead
-readLiteral src (LiteralCursor p quote flavor part leading inside) =
+readLiteral src (LiteralCursor p quote flavor part leading) =
   let len = arrayLength src
-  fromOpening quote len (literalGo src len p flavor part leading inside [])
+  fromOpening quote len (literalGo src len p flavor part leading [])
 
 -- A literal that runs to the end of the source is reported from its opening
 -- quote, as a raw literal is from its `r`.  The end of the source is where the
@@ -388,12 +403,11 @@ literalGo : Array Char ->
   LiteralFlavor ->
   LiteralPart ->
   Bool ->
-  Bool ->
   List String ->
   Result LexError LiteralRead
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-literalGo src len p flavor part leading inside acc
+literalGo src len p flavor part leading acc
   | p >= len = lexFailure p p UnterminatedString
   | isPlain flavor && isQuote (at src p) =
     Ok (LiteralRead (finish acc) (p + 1) LiteralClose leading)
@@ -403,7 +417,7 @@ literalGo src len p flavor part leading inside acc
     else
       Ok (LiteralRead (finish acc) (p + 3) LiteralClose leading)
   | isBackslash (at src p) && p + 1 < len =
-    literalEscape src len p flavor part leading inside acc (at src (p + 1))
+    literalEscape src len p flavor part leading acc (at src (p + 1))
   | isPlain flavor && isBackslash (at src p) && isInitial part =
     lexFailure p len UnterminatedString
   | not (isPlain flavor) && isNL (at src p) =
@@ -414,25 +428,16 @@ literalGo src len p flavor part leading inside acc
       flavor
       part
       (firstFragNl leading acc)
-      inside
       ("\n" :: acc)
   | not (isPlain flavor) && isQuote (at src p) =
-    literalGo src len (p + 1) flavor part leading inside ("\"" :: acc)
+    literalGo src len (p + 1) flavor part leading ("\"" :: acc)
   | otherwise =
     let q =
       if isPlain flavor then
         plainRunEnd src len (p + 1)
       else
         tripleRunEnd src len (p + 1)
-    literalGo
-      src
-      len
-      q
-      flavor
-      part
-      leading
-      inside
-      (copyCharRange src p q :: acc)
+    literalGo src len q flavor part leading (copyCharRange src p q :: acc)
 
 literalEscape : Array Char ->
   Int ->
@@ -440,12 +445,10 @@ literalEscape : Array Char ->
   LiteralFlavor ->
   LiteralPart ->
   Bool ->
-  Bool ->
   List String ->
   Char ->
   Result LexError LiteralRead
-literalEscape src len p flavor part leading inside acc e
-  | e == '{' && inside = lexFailure p (p + 2) NestedInterpolation
+literalEscape src len p flavor part leading acc e
   | e == '{' = Ok (LiteralRead (finish acc) (p + 2) LiteralHole leading)
   | isUnicodeEsc src len p e = match uniEscChar src len p
     None => uniEscErr src len p
@@ -457,12 +460,11 @@ literalEscape src len p flavor part leading inside acc e
         flavor
         part
         leading
-        inside
         (charToStr c :: acc)
   | isBareUnicodeEsc src len p e =
     lexFailure p (uHexEnd src len (p + 2)) (bareUnicodeEscMsgStr src len p)
   | otherwise = match commonEscDecode e
-    Some s => literalGo src len (p + 2) flavor part leading inside (s :: acc)
+    Some s => literalGo src len (p + 2) flavor part leading (s :: acc)
     None => lexFailure p (p + 2) (InvalidEscape ("\\" ++ charToStr e) False)
 
 isTripleAt : Array Char -> Int -> Int -> Bool

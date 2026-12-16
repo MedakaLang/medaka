@@ -262,24 +262,86 @@ test "unterminated string continuations produce terminal errors" =
         ("escaped quote tail", "\"\"\"a\\\"\"\""),
       ])
 
-nestedRow : (String, String, (Int, Int)) -> (String, Expectation)
-nestedRow (label, source, expected) =
-  let (tokens, spans) = tokenizeWithOffsetPairs source
-  let errors =
-    filterMap
-      ((token, span) => match token
-        TLexError NestedInterpolation => Some span
-        _ => None)
-      (zip tokens spans)
-  (label, expectEqual [expected] errors)
+-- The tokens of [source] before the closing NEWLINE and EOF.
+literalTokens : String -> List String
+literalTokens source =
+  let shown = map tokenToString (tokenize source)
+  take (length shown - 2) shown
 
-test "nested interpolation rejects the inner opener" =
+nestedRow : (String, String, List String) -> (String, Expectation)
+nestedRow (label, source, expected) =
+  (label, expectEqual expected (literalTokens source))
+
+innerOne : List String
+innerOne = [
+  "INTERP_OPEN \"a\"",
+  "INTERP_OPEN \"b\"",
+  "INT 1",
+  "INTERP_END \"\"",
+  "INTERP_END \"\"",
+]
+
+test "a string in an interpolation hole opens holes of its own" =
   expectEach
     (map nestedRow [
-      ("plain in plain", "\"a\\{\"b\\{1}\"}\"", (6, 8)),
-      ("triple in plain", "\"a\\{\"\"\"b\\{1}\"\"\"}\"", (8, 10)),
-      ("plain in triple", "\"\"\"a\\{\"b\\{1}\"}\"\"\"", (8, 10)),
-      ("triple in triple", "\"\"\"a\\{\"\"\"b\\{1}\"\"\"}\"\"\"", (10, 12)),
+      ("plain in plain", "\"a\\{\"b\\{1}\"}\"", innerOne),
+      ("triple in plain", "\"a\\{\"\"\"b\\{1}\"\"\"}\"", innerOne),
+      ("plain in triple", "\"\"\"a\\{\"b\\{1}\"}\"\"\"", innerOne),
+      (
+        "triple in triple",
+        "\"\"\"a\\{\"\"\"b\\{1}\"\"\"}\"\"\"",
+        innerOne,
+      ),
+      (
+        "three deep",
+        "\"1\\{\"2\\{\"3\\{x}\"}\"}\"",
+        [
+          "INTERP_OPEN \"1\"",
+          "INTERP_OPEN \"2\"",
+          "INTERP_OPEN \"3\"",
+          "IDENT \"x\"",
+          "INTERP_END \"\"",
+          "INTERP_END \"\"",
+          "INTERP_END \"\"",
+        ],
+      ),
+      (
+        "braces and a second hole after the inner string",
+        "\"x\\{\"y\\{ {a} }z\"}w\\{b}v\"",
+        [
+          "INTERP_OPEN \"x\"",
+          "INTERP_OPEN \"y\"",
+          "LBRACE",
+          "IDENT \"a\"",
+          "RBRACE",
+          "INTERP_END \"z\"",
+          "INTERP_MID \"w\"",
+          "IDENT \"b\"",
+          "INTERP_END \"v\"",
+        ],
+      ),
+      (
+        "a triple string inside dedents on its own",
+        "\"a\\{\"\"\"\n  b \\{1}\n  c\n  \"\"\"}\"",
+        [
+          "INTERP_OPEN \"a\"",
+          "INTERP_OPEN \"b \"",
+          "INT 1",
+          "INTERP_END \"\\nc\\n\"",
+          "INTERP_END \"\"",
+        ],
+      ),
+      (
+        "triple strings at two depths dedent separately",
+        "\"\"\"\n  o \\{\"\"\"\n      i \\{1}\n      j\n      \"\"\"}\n  p\n  \"\"\"",
+        [
+          "INTERP_OPEN \"o \"",
+          "INTERP_OPEN \"i \"",
+          "INT 1",
+          "INTERP_END \"\\nj\\n\"",
+          "INTERP_END \"\\np\\n\"",
+        ],
+      ),
     ])
 
 test "scanner invocations and EOF tails remain independent" =

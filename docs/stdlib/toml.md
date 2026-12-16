@@ -7,7 +7,9 @@ keys whose values are basic strings (double-quoted, with TOML 1.0.0's
 escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
 strings, integers, booleans, or inline tables of these, with `#` comments.
 Anything else is an error, never silently dropped: literal strings
-(`'..'`) as values, multi-line strings, floats, dates, dotted keys, any
+(`'..'`) as values, multi-line strings, an array written over more than
+one line, an integer with `_` between its digits or in hexadecimal, octal
+or binary, floats, dates, dotted keys, any
 other escape (including TOML 1.1's `\e` and `\xHH`), and a raw control
 character other than tab inside a string.
 
@@ -30,7 +32,10 @@ quotes (`a.b = 1`) is a dotted key, which is not read.
 
 The parsed `Toml` is a flat list of keys and values, with every key
 qualified by its section: `name` under `[package]` is `"package.name"`,
-and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`.
+and a key under the `i`-th `[[gate]]` header is `"gate.i.name"`. A
+header that continues the name of an array of tables belongs to its last
+element: after a `[[gate]]`, a key under `[gate.env]` is `"gate.0.env.k"`,
+and `[[gate.step]]` opens `"gate.0.step.0"`.
 A key or header segment that holds a `.` or starts with a `"` is written in quotes
 inside the qualified name, with `\` and `"` escaped by a `\`, so the name
 splits back into the segments written: `"lodash.merge" = "^1"` under

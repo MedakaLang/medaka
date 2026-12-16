@@ -9,8 +9,8 @@
    `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
    the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-   `walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
-   `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+   `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
+   `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
    (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
@@ -503,9 +503,11 @@ walkEntries root (name :: rest) =
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
    to a directory is walked and a link loop reports an `Err`. An `Err` names
    the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-   `"<path>: <message>"` when the host text has no token. `walkFilesLenient`
-   goes on past an entry it cannot read, and does not enter a link to a
-   directory.
+   `"<path>: <message>"` when the host text has no token. A dangling link
+   is such an entry, so a tree an editor works in (whose lock files are
+   dangling links) needs `walkFilesLenient`, which goes on past an entry it
+   cannot read and does not enter a link to a directory;
+   `walkFilesLenientSkipping` also skips directories.
 
    > walkFiles "stdlib/no-such-walk-doctest-dir"
    Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
@@ -654,9 +656,22 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"]) -}
 export
 walkFilesLenient : String -> <FileRead> (List String, List String)
-walkFilesLenient root = match listDir root
+walkFilesLenient root = walkFilesLenientSkipping (_ => False) root
+
+{- | `walkFilesLenient`, but a directory whose path satisfies `skip` is not
+   entered, as `walkFilesSkipping` skips one: the predicate sees the path
+   joined onto `root`, and `root` itself is never tested. A skipped
+   directory adds no files and no messages.
+
+   > walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
+   ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"]) -}
+export
+walkFilesLenientSkipping : (String -> Bool) ->
+  String ->
+  <FileRead> (List String, List String)
+walkFilesLenientSkipping skip root = match listDir root
   Err e => ([], [namePath root e])
-  Ok names => lenientDir root names
+  Ok names => lenientDir skip root names
 
 -- What `walkFilesLenient` does with an entry: list it, enter it, report a
 -- message about it, or leave it out (a link to a directory, a socket).
@@ -679,25 +694,39 @@ lenientKind full = match isSymlink full
       else
         LenientSkip
 
-lenientCollect : String -> List String -> <FileRead> List LenientEntry
-lenientCollect root names = go names
+lenientCollect : (String -> Bool) ->
+  String ->
+  List String ->
+  <FileRead> List LenientEntry
+lenientCollect skip root names = go names
   where
     go [] = []
     go (name :: rest) =
       let full = joinPath root name
       match lenientKind full
         LenientSkip => go rest
-        LenientDir => ("\{name}/", full, LenientDir) :: go rest
+        LenientDir =>
+          if skip full then
+            go rest
+          else
+            ("\{name}/", full, LenientDir) :: go rest
         kind => (name, full, kind) :: go rest
 
-lenientDir : String -> List String -> <FileRead> (List String, List String)
-lenientDir root names =
-  lenientSorted (sortOn ((key, _, _) => key) (lenientCollect root names))
+lenientDir : (String -> Bool) ->
+  String ->
+  List String ->
+  <FileRead> (List String, List String)
+lenientDir skip root names =
+  lenientSorted
+    skip
+    (sortOn ((key, _, _) => key) (lenientCollect skip root names))
 
-lenientSorted : List LenientEntry -> <FileRead> (List String, List String)
-lenientSorted [] = ([], [])
-lenientSorted ((_, full, kind) :: rest) =
-  let (files, notes) = lenientSorted rest
+lenientSorted : (String -> Bool) ->
+  List LenientEntry ->
+  <FileRead> (List String, List String)
+lenientSorted _ [] = ([], [])
+lenientSorted skip ((_, full, kind) :: rest) =
+  let (files, notes) = lenientSorted skip rest
   match kind
     LenientFile => (full :: files, notes)
     LenientBad note => (files, note :: notes)
@@ -705,7 +734,7 @@ lenientSorted ((_, full, kind) :: rest) =
     LenientDir => match listDir full
       Err e => (files, namePath full e :: notes)
       Ok subs =>
-        let (innerFiles, innerNotes) = lenientDir full subs
+        let (innerFiles, innerNotes) = lenientDir skip full subs
         (innerFiles ++ files, innerNotes ++ notes)
 
 {- | Removes a file, a symbolic link, or a directory with everything under it.
