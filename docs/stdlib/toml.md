@@ -7,7 +7,9 @@ keys whose values are basic strings (double-quoted, with TOML 1.0.0's
 escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
 strings, integers, booleans, or inline tables of these, with `#` comments.
 Anything else is an error, never silently dropped: literal strings
-(`'..'`) as values, multi-line strings, floats, dates, dotted keys, any
+(`'..'`) as values, multi-line strings, an array written over more than
+one line, an integer with `_` between its digits or in hexadecimal, octal
+or binary, floats, dates, dotted keys, any
 other escape (including TOML 1.1's `\e` and `\xHH`), and a raw control
 character other than tab inside a string.
 

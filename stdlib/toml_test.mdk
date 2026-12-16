@@ -700,6 +700,34 @@ test "a scalar that is not read says which form it has" = expectEach [
       (Ok (Toml [("n", TInt 4611686018427387903)]))
       (parse "n = 4611686018427387903"),
   ),
+  (
+    "an integer with a digit separator",
+    expectErrContains
+      "(an integer with `_` between its digits is not read"
+      (parse "n = 1_000"),
+  ),
+  (
+    "a hexadecimal integer",
+    expectErrContains
+      "(a hexadecimal, octal or binary integer is not read"
+      (parse "n = 0x10"),
+  ),
+  (
+    "a literal string",
+    expectErrContains "(a literal string is not read" (parse "k = 'C:\\dir'"),
+  ),
+  (
+    "a multi-line string",
+    expectErrContains
+      "(a multi-line string is not read"
+      (parse "k = \"\"\"\nline\n\"\"\""),
+  ),
+  (
+    "an array over two lines",
+    expectErrContains
+      "line 1: array for key 'm' is not closed on its line; an array written over more than one line is not read"
+      (parse "m = [\n  \"a\",\n]"),
+  ),
   ("a float", expectErrContains "(a float is not read" (parse "x = 6.02e+23")),
   ("a float word", expectErrContains "(a float is not read" (parse "x = -inf")),
   (

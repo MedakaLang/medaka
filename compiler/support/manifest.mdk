@@ -26,7 +26,7 @@ import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  chars, toUpperAscii
+  chars, toUpperAscii, join
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -68,10 +68,16 @@ public export data ManifestLine =
    [HeaderLine 1 "package" False "[package]", KeyLine 2 "package" "name" (TString "app") "name = \"app\" # c"]
 
    > readManifestText "[package]\nnotes = \"\"\"\n[dependencies]\n\"\"\""
-   [HeaderLine 1 "package" False "[package]", RefusedLine 2 "notes = \"\"\"" "trailing content after value for key 'notes': \"" (Some (OpensString "notes"))]
+   [HeaderLine 1 "package" False "[package]", RefusedLine 2 "notes = \"\"\"" "unsupported value for key 'notes': \"\"\" (a multi-line string is not read; write it in one basic string, with \\n for each line break)" (Some (OpensString "notes"))]
 
    > readManifestText "[[gate]]\nk = 1\n[[gate]]\n[ ]\nk = true"
    [HeaderLine 1 "gate.0" True "[[gate]]", KeyLine 2 "gate.0" "k" (TInt 1) "k = 1", HeaderLine 3 "gate.1" True "[[gate]]", HeaderLine 4 "" False "[ ]", KeyLine 5 "" "k" (TBool True) "k = true"]
+
+   A header that continues an array of tables' name opens a table in its
+   last element, as `toml.parse` reads it:
+
+   > readManifestText "[[gate]]\n[[gate]]\n[gate.env]\n[[gate.step]]"
+   [HeaderLine 1 "gate.0" True "[[gate]]", HeaderLine 2 "gate.1" True "[[gate]]", HeaderLine 3 "gate.1.env" False "[gate.env]", HeaderLine 4 "gate.1.step.0" True "[[gate.step]]"]
 
    > readManifestText "m = vendor\n\n# c\nk = 1"
    [RefusedLine 1 "m = vendor" "unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)" None, KeyLine 4 "" "k" (TInt 1) "k = 1"] -}
@@ -97,15 +103,46 @@ readFrom _ _ _ [] = []
 readFrom n section counts (l :: rest) = match lineReading l
   Blank => readFrom (n + 1) section counts rest
   Key k v => KeyLine n section k v l :: readFrom (n + 1) section counts rest
-  Table name => HeaderLine n name False l :: readFrom (n + 1) name counts rest
+  Table name =>
+    let opened = inLastElement name counts
+    HeaderLine n opened False l :: readFrom (n + 1) opened counts rest
   ArrayTable name =>
-    let idx = optionOr 0 (omLookup name counts)
-    let opened = "\{name}.\{intToString idx}"
+    let array = inLastElement name counts
+    let idx = optionOr 0 (omLookup array counts)
+    let opened = "\{array}.\{intToString idx}"
     HeaderLine n opened True l
-      :: readFrom (n + 1) opened (omInsert name (idx + 1) counts) rest
+      :: readFrom (n + 1) opened (omInsert array (idx + 1) counts) rest
   Refused why => match openerOf l
     Some opens => [RefusedLine n l why (Some opens)]
     None => RefusedLine n l why None :: readFrom (n + 1) section counts rest
+
+-- The header name [name] with each leading part that names an array of
+-- tables standing for that array's last element, as `toml.parse` reads a header
+-- that continues the array's name: after one `[[a]]`, `[a.b]` opens `a.0.b`.
+-- [counts] holds how many elements each array has, keyed as `opened` is.
+inLastElement : String -> OrdMap Int -> String
+inLastElement name counts = join "." (L.reverse (go (nameParts [] (chars name)) []))
+  where
+    -- [before] holds the parts read so far, last first.
+    go [] before = before
+    go [own] before = own :: before
+    go (part :: rest) before =
+      let here = part :: before
+      go rest (match omLookup (join "." (L.reverse here)) counts
+        Some seen => intToString (seen - 1) :: here
+        None => here)
+
+-- The parts of a qualified name as `toml` writes it, split at each `.` outside
+-- a quoted part; [acc] holds the current part's characters, last first.
+nameParts : List Char -> List Char -> List String
+nameParts acc [] = [fromChars (L.reverse acc)]
+nameParts acc (c :: rest)
+  | c == '.' = fromChars (L.reverse acc) :: nameParts [] rest
+  | c == '"' =
+    let after = afterQuote '"' rest
+    let quoted = c :: L.take (length rest - length after) rest
+    nameParts (L.reverse quoted ++ acc) after
+  | otherwise = nameParts (c :: acc) rest
 
 -- What `toml.parse` reads one line as.
 data Reading =

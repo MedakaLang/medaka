@@ -1331,7 +1331,10 @@ IDENT "arrayLength"
 IDENT "arr"
 EQUAL
 UPPER "Err"
-STRING "unterminated array"
+LPAREN
+IDENT "unclosedArrayMsg"
+IDENT "key"
+RPAREN
 NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
@@ -1483,6 +1486,22 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "unclosedArrayMsg"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unclosedArrayMsg"
+IDENT "key"
+EQUAL
+INDENT
+INTERP_OPEN "array for key '"
+IDENT "key"
+INTERP_END "' is not closed on its line; an array written over more than one line is not read"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "parseArraySep"
 COLON
 UPPER "String"
@@ -1531,7 +1550,10 @@ IDENT "arrayLength"
 IDENT "arr"
 EQUAL
 UPPER "Err"
-STRING "unterminated array"
+LPAREN
+IDENT "unclosedArrayMsg"
+IDENT "key"
+RPAREN
 NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
@@ -2783,6 +2805,27 @@ IDENT "n"
 IDENT "i"
 IDENT "key"
 INDENT
+PIPE
+IDENT "tripleQuoteAt"
+IDENT "arr"
+IDENT "i"
+EQUAL
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "unsupportedMsg"
+IDENT "key"
+LPAREN
+IDENT "restOfLine"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+RPAREN
+STRING "a multi-line string is not read; write it in one basic string, with \\n for each line break"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
 PIPE
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -4086,6 +4129,71 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "tripleQuoteAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "tripleQuoteAt"
+IDENT "arr"
+IDENT "i"
+EQUAL
+INDENT
+IDENT "isCharAt"
+CHAR "\""
+IDENT "arr"
+IDENT "i"
+AND
+IDENT "isCharAt"
+CHAR "\""
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+AND
+IDENT "isCharAt"
+CHAR "\""
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "unsupportedMsg"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unsupportedMsg"
+IDENT "key"
+IDENT "tok"
+IDENT "why"
+EQUAL
+INDENT
+INTERP_OPEN "unsupported value for key '"
+IDENT "key"
+INTERP_MID "': "
+IDENT "tok"
+INTERP_MID " ("
+IDENT "why"
+INTERP_END ")"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "restOfLine"
 COLON
 UPPER "Array"
@@ -4173,30 +4281,16 @@ RPAREN
 NEWLINE
 UPPER "None"
 FAT_ARROW
-INDENT
 UPPER "Err"
 LPAREN
-IDENT "stringConcat"
-LBRACKET
-STRING "unsupported value for key '"
-COMMA
+IDENT "unsupportedMsg"
 IDENT "key"
-COMMA
-STRING "': "
-COMMA
 IDENT "tok"
-COMMA
-STRING " ("
-COMMA
+LPAREN
 IDENT "unreadForm"
 IDENT "tok"
-COMMA
-STRING ")"
-COMMA
-RBRACKET
 RPAREN
-NEWLINE
-DEDENT
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -4240,6 +4334,16 @@ IDENT "stringToChars"
 IDENT "body"
 NEWLINE
 IF
+IDENT "startsWith"
+STRING "'"
+IDENT "tok"
+THEN
+INDENT
+STRING "a literal string is not read; write it in double quotes, escaping each \\ and \""
+NEWLINE
+DEDENT
+ELSE
+IF
 IDENT "digitAt"
 IDENT "chars"
 INT 0
@@ -4250,6 +4354,54 @@ IDENT "chars"
 THEN
 INDENT
 STRING "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "startsWith"
+STRING "0x"
+IDENT "body"
+OR
+IDENT "startsWith"
+STRING "0o"
+IDENT "body"
+OR
+IDENT "startsWith"
+STRING "0b"
+IDENT "body"
+THEN
+INDENT
+STRING "a hexadecimal, octal or binary integer is not read; write it in decimal"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "digitAt"
+IDENT "chars"
+INT 0
+AND
+IDENT "all"
+LPAREN
+IDENT "c"
+FAT_ARROW
+IDENT "isDigit"
+IDENT "c"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "_"
+RPAREN
+IDENT "chars"
+AND
+IDENT "any"
+LPAREN
+EQ_EQ
+CHAR "_"
+RPAREN
+IDENT "chars"
+THEN
+INDENT
+STRING "an integer with `_` between its digits is not read; write it without the `_`"
 NEWLINE
 DEDENT
 ELSE

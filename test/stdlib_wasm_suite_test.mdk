@@ -189,6 +189,8 @@ roster = [
       ledger
         "walkFilesSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
       ledger "walkFilesLenient \"stdlib/no-such-walk-doctest-dir\"",
+      ledger
+        "walkFilesLenientSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
       ledger "glob \"stdlib/no-such-glob-doctest-dir/*.mdk\"",
       ledger "fixtureFiles \"stdlib/no-such-fixture-doctest-dir\"",
       ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
