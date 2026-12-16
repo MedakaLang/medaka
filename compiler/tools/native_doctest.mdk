@@ -504,8 +504,8 @@ doctestRendered : ProbeBackend ->
 doctestRendered backend nonce examples synthResults code out errOut =
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl out)
   if tagsInOrder (expectedTags 0 examples synthResults) chunks then
-    Ok
-      (renderAll chunks (abortNote backend code errOut) 0 examples synthResults)
+    let notes = abortNotes backend code errOut (isEmptyChunks chunks)
+    Ok (renderAll chunks notes 0 examples synthResults)
   else
     Err (forgedTranscript backend)
 
@@ -617,12 +617,33 @@ valueLine nonce i ex =
 -- judged normally — the run is truncated, not invalidated.
 abortNote : ProbeBackend -> Int -> String -> String
 abortNote backend code errOut =
+  "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{abortDetail errOut}"
+
+-- The probe's first line of stderr, the panic that stopped it, when it has one.
+abortDetail : String -> String
+abortDetail errOut =
   let detail = firstNonEmptyLine (splitNl errOut)
-  let suffix = if detail == "" then "" else " — " ++ detail
-  "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{suffix}"
+  if detail == "" then "" else " — " ++ detail
+
+-- The note for the first example the probe did not report, and the one for
+-- each after it.  A probe that printed no sentinel at all stopped before its
+-- `main` began, so a top-level value of the module failed as it was
+-- initialised: no example ran, and the failure is told once.
+abortNotes : ProbeBackend -> Int -> String -> Bool -> (String, String)
+abortNotes backend code errOut False =
+  let note = abortNote backend code errOut
+  (note, note)
+abortNotes backend code errOut True = (
+  "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before its first example: a top-level value failed as the module was initialised, so no example ran\{abortDetail errOut}",
+  "not run: the module failed as it was initialised (told at the first example)",
+)
+
+isEmptyChunks : List Chunk -> Bool
+isEmptyChunks [] = True
+isEmptyChunks _ = False
 
 renderAll : List Chunk ->
-  String ->
+  (String, String) ->
   Int ->
   List Example ->
   List (Result String (List Decl)) ->
@@ -631,8 +652,10 @@ renderAll : List Chunk ->
 -- lint-disable-next-line rule-threaded-invariant
 renderAll _ _ _ [] _ = []
 renderAll _ _ _ (_ :: _) [] = []
-renderAll chunks note i (_ :: rest) (sr :: srRest) =
-  renderOne chunks note i sr :: renderAll chunks note (i + 1) rest srRest
+renderAll chunks (note, later) i (_ :: rest) (sr :: srRest) =
+  let r = renderOne chunks note i sr
+  let next = if r == Err note then (later, later) else (note, later)
+  r :: renderAll chunks next (i + 1) rest srRest
 
 -- The `Err _` synth arm's payload is never read: `buildDetailsFrom`'s
 -- `oneResultOk` reports that example's own synth error (a parse or name error)
