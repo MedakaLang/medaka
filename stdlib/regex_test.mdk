@@ -219,7 +219,8 @@ prop "a search from a position finds what a search of the whole subject finds" (
     (p =>
       let re = mustCompile p
       all
-        (at => findFrom at re s == matchOnce re s (min n at) False False)
+        (at =>
+          findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
         starts)
     fromPatterns
 
