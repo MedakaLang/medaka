@@ -118,11 +118,13 @@ gates including `diff_compiler_selfproc`, all green; the self-compile fixpoint w
 left to CI.
 
 Emitter heap: the linked symbol is checked with `nm`; a hello emit runs 2
-collections (14 before). The heap value is part of the emitter's toolchain stamp
-and cache key, so a second `make medaka` skips stage A and a changed value relinks.
-Targeted gates, all green: `check_fingerprint_parity` (which now also checks that
-the heap value moves the emitter key and not the CLI key, and goes red when the
-value is dropped from the key), `diff_compiler_build`, `diff_compiler_rt_obj`,
+collections (14 before). The value was first carried in the emitter's toolchain
+stamp and cache key. CI's artifact-provenance step compares that stamp with the
+bare toolchain fingerprint, so on the pull request every job that took the built
+binaries went red. The value now lives in `runtime/medaka_emitter_heap.c`, which
+the emitter's source fingerprint already covers: a second `make medaka` skips
+stage A, a changed value relinks, and the stamp keeps its meaning.
+Targeted gates, all green: `check_fingerprint_parity`, `diff_compiler_build`, `diff_compiler_rt_obj`,
 `diff_native_cli`, `diff_compiler_runtime_c_abi`, `diff_compiler_gc_stress`,
 `diff_compiler_partition_stability`, `native_fixtures/run` and
 `diff_compiler_selfproc`. The full suite, which a `runtime/` edit (here a comment)

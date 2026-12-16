@@ -223,7 +223,7 @@ KEY_TREE="$WORK/key-tree"
 REAL_ROOT="$ROOT"
 ROOT="$KEY_TREE"
 if command -v sha256sum >/dev/null 2>&1; then HASH_KIND=sha256sum; else HASH_KIND=shasum; fi
-GC_LINK=static BUILD_COMMIT=test BUILD_DATE=test FP_COMPILER=unchanged FP_TOOLCHAIN=unchanged EMITTER_GC_HEAP_BYTES=134217728
+GC_LINK=static BUILD_COMMIT=test BUILD_DATE=test FP_COMPILER=unchanged FP_TOOLCHAIN=unchanged
 FP_FULL=$(src_fingerprint_full)
 FP_RUNTIME=$(src_fingerprint_runtime)
 full_before=$FP_FULL
@@ -259,18 +259,8 @@ for runtime_file in medaka_process.c medaka_process.h medaka_stdio.c medaka_stdi
   }
   cp "$WORK/runtime-original" "$ROOT/runtime/$runtime_file"
 done
-FP_FULL=$(src_fingerprint_full)
-FP_RUNTIME=$(src_fingerprint_runtime)
-[ "$(emitter_key_for test)" = "$emitter_before" ] || exit 1
-EMITTER_GC_HEAP_BYTES=67108864
-[ "$(emitter_key_for test)" != "$emitter_before" ] && [ "$(cli_key_for test)" = "$cli_before" ] || {
-  echo 'FAIL: the emitter heap setting did not move the emitter key alone.'
-  exit 1
-}
-EMITTER_GC_HEAP_BYTES=134217728
 ROOT="$REAL_ROOT"
 echo 'checked: header-only mutation and restore move emitter and CLI keys — PASS.'
-echo 'checked: the emitter heap setting moves the emitter key alone — PASS.'
 
 # Replace tool versions at the same paths, as a package upgrade would do.
 mkdir "$WORK/toolchain"
