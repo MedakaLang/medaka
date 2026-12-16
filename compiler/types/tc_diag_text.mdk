@@ -499,7 +499,12 @@ instanceQualifiersDifferMsg iface heads goals =
   let cnt = Ref 0
   let head = joinWith " " (ppEach ctx cnt 3 heads)
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
-  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `\{head}`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+  let remedy = match heads
+    [one] =>
+      let bare = joinWith " " (ppEach ctx cnt 0 [one])
+      "annotate the value at `\{bare}` to forget its authority, as in `(e : \{bare})`, or the container holding it at its type, as in `(xs : List \{head})`"
+    _ => "use it at `\{head}`, where an annotation forgets its authority"
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
 
 -- The same report for a goal a constraint in scope answers.
 export
