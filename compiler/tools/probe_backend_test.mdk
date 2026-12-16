@@ -18,7 +18,13 @@ import tools.probe_backend.{
   probeRunArgv,
   wasmReadiness,
 }
-import tools.probe_transcript.{Splice(..), noSplice, spliceAfter}
+import tools.probe_transcript.{
+  Region(..),
+  Splice(..),
+  declsStart,
+  noSplice,
+  spliceAfter,
+}
 
 test "each compiled engine has its backend and the interpreter has none" = expectAll
   [
@@ -49,25 +55,26 @@ paths = BuildPaths {
   bpOut = "/t/np_probe",
 }
 
-test "the native backend runs the built probe itself" = expectEqual
-  (probeRunArgv NativeProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"])
-  ["MEDAKA_ROOT=/root", "SEL=section_0", "/t/np_probe"]
+test "the native backend runs the built probe itself, its arguments after it" = expectEqual
+  (probeRunArgv NativeProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"] ["3"])
+  ["MEDAKA_ROOT=/root", "SEL=section_0", "/t/np_probe", "3"]
 
-test "the wasm backend runs the probe under node and the host script" = expectEqual
-  (probeRunArgv WasmProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"])
+test "the wasm backend runs the probe under node, its arguments in MDK_ARGS" = expectEqual
+  (probeRunArgv WasmProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"] ["3"])
   [
     "MEDAKA_ROOT=/root",
     "SEL=section_0",
+    "MDK_ARGS=3",
     "node",
     "/root/test/wasm/run.js",
     "/t/np_probe",
   ]
 
 test "VM sections run the saved object under the selected compiler" = expectEqual
-  (probeRunArgv VmProbe paths ["SEL=section_2"])
+  (probeRunArgv VmProbe paths ["SEL=section_2"] ["3"])
   [
     "SEL=section_2", "/tools/compiler", "test", "--vm-probe", "run",
-    "/t/np_probe"
+    "/t/np_probe", "3"
   ]
 
 test "a build failure names the backend that failed" = expectAll [
@@ -132,14 +139,14 @@ test "a position on a line of the probe's copy of the target is that line of the
       "t_test.mdk:4:25: runtime error [E-PANIC]: too big"
       (probeNamed
         "/s/ts_t_test.mdk"
-        (Splice 4 10)
+        (Splice 4 10 [])
         "t_test.mdk"
         "/s/ts_t_test.mdk:7:25: runtime error [E-PANIC]: too big"),
     expectEqual
       "t_test.mdk:1:1 t_test.mdk:10:3"
       (probeNamed
         "/s/ts_t_test.mdk"
-        (Splice 4 10)
+        (Splice 4 10 [])
         "t_test.mdk"
         "/s/ts_t_test.mdk:4:1 /s/ts_t_test.mdk:13:3"),
   ]
@@ -149,7 +156,7 @@ test "a source line echoed under a position of the copy has the target's number"
     "error: t_test.mdk:3:7: refused\n  |\n3 | extern twice\n  |        ^\nerror: t_test.mdk (in the generated probe, 20:2): other\n  |\n20 | __ts_0__ ()\n"
     (probeNamed
       "/s/ts_t_test.mdk"
-      (Splice 4 10)
+      (Splice 4 10 [])
       "t_test.mdk"
       "error: /s/ts_t_test.mdk:6:7: refused\n  |\n6 | extern twice\n  |        ^\nerror: /s/ts_t_test.mdk:20:2: other\n  |\n20 | __ts_0__ ()\n")
 
@@ -158,13 +165,25 @@ test "a position before or after the probe's copy of the target is the probe's" 
     "t_test.mdk (in the generated probe, 3:1) t_test.mdk (in the generated probe, 14:2)"
     (probeNamed
       "/s/ts_t_test.mdk"
-      (Splice 4 10)
+      (Splice 4 10 [])
       "t_test.mdk"
       "/s/ts_t_test.mdk:3:1 /s/ts_t_test.mdk:14:2")
 
+test "a position in a test's reprinted body names the test's line, and a line past it the probe's" =
+  expectEqual
+    "t_test.mdk:6 (in the test there, reprinted at 21:17 of the generated probe): boom; t_test.mdk (in the generated probe, 23:1)"
+    (probeNamed
+      "/s/ts_t_test.mdk"
+      (Splice 4 10 [Region 20 3 6])
+      "t_test.mdk"
+      "/s/ts_t_test.mdk:21:17: boom; /s/ts_t_test.mdk:23:1")
+
+test "the sections' declarations start after the target and one blank line" =
+  expectEqual 15 (declsStart (Splice 4 10 []))
+
 test "the target starts two lines after the probe's header" =
   expectEqual
-    (Splice 4 3)
+    (Splice 4 3 [])
     (spliceAfter ["import a", "import b"] "x = 1\ny = 2\nz = 3")
 
 test "text with no probe path is returned as it was" =

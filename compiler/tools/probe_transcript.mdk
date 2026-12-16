@@ -448,15 +448,49 @@ renameUserMain src =
         (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
 
 -- Where a probe holds the target's source: the probe line the target's first
--- line is on, and how many lines the target has.  The copy keeps every line of
--- the target (`renameUserMain`), so a probe line inside it is a line of the
--- target.
-public export data Splice = Splice Int Int deriving (Eq, Debug)
+-- line is on, how many lines the target has, and the regions that reprint a
+-- declaration of the target.  The copy keeps every line of the target
+-- (`renameUserMain`), so a probe line inside it is a line of the target.
+public export data Splice = Splice Int Int (List Region) deriving (Eq, Debug)
+
+-- A stretch of the probe that reprints a declaration of the target whose body
+-- is reachable only as an `Expr`, such as a test's: its first probe line, its
+-- line count, and the target line the declaration is on.  The reprint does
+-- not keep the target's layout, so a probe line inside it names the
+-- declaration's line and no column.
+public export data Region = Region Int Int Int deriving (Eq, Debug)
 
 -- The splice of a probe that holds no copy of the target.
 export
 noSplice : Splice
-noSplice = Splice 0 0
+noSplice = Splice 0 0 []
+
+-- [splice] with [regions] as well.
+export
+withRegions : Splice -> List Region -> Splice
+withRegions (Splice first count regions) more =
+  Splice first count (regions ++ more)
+
+-- The probe line the sections' declarations start on: after the target and
+-- the blank line `withTarget` writes after it.
+export
+declsStart : Splice -> Int
+declsStart (Splice first count _) = first + count + 1
+
+-- How many probe lines [decls] take once joined, one per line.
+export
+linesIn : List String -> Int
+linesIn decls = sum (map (d => listLen (splitNl d)) decls)
+
+-- The target line of the declaration whose reprint holds probe line [line].
+export
+regionLine : Splice -> Int -> Option Int
+regionLine (Splice _ _ regions) line =
+  map
+    ((Region _ _ source) => source)
+    (find
+      ((Region first count _) => line >= first && line < first + count)
+      regions)
 
 -- A probe's first lines: [header], a blank line, the target's source with its
 -- own `main` renamed, and a blank line.
@@ -467,13 +501,13 @@ withTarget header src = header ++ ["", renameUserMain src, ""]
 -- Where `withTarget header src` puts the target.
 export
 spliceAfter : List String -> String -> Splice
-spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src))
+spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src)) []
 
 -- The target's line that probe line [line] is, when the probe's copy of the
 -- target holds that line.
 export
 spliceLine : Splice -> Int -> Option Int
-spliceLine (Splice first count) line
+spliceLine (Splice first count _) line
   | line >= first && line < first + count = Some (line - first + 1)
   | otherwise = None
 

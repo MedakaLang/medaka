@@ -425,7 +425,7 @@ refusalProbes dir =
 test "ill-typed targets: non-exempt refused by the parent under either engine; exempt typechecked first under native and aborting at startup under eval" =
   withScratchDir refusalProbes
 
--- ── check 11: native_test_abort.mdk (tests 2-4 are errors, never dropped) ─────
+-- ── check 11: native_test_abort.mdk (test 2 is an error; 3 and 4 still run) ──
 
 abortRow : String -> <Exec, IO, FileRead> Expectation
 abortRow ab = match runVerb 120 ["test", "--native", ab]
@@ -438,18 +438,22 @@ abortRow ab = match runVerb 120 ["test", "--native", ab]
           (out ++ err)
           "ok   \{ab}:13: runs before the abort",
         forbidText "native_test_abort.mdk" (out ++ err) "  ok   \{ab}:15:",
-        forbidText "native_test_abort.mdk" (out ++ err) "  ok   \{ab}:17:",
-        forbidText "native_test_abort.mdk" (out ++ err) "  ok   \{ab}:19:",
         requireText
           "native_test_abort.mdk"
           (out ++ err)
-          "\{ab}: 1/4 passed (0 failed, 3 errors, 0 known-red)",
+          "the abort happened while this test was running",
+        requireText "native_test_abort.mdk" (out ++ err) "ok   \{ab}:17:",
+        requireText "native_test_abort.mdk" (out ++ err) "ok   \{ab}:19:",
+        requireText
+          "native_test_abort.mdk"
+          (out ++ err)
+          "\{ab}: 3/4 passed (0 failed, 1 errors, 0 known-red)",
       ]
     else
       fail
         "native_test_abort.mdk: 'medaka test --native' exited 0 — an aborting probe must never report a clean pass"
 
-test "native_test_abort: test 1 runs, tests 2-4 are errors, never dropped (check 11)" =
+test "native_test_abort: test 2 is an error naming the abort, and tests 3 and 4 still run (check 11)" =
   abortRow (fixture "native_test_abort.mdk")
 
 -- ── check 12: native_test_subject.mdk stays a valid `medaka check` target ─────
@@ -1051,7 +1055,8 @@ test "eval worker: --engines eval,native prints both groups in full" =
       "ok   \{path}:13: fine first [native]",
       "FAIL \{path}:15: panics [native]",
       "native test run ended (probe exit 1)",
-      "\{path}: total 5/8 passed (3 failed)",
+      "ok   \{path}:17: never reached [native]",
+      "\{path}: total 6/8 passed (2 failed)",
     ]
 
 -- The rows of eval_worker_prop_panic.mdk (three properties, the second

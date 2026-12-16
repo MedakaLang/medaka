@@ -214,6 +214,7 @@ tools.native_props shrinkNodeName "\{prefix}_shrink_\{intToString ident}" unspel
 tools.native_props text "__np_" text-level	2
 tools.native_test_decls bindingName "__ts_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_test_decls printerName "__tse_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.native_test_decls runnerName "__tsr_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_test_decls scratchEntryName "ts_" spellable	1
 tools.native_test_decls valueName "__tsv_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.probe_transcript noncedPrefix "\{base}\{nonce}@@ " unspellable	1

@@ -3176,7 +3176,7 @@ test "--quiet keeps the panicking test named: failing rows on a compiled engine,
           ]),
       ])
 
-test "a test after the one that panicked says it did not run, and names that one" =
+test "a test after the one that panicked still runs, and the panic names the test's line" =
   withFixtures
     [("quiet_panic.mdk", quietPanicSrc)]
     (dir =>
@@ -3184,12 +3184,15 @@ test "a test after the one that panicked says it did not run, and names that one
       expectAll
         (map
           (engine => withSpawn (seededTest (Some 7) [
-            "--engines", engine, "--quiet", target
-          ]) ((_, out, _) =>
+            "--engines", engine, target
+          ]) ((_, out, _) => expectAll [
             expectTrue
-              (contains
-                "FAIL \{target}:7: never reached [\{engine}]\n       not run: the run ended in the earlier test `blows up`"
-                out)))
+              (contains "ok   \{target}:7: never reached [\{engine}]" out),
+            expectTrue (contains "FAIL \{target}:5: blows up [\{engine}]" out),
+            expectTrue
+              (contains "\{target}:5 (in the test there, reprinted at" out),
+            expectTrue (contains "2/3 passed" out),
+          ]))
           ["native", "vm"]))
 
 test "--quiet reaches every file of a directory run" =

@@ -11,15 +11,15 @@ writeVmProbe path prepared = do
   writeFile path (intToString prepared.entry)
 
 -- A fresh process per section isolates program exits, output and globals.
--- The object's main wrapper returns Unit and takes no program arguments.
+-- The object's main wrapper returns Unit; [arguments] are what its `args` reads.
 export
-executeVmProbe : String -> <IO> Result String Unit
-executeVmProbe path = do
+executeVmProbe : String -> List String -> <IO> Result String Unit
+executeVmProbe path arguments = do
   text <- readFile path
   entry <- match toInt text
     Some n if n >= 0 => Ok n
     _ => Err "invalid VM test probe entry in \{path}"
   dataBytes <- readFileBytes (path ++ ".bco")
-  program <- vmLoadObject (byteBlockFromIntArray dataBytes) []
+  program <- vmLoadObject (byteBlockFromIntArray dataBytes) arguments
   _ <- vmRunScalar program entry 11
   Ok ()

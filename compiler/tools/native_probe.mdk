@@ -38,17 +38,21 @@ import driver.build_cmd.{
 import driver.loader.{targetEntryRoots}
 import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
+import list.{zip}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
   probeLinksLibraries,
   probeNamed,
-  runProbe,
+  runProbeWith,
 }
 import tools.probe_transcript.{
+  Region,
   Section(..),
   Splice,
+  declsStart,
+  linesIn,
   freshProbeNonce,
   mintNonce,
   probeNameNonce,
@@ -58,6 +62,7 @@ import tools.probe_transcript.{
   ioAlias,
   ioShimModule,
   spliceAfter,
+  withRegions,
   withTarget,
 }
 import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
@@ -70,7 +75,8 @@ import tools.native_doctest.{
 import tools.native_test_decls.{
   runNativeTests,
   testProbePrefixes,
-  testResultsFromRun,
+  testRegions,
+  testResultsResumed,
   testSection,
 }
 import tools.native_props.{
@@ -220,9 +226,12 @@ runMerged backend target tsrc userDecls arms tmpDir nonce =
   let sections = map (armSection nonce) arms
   let outPath = joinPath tmpDir "np_probe"
   if buildMerged backend target tsrc nonce sections tmpDir outPath then
+    let splice = spliceAfter (mergedHeader nonce sections) tsrc
     runSections
       backend
-      (spliceAfter (mergedHeader nonce sections) tsrc)
+      (withRegions
+        splice
+        (armRegions nonce (declsStart splice) (zip arms sections)))
       target
       tsrc
       userDecls
@@ -305,6 +314,17 @@ sectionImports section = section.secImports
 
 sectionDecls : Section -> List String
 sectionDecls section = section.secDecls ++ [""]
+
+-- The regions of the merged probe that reprint a test's body, the sections'
+-- declarations starting on probe line [start] in the order `mergedSource`
+-- writes them.
+armRegions : String -> Int -> List (Arm, Section) -> List Region
+armRegions _ _ [] = []
+armRegions nonce start ((arm, section) :: rest) =
+  let here = match arm
+    TestArm first tests => testRegions nonce first tests start
+    _ => []
+  here ++ armRegions nonce (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
 distinctLines [] _ = []
@@ -390,17 +410,20 @@ runSection : ProbeBackend ->
   <IO> ArmOut
 runSection backend splice target tsrc userDecls nonce outPath k arm prefix =
   let paths = probeBuildPaths target outPath
-  match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
-    Ok (code, out, errOut) =>
+  let probePath = mergedEntryPath (dirOf outPath) target
+  let run arguments =
+    map
+      ((code, out, errOut) =>
+        (code, out, probeNamed probePath splice target errOut))
+      (runProbeWith
+        backend
+        paths
+        ["\{selectorVar nonce}=\{sectionKey k}"]
+        arguments)
+  match run []
+    Ok (ran@(_, out, _)) =>
       if anyList (startsWith prefix) (splitNl out) then
-        let probePath = mergedEntryPath (dirOf outPath) target
-        armDecode
-          backend
-          nonce
-          arm
-          code
-          out
-          (probeNamed probePath splice target errOut)
+        armDecode backend nonce arm ran run
       else
         armAlone backend target tsrc userDecls arm
     Err _ => armAlone backend target tsrc userDecls arm
@@ -411,16 +434,24 @@ armSection nonce (DocArm examples synthResults) =
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
-armDecode : ProbeBackend -> String -> Arm -> Int -> String -> String -> ArmOut
-armDecode backend nonce (DocArm examples synthResults) code out errOut =
+-- One arm's results from the run [ran]; a test arm may run the probe again,
+-- through [rerun] with program arguments, from the test after one that ended
+-- the run.
+armDecode : ProbeBackend ->
+  String ->
+  Arm ->
+  (Int, String, String) ->
+  (List String -> <IO> Result String (Int, String, String)) ->
+  <IO> ArmOut
+armDecode backend nonce (DocArm examples synthResults) (code, out, errOut) _ =
   DocOut
     (buildDetailsFrom
       (doctestRendered backend nonce examples synthResults code out errOut)
       synthResults
       examples)
-armDecode backend nonce (TestArm first tests) code out errOut =
-  TestOut (testResultsFromRun backend nonce first tests code out errOut)
-armDecode backend nonce (PropArm plan _) code out errOut =
+armDecode backend nonce (TestArm first tests) ran rerun =
+  TestOut (testResultsResumed backend nonce first tests ran rerun)
+armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
   PropOut (propResultsFromRun backend nonce plan code out errOut)
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
