@@ -1,5 +1,5 @@
 # META
-source_lines=177
+source_lines=236
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `^` anchor, alternation and the control-character escapes in
@@ -17,11 +17,15 @@ import regex.{
   find,
   findAll,
   findBytes,
+  findFrom,
   isMatch,
+  matchOnce,
   mkMatch,
   mustCompile,
   searchFrom,
 }
+import list.{get}
+import string.{join, repeat}
 import test.{expectEqual}
 
 foundText : String -> String -> Option String
@@ -179,9 +183,66 @@ test "looking for the required literal first changes no answer" =
       "\\bab",
       "cab*",
     ])
+
+-- # Searching from a position
+
+-- `findFrom` decodes a window that starts one character before the position
+-- and grows it while the search reaches its end; the answer is the one a
+-- search over the whole subject gives.
+fromPatterns : List String
+fromPatterns = [
+  "a+",
+  "b",
+  "a+$",
+  "^a",
+  "(?m)^b",
+  "(?m)a$",
+  "\\ba",
+  "a\\b",
+  "\\Bb",
+  "(a|ab)(c|bcd)?",
+  "a*?b",
+  "éa",
+  "x",
+]
+
+-- The subject repeats a short generated text, so it is longer than the first
+-- window and a match can cross the window's end.
+fromSubject : List Int -> String
+fromSubject xs =
+  let alphabet = ["a", "b", " ", "\n", "é"]
+  repeat
+    40
+    (join "" (map (x => optionOr "a" (get ((x % 5 + 5) % 5) alphabet)) xs))
+
+prop "a search from a position finds what a search of the whole subject finds" (xs : List Int) =
+  let s = fromSubject xs
+  let n = stringLength s
+  let starts = [0, 1, 2, n / 3, n / 2, n - 1, n, n + 3]
+  all
+    (p =>
+      let re = mustCompile p
+      all
+        (at =>
+          findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
+        starts)
+    fromPatterns
+
+test "a match from a position may run past the first window" =
+  let s = repeat 1000 "a"
+  expectEqual
+    [Some (3, 1000), Some (0, 1000), None, Some (999, 1000)]
+    [
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "a+$") s),
+      map (m => (m.start, m.end)) (findFrom 0 (mustCompile "a+") s),
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "\\ba") s),
+      map (m => (m.start, m.end)) (findFrom 999 (mustCompile "a$") s),
+    ]
 # DESUGAR
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "isMatch" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
+(DUse false (UseGroup ("list") ((mem "get" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EVar "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
@@ -211,9 +272,17 @@ test "looking for the required literal first changes no answer" =
 (DTypeSig false "disagreements" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "disagreements" ((PVar "pattern")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "pattern"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "pattern") (EVar "s")))) (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "find") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))) (EBinOp "/=" (EApp (EApp (EVar "isMatch") (EVar "re")) (EVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))) (EBinOp "&&" (EApp (EVar "isEmpty") (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))))) (EApp (EApp (EVar "flatMap") (EVar "subjectsOf")) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true)))))))
 (DTest false "looking for the required literal first changes no answer" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "flatMap") (EVar "disagreements")) (EListLit (ELit (LString "ab")) (ELit (LString "a+bc")) (ELit (LString "^abc")) (ELit (LString "bc$")) (ELit (LString "(ab)+c")) (ELit (LString "a.c")) (ELit (LString "ab|bc")) (ELit (LString "c(a|b)a")) (ELit (LString "a?bb*")) (ELit (LString "(a)(b)c")) (ELit (LString "b.*a")) (ELit (LString "a+b+c")) (ELit (LString "\\bab")) (ELit (LString "cab*"))))))
+(DTypeSig false "fromPatterns" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "fromPatterns" () (EListLit (ELit (LString "a+")) (ELit (LString "b")) (ELit (LString "a+$")) (ELit (LString "^a")) (ELit (LString "(?m)^b")) (ELit (LString "(?m)a$")) (ELit (LString "\\ba")) (ELit (LString "a\\b")) (ELit (LString "\\Bb")) (ELit (LString "(a|ab)(c|bcd)?")) (ELit (LString "a*?b")) (ELit (LString "éa")) (ELit (LString "x"))))
+(DTypeSig false "fromSubject" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "fromSubject" ((PVar "xs")) (EBlock (DoLet false false (PVar "alphabet") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString " ")) (ELit (LString "\n")) (ELit (LString "é")))) (DoExpr (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "get") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "x") (ELit (LInt 5))) (ELit (LInt 5))) (ELit (LInt 5)))) (EVar "alphabet"))))) (EVar "xs")))))))
+(DProp false "a search from a position finds what a search of the whole subject finds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "fromSubject") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "starts") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "/" (EVar "n") (ELit (LInt 3))) (EBinOp "/" (EVar "n") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "p"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "at")) (EBinOp "==" (EApp (EApp (EApp (EVar "findFrom") (EVar "at")) (EVar "re")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (EVar "n")) (EVar "at")))) (EVar "False")) (EVar "False"))))) (EVar "starts")))))) (EVar "fromPatterns")))))
+(DTest false "a match from a position may run past the first window" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 1000))) (ELit (LString "a")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LInt 1000)))) (EApp (EVar "Some") (ETuple (ELit (LInt 0)) (ELit (LInt 1000)))) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 999)) (ELit (LInt 1000)))))) (EListLit (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "a+$")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 0))) (EApp (EVar "mustCompile") (ELit (LString "a+")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "\\ba")))) (EVar "s"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 999))) (EApp (EVar "mustCompile") (ELit (LString "a$")))) (EVar "s"))))))))
 # MARK
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "isMatch" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "findFrom" false) (mem "isMatch" false) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
+(DUse false (UseGroup ("list") ((mem "get" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EDictApp "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
@@ -243,3 +312,9 @@ test "looking for the required literal first changes no answer" =
 (DTypeSig false "disagreements" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "disagreements" ((PVar "pattern")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "pattern"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "pattern") (EVar "s")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EDictApp "find") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))) (EBinOp "/=" (EApp (EApp (EVar "isMatch") (EVar "re")) (EVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))) (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))))) (EApp (EApp (EDictApp "flatMap") (EVar "subjectsOf")) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true)))))))
 (DTest false "looking for the required literal first changes no answer" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EDictApp "flatMap") (EVar "disagreements")) (EListLit (ELit (LString "ab")) (ELit (LString "a+bc")) (ELit (LString "^abc")) (ELit (LString "bc$")) (ELit (LString "(ab)+c")) (ELit (LString "a.c")) (ELit (LString "ab|bc")) (ELit (LString "c(a|b)a")) (ELit (LString "a?bb*")) (ELit (LString "(a)(b)c")) (ELit (LString "b.*a")) (ELit (LString "a+b+c")) (ELit (LString "\\bab")) (ELit (LString "cab*"))))))
+(DTypeSig false "fromPatterns" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "fromPatterns" () (EListLit (ELit (LString "a+")) (ELit (LString "b")) (ELit (LString "a+$")) (ELit (LString "^a")) (ELit (LString "(?m)^b")) (ELit (LString "(?m)a$")) (ELit (LString "\\ba")) (ELit (LString "a\\b")) (ELit (LString "\\Bb")) (ELit (LString "(a|ab)(c|bcd)?")) (ELit (LString "a*?b")) (ELit (LString "éa")) (ELit (LString "x"))))
+(DTypeSig false "fromSubject" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "fromSubject" ((PVar "xs")) (EBlock (DoLet false false (PVar "alphabet") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString " ")) (ELit (LString "\n")) (ELit (LString "é")))) (DoExpr (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "get") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "x") (ELit (LInt 5))) (ELit (LInt 5))) (ELit (LInt 5)))) (EVar "alphabet"))))) (EVar "xs")))))))
+(DProp false "a search from a position finds what a search of the whole subject finds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "fromSubject") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "starts") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "/" (EVar "n") (ELit (LInt 3))) (EBinOp "/" (EVar "n") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 3))))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "p"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "at")) (EBinOp "==" (EApp (EApp (EApp (EVar "findFrom") (EVar "at")) (EVar "re")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EVar "at")))) (EVar "False")) (EVar "False"))))) (EVar "starts")))))) (EVar "fromPatterns")))))
+(DTest false "a match from a position may run past the first window" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 1000))) (ELit (LString "a")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LInt 1000)))) (EApp (EVar "Some") (ETuple (ELit (LInt 0)) (ELit (LInt 1000)))) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 999)) (ELit (LInt 1000)))))) (EListLit (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "a+$")))) (EVar "s"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 0))) (EApp (EVar "mustCompile") (ELit (LString "a+")))) (EVar "s"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 3))) (EApp (EVar "mustCompile") (ELit (LString "\\ba")))) (EVar "s"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "start") (EFieldAccess (EVar "m") "end")))) (EApp (EApp (EApp (EVar "findFrom") (ELit (LInt 999))) (EApp (EVar "mustCompile") (ELit (LString "a$")))) (EVar "s"))))))))

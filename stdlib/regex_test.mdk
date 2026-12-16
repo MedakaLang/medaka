@@ -13,11 +13,15 @@ import regex.{
   find,
   findAll,
   findBytes,
+  findFrom,
   isMatch,
+  matchOnce,
   mkMatch,
   mustCompile,
   searchFrom,
 }
+import list.{get}
+import string.{join, repeat}
 import test.{expectEqual}
 
 foundText : String -> String -> Option String
@@ -175,3 +179,58 @@ test "looking for the required literal first changes no answer" =
       "\\bab",
       "cab*",
     ])
+
+-- # Searching from a position
+
+-- `findFrom` decodes a window that starts one character before the position
+-- and grows it while the search reaches its end; the answer is the one a
+-- search over the whole subject gives.
+fromPatterns : List String
+fromPatterns = [
+  "a+",
+  "b",
+  "a+$",
+  "^a",
+  "(?m)^b",
+  "(?m)a$",
+  "\\ba",
+  "a\\b",
+  "\\Bb",
+  "(a|ab)(c|bcd)?",
+  "a*?b",
+  "éa",
+  "x",
+]
+
+-- The subject repeats a short generated text, so it is longer than the first
+-- window and a match can cross the window's end.
+fromSubject : List Int -> String
+fromSubject xs =
+  let alphabet = ["a", "b", " ", "\n", "é"]
+  repeat
+    40
+    (join "" (map (x => optionOr "a" (get ((x % 5 + 5) % 5) alphabet)) xs))
+
+prop "a search from a position finds what a search of the whole subject finds" (xs : List Int) =
+  let s = fromSubject xs
+  let n = stringLength s
+  let starts = [0, 1, 2, n / 3, n / 2, n - 1, n, n + 3]
+  all
+    (p =>
+      let re = mustCompile p
+      all
+        (at =>
+          findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
+        starts)
+    fromPatterns
+
+test "a match from a position may run past the first window" =
+  let s = repeat 1000 "a"
+  expectEqual
+    [Some (3, 1000), Some (0, 1000), None, Some (999, 1000)]
+    [
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "a+$") s),
+      map (m => (m.start, m.end)) (findFrom 0 (mustCompile "a+") s),
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "\\ba") s),
+      map (m => (m.start, m.end)) (findFrom 999 (mustCompile "a$") s),
+    ]

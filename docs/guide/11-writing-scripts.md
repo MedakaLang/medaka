@@ -930,7 +930,7 @@ Ok ["a", "b"]
 
 `xs == []` compares elements, so it needs `Eq` for the element type: on a list of
 records that do not derive it, the message is
-``no impl of Eq for Link; add `deriving Eq` to `Link` or write `impl Eq Link` ``.
+``no impl of Eq for Link; add `deriving (Eq)` to `Link` or write `impl Eq Link` ``.
 `isEmpty xs` asks the question of any list, and so does a `match` with a `[]` arm:
 
 ```medaka

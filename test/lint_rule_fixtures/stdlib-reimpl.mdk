@@ -177,3 +177,16 @@ unescape s = s
 
 trimmed : String -> String
 trimmed s = s
+
+-- An export of a domain module matches only a function that names its domain:
+-- a JSON string escape shares `regex.escape`'s `String -> String` and does
+-- other work, and the stem of a word is not `path.stem`.
+escapeString : String -> String
+escapeString s = s ++ ""
+
+stemWord : String -> String
+stemWord s = s ++ ""
+
+regexEscape : String -> String
+-- expect-next-line rule-stdlib-reimpl
+regexEscape s = s ++ ""

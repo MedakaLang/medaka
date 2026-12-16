@@ -1672,7 +1672,7 @@ export
 noImplAdvice : String -> String -> Int -> String
 noImplAdvice iface n applied
   | derivableIface iface =
-    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{head}`"
+    "add `deriving (\{iface})` to `\{n}` or write `impl \{iface} \{head}`"
   | otherwise = "write `impl \{iface} \{head}`"
   where
     head = implHeadText n applied

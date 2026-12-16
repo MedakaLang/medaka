@@ -994,10 +994,11 @@ byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 
 -- Written raw, the character cannot be seen in source, moves the text around
--- it, or ends the line: a control (C0, DEL, C1), the soft hyphen, the zero
--- width space, a directional mark or control, a line or paragraph separator,
--- the word joiner and the invisible operators, the byte order mark, an
--- interlinear annotation character. The printer writes a literal from its
+-- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
+-- the soft hyphen, the zero width space, a directional mark or control, a line
+-- or paragraph separator, the word joiner and the invisible operators, the
+-- byte order mark, an interlinear annotation character, the object
+-- replacement and replacement characters. The printer writes a literal from its
 -- value, so this decides the spelling whatever the author wrote. The ranges
 -- are tests in the function, not a table: a top-level value of this module is
 -- initialised after the globals of modules that reach the printer.
@@ -1014,7 +1015,7 @@ hiddenInSource n
       || within 0x2028 0x202E n
       || within 0x2060 0x206F n
       || n == 0xFEFF
-      || within 0xFFF9 0xFFFB n
+      || within 0xFFF9 0xFFFD n
 
 -- Also hidden when it is a char literal's whole content, though it belongs
 -- raw in running text: a space other than U+0020, a joiner (emoji sequences,

@@ -614,7 +614,7 @@ test "prelude-free split graphs retain every builtin class identity" =
     "main = (Box 1) == (Box 2)",
   ]
   let expected =
-    "TYPE ERROR: no impl of Eq for Box; add `deriving Eq` to `Box` or write `impl Eq Box`"
+    "TYPE ERROR: no impl of Eq for Box; add `deriving (Eq)` to `Box` or write `impl Eq Box`"
   expectEqual
     (expected, expected)
     (
@@ -659,7 +659,7 @@ test "no-impl hint is dropped for a stdlib-owned type" =
   expectEqual
     (
       "TYPE ERROR: no impl of Eq for Box",
-      "TYPE ERROR: no impl of Eq for Box; add `deriving Eq` to `Box` or write `impl Eq Box`",
+      "TYPE ERROR: no impl of Eq for Box; add `deriving (Eq)` to `Box` or write `impl Eq Box`",
     )
     (ownedReport, userReport)
 
@@ -3432,7 +3432,7 @@ main = add "a" NoDisp
         "entry",
         5,
         "T-NO-IMPL",
-        "no impl of Display for NoDisp; add `deriving Display` to `NoDisp` or write `impl Display NoDisp`",
+        "no impl of Display for NoDisp; add `deriving (Display)` to `NoDisp` or write `impl Display NoDisp`",
       ),
     ]
     (ioJoinErrors

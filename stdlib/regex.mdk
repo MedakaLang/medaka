@@ -61,7 +61,8 @@ import bytes.{Bytes}
 import bytes as B
 import list.{get, reverse}
 import string.{
-  contains, fromChars, fromUtf8, isDigit, repeat, sliceClamped, toChars
+  contains, fromChars, fromUtf8, indexOfFrom, isDigit, repeat, sliceClamped,
+  toChars
 }
 import u8 as U8
 
@@ -957,6 +958,9 @@ data Vm = Vm {
   -- that every search of one `findAll` uses the same pair.
   current : ThreadList,
   next : ThreadList,
+  -- Whether the search looked at the end of the subject. Until it does, what
+  -- follows the subject cannot change the result.
+  reachedEnd : Ref Bool,
 }
 
 -- A thread list is a sparse set: `mark[pc] == gen` says pc is already in
@@ -1115,11 +1119,13 @@ vmLoop vm startAt anchorStart pos0 clist nlist =
       pos0
   seedThread vm clist pos startAt anchorStart
   if !clist.live == 0 && (foundYet vm || anchorStart) then
+    vm.reachedEnd := pos >= vm.subjEnd
     !vm.found
   else
     resetThreads nlist
     stepThreads vm clist nlist pos 0
     if pos >= vm.subjEnd then
+      vm.reachedEnd := True
       !vm.found
     else
       vmLoop vm startAt anchorStart (pos + 1) nlist clist
@@ -1234,6 +1240,7 @@ newVm re codes (lo, hi) anchorEnd steps =
     blank = arrayMake (2 * (re.ngroups + 1)) (-1),
     current = newThreads n,
     next = newThreads n,
+    reachedEnd = Ref False,
   }
 
 -- A pattern that begins with `^` (outside multiline mode) can only match at
@@ -1566,7 +1573,34 @@ findFrom : Int -> Regex -> String -> Option Match
 findFrom from re s =
   let n = stringLength s
   let at = max 0 (min from n)
-  matchOnce re s at False False
+  if any (lit => isNone (indexOfFrom at lit s)) re.required then
+    None
+  else if at == 0 then
+    searchGrowing re s n 0 0 firstWindow
+  else
+    searchGrowing re s n (at - 1) 1 firstWindow
+
+-- The characters a search from a position decodes first.
+firstWindow : Int
+firstWindow = 256
+
+-- A search of `s` from `lo + skip`, decoding the characters from `lo` up to
+-- `w` past the start and doubling `w` while the search reaches the end of
+-- what it decoded. The one character before the start is decoded too, so `^`
+-- in multi-line mode and `\b` see what precedes it; the search starts after
+-- it. A match a distance d away costs O(d), not the length of `s`.
+searchGrowing : Regex -> String -> Int -> Int -> Int -> Int -> Option Match
+searchGrowing re s n lo skip w0 = go w0
+  where
+    go w =
+      let hi = min n (lo + skip + w)
+      let codes = codesOf (sliceClamped lo hi s)
+      let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
+      let found = vmSearch vm skip (startsAtBol re)
+      if hi < n && !vm.reachedEnd then
+        go (2 * w)
+      else
+        map (slots => mkMatch re s (shiftSlots lo slots)) found
 
 {- | The match covering the whole subject, or `None`.
 

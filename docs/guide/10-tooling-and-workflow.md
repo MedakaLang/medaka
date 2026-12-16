@@ -140,12 +140,13 @@ file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 
 On the VM a test that starts a subprocess is refused, as `medaka run` refuses a
-program that does. `--policy <file>` with `--engines vm` holds the run to a policy
-file, the one `medaka run --policy` reads, and a policy that grants `Exec` lets
-those tests run. The flag is an error with any other engine, because a natively
-built test is held to nothing. The policy has to grant everything the tests
-perform, the scratch files a helper writes and the environment variables it
-reads included, and a refusal names what is missing. Writing the report,
+program that does; with no policy, every other effect a test performs runs, as it
+does under `medaka run` with no policy. `--policy <file>` with `--engines vm` holds
+the run to a policy file, the one `medaka run --policy` reads, and a policy that
+grants `Exec` lets those tests run. The flag is an error with any other engine,
+because a natively built test is held to nothing. Once a policy is given it has to
+grant everything the tests perform, the scratch files a helper writes and the
+environment variables it reads included, and a refusal names what is missing. Writing the report,
 marking on standard error where each test starts and drawing the cases of a
 property are the runner's own work, so `Stdout`, `Stderr` and `Rand` are granted
 besides what the file grants.

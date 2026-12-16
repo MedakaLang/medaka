@@ -1,2 +1,2 @@
 warning: [rule-match-on-param] function 'describe' matches on parameter 'm' — use a multi-clause function definition
-warning: [rule-stdlib-reimpl] top-level 'take' reimplements stdlib 'list.take' (same declared signature) — use the stdlib version
+warning: [rule-stdlib-reimpl] top-level 'take' has the declared signature of stdlib 'list.take' and a name built on it; if it does the same work, use the stdlib version
