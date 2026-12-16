@@ -286,13 +286,73 @@ IDENT "around"
 IDENT "k"
 IDENT "a"
 COMMA
-INTERP_OPEN "\nexpected: "
+STRING "\n"
+COMMA
+IDENT "inFull"
+IDENT "e"
+IDENT "a"
+COMMA
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "inFullLimit"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "inFullLimit"
+EQUAL
+INT 4000
+NEWLINE
+IDENT "inFull"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "inFull"
+IDENT "e"
+IDENT "a"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "stringLength"
+IDENT "e"
+NEWLINE
+LET
+IDENT "m"
+EQUAL
+IDENT "stringLength"
+IDENT "a"
+NEWLINE
+IF
+IDENT "n"
+PLUS
+IDENT "m"
+LEQ
+IDENT "inFullLimit"
+THEN
+INDENT
+INTERP_OPEN "expected: "
 IDENT "e"
 INTERP_MID "\ngot: "
 IDENT "a"
 INTERP_END ""
-COMMA
-RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
+INTERP_OPEN "the printed forms are "
+IDENT "n"
+INTERP_MID " and "
+IDENT "m"
+INTERP_END " characters long, too long to print whole"
 NEWLINE
 DEDENT
 NEWLINE
