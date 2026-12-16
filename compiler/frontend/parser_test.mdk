@@ -1621,3 +1621,14 @@ test "a real pattern in a lambda, do bind or guard bind still parses" =
         ),
         ("nested set-literal pun", "f = (B { k }) => k\n"),
       ])
+
+test "a signature whose colon begins the next line says where the colon goes" =
+  expectEqual
+    [
+      "unexpected `:`; expected the end of the block; a line cannot start with `:`, so put it at the end of the previous line, as in `double :` then the indented type",
+      "expected a type",
+    ]
+    [
+      parseMsg "double\n  : Int -> Int\ndouble x = x * 2\n",
+      parseMsg "main = 1 : 2\n",
+    ]
