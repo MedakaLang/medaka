@@ -26,6 +26,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  addFunConstraintDeclared,
   HeadScope(..),
   HeadUse(..),
   SigVars,
@@ -2761,9 +2762,10 @@ setFunConstraintEntry mctx m slots =
   -- direction.  The slots' vectors are the very prefix the definition-side expansion reads back out of
   -- `funPredicateSlotsRef`, so the two dedups see identical input; an unknown vector
   -- yields `[]` for its slot, the scalar count.
-  mctx.mcCells.funConstraintDeclaredRef :=
-    (m, CDPLen (listLen (dedupSlotVecs (map predicateSlotView slots))))
-      :: mctx.mcCells.funConstraintDeclaredRef.value
+  addFunConstraintDeclared
+    mctx.mcCells
+    m
+    (CDPLen (listLen (dedupSlotVecs (map predicateSlotView slots))))
 
 -- register a member's constraints: its slots into `funPredicateSlotsRef` + activeDictVars
 -- (the kept/abstract slots).

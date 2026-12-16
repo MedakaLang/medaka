@@ -23,6 +23,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  addMethodPredicateSlots,
+  methodPredicateSlotsFor,
   OverlayHit(..),
   PredicateSlotArgs(..),
   AliasDecl(..),
@@ -1913,8 +1915,7 @@ constraintIsMethodLevel typarams c =
 export
 methodDictArityOf : ModuleCtx -> String -> Int
 methodDictArityOf mctx key =
-  listLen
-    (optionOr [] (lookupAssoc key mctx.mcCells.methodPredicateSlotsRef.value))
+  listLen (optionOr [] (methodPredicateSlotsFor mctx.mcCells key))
 
 export
 constraintIface : Constraint -> String
@@ -2137,8 +2138,7 @@ installMethodPredicateSlots : ModuleCtx ->
   List MethodPredicateSlot ->
   Unit
 installMethodPredicateSlots mctx key slots =
-  if isEmptyL slots
-    || isSome (lookupAssoc key mctx.mcCells.methodPredicateSlotsRef.value) then
+  if isEmptyL slots || isSome (methodPredicateSlotsFor mctx.mcCells key) then
     ()
   else
     setMethodPredicateSlotEntry mctx key slots
@@ -2151,8 +2151,7 @@ setMethodPredicateSlotEntry : ModuleCtx ->
   List MethodPredicateSlot ->
   Unit
 setMethodPredicateSlotEntry mctx key slots =
-  mctx.mcCells.methodPredicateSlotsRef :=
-    (key, slots) :: mctx.mcCells.methodPredicateSlotsRef.value
+  addMethodPredicateSlots mctx.mcCells key slots
 
 methodPredicateSlotsOfType : ModuleCtx ->
   List String ->

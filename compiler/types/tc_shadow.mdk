@@ -11,6 +11,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  funConstraintDeclaredFor,
   AdmittedAnswer(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -60,7 +61,6 @@ import support.util.{
   isEmptyL,
   joinWith,
   listLen,
-  lookupAssoc,
   reverseL,
 }
 import list
@@ -179,10 +179,7 @@ localDeclaredConstraintFor mctx name =
   let slots = predicateSlotCSlots stored
   CDeclared {
     cdSlots = slots,
-    cdPrefix =
-      clampPrefix
-        slots
-        (lookupAssoc name mctx.mcCells.funConstraintDeclaredRef.value),
+    cdPrefix = clampPrefix slots (funConstraintDeclaredFor mctx.mcCells name),
     cdArgs = predicateSlotArgs stored,
   }
 

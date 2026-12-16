@@ -1,0 +1,8 @@
+armr7                        instr=79537541581 cpu_ms=26529.18
+polished-frolicking-finch    instr=78960556252 cpu_ms=24440.73
+armr7                        instr=79501872711 cpu_ms=25001.82
+polished-frolicking-finch    instr=79065318311 cpu_ms=26378.17
+armr7                        instr=79534649911 cpu_ms=25860.79
+polished-frolicking-finch    instr=78876204146 cpu_ms=25979.88
+armr7                        instr=79495621268 cpu_ms=27043.57
+polished-frolicking-finch    instr=78869626962 cpu_ms=26248.53

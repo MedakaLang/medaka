@@ -15,6 +15,7 @@ import support.diag_codes.{codeText, DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
+  methodPredicateSlotsFor,
   PredicateSlotIndex,
   predicateSlotIndexLookup,
   SiteKind(..),
@@ -765,9 +766,9 @@ recordMethodDicts mctx name methodRef innerRef subst =
   match methodIfaceHere mctx name
     None => ()
     Some iface =>
-      match (lookupAssoc
-        (methodSlotKey iface (originMethodName mctx name))
-        mctx.mcCells.methodPredicateSlotsRef.value)
+      match (methodPredicateSlotsFor
+        mctx.mcCells
+        (methodSlotKey iface (originMethodName mctx name)))
         None => ()
         Some slots =>
           recordMethodDictsFromSlots mctx slots methodRef innerRef subst

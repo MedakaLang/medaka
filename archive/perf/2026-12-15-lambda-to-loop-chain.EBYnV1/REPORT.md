@@ -6,7 +6,7 @@
 instructions with the heap pinned, `check` of `types/tc_infer.mdk` 0.41% fewer;
 the self-check runs 0.13% fewer instructions at the default heap and 0.23%
 fewer at an 8 GiB heap, but 1.1% more at a 2 GiB heap, where the collector
-marks 5% longer over the same six collections.The `medaka` binary is 0.71% larger.
+marks 5% longer over the same six collections. The `medaka` binary is 0.71% larger.
 **Sources:** base `f824d78d5f` (worktree build); the change is the commit after
 it on the local branch `perf/tracking-20261214`.
 **Related work:** #5451 (optimizer: static-argument specialisation),

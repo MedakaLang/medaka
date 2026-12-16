@@ -12,6 +12,8 @@
 -- `tc_module`.
 
 import types.tc_types.{
+  setFunConstraintDeclared,
+  setMethodPredicateSlots,
   AdmittedAnswer(..),
   BuiltinClass(..),
   EntailKind(..),
@@ -1726,11 +1728,12 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
   -- resolved by bare-name first-match against a differently-populated table, with no
   -- `CDPUnknown` to trip on.  Empty ⇒ `clampPrefix`'s `None` arm ⇒ `CDPUnknown` ⇒
   -- withhold, which is the honest answer for a table this phase does not repopulate.
-  mctx.mcCells.funConstraintDeclaredRef := []
-  mctx.mcCells.methodPredicateSlotsRef :=
-    scopeMethodPredicateSlots
+  setFunConstraintDeclared mctx.mcCells []
+  setMethodPredicateSlots
+    mctx.mcCells
+    (scopeMethodPredicateSlots
       mctx.mcGraph.crossRun.crossModuleMethodPredicateSlotsQualRef.value
-      allMods
+      allMods)
   let core2' =
     if corePassed then
       core2
@@ -1934,11 +1937,12 @@ dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
       -- Cleared for the same reason as in `dictPassModulesIfEnabled`: a stale
       -- prefix table is worse than an empty one, because only the empty one answers
       -- `CDPUnknown`.
-      mctx.mcCells.funConstraintDeclaredRef := []
-      mctx.mcCells.methodPredicateSlotsRef :=
-        scopeMethodPredicateSlots
+      setFunConstraintDeclared mctx.mcCells []
+      setMethodPredicateSlots
+        mctx.mcCells
+        (scopeMethodPredicateSlots
           mctx.mcGraph.crossRun.crossModuleMethodPredicateSlotsQualRef.value
-          scopeMods
+          scopeMods)
       (mid, dictPass mctx idx mid (dn mid prog) prog) :: go rest
 
 -- the arity table for a scope: every `=>`-constrained signature in [scope]
