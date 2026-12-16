@@ -1,5 +1,5 @@
 # META
-source_lines=523
+source_lines=547
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -525,6 +525,30 @@ sameBlocks ra rb = go empty empty
 -- The bytes held over from the last round, or else the next block of the file.
 nextBlock : Reader p -> Bytes -> <FileRead p> Result FileError Bytes
 nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
+
+{- | The whole file at `path` as bytes, links followed.
+
+   The file is opened, read to its end and closed, on every path. A missing
+   path is an `Err` of kind `NotFound`, and a directory one of kind
+   `WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
+   or one too large to hold, is what `withReader` and `read` are for.
+
+   > map B.length (readBytes "stdlib/no-such-read-bytes-file")
+   Err (FileError { kind = NotFound, path = "stdlib/no-such-read-bytes-file", message = "No such file or directory" }) -}
+export
+readBytes : (path : String) -> <FileRead path> Result FileError Bytes
+readBytes path = withReader path (reader => readToEnd reader [])
+
+-- The rest of the reader's file, appended to the blocks already read (held
+-- newest first).
+readToEnd : Reader p -> List Bytes -> <FileRead p> Result FileError Bytes
+readToEnd reader blocks = match read reader 65536
+  Err e => Err e
+  Ok block =>
+    if B.length block == 0 then
+      Ok (B.concat (reverse blocks))
+    else
+      readToEnd reader (block :: blocks)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "newBuilder" false))))
@@ -615,6 +639,10 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "sameBlocks" ((PVar "ra") (PVar "rb")) (ELetGroup ((lgb "go" (clause ((PVar "heldA") (PVar "heldB")) (EMatch (EApp (EApp (EVar "nextBlock") (EVar "ra")) (EVar "heldA")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "blockA")) () (EMatch (EApp (EApp (EVar "nextBlock") (EVar "rb")) (EVar "heldB")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "blockB")) () (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "min") (EApp (EVar "B.length") (EVar "blockA"))) (EApp (EVar "B.length") (EVar "blockB")))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (EBinOp "==" (EApp (EVar "B.length") (EVar "blockA")) (EApp (EVar "B.length") (EVar "blockB")))) (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "blockA")) (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "blockB"))) (EApp (EVar "Ok") (EVar "False")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "n")) (EApp (EVar "B.length") (EVar "blockA"))) (EVar "blockA"))) (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "n")) (EApp (EVar "B.length") (EVar "blockB"))) (EVar "blockB")))))))))))))) (EApp (EApp (EVar "go") (EVar "empty")) (EVar "empty"))))
 (DTypeSig false "nextBlock" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyCon "Bytes") (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes"))))))
 (DFunDef false "nextBlock" ((PVar "reader") (PVar "held")) (EIf (EBinOp ">" (EApp (EVar "B.length") (EVar "held")) (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "held")) (EApp (EApp (EVar "read") (EVar "reader")) (ELit (LInt 65536)))))
+(DTypeSig true "readBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes")))))
+(DFunDef false "readBytes" ((PVar "path")) (EApp (EApp (EVar "withReader") (EVar "path")) (ELam ((PVar "reader")) (EApp (EApp (EVar "readToEnd") (EVar "reader")) (EListLit)))))
+(DTypeSig false "readToEnd" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes"))))))
+(DFunDef false "readToEnd" ((PVar "reader") (PVar "blocks")) (EMatch (EApp (EApp (EVar "read") (EVar "reader")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "block")) () (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "block")) (ELit (LInt 0))) (EApp (EVar "Ok") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "blocks")))) (EApp (EApp (EVar "readToEnd") (EVar "reader")) (EBinOp "::" (EVar "block") (EVar "blocks")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "newBuilder" false))))
@@ -705,3 +733,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "sameBlocks" ((PVar "ra") (PVar "rb")) (ELetGroup ((lgb "go" (clause ((PVar "heldA") (PVar "heldB")) (EMatch (EApp (EApp (EVar "nextBlock") (EVar "ra")) (EVar "heldA")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "blockA")) () (EMatch (EApp (EApp (EVar "nextBlock") (EVar "rb")) (EVar "heldB")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "blockB")) () (EBlock (DoLet false false (PVar "n") (EApp (EApp (EMethodRef "min") (EApp (EVar "B.length") (EVar "blockA"))) (EApp (EVar "B.length") (EVar "blockB")))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (EBinOp "==" (EApp (EVar "B.length") (EVar "blockA")) (EApp (EVar "B.length") (EVar "blockB")))) (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "blockA")) (EApp (EApp (EApp (EVar "B.sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "blockB"))) (EApp (EVar "Ok") (EVar "False")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "n")) (EApp (EVar "B.length") (EVar "blockA"))) (EVar "blockA"))) (EApp (EApp (EApp (EVar "B.sliceClamped") (EVar "n")) (EApp (EVar "B.length") (EVar "blockB"))) (EVar "blockB")))))))))))))) (EApp (EApp (EVar "go") (EMethodRef "empty")) (EMethodRef "empty"))))
 (DTypeSig false "nextBlock" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyCon "Bytes") (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes"))))))
 (DFunDef false "nextBlock" ((PVar "reader") (PVar "held")) (EIf (EBinOp ">" (EApp (EVar "B.length") (EVar "held")) (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "held")) (EApp (EApp (EVar "read") (EVar "reader")) (ELit (LInt 65536)))))
+(DTypeSig true "readBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes")))))
+(DFunDef false "readBytes" ((PVar "path")) (EApp (EApp (EVar "withReader") (EVar "path")) (ELam ((PVar "reader")) (EApp (EApp (EVar "readToEnd") (EVar "reader")) (EListLit)))))
+(DTypeSig false "readToEnd" (TyFun (TyApp (TyCon "Reader") (TyVar "p")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bytes"))))))
+(DFunDef false "readToEnd" ((PVar "reader") (PVar "blocks")) (EMatch (EApp (EApp (EVar "read") (EVar "reader")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "block")) () (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "block")) (ELit (LInt 0))) (EApp (EVar "Ok") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "blocks")))) (EApp (EApp (EVar "readToEnd") (EVar "reader")) (EBinOp "::" (EVar "block") (EVar "blocks")))))))

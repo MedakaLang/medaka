@@ -194,6 +194,33 @@ test "buffered reads, seeking, and closed readers" =
 test "buffered writes flush on seek and close" =
   withScratchDir (dir => expectAll [writerChecks dir, writerCleanupCheck dir])
 
+test "readBytes gives the whole file, past several blocks" = withScratchDir
+  (dir =>
+    let path = joinPath dir "whole.bin"
+    let payload = A.makeWith 200005 (i => i * 7 % 256)
+    match writeFileBytes path payload
+      Err e => fail e
+      Ok () =>
+        expectEqual
+          (Ok (B.fromArrayAssumeByteDomain payload))
+          (F.readBytes path))
+
+test "readBytes of an empty file is the empty bytes" = withScratchDir (dir =>
+  let path = joinPath dir "empty.bin"
+  match writeFileBytes path [||]
+    Err e => fail e
+    Ok () => expectEqual (Ok 0) (map B.length (F.readBytes path)))
+
+test "readBytes of a directory or a missing path names it and says why" = withScratchDir
+  (dir =>
+    let missing = joinPath dir "missing"
+    expectEqual
+      [Some (F.WrongKind, dir), Some (F.NotFound, missing)]
+      [
+        map (e => (e.kind, e.path)) (getError (F.readBytes dir)),
+        map (e => (e.kind, e.path)) (getError (F.readBytes missing)),
+      ])
+
 test "opening a missing file reports its kind and its path" =
   withScratchDir missingChecks
 

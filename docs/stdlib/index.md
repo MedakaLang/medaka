@@ -501,6 +501,7 @@ Scoped binary file access with explicit read and write failures.
 - [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
+- [`readBytes`](file.md#readbytes): `(path : String) -> <FileRead path> Result FileError Bytes`
 
 ## [`file_mode`](file_mode.md)
 
