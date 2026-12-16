@@ -444,7 +444,7 @@ because the number may by then name another process.
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int, outputLimit : Option Int }
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
@@ -453,9 +453,10 @@ field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 `arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
 mean in `SpawnOptions`: the arguments after the program name, the child's
 working directory as an absolute path, and its whole environment, so an
-empty list starts it with no variables. `input` is text written to the
-child's standard input, after which the input is closed; `None` connects
-standard input to the null device. `timeoutMs` is the time limit in
+empty list starts it with no variables. `input` is the bytes written to
+the child's standard input, after which the input is closed, so text is
+given as `Some (encodeUtf8 text)`; `None` connects standard input to the
+null device. `timeoutMs` is the time limit in
 milliseconds, counted from the start of the child; `None` sets no limit,
 and a limit of zero or less ends the child at the first look.
 

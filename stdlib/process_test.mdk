@@ -291,7 +291,9 @@ test "runStreaming hands on what each stream wrote and answers how the run ended
       (streamed "/bin/sh" (sh "echo out; echo err >&2; exit 3")),
     expectEqual
       (Ok (Ended (Exited 0)), "hello", "")
-      (streamed "/bin/cat" { runOptions | input = Some "hello" }),
+      (streamed "/bin/cat" { runOptions |
+        input = Some (B.encodeUtf8 "hello"),
+      }),
     expectEqual
       (Ok (Ended (Exited 0)), "", "")
       (streamed "/bin/sh" (sh "exit 0")),
@@ -353,13 +355,13 @@ test "run gives the child the working directory and the environment" =
 test "run sends the input and then closes standard input" = expectAll [
   expectEqual
     (Ok (ended 0 "hello" ""))
-    (run "/bin/cat" { runOptions | input = Some "hello" }),
+    (run "/bin/cat" { runOptions | input = Some (B.encodeUtf8 "hello") }),
   expectEqual
     (Ok (ended 0 "" ""))
-    (run "/bin/cat" { runOptions | input = Some "" }),
+    (run "/bin/cat" { runOptions | input = Some (B.encodeUtf8 "") }),
   expectEqual
     (Ok (ended 0 "héllo→" ""))
-    (run "/bin/cat" { runOptions | input = Some "héllo→" }),
+    (run "/bin/cat" { runOptions | input = Some (B.encodeUtf8 "héllo→") }),
 ]
 
 test "run without input gives the child no input to read" =
@@ -378,7 +380,7 @@ test "run reads a megabyte from each stream while the child runs" =
 
 test "run writes a megabyte of input while the child writes it back" =
   let text = repeat 1048576 "x"
-  match run "/bin/cat" { runOptions | input = Some text }
+  match run "/bin/cat" { runOptions | input = Some (B.encodeUtf8 text) }
     Ok r => expectAll [
       expectEqual (Ended (Exited 0)) r.outcome,
       expectEqualLines text r.out,
@@ -390,10 +392,12 @@ test "run does not wait for input a child never reads" =
   expectAll [
     expectEqual
       (Ok (ended 0 "" ""))
-      (run "/bin/sh" { sh "exit 0" | input = Some text }),
+      (run "/bin/sh" { sh "exit 0" | input = Some (B.encodeUtf8 text) }),
     expectEqual
       (Ok (ended 0 "" ""))
-      (run "/bin/sh" { sh "head -c 1 > /dev/null" | input = Some text }),
+      (run "/bin/sh" { sh "head -c 1 > /dev/null" |
+        input = Some (B.encodeUtf8 text),
+      }),
   ]
 
 test "run at the time limit ends the child and keeps what it wrote" =
@@ -430,7 +434,7 @@ test "a time limit of zero ends the child at the first look" =
 
 test "run ends a child that never reads while its input is pending" =
   match run "/bin/sh" { sh "sleep 30" |
-    input = Some (repeat 1048576 "x"),
+    input = Some (B.encodeUtf8 (repeat 1048576 "x")),
     timeoutMs = Some 200,
   }
     Ok r => expectEqual (TimedOut (Signalled 15 False)) r.outcome
@@ -511,7 +515,7 @@ test "runAttached writes the input to the child when one is given" =
   expectEqual
     (Ok (Ended (Exited 0)))
     (runAttached "/bin/sh" { sh "read line; [ \"$line\" = hi ]" |
-      input = Some "hi\n",
+      input = Some (B.encodeUtf8 "hi\n"),
     })
 
 test "runAttached stops the child at the time limit" =
@@ -600,6 +604,12 @@ test "run replaces bytes that are not UTF-8 and runBytes keeps them" =
       (Ok RunResult { outcome = Ended (Exited 0), out = raw, err = empty })
       (runBytes "/bin/sh" (sh "printf '\\377a'")),
   ]
+
+test "input bytes that are not UTF-8 reach the child as they are" =
+  let raw = B.fromArrayAssumeByteDomain [|255, 0, 97|]
+  expectEqual
+    (Ok RunResult { outcome = Ended (Exited 0), out = raw, err = empty })
+    (runBytes "/bin/cat" { runOptions | input = Some raw })
 
 shRuns : Int -> String -> Option Int -> <Exec "/bin/sh", Clock> Unit
 shRuns n0 script limit = go n0
