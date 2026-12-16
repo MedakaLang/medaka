@@ -1,5 +1,5 @@
 # META
-source_lines=1411
+source_lines=1414
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1374,6 +1374,9 @@ extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
 
+-- | The primitive behind `process.pid`.
+extern processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
+
 -- # Standard streams as a channel
 
 -- `stdioOpenRaw` is the only producer and `stdioReleaseRaw` ends it. Err
@@ -1679,6 +1682,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryReadRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock"))))))))
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
+(DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))
@@ -1951,6 +1955,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryReadRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock"))))))))
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
+(DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))

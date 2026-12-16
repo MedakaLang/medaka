@@ -1,5 +1,5 @@
 # META
-source_lines=1112
+source_lines=1134
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
    and `setModifiedTime`. This module adds a `FileStat` record over
    `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
    the composed operations `copyFile`, `editFile`,
-   `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
+   `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
    `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
    `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
@@ -350,7 +350,7 @@ namePath path e = match splitCode e
 -- nothing, so its `ENOENT` would blame a file that is there.
 entryError : String -> String -> String
 entryError full e =
-  if contains "�" full && errCode e == "ENOENT" then
+  if contains "\u{fffd}" full && errCode e == "ENOENT" then
     "EILSEQ: \{full}: the name of this entry is not UTF-8, so no path names it"
   else
     namePath full e
@@ -385,6 +385,28 @@ replaceDurably : String ->
   <FileRead, FileWrite> Result String Unit
 replaceDurably staged target content = do
   () <- writeFileMode staged (keptMode target) content
+  () <- fsync staged
+  () <- rename staged target
+  fsync (dirname target)
+
+{- | Replaces `target` with the bytes `content`, `0` to `255` each, as
+   `replaceDurably` replaces it with a string: a crash leaves either the old
+   file or the new one, the new file has the permission bits `target` already
+   has or `0600` when it is new, and `staged` must be on the same filesystem as
+   `target`.
+
+   > replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
+   Err "ENOENT: No such file or directory" -}
+export
+replaceDurablyBytes : String ->
+  String ->
+  Array Int ->
+  <FileRead, FileWrite> Result String Unit
+replaceDurablyBytes staged target content = do
+  -- The empty write leaves `staged` at its mode before any byte of `content`
+  -- is written, and the byte write truncates it without changing that mode.
+  () <- writeFileMode staged (keptMode target) ""
+  () <- writeFileBytes staged content
   () <- fsync staged
   () <- rename staged target
   fsync (dirname target)
@@ -824,7 +846,7 @@ removeDirTree path = do
 -- that spells is not the entry, which therefore read as already removed and
 -- is what keeps the directory from being removed.
 leftBehind : String -> List String -> String -> String
-leftBehind path names e = match filter (contains "�") names
+leftBehind path names e = match filter (contains "\u{fffd}") names
   name :: _ =>
     if errCode e == "ENOTEMPTY" || errCode e == "EEXIST" then
       "EILSEQ: \{joinPath path name}: the name of this entry is not UTF-8, so no path names it and it is left in place"
@@ -1182,6 +1204,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "namePath0" ((PVar "path") (PVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EVar "e")) (EVar "e") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))
 (DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))
+(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))))))
 (DTypeSig false "keptMode" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Int"))))
 (DFunDef false "keptMode" ((PVar "target")) (EMatch (EApp (EVar "fileMode") (EVar "target")) (arm (PCon "Ok" (PVar "mode")) () (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))) (arm (PCon "Err" PWild) () (EVar "ownerOnlyMode"))))
 (DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -1357,6 +1381,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "namePath0" ((PVar "path") (PVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EVar "e")) (EVar "e") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))
 (DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))
+(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))))))
 (DTypeSig false "keptMode" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Int"))))
 (DFunDef false "keptMode" ((PVar "target")) (EMatch (EApp (EVar "fileMode") (EVar "target")) (arm (PCon "Ok" (PVar "mode")) () (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))) (arm (PCon "Err" PWild) () (EVar "ownerOnlyMode"))))
 (DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))

@@ -96,6 +96,7 @@ nativeCallSpecs =
         [PassWord, PassWord, PassWord, PassWord]
         ReturnWord,
       nativeSpec "processStreamFdRaw" [PassWord, PassWord] ReturnWord,
+      nativeSpec "processPidRaw" [PassWord] ReturnWord,
       nativeSpec "ioPoll" [IntArray, IntArray, PassWord] ReturnWord,
       nativeSpec "pdsSignalStart" [PassWord] ReturnWord,
       nativeSpec "pdsSignalRequested" [PassWord] ReturnWord,
@@ -304,8 +305,8 @@ hostLeaves = [
   "processSubmitRaw", "processStartRaw", "processRetryStartRaw",
   "processCheckStartRaw", "processAbortStartRaw", "processPollExitRaw",
   "processCloseStdinRaw", "processDisposeRaw", "processSignalRaw",
-  "processTryReadRaw", "processTryWriteRaw", "processStreamFdRaw", "ioPoll",
-  "pdsSignalStart", "pdsSignalRequested"
+  "processTryReadRaw", "processTryWriteRaw", "processStreamFdRaw",
+  "processPidRaw", "ioPoll", "pdsSignalStart", "pdsSignalRequested"
 ]
 
 -- Calls the VM binds but never forwards to the runtime, as the evaluator binds

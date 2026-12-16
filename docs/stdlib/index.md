@@ -527,6 +527,7 @@ Filesystem helpers built on the host file primitives.
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result String Unit`
+- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
@@ -1099,6 +1100,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
 - [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
+- [`pid`](process.md#pid): `Process p -> <Exec p> Result ProcessError Int`
 - [`RunOptions`](process.md#runoptions): `data RunOptions`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
@@ -1362,6 +1364,7 @@ The host primitives.
 - [`processTryReadRaw`](runtime.md#processtryreadraw): `Process p -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option ByteBlock)`
 - [`processTryWriteRaw`](runtime.md#processtrywriteraw): `Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option Int)`
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw): `Process p -> Int -> <Exec p> Result (Int, Int, String) Int`
+- [`processPidRaw`](runtime.md#processpidraw): `Process p -> <Exec p> Result (Int, Int, String) Int`
 - [`StdioToken`](runtime.md#stdiotoken): `extern data StdioToken`
 - [`stdioOpenRaw`](runtime.md#stdioopenraw): `Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken`
 - [`stdioTryReadRaw`](runtime.md#stdiotryreadraw): `StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)`

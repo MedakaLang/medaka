@@ -1717,6 +1717,14 @@ processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 
 The primitive behind `process.streamFd` and `process.exitFd`.
 
+### `processPidRaw`
+
+```
+processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
+```
+
+The primitive behind `process.pid`.
+
 ## Standard streams as a channel
 
 ### `StdioToken`

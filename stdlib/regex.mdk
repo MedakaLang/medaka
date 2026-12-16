@@ -1743,14 +1743,32 @@ findBytes re bytes start end =
   if lacksRequiredBytes re bytes start end then
     None
   else
-    let (lo, codes) = windowCodes bytes start end
-    map
-      (slots =>
-        mkMatchWith
-          (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
-          re
-          (shiftSlots lo slots))
-      (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+    let (lo, hi) = clampWindow (B.length bytes) start end
+    searchBytesGrowing re bytes lo hi firstWindow
+
+-- A search of `bytes[lo..hi)` that unpacks the bytes from `lo` up to `w` past
+-- it and doubles `w` while the search reaches the end of what it unpacked. The
+-- window keeps its start, so `^` and `\b` read it as `findBytes` says; `$`
+-- at the cut sends the search on, as any read of the cut does. A match a
+-- distance d past `lo` costs O(d), not the window's length.
+searchBytesGrowing : Regex -> Bytes -> Int -> Int -> Int -> Option Match
+searchBytesGrowing re bytes lo hi w0 = go w0
+  where
+    go w =
+      let cut = min hi (lo + w)
+      let (_, codes) = windowCodes bytes lo cut
+      let vm = newVm re codes (0, arrayLength codes) False (Ref 0)
+      let found = vmSearch vm 0 (startsAtBol re)
+      if cut < hi && !vm.reachedEnd then
+        go (2 * w)
+      else
+        map
+          (slots =>
+            mkMatchWith
+              (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
+              re
+              (shiftSlots lo slots))
+          found
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.

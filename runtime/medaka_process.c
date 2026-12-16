@@ -45,6 +45,8 @@ struct MdkProcess {
   unsigned submission_slot;
   uint64_t submission_generation;
   int stop_requested;
+  /* The child's process id; it names this child only while its exit is uncollected. */
+  pid_t pid;
   /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
   pid_t pgid;
   /* The address of owner_mark: no block this file did not allocate holds it. */
@@ -468,6 +470,7 @@ static void adopt_native(MdkProcess *p, NativeLaunch *n) {
   p->error_fd = n->error_fd; n->error_fd = -1;
   for (int i = 0; i < 3; ++i) { p->streams[i] = n->streams[i]; n->streams[i] = -1; }
   p->pgid = n->pgid;
+  p->pid = n->child_tid;
   p->state = LAUNCHING;
 #ifdef MDK_PROCESS_TESTING
   p->test_pid = n->test_pid;
@@ -1097,6 +1100,20 @@ long long mdk_process_stream_fd(long long word, long long stream_word) {
   }
   pthread_mutex_unlock(&process_lock);
   return fd < 0 ? stream_closed() : mdk_ok(box_int(fd));
+#endif
+}
+long long mdk_process_pid(long long word) {
+#ifndef __linux__
+  (void)word;
+  return error_result(10, 0, "native process unsupported");
+#else
+  if (pthread_mutex_trylock(&process_lock)) return stream_busy();
+  MdkProcess *p = (MdkProcess *)word;
+  /* An uncollected exit leaves the child a zombie, which keeps its number from
+     naming another process. */
+  int pid = p->launch_step == MDK_LAUNCH_OWNED && p->state == RUNNING ? (int)p->pid : -1;
+  pthread_mutex_unlock(&process_lock);
+  return pid <= 0 ? error_result(8, 0, "process already reaped") : mdk_ok(box_int(pid));
 #endif
 }
 long long mdk_process_try_read(long long word, long long stream_word, long long limit_word) {

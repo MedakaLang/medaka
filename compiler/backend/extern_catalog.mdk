@@ -636,7 +636,7 @@ policyHeld = [
   "processRetryStartRaw", "processCheckStartRaw", "processAbortStartRaw",
   "processPollExitRaw", "processCloseStdinRaw", "processDisposeRaw",
   "processSignalRaw", "processTryReadRaw", "processTryWriteRaw",
-  "processStreamFdRaw"
+  "processStreamFdRaw", "processPidRaw"
 ]
 
 -- The built-ins `medaka run` starts on the VM with no policy asked: the run
@@ -1158,6 +1158,11 @@ catalogRows = [
   ExternRow
     "processStreamFdRaw"
     (CSymbol LlvmNet "mdk_process_stream_fd")
+    processWasmUnavailable
+    execHeld,
+  ExternRow
+    "processPidRaw"
+    (CSymbol LlvmNet "mdk_process_pid")
     processWasmUnavailable
     execHeld,
   ExternRow

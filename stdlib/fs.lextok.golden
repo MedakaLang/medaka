@@ -1479,6 +1479,76 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
+EXPORT
+NEWLINE
+IDENT "replaceDurablyBytes"
+COLON
+UPPER "String"
+ARROW
+INDENT
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Array"
+UPPER "Int"
+ARROW
+LT
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "replaceDurablyBytes"
+IDENT "staged"
+IDENT "target"
+IDENT "content"
+EQUAL
+DO
+INDENT
+LPAREN
+RPAREN
+LARROW
+IDENT "writeFileMode"
+IDENT "staged"
+LPAREN
+IDENT "keptMode"
+IDENT "target"
+RPAREN
+STRING ""
+NEWLINE
+LPAREN
+RPAREN
+LARROW
+IDENT "writeFileBytes"
+IDENT "staged"
+IDENT "content"
+NEWLINE
+LPAREN
+RPAREN
+LARROW
+IDENT "fsync"
+IDENT "staged"
+NEWLINE
+LPAREN
+RPAREN
+LARROW
+IDENT "rename"
+IDENT "staged"
+IDENT "target"
+NEWLINE
+IDENT "fsync"
+LPAREN
+IDENT "dirname"
+IDENT "target"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "keptMode"
 COLON
 UPPER "String"

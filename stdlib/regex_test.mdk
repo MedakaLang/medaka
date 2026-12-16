@@ -17,11 +17,16 @@ import regex.{
   isMatch,
   matchOnce,
   mkMatch,
+  mkMatchWith,
   mustCompile,
   searchFrom,
+  searchWindow,
+  shiftSlots,
+  windowBytes,
+  windowCodes,
 }
 import list.{get}
-import string.{join, repeat}
+import string.{fromUtf8, join, repeat}
 import test.{expectEqual}
 
 foundText : String -> String -> Option String
@@ -223,6 +228,53 @@ prop "a search from a position finds what a search of the whole subject finds" (
           findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
         starts)
     fromPatterns
+
+-- `findBytes` unpacks its window in growing pieces; the answer is the one a
+-- search of the whole window unpacked at once gives.
+wholeWindowFind : Regex -> B.Bytes -> Int -> Int -> Option Match
+wholeWindowFind re bytes start end =
+  let (lo, codes) = windowCodes bytes start end
+  map
+    (slots =>
+      mkMatchWith
+        (from to => fromUtf8 (windowBytes codes (from - lo) (to - lo)))
+        re
+        (shiftSlots lo slots))
+    (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+
+prop "a byte search finds what a search of the whole window finds" (xs : List Int) =
+  let bytes = B.encodeUtf8 (fromSubject xs)
+  let n = B.length bytes
+  let windows = [
+    (0, n),
+    (1, n),
+    (n / 3, n),
+    (n / 2, n / 2 + 300),
+    (0, n - 1),
+    (n - 1, n),
+    (-2, n + 3),
+    (n, n),
+  ]
+  all
+    (p =>
+      let re = mustCompile p
+      all
+        (w =>
+          let (start, end) = w
+          findBytes re bytes start end == wholeWindowFind re bytes start end)
+        windows)
+    fromPatterns
+
+test "a byte match may run past the first piece of its window" =
+  let bytes = B.encodeUtf8 (repeat 1000 "a")
+  expectEqual
+    [Some (3, 1000), Some (0, 1000), Some (3, 700), Some (999, 1000)]
+    [
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a+$") bytes 3 1000),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a+") bytes 0 1000),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "^a+$") bytes 3 700),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a$") bytes 999 1000),
+    ]
 
 test "a match from a position may run past the first window" =
   let s = repeat 1000 "a"

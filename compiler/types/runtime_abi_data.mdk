@@ -2730,6 +2730,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "processPidRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Process"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:Process p -> <Exec p> Result (Int, Int, String) Int",
+    },
+  ),
+  (
     "stdioOpenRaw",
     CallableShape {
       writtenValueArity = 1,
