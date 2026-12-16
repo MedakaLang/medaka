@@ -331,7 +331,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, zipWith}
+import list.{take, drop, nub, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -2633,6 +2633,7 @@ reportDoctests report target result =
     Tally {
       tallyPassed = runPassed result,
       tallyFailed = runFailed result + runErrors result,
+      tallyErrors = runErrors result,
       tallyKnownRed = 0,
     },
   )
@@ -2640,20 +2641,29 @@ reportDoctests report target result =
 -- One phase's rows as the report's total line counts them: passed, failed
 -- (failures and errors), known-red.  They are the numbers `--json` `summary`
 -- carries, so the two cannot disagree.
-data Tally = Tally { tallyPassed : Int, tallyFailed : Int, tallyKnownRed : Int }
+-- `tallyErrors` counts the rows of `tallyFailed` that errored rather than
+-- failed, so the total line can split them as each section's line does.
+data Tally = Tally {
+  tallyPassed : Int,
+  tallyFailed : Int,
+  tallyErrors : Int,
+  tallyKnownRed : Int,
+}
 
 noTally : Tally
-noTally = Tally { tallyPassed = 0, tallyFailed = 0, tallyKnownRed = 0 }
+noTally =
+  Tally { tallyPassed = 0, tallyFailed = 0, tallyErrors = 0, tallyKnownRed = 0 }
 
 tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally {
+tallyAdd (Tally p f e k) (Tally p2 f2 e2 k2) = Tally {
   tallyPassed = p + p2,
   tallyFailed = f + f2,
+  tallyErrors = e + e2,
   tallyKnownRed = k + k2,
 }
 
 tallyRows : Tally -> Int
-tallyRows (Tally p f k) = p + f + k
+tallyRows (Tally p f _ k) = p + f + k
 
 -- Closes a report that shows more than one section, or one section under more
 -- than one engine: those print several summary lines, and a failure that
@@ -2668,8 +2678,8 @@ printTotalLine engines target tallies =
     putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
 
 totalLineText : String -> Tally -> String
-totalLineText target (Tally p f k) =
-  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
+totalLineText target (Tally p f e k) =
+  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix (f - e) e k
 
 -- The `<target>: P/T passed` line: `plainKind` for one section's summary,
 -- `totalKind` for the closing total.
@@ -2707,10 +2717,15 @@ propRowLead = "Testing \""
 propRowArrow : String
 propRowArrow = "] ... "
 
-totalLineSuffix : Int -> Int -> String
-totalLineSuffix 0 0 = ""
-totalLineSuffix f 0 = " (\{intToString f} failed)"
-totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
+totalLineSuffix : Int -> Int -> Int -> String
+totalLineSuffix 0 0 0 = ""
+totalLineSuffix f e k =
+  let parts = [
+    if f > 0 || e == 0 then Some "\{intToString f} failed" else None,
+    if e > 0 then Some "\{intToString e} errors" else None,
+    if k > 0 then Some "\{intToString k} known-red" else None,
+  ]
+  " (\{joinWith ", " (somes parts)})"
 
 -- ── prop phase ───────────────────────────────────────────────────────────────
 -- Only runs (and prints) if the file declares props — mirrors the OCaml short
@@ -2816,6 +2831,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
         Tally {
           tallyPassed = cliCountPassedGradedProps rows,
           tallyFailed = cliCountFailedGradedProps rows,
+          tallyErrors = 0,
           tallyKnownRed = knownRedCountProps rows,
         },
       )
@@ -2964,6 +2980,7 @@ runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt 
       Tally {
         tallyPassed = cliCountPassedGradedTests rows,
         tallyFailed = cliCountFailedGradedTests rows,
+        tallyErrors = snd (gradedTestHumanFailureCounts rows),
         tallyKnownRed = knownRedCountTests rows,
       },
     )

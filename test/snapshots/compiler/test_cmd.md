@@ -1,5 +1,5 @@
 # META
-source_lines=6423
+source_lines=6440
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -335,7 +335,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, zipWith}
+import list.{take, drop, nub, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -2637,6 +2637,7 @@ reportDoctests report target result =
     Tally {
       tallyPassed = runPassed result,
       tallyFailed = runFailed result + runErrors result,
+      tallyErrors = runErrors result,
       tallyKnownRed = 0,
     },
   )
@@ -2644,20 +2645,29 @@ reportDoctests report target result =
 -- One phase's rows as the report's total line counts them: passed, failed
 -- (failures and errors), known-red.  They are the numbers `--json` `summary`
 -- carries, so the two cannot disagree.
-data Tally = Tally { tallyPassed : Int, tallyFailed : Int, tallyKnownRed : Int }
+-- `tallyErrors` counts the rows of `tallyFailed` that errored rather than
+-- failed, so the total line can split them as each section's line does.
+data Tally = Tally {
+  tallyPassed : Int,
+  tallyFailed : Int,
+  tallyErrors : Int,
+  tallyKnownRed : Int,
+}
 
 noTally : Tally
-noTally = Tally { tallyPassed = 0, tallyFailed = 0, tallyKnownRed = 0 }
+noTally =
+  Tally { tallyPassed = 0, tallyFailed = 0, tallyErrors = 0, tallyKnownRed = 0 }
 
 tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally {
+tallyAdd (Tally p f e k) (Tally p2 f2 e2 k2) = Tally {
   tallyPassed = p + p2,
   tallyFailed = f + f2,
+  tallyErrors = e + e2,
   tallyKnownRed = k + k2,
 }
 
 tallyRows : Tally -> Int
-tallyRows (Tally p f k) = p + f + k
+tallyRows (Tally p f _ k) = p + f + k
 
 -- Closes a report that shows more than one section, or one section under more
 -- than one engine: those print several summary lines, and a failure that
@@ -2672,8 +2682,8 @@ printTotalLine engines target tallies =
     putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
 
 totalLineText : String -> Tally -> String
-totalLineText target (Tally p f k) =
-  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
+totalLineText target (Tally p f e k) =
+  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix (f - e) e k
 
 -- The `<target>: P/T passed` line: `plainKind` for one section's summary,
 -- `totalKind` for the closing total.
@@ -2711,10 +2721,15 @@ propRowLead = "Testing \""
 propRowArrow : String
 propRowArrow = "] ... "
 
-totalLineSuffix : Int -> Int -> String
-totalLineSuffix 0 0 = ""
-totalLineSuffix f 0 = " (\{intToString f} failed)"
-totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
+totalLineSuffix : Int -> Int -> Int -> String
+totalLineSuffix 0 0 0 = ""
+totalLineSuffix f e k =
+  let parts = [
+    if f > 0 || e == 0 then Some "\{intToString f} failed" else None,
+    if e > 0 then Some "\{intToString e} errors" else None,
+    if k > 0 then Some "\{intToString k} known-red" else None,
+  ]
+  " (\{joinWith ", " (somes parts)})"
 
 -- ── prop phase ───────────────────────────────────────────────────────────────
 -- Only runs (and prints) if the file declares props — mirrors the OCaml short
@@ -2820,6 +2835,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
         Tally {
           tallyPassed = cliCountPassedGradedProps rows,
           tallyFailed = cliCountFailedGradedProps rows,
+          tallyErrors = 0,
           tallyKnownRed = knownRedCountProps rows,
         },
       )
@@ -2968,6 +2984,7 @@ runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt 
       Tally {
         tallyPassed = cliCountPassedGradedTests rows,
         tallyFailed = cliCountFailedGradedTests rows,
+        tallyErrors = snd (gradedTestHumanFailureCounts rows),
         tallyKnownRed = knownRedCountTests rows,
       },
     )
@@ -6472,7 +6489,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -6707,18 +6724,18 @@ summaryLineFor lead line
 (DTypeSig true "singleRootId" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "singleRootId" ((PVar "roots") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EApp (EApp (EApp (EVar "canonicalPathId") (EVar "deps")) (EVar "roots")) (EVar "target")))))
 (DTypeSig false "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
-(DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
-(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
+(DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
+(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
 (DTypeSig false "noTally" (TyCon "Tally"))
-(DFunDef false "noTally" () (ERecordCreate "Tally" ((fa "tallyPassed" (ELit (LInt 0))) (fa "tallyFailed" (ELit (LInt 0))) (fa "tallyKnownRed" (ELit (LInt 0))))))
+(DFunDef false "noTally" () (ERecordCreate "Tally" ((fa "tallyPassed" (ELit (LInt 0))) (fa "tallyFailed" (ELit (LInt 0))) (fa "tallyErrors" (ELit (LInt 0))) (fa "tallyKnownRed" (ELit (LInt 0))))))
 (DTypeSig false "tallyAdd" (TyFun (TyCon "Tally") (TyFun (TyCon "Tally") (TyCon "Tally"))))
-(DFunDef false "tallyAdd" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "k")) (PCon "Tally" (PVar "p2") (PVar "f2") (PVar "k2"))) (ERecordCreate "Tally" ((fa "tallyPassed" (EBinOp "+" (EVar "p") (EVar "p2"))) (fa "tallyFailed" (EBinOp "+" (EVar "f") (EVar "f2"))) (fa "tallyKnownRed" (EBinOp "+" (EVar "k") (EVar "k2"))))))
+(DFunDef false "tallyAdd" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "e") (PVar "k")) (PCon "Tally" (PVar "p2") (PVar "f2") (PVar "e2") (PVar "k2"))) (ERecordCreate "Tally" ((fa "tallyPassed" (EBinOp "+" (EVar "p") (EVar "p2"))) (fa "tallyFailed" (EBinOp "+" (EVar "f") (EVar "f2"))) (fa "tallyErrors" (EBinOp "+" (EVar "e") (EVar "e2"))) (fa "tallyKnownRed" (EBinOp "+" (EVar "k") (EVar "k2"))))))
 (DTypeSig false "tallyRows" (TyFun (TyCon "Tally") (TyCon "Int")))
-(DFunDef false "tallyRows" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "k"))) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k")))
+(DFunDef false "tallyRows" ((PCon "Tally" (PVar "p") (PVar "f") PWild (PVar "k"))) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k")))
 (DTypeSig false "printTotalLine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tally")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "printTotalLine" ((PVar "engines") (PVar "target") (PVar "tallies")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "count") (ELam ((PVar "t")) (EBinOp ">" (EApp (EVar "tallyRows") (EVar "t")) (ELit (LInt 0))))) (EVar "tallies"))) (DoLet false false (PVar "several") (EBinOp "||" (EBinOp ">=" (EVar "shown") (ELit (LInt 2))) (EBinOp "&&" (EBinOp ">=" (EVar "shown") (ELit (LInt 1))) (EBinOp ">=" (EApp (EVar "listLen") (EVar "engines")) (ELit (LInt 2)))))) (DoExpr (EIf (EVar "several") (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "totalLineText") (EVar "target")) (EApp (EApp (EApp (EVar "fold") (EVar "tallyAdd")) (EVar "noTally")) (EVar "tallies"))))) (ELit LUnit)))))
 (DTypeSig false "totalLineText" (TyFun (TyCon "String") (TyFun (TyCon "Tally") (TyCon "String"))))
-(DFunDef false "totalLineText" ((PVar "target") (PCon "Tally" (PVar "p") (PVar "f") (PVar "k"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "totalKind")) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k"))) (EApp (EApp (EVar "totalLineSuffix") (EVar "f")) (EVar "k"))))
+(DFunDef false "totalLineText" ((PVar "target") (PCon "Tally" (PVar "p") (PVar "f") (PVar "e") (PVar "k"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "totalKind")) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k"))) (EApp (EApp (EApp (EVar "totalLineSuffix") (EBinOp "-" (EVar "f") (EVar "e"))) (EVar "e")) (EVar "k"))))
 (DTypeSig false "summaryLineText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
 (DFunDef false "summaryLineText" ((PVar "target") (PVar "kind") (PVar "passed") (PVar "total")) (EBinOp "++" (EApp (EApp (EVar "summaryLead") (EVar "target")) (EVar "kind")) (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))))
 (DTypeSig false "summaryLead" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -6739,10 +6756,9 @@ summaryLineFor lead line
 (DFunDef false "propRowLead" () (ELit (LString "Testing \"")))
 (DTypeSig false "propRowArrow" (TyCon "String"))
 (DFunDef false "propRowArrow" () (ELit (LString "] ... ")))
-(DTypeSig false "totalLineSuffix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "totalLineSuffix" ((PLit (LInt 0)) (PLit (LInt 0))) (ELit (LString "")))
-(DFunDef false "totalLineSuffix" ((PVar "f") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed)"))))
-(DFunDef false "totalLineSuffix" ((PVar "f") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red)"))))
+(DTypeSig false "totalLineSuffix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "totalLineSuffix" ((PLit (LInt 0)) (PLit (LInt 0)) (PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "totalLineSuffix" ((PVar "f") (PVar "e") (PVar "k")) (EBlock (DoLet false false (PVar "parts") (EListLit (EIf (EBinOp "||" (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EBinOp "==" (EVar "e") (ELit (LInt 0)))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed")))) (EVar "None")) (EIf (EBinOp ">" (EVar "e") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "e")))) (ELit (LString " errors")))) (EVar "None")) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red")))) (EVar "None")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "somes") (EVar "parts"))))) (ELit (LString ")"))))))
 (DTypeSig false "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig false "elaborateModulesMangled" (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
@@ -6750,7 +6766,7 @@ summaryLineFor lead line
 (DTypeSig false "elaborateModulesMangledReport" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyCon "TcReport") (TyCon "DriveOutputs")))))
 (DFunDef false "elaborateModulesMangledReport" ((PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "elab") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EVar "testDriveInputs") (EListLit)) (EApp (EVar "resolvedCore") (EVar "resolved")))) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoExpr (EMatch (EVar "elab") (arm (PRec "ElabResult" ((rf "erCore" (PVar "coreE")) (rf "erModules" (PVar "modulesE")) (rf "erPerModule" (PVar "perModule")) (rf "erResidual" (PVar "residual"))) true) () (ETuple (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EVar "coreE") (EVar "modulesE"))) (EApp (EVar "factsOfElab") (EVar "elab")) (EBinOp "++" (EVar "residual") (EApp (EApp (EVar "perModuleErrors") (EVar "perModule")) (EListLit))) (EVar "report") (EVar "outputs")))))))
 (DTypeSig false "runPropsPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))))))))))
-(DFunDef false "runPropsPinned" ((PVar "engines") (PVar "report") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (ETuple (EVar "False") (EVar "noTally"))))) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeProps") (EVar "index")) (EVar "file")) (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))))) (DoLet false false (PVar "ok") (EApp (EApp (EVar "printGradedPropRows") (EVar "None")) (EApp (EApp (EVar "quietPropRows") (EVar "report")) (EVar "rows")))) (DoExpr (EApp (EApp (EVar "printPropSummary") (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountProps") (EVar "rows")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "runPropsPinned" ((PVar "engines") (PVar "report") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (ETuple (EVar "False") (EVar "noTally"))))) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeProps") (EVar "index")) (EVar "file")) (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))))) (DoLet false false (PVar "ok") (EApp (EApp (EVar "printGradedPropRows") (EVar "None")) (EApp (EApp (EVar "quietPropRows") (EVar "report")) (EVar "rows")))) (DoExpr (EApp (EApp (EVar "printPropSummary") (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (fa "tallyErrors" (ELit (LInt 0))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountProps") (EVar "rows")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printPropSummary" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printPropSummary" (PWild (PList)) (ELit LUnit))
 (DFunDef false "printPropSummary" ((PVar "target") (PVar "rows")) (EBlock (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "propertyKind")) (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (EApp (EVar "listLen") (EVar "rows")))))) (DoExpr (EApp (EVar "putStr") (EApp (EApp (EApp (EVar "gradedTestSummarySuffix") (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (ELit (LInt 0))) (EApp (EVar "knownRedCountProps") (EVar "rows"))))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n"))))))
@@ -6773,7 +6789,7 @@ summaryLineFor lead line
 (DFunDef false "lastModule" ((PList (PTuple PWild (PVar "decls")))) (EApp (EVar "Some") (EVar "decls")))
 (DFunDef false "lastModule" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastModule") (EVar "rest")))
 (DTypeSig false "runTestDeclsPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))))))))
-(DFunDef false "runTestDeclsPinned" ((PVar "engines") (PVar "report") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeTests") (EVar "index")) (EVar "file")) (EApp (EVar "testRowsForPins") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "printGradedTestRows") (EVar "engines")) (EVar "report")) (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedTests") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedTests") (EVar "rows"))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountTests") (EVar "rows")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "runTestDeclsPinned" ((PVar "engines") (PVar "report") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeTests") (EVar "index")) (EVar "file")) (EApp (EVar "testRowsForPins") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "printGradedTestRows") (EVar "engines")) (EVar "report")) (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedTests") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedTests") (EVar "rows"))) (fa "tallyErrors" (EApp (EVar "snd") (EApp (EVar "gradedTestHumanFailureCounts") (EVar "rows")))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountTests") (EVar "rows")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printGradedTestRows" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyEffect ("IO") None (TyCon "Bool")))))))
 (DFunDef false "printGradedTestRows" ((PList) PWild PWild PWild) (EVar "True"))
 (DFunDef false "printGradedTestRows" ((PList (PVar "engine")) (PVar "report") (PVar "target") (PVar "rows")) (EApp (EApp (EApp (EVar "printGradedTestGroup") (EVar "report")) (EVar "target")) (EApp (EApp (EVar "gradedTestsForEngine") (EApp (EVar "engineName") (EVar "engine"))) (EVar "rows"))))
@@ -7324,7 +7340,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -7559,18 +7575,18 @@ summaryLineFor lead line
 (DTypeSig true "singleRootId" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "singleRootId" ((PVar "roots") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EApp (EApp (EApp (EVar "canonicalPathId") (EVar "deps")) (EVar "roots")) (EVar "target")))))
 (DTypeSig false "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
-(DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
-(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
+(DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
+(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
 (DTypeSig false "noTally" (TyCon "Tally"))
-(DFunDef false "noTally" () (ERecordCreate "Tally" ((fa "tallyPassed" (ELit (LInt 0))) (fa "tallyFailed" (ELit (LInt 0))) (fa "tallyKnownRed" (ELit (LInt 0))))))
+(DFunDef false "noTally" () (ERecordCreate "Tally" ((fa "tallyPassed" (ELit (LInt 0))) (fa "tallyFailed" (ELit (LInt 0))) (fa "tallyErrors" (ELit (LInt 0))) (fa "tallyKnownRed" (ELit (LInt 0))))))
 (DTypeSig false "tallyAdd" (TyFun (TyCon "Tally") (TyFun (TyCon "Tally") (TyCon "Tally"))))
-(DFunDef false "tallyAdd" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "k")) (PCon "Tally" (PVar "p2") (PVar "f2") (PVar "k2"))) (ERecordCreate "Tally" ((fa "tallyPassed" (EBinOp "+" (EVar "p") (EVar "p2"))) (fa "tallyFailed" (EBinOp "+" (EVar "f") (EVar "f2"))) (fa "tallyKnownRed" (EBinOp "+" (EVar "k") (EVar "k2"))))))
+(DFunDef false "tallyAdd" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "e") (PVar "k")) (PCon "Tally" (PVar "p2") (PVar "f2") (PVar "e2") (PVar "k2"))) (ERecordCreate "Tally" ((fa "tallyPassed" (EBinOp "+" (EVar "p") (EVar "p2"))) (fa "tallyFailed" (EBinOp "+" (EVar "f") (EVar "f2"))) (fa "tallyErrors" (EBinOp "+" (EVar "e") (EVar "e2"))) (fa "tallyKnownRed" (EBinOp "+" (EVar "k") (EVar "k2"))))))
 (DTypeSig false "tallyRows" (TyFun (TyCon "Tally") (TyCon "Int")))
-(DFunDef false "tallyRows" ((PCon "Tally" (PVar "p") (PVar "f") (PVar "k"))) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k")))
+(DFunDef false "tallyRows" ((PCon "Tally" (PVar "p") (PVar "f") PWild (PVar "k"))) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k")))
 (DTypeSig false "printTotalLine" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tally")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "printTotalLine" ((PVar "engines") (PVar "target") (PVar "tallies")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EDictApp "count") (ELam ((PVar "t")) (EBinOp ">" (EApp (EVar "tallyRows") (EVar "t")) (ELit (LInt 0))))) (EVar "tallies"))) (DoLet false false (PVar "several") (EBinOp "||" (EBinOp ">=" (EVar "shown") (ELit (LInt 2))) (EBinOp "&&" (EBinOp ">=" (EVar "shown") (ELit (LInt 1))) (EBinOp ">=" (EApp (EVar "listLen") (EVar "engines")) (ELit (LInt 2)))))) (DoExpr (EIf (EVar "several") (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "totalLineText") (EVar "target")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "tallyAdd")) (EVar "noTally")) (EVar "tallies"))))) (ELit LUnit)))))
 (DTypeSig false "totalLineText" (TyFun (TyCon "String") (TyFun (TyCon "Tally") (TyCon "String"))))
-(DFunDef false "totalLineText" ((PVar "target") (PCon "Tally" (PVar "p") (PVar "f") (PVar "k"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "totalKind")) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k"))) (EApp (EApp (EVar "totalLineSuffix") (EVar "f")) (EVar "k"))))
+(DFunDef false "totalLineText" ((PVar "target") (PCon "Tally" (PVar "p") (PVar "f") (PVar "e") (PVar "k"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "totalKind")) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (EVar "f")) (EVar "k"))) (EApp (EApp (EApp (EVar "totalLineSuffix") (EBinOp "-" (EVar "f") (EVar "e"))) (EVar "e")) (EVar "k"))))
 (DTypeSig false "summaryLineText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
 (DFunDef false "summaryLineText" ((PVar "target") (PVar "kind") (PVar "passed") (PVar "total")) (EBinOp "++" (EApp (EApp (EVar "summaryLead") (EVar "target")) (EVar "kind")) (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))))
 (DTypeSig false "summaryLead" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -7591,10 +7607,9 @@ summaryLineFor lead line
 (DFunDef false "propRowLead" () (ELit (LString "Testing \"")))
 (DTypeSig false "propRowArrow" (TyCon "String"))
 (DFunDef false "propRowArrow" () (ELit (LString "] ... ")))
-(DTypeSig false "totalLineSuffix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "totalLineSuffix" ((PLit (LInt 0)) (PLit (LInt 0))) (ELit (LString "")))
-(DFunDef false "totalLineSuffix" ((PVar "f") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed)"))))
-(DFunDef false "totalLineSuffix" ((PVar "f") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red)"))))
+(DTypeSig false "totalLineSuffix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "totalLineSuffix" ((PLit (LInt 0)) (PLit (LInt 0)) (PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "totalLineSuffix" ((PVar "f") (PVar "e") (PVar "k")) (EBlock (DoLet false false (PVar "parts") (EListLit (EIf (EBinOp "||" (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EBinOp "==" (EVar "e") (ELit (LInt 0)))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed")))) (EVar "None")) (EIf (EBinOp ">" (EVar "e") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "e")))) (ELit (LString " errors")))) (EVar "None")) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red")))) (EVar "None")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "somes") (EVar "parts"))))) (ELit (LString ")"))))))
 (DTypeSig false "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig false "elaborateModulesMangled" (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
@@ -7602,7 +7617,7 @@ summaryLineFor lead line
 (DTypeSig false "elaborateModulesMangledReport" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyCon "TcReport") (TyCon "DriveOutputs")))))
 (DFunDef false "elaborateModulesMangledReport" ((PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "elab") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EVar "testDriveInputs") (EListLit)) (EApp (EVar "resolvedCore") (EVar "resolved")))) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoExpr (EMatch (EVar "elab") (arm (PRec "ElabResult" ((rf "erCore" (PVar "coreE")) (rf "erModules" (PVar "modulesE")) (rf "erPerModule" (PVar "perModule")) (rf "erResidual" (PVar "residual"))) true) () (ETuple (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EVar "coreE") (EVar "modulesE"))) (EApp (EVar "factsOfElab") (EVar "elab")) (EBinOp "++" (EVar "residual") (EApp (EApp (EVar "perModuleErrors") (EVar "perModule")) (EListLit))) (EVar "report") (EVar "outputs")))))))
 (DTypeSig false "runPropsPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))))))))))
-(DFunDef false "runPropsPinned" ((PVar "engines") (PVar "report") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (ETuple (EVar "False") (EVar "noTally"))))) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeProps") (EMethodRef "index")) (EVar "file")) (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))))) (DoLet false false (PVar "ok") (EApp (EApp (EVar "printGradedPropRows") (EVar "None")) (EApp (EApp (EVar "quietPropRows") (EVar "report")) (EVar "rows")))) (DoExpr (EApp (EApp (EVar "printPropSummary") (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountProps") (EVar "rows")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "runPropsPinned" ((PVar "engines") (PVar "report") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (ETuple (EVar "False") (EVar "noTally"))))) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeProps") (EMethodRef "index")) (EVar "file")) (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))))) (DoLet false false (PVar "ok") (EApp (EApp (EVar "printGradedPropRows") (EVar "None")) (EApp (EApp (EVar "quietPropRows") (EVar "report")) (EVar "rows")))) (DoExpr (EApp (EApp (EVar "printPropSummary") (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (fa "tallyErrors" (ELit (LInt 0))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountProps") (EVar "rows")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printPropSummary" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printPropSummary" (PWild (PList)) (ELit LUnit))
 (DFunDef false "printPropSummary" ((PVar "target") (PVar "rows")) (EBlock (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "propertyKind")) (EApp (EVar "cliCountPassedGradedProps") (EVar "rows"))) (EApp (EVar "listLen") (EVar "rows")))))) (DoExpr (EApp (EVar "putStr") (EApp (EApp (EApp (EVar "gradedTestSummarySuffix") (EApp (EVar "cliCountFailedGradedProps") (EVar "rows"))) (ELit (LInt 0))) (EApp (EVar "knownRedCountProps") (EVar "rows"))))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n"))))))
@@ -7625,7 +7640,7 @@ summaryLineFor lead line
 (DFunDef false "lastModule" ((PList (PTuple PWild (PVar "decls")))) (EApp (EVar "Some") (EVar "decls")))
 (DFunDef false "lastModule" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastModule") (EVar "rest")))
 (DTypeSig false "runTestDeclsPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))))))))
-(DFunDef false "runTestDeclsPinned" ((PVar "engines") (PVar "report") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeTests") (EMethodRef "index")) (EVar "file")) (EApp (EVar "testRowsForPins") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "printGradedTestRows") (EVar "engines")) (EVar "report")) (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedTests") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedTests") (EVar "rows"))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountTests") (EVar "rows")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "runTestDeclsPinned" ((PVar "engines") (PVar "report") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (ETuple (EVar "True") (EVar "noTally")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "gradeTests") (EMethodRef "index")) (EVar "file")) (EApp (EVar "testRowsForPins") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "printGradedTestRows") (EVar "engines")) (EVar "report")) (EVar "target")) (EVar "rows"))) (DoExpr (ETuple (EVar "ok") (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "cliCountPassedGradedTests") (EVar "rows"))) (fa "tallyFailed" (EApp (EVar "cliCountFailedGradedTests") (EVar "rows"))) (fa "tallyErrors" (EApp (EVar "snd") (EApp (EVar "gradedTestHumanFailureCounts") (EVar "rows")))) (fa "tallyKnownRed" (EApp (EVar "knownRedCountTests") (EVar "rows")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printGradedTestRows" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyEffect ("IO") None (TyCon "Bool")))))))
 (DFunDef false "printGradedTestRows" ((PList) PWild PWild PWild) (EVar "True"))
 (DFunDef false "printGradedTestRows" ((PList (PVar "engine")) (PVar "report") (PVar "target") (PVar "rows")) (EApp (EApp (EApp (EVar "printGradedTestGroup") (EVar "report")) (EVar "target")) (EApp (EApp (EVar "gradedTestsForEngine") (EApp (EVar "engineName") (EVar "engine"))) (EVar "rows"))))
