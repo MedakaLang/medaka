@@ -174,7 +174,7 @@ test "a position in a test's reprinted body names the test's line, and a line pa
     "t_test.mdk:6 (in the test there, reprinted at 21:17 of the generated probe): boom; t_test.mdk (in the generated probe, 23:1)"
     (probeNamed
       "/s/ts_t_test.mdk"
-      (Splice 4 10 [Region 20 3 6])
+      (Splice 4 10 [Region 20 3 6 "test"])
       "t_test.mdk"
       "/s/ts_t_test.mdk:21:17: boom; /s/ts_t_test.mdk:23:1")
 

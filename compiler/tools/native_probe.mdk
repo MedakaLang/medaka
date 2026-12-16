@@ -84,6 +84,7 @@ import tools.native_props.{
   nativePropsSettled,
   planNativePropRequests,
   propProbePrefixes,
+  propRegions,
   propResultsFromRun,
   propSection,
   runNativePlannedPropRequests,
@@ -231,7 +232,7 @@ runMerged backend target tsrc userDecls arms tmpDir nonce =
       backend
       (withRegions
         splice
-        (armRegions nonce (declsStart splice) (zip arms sections)))
+        (armRegions nonce tsrc (declsStart splice) (zip arms sections)))
       target
       tsrc
       userDecls
@@ -315,16 +316,20 @@ sectionImports section = section.secImports
 sectionDecls : Section -> List String
 sectionDecls section = section.secDecls ++ [""]
 
--- The regions of the merged probe that reprint a test's body, the sections'
--- declarations starting on probe line [start] in the order `mergedSource`
--- writes them.
-armRegions : String -> Int -> List (Arm, Section) -> List Region
-armRegions _ _ [] = []
-armRegions nonce start ((arm, section) :: rest) =
-  let here = match arm
-    TestArm first tests => testRegions nonce first tests start
-    _ => []
-  here ++ armRegions nonce (start + linesIn (sectionDecls section)) rest
+-- The regions of the merged probe that reprint a test's or a property's body,
+-- the sections' declarations starting on probe line [start] in the order
+-- `mergedSource` writes them, [tsrc] the target's source.
+armRegions : String -> String -> Int -> List (Arm, Section) -> List Region
+armRegions nonce tsrc = go
+  where
+    go _ [] = []
+    go start ((arm, section) :: rest) =
+      let here = match arm
+        TestArm first tests => testRegions nonce first tests start
+        PropArm plan _ =>
+          propRegions nonce tsrc plan (sectionDecls section) start
+        DocArm _ _ => []
+      here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
 distinctLines [] _ = []

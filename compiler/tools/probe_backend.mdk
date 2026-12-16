@@ -217,8 +217,8 @@ probePosition splice target s = match stripPrefix ":" s
           match andThen probeLine (spliceLine splice)
             Some n => ("\{target}:\{intToString n}:\{col}", after)
             None => match andThen probeLine (regionLine splice)
-              Some n => (
-                "\{target}:\{intToString n} (in the test there, reprinted at \{line}:\{col} of the generated probe)",
+              Some (n, kind) => (
+                "\{target}:\{intToString n} (in the \{kind} there, reprinted at \{line}:\{col} of the generated probe)",
                 after,
               )
               None =>

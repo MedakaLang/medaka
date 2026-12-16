@@ -498,7 +498,7 @@ testBindingsAt nonce i at ((_, line, body) :: rest) =
       (DFunDef False (bindingName nonce i) [PWild] body noDeclLoc noBinderId)
   let decls = [binding, ""] ++ printerDecl nonce i
   let (more, regions) = testBindingsAt nonce (i + 1) (at + linesIn decls) rest
-  (decls ++ more, Region at (linesIn [binding]) line :: regions)
+  (decls ++ more, Region at (linesIn [binding]) line "test" :: regions)
 
 -- The body is forced by the `let` BEFORE the first field sentinel, which is
 -- what keeps the abort rule's attribution: a body that panics leaves its own

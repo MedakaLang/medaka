@@ -455,10 +455,10 @@ public export data Splice = Splice Int Int (List Region) deriving (Eq, Debug)
 
 -- A stretch of the probe that reprints a declaration of the target whose body
 -- is reachable only as an `Expr`, such as a test's: its first probe line, its
--- line count, and the target line the declaration is on.  The reprint does
--- not keep the target's layout, so a probe line inside it names the
--- declaration's line and no column.
-public export data Region = Region Int Int Int deriving (Eq, Debug)
+-- line count, the target line the declaration is on, and what the declaration
+-- is ("test", "property").  The reprint does not keep the target's layout, so
+-- a probe line inside it names the declaration's line and no column.
+public export data Region = Region Int Int Int String deriving (Eq, Debug)
 
 -- The splice of a probe that holds no copy of the target.
 export
@@ -482,15 +482,35 @@ export
 linesIn : List String -> Int
 linesIn decls = sum (map (d => listLen (splitNl d)) decls)
 
--- The target line of the declaration whose reprint holds probe line [line].
+-- The target line and kind of the declaration whose reprint holds probe line
+-- [line].
 export
-regionLine : Splice -> Int -> Option Int
+regionLine : Splice -> Int -> Option (Int, String)
 regionLine (Splice _ _ regions) line =
   map
-    ((Region _ _ source) => source)
+    ((Region _ _ source kind) => (source, kind))
     (find
-      ((Region first count _) => line >= first && line < first + count)
+      ((Region first count _ _) => line >= first && line < first + count)
       regions)
+
+-- The regions of [decls], joined one per line from probe line [start], that
+-- reprint a declaration of the target: those [lineOf] gives a target line,
+-- each of kind [kind].
+export
+declRegions : String ->
+  (String -> Option Int) ->
+  Int ->
+  List String ->
+  List Region
+declRegions kind lineOf = go
+  where
+    go _ [] = []
+    go start (d :: rest) =
+      let count = linesIn [d]
+      let more = go (start + count) rest
+      match lineOf d
+        Some line => Region start count line kind :: more
+        None => more
 
 -- A probe's first lines: [header], a blank line, the target's source with its
 -- own `main` renamed, and a blank line.

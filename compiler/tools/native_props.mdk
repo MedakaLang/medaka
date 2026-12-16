@@ -11,6 +11,7 @@ import frontend.ast.{
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
+import tools.test_runner.{exprLine}
 import driver.package_graph.{entryDirOf}
 import driver.build_cmd.{
   makeTempDir, ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest,
@@ -33,10 +34,10 @@ import tools.probe_backend.{
 }
 import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
-  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, Splice, noSplice,
-  spliceAfter, withTarget, runtimeAlias, runtimeDependencyName,
-  runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
-  tagsInOrder, valuePrintExprWith
+  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, Region, Splice,
+  declRegions, linesIn, noSplice, spliceAfter, withRegions, withTarget,
+  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
+  runtimeShimModule, sentinelLine, startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -206,6 +207,58 @@ propSection nonce _ (NativePropsSettled _) = Section {
 }
 propSection nonce modules (NativePropsToRun env spellings _ jobs) =
   plannedSection nonce PlainTarget spellings modules env jobs
+
+-- The regions of [decls], the declarations of [plan]'s section joined one per
+-- line from probe line [start], that reprint a property of [tsrc].
+export
+propRegions : String ->
+  String ->
+  NativePropPlan ->
+  List String ->
+  Int ->
+  List Region
+propRegions _ _ (NativePropsSettled _) _ _ = []
+propRegions nonce tsrc (NativePropsToRun _ _ _ jobs) decls start =
+  runnableRegions nonce tsrc jobs decls start
+
+runnableRegions : String ->
+  String ->
+  List NativePlanOutcome ->
+  List String ->
+  Int ->
+  List Region
+runnableRegions nonce tsrc jobs decls start =
+  let heads = runnableHeads nonce (propLines (targetDesugared tsrc)) jobs 0
+  declRegions
+    "property"
+    (d => map snd (find ((h, _) => startsWith h d) heads))
+    start
+    decls
+
+-- The first words of each runnable property's reprint (`fnLines`), numbered
+-- as `plannedPropLines` numbers them, with the property's line.
+runnableHeads : String ->
+  List (String, Int) ->
+  List NativePlanOutcome ->
+  Int ->
+  List (String, Int)
+runnableHeads nonce lines = go
+  where
+    go [] _ = []
+    go ((NativeRunnable (DProp _ name _ _) _ _) :: rest) i =
+      let more = go rest (i + 1)
+      match find ((n, _) => n == name) lines
+        Some (_, line) => ("\{fnName nonce i} ", line) :: more
+        None => more
+    go (_ :: rest) i = go rest i
+
+-- Each property of [decls] by name, with the line its body starts on.
+export
+propLines : List Decl -> List (String, Int)
+propLines [] = []
+propLines ((DProp _ name _ body) :: rest) =
+  (name, exprLine body) :: propLines rest
+propLines (_ :: rest) = propLines rest
 
 -- One probe run's exit code, stdout and stderr, read back as the plan's rows.
 export
@@ -598,7 +651,15 @@ runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
           Ok _ =>
             buildAndRunPlanned
               backend
-              (probeTargetSplice target tsrc section.secImports)
+              (withRegions
+                (probeTargetSplice target tsrc section.secImports)
+                (runnableRegions
+                  nonce
+                  tsrc
+                  jobs
+                  section.secDecls
+                  (linesIn (probeTargetLines target tsrc section.secImports)
+                    + 1)))
               target
               entry
               out

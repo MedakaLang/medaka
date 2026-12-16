@@ -2758,6 +2758,32 @@ test "blows up" = panic "kaboom"
 test "never reached" = expectEqual 2 2
 """
 
+propBodyPanicSrc : String
+propBodyPanicSrc =
+  """import test.{expectEqual}
+
+prop "holds" (n : Int) = n == n
+
+prop "body panics" (n : Int) =
+  if n == n then panic "in a prop body" else True
+"""
+
+test "a panic in a property's body names the property's line" =
+  withFixtures
+    [("prop_body_panic.mdk", propBodyPanicSrc)]
+    (dir =>
+      let target = "\{dir}/prop_body_panic.mdk"
+      expectAll
+        (map
+          (engine => withSpawn (seededTest (Some 7) [
+            "--engines", engine, target
+          ]) ((_, out, _) => expectAll [
+            expectTrue
+              (contains "\{target}:6 (in the property there, reprinted at" out),
+            expectTrue (contains "Testing \"holds\" [\{engine}] ... OK" out),
+          ]))
+          ["native", "vm"]))
+
 secondOf3 : (a, b, c) -> b
 secondOf3 (_, b, _) = b
 

@@ -1,5 +1,5 @@
 # META
-source_lines=6429
+source_lines=6423
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -182,7 +182,7 @@ import tools.doctest.{
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_test_decls.{runNativeTests}
-import tools.native_props.{runNativePlannedPropRequests}
+import tools.native_props.{propLines, runNativePlannedPropRequests}
 import tools.native_probe.{
   NativeArmResults(..),
   NativePropLeaf,
@@ -274,7 +274,7 @@ import tools.test_pins_report.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import tools.test_runner.{
-  collectTests, exprLine, runOneTestEnv, hasTests, uncapableExternsEnv
+  collectTests, runOneTestEnv, hasTests, uncapableExternsEnv
 }
 import driver.diagnostics.{
   frontEnd,
@@ -2727,13 +2727,7 @@ totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
 -- match, not to (b)'s duplicate-name repair — a duplicate prop name is left
 -- as is.
 propLineTests : String -> List (String, Int)
-propLineTests tsrc = collectPropLines (targetDesugared tsrc)
-
-collectPropLines : List Decl -> List (String, Int)
-collectPropLines [] = []
-collectPropLines ((DProp _ name _ body) :: rest) =
-  (name, exprLine body) :: collectPropLines rest
-collectPropLines (_ :: rest) = collectPropLines rest
+propLineTests tsrc = propLines (targetDesugared tsrc)
 
 -- ── #1292: elaborate, then rename cross-unit-colliding constructors ──────────
 -- `eval.evalModulesRootEnvFacts` / `evalModulesWith` apply this rename themselves,
@@ -6456,7 +6450,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "withPrinted" false) (mem "withoutPrinted" false) (mem "RunResult" true) (mem "Engine" true) (mem "engineName" false) (mem "buildSynthResults" false) (mem "buildSynthDecls" false) (mem "withLineErrors" false) (mem "buildDetailsFrom" false) (mem "doctestFailSuffix" false) (mem "hasUseDecls" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "synthBinderName" false) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "propLines" false) (mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "runMergedNativeArms" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
@@ -6469,7 +6463,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "gradedPropPassed" false) (mem "gradedTestPassed" false) (mem "gradedPropRaw" false) (mem "gradedTestRaw" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "gradedTestStatus" false) (mem "gradedTestRawStatus" false) (mem "gradedTestIssue" false) (mem "gradedTestPinDetail" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "exprLine" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontInput" true) (mem "FrontDriveIn" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "FrontNaming" true) (mem "ChainSteps" true) (mem "siblingPairsOf" false) (mem "chainKeyOf" false) (mem "graphIdOf" false) (mem "savedTreeKeys" false) (mem "GraphId" true) (mem "desugaredModPairs" false) (mem "mkDiag" false) (mem "Severity" true) (mem "DiagId" true) (mem "loadErrorDiag" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliSrc" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "parseErrDiag" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrors" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false) (mem "guardedFrontWalk" false) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
 (DUse true (UseGroup ("support" "util") ((mem "rootsOrDefault" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
@@ -6750,11 +6744,7 @@ summaryLineFor lead line
 (DFunDef false "totalLineSuffix" ((PVar "f") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed)"))))
 (DFunDef false "totalLineSuffix" ((PVar "f") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red)"))))
 (DTypeSig false "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "collectPropLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
-(DTypeSig false "collectPropLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "collectPropLines" ((PList)) (EListLit))
-(DFunDef false "collectPropLines" ((PCons (PCon "DProp" PWild (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "exprLine") (EVar "body"))) (EApp (EVar "collectPropLines") (EVar "rest"))))
-(DFunDef false "collectPropLines" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectPropLines") (EVar "rest")))
+(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig false "elaborateModulesMangled" (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
 (DFunDef false "elaborateModulesMangled" ((PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "facts") (PVar "diags") PWild PWild) (EApp (EApp (EVar "elaborateModulesMangledReport") (EVar "False")) (EVar "resolved"))) (DoExpr (ETuple (EVar "trees") (EVar "facts") (EVar "diags")))))
 (DTypeSig false "elaborateModulesMangledReport" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyCon "TcReport") (TyCon "DriveOutputs")))))
@@ -7312,7 +7302,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "withPrinted" false) (mem "withoutPrinted" false) (mem "RunResult" true) (mem "Engine" true) (mem "engineName" false) (mem "buildSynthResults" false) (mem "buildSynthDecls" false) (mem "withLineErrors" false) (mem "buildDetailsFrom" false) (mem "doctestFailSuffix" false) (mem "hasUseDecls" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleExpected" false) (mem "exampleInput" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "synthBinderName" false) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "propLines" false) (mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "runMergedNativeArms" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
@@ -7325,7 +7315,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "gradedPropPassed" false) (mem "gradedTestPassed" false) (mem "gradedPropRaw" false) (mem "gradedTestRaw" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "gradedTestStatus" false) (mem "gradedTestRawStatus" false) (mem "gradedTestIssue" false) (mem "gradedTestPinDetail" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "exprLine" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontInput" true) (mem "FrontDriveIn" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "FrontNaming" true) (mem "ChainSteps" true) (mem "siblingPairsOf" false) (mem "chainKeyOf" false) (mem "graphIdOf" false) (mem "savedTreeKeys" false) (mem "GraphId" true) (mem "desugaredModPairs" false) (mem "mkDiag" false) (mem "Severity" true) (mem "DiagId" true) (mem "loadErrorDiag" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliSrc" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "parseErrDiag" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrors" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false) (mem "guardedFrontWalk" false) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
 (DUse true (UseGroup ("support" "util") ((mem "rootsOrDefault" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
@@ -7606,11 +7596,7 @@ summaryLineFor lead line
 (DFunDef false "totalLineSuffix" ((PVar "f") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed)"))))
 (DFunDef false "totalLineSuffix" ((PVar "f") (PVar "k")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "f")))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " known-red)"))))
 (DTypeSig false "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "collectPropLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
-(DTypeSig false "collectPropLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "collectPropLines" ((PList)) (EListLit))
-(DFunDef false "collectPropLines" ((PCons (PCon "DProp" PWild (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "exprLine") (EVar "body"))) (EApp (EVar "collectPropLines") (EVar "rest"))))
-(DFunDef false "collectPropLines" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectPropLines") (EVar "rest")))
+(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig false "elaborateModulesMangled" (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
 (DFunDef false "elaborateModulesMangled" ((PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "facts") (PVar "diags") PWild PWild) (EApp (EApp (EVar "elaborateModulesMangledReport") (EVar "False")) (EVar "resolved"))) (DoExpr (ETuple (EVar "trees") (EVar "facts") (EVar "diags")))))
 (DTypeSig false "elaborateModulesMangledReport" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyCon "TcReport") (TyCon "DriveOutputs")))))

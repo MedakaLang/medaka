@@ -1,5 +1,5 @@
 # META
-source_lines=496
+source_lines=501
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -88,6 +88,7 @@ import tools.native_props.{
   nativePropsSettled,
   planNativePropRequests,
   propProbePrefixes,
+  propRegions,
   propResultsFromRun,
   propSection,
   runNativePlannedPropRequests,
@@ -235,7 +236,7 @@ runMerged backend target tsrc userDecls arms tmpDir nonce =
       backend
       (withRegions
         splice
-        (armRegions nonce (declsStart splice) (zip arms sections)))
+        (armRegions nonce tsrc (declsStart splice) (zip arms sections)))
       target
       tsrc
       userDecls
@@ -319,16 +320,20 @@ sectionImports section = section.secImports
 sectionDecls : Section -> List String
 sectionDecls section = section.secDecls ++ [""]
 
--- The regions of the merged probe that reprint a test's body, the sections'
--- declarations starting on probe line [start] in the order `mergedSource`
--- writes them.
-armRegions : String -> Int -> List (Arm, Section) -> List Region
-armRegions _ _ [] = []
-armRegions nonce start ((arm, section) :: rest) =
-  let here = match arm
-    TestArm first tests => testRegions nonce first tests start
-    _ => []
-  here ++ armRegions nonce (start + linesIn (sectionDecls section)) rest
+-- The regions of the merged probe that reprint a test's or a property's body,
+-- the sections' declarations starting on probe line [start] in the order
+-- `mergedSource` writes them, [tsrc] the target's source.
+armRegions : String -> String -> Int -> List (Arm, Section) -> List Region
+armRegions nonce tsrc = go
+  where
+    go _ [] = []
+    go start ((arm, section) :: rest) =
+      let here = match arm
+        TestArm first tests => testRegions nonce first tests start
+        PropArm plan _ =>
+          propRegions nonce tsrc plan (sectionDecls section) start
+        DocArm _ _ => []
+      here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
 distinctLines [] _ = []
@@ -512,7 +517,7 @@ propResult _ = None
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
@@ -537,7 +542,7 @@ propResult _ = None
 (DTypeSig false "mergedPrefixes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "mergedPrefixes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "doctestProbePrefixes") (EVar "testProbePrefixes")) (EVar "propProbePrefixes")) (EListLit (ELit (LString "__nps_")) (ELit (LString "NpIo_")))))
 (DTypeSig false "runMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))))
-(DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EVar "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EBlock (DoLet false false (PVar "splice") (EApp (EApp (EVar "spliceAfter") (EApp (EApp (EVar "mergedHeader") (EVar "nonce")) (EVar "sections"))) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EApp (EApp (EVar "withRegions") (EVar "splice")) (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EApp (EVar "declsStart") (EVar "splice"))) (EApp (EApp (EVar "zip") (EVar "arms")) (EVar "sections"))))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
+(DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EVar "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EBlock (DoLet false false (PVar "splice") (EApp (EApp (EVar "spliceAfter") (EApp (EApp (EVar "mergedHeader") (EVar "nonce")) (EVar "sections"))) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EApp (EApp (EVar "withRegions") (EVar "splice")) (EApp (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EVar "tsrc")) (EApp (EVar "declsStart") (EVar "splice"))) (EApp (EApp (EVar "zip") (EVar "arms")) (EVar "sections"))))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
 (DTypeSig false "buildMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))))
 (DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "mergedEntryPath") (EVar "tmpDir")) (EVar "target"))) (DoLet false false (PVar "probe") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_probe"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "tmpDir")) (fa "spLinks" (EApp (EVar "probeLinksLibraries") (EVar "backend")))))) (DoExpr (EMatch (EApp (EVar "scratchProbeManifest") (EVar "probe")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
 (DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -550,9 +555,8 @@ propResult _ = None
 (DFunDef false "sectionImports" ((PVar "section")) (EFieldAccess (EVar "section") "secImports"))
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
-(DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region"))))))
-(DFunDef false "armRegions" (PWild PWild (PList)) (EListLit))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest"))))))
+(DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -617,7 +621,7 @@ propResult _ = None
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
@@ -642,7 +646,7 @@ propResult _ = None
 (DTypeSig false "mergedPrefixes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "mergedPrefixes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "doctestProbePrefixes") (EVar "testProbePrefixes")) (EVar "propProbePrefixes")) (EListLit (ELit (LString "__nps_")) (ELit (LString "NpIo_")))))
 (DTypeSig false "runMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))))
-(DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EMethodRef "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EBlock (DoLet false false (PVar "splice") (EApp (EApp (EVar "spliceAfter") (EApp (EApp (EVar "mergedHeader") (EVar "nonce")) (EVar "sections"))) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EApp (EApp (EVar "withRegions") (EVar "splice")) (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EApp (EVar "declsStart") (EVar "splice"))) (EApp (EApp (EVar "zip") (EVar "arms")) (EVar "sections"))))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
+(DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EMethodRef "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EBlock (DoLet false false (PVar "splice") (EApp (EApp (EVar "spliceAfter") (EApp (EApp (EVar "mergedHeader") (EVar "nonce")) (EVar "sections"))) (EVar "tsrc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EApp (EApp (EVar "withRegions") (EVar "splice")) (EApp (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EVar "tsrc")) (EApp (EVar "declsStart") (EVar "splice"))) (EApp (EApp (EVar "zip") (EVar "arms")) (EVar "sections"))))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
 (DTypeSig false "buildMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))))
 (DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "mergedEntryPath") (EVar "tmpDir")) (EVar "target"))) (DoLet false false (PVar "probe") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_probe"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "tmpDir")) (fa "spLinks" (EApp (EVar "probeLinksLibraries") (EVar "backend")))))) (DoExpr (EMatch (EApp (EVar "scratchProbeManifest") (EVar "probe")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
 (DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -655,9 +659,8 @@ propResult _ = None
 (DFunDef false "sectionImports" ((PVar "section")) (EFieldAccess (EVar "section") "secImports"))
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
-(DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region"))))))
-(DFunDef false "armRegions" (PWild PWild (PList)) (EListLit))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EVar "armRegions") (EVar "nonce")) (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest"))))))
+(DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
