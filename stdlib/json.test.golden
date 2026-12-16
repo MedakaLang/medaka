@@ -72,4 +72,6 @@ Testing "asObject rejects every non-object variant" [eval] ... OK (100 tests pas
 Testing "at k recovers the k-th element of a JArray" [eval] ... OK (100 tests passed)
 Testing "get finds an inserted key" [eval] ... OK (100 tests passed)
 
+stdlib/json.mdk: properties 14/14 passed
+
 stdlib/json.mdk: total 70/70 passed

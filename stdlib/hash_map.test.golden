@@ -34,4 +34,6 @@ Testing "Display HashMap is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashMap agrees with Eq and lists keys ascending" [eval] ... OK (100 tests passed)
 Testing "Index HashMap agrees with get on present keys" [eval] ... OK (100 tests passed)
 
+stdlib/hash_map.mdk: properties 3/3 passed
+
 stdlib/hash_map.mdk: total 32/32 passed

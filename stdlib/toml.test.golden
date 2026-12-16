@@ -81,4 +81,6 @@ Testing "Display TomlValue separates the four variants" [eval] ... OK (100 tests
 Testing "Display Toml agrees with Eq Toml" [eval] ... OK (100 tests passed)
 Testing "Display Toml renders every entry" [eval] ... OK (100 tests passed)
 
+stdlib/toml.mdk: properties 8/8 passed
+
 stdlib/toml.mdk: total 79/79 passed

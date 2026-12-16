@@ -2,3 +2,5 @@ running doctests in test/compiler_test_fixtures/record_prop.mdk
   (no doctests found)
 Testing "positional ADT generates" [eval] ... OK (100 tests passed)
 Testing "record generates and round-trips through field access" [eval] ... OK (100 tests passed)
+
+test/compiler_test_fixtures/record_prop.mdk: properties 2/2 passed

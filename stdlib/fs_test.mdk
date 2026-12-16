@@ -6,7 +6,7 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
+  replaceDurably, stat, walkDir, walkFiles, walkFilesLenient, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -418,6 +418,30 @@ test "walkFiles of a missing root is an Err naming the root and the host's messa
   (dir =>
     let root = joinPath dir "absent"
     expectErrContains "\{root}: " (walkFiles root))
+
+-- `ok.txt`, and a file named by the one byte 0xff, which is not UTF-8 and
+-- which no `String` can spell, so `sh` makes it and, since `removeTree`
+-- leaves such an entry in place, removes it again.
+withByteNamedFile : (String -> <Exec "sh", FileRead, FileWrite> Expectation) ->
+  <Exec "sh", FileRead, FileWrite> Expectation
+withByteNamedFile check = withScratchDir (dir =>
+  let script = "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""
+  match runVerb "sh" ["-c", script, "sh", dir]
+    Ok (0, _, _) =>
+      let result = check dir
+      match runVerb "sh" ["-c", "rm -f \"$1\"/*", "sh", dir]
+        Ok (0, _, _) => result
+        other => fail "cleanup failed: \{debug other}"
+    other => fail "setup failed: \{debug other}")
+
+test "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" = withByteNamedFile
+  (dir =>
+    let said =
+      "EILSEQ: \{joinPath dir "�"}: the name of this entry is not UTF-8, so no path names it"
+    expectAll [
+      expectEqual (Err said) (walkFiles dir),
+      expectEqual ([joinPath dir "ok.txt"], [said]) (walkFilesLenient dir),
+    ])
 
 test "walkFilesSkipping of a missing root is an Err naming the root" = withGlobTree
   (dir =>

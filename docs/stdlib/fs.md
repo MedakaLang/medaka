@@ -350,10 +350,14 @@ does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
 the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token. A dangling link
-is such an entry, so a tree an editor works in (whose lock files are
-dangling links) needs `walkFilesLenient`, which goes on past an entry it
-cannot read and does not enter a link to a directory;
+`"<path>: <message>"` when the host text has no token.
+
+A working tree can hold two kinds of entry that cannot be examined. A
+dangling link is one, which an editor leaves as a lock file. An entry whose name
+is not UTF-8 is the other: no `String` path names it, and its `Err` is
+`EILSEQ`, naming it as `listDir` spells it. A tree that may hold either
+needs `walkFilesLenient`, which goes on past an entry it cannot read and
+does not enter a link to a directory;
 `walkFilesLenientSkipping` also skips directories.
 
 ```medaka
@@ -395,7 +399,8 @@ in the same order. A message has the shape of a `walkFiles` `Err`,
 `"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
 directory that cannot be read, an entry that cannot be examined and a
 symbolic link whose target cannot be examined (a dangling link) are each
-reported, and the walk goes on. A symbolic link to a file is listed as a
+reported, and the walk goes on; so is an entry whose name is not UTF-8,
+as `EILSEQ`. A symbolic link to a file is listed as a
 file. A symbolic link to a directory is neither listed nor entered, so a
 link that points at its own parent cannot trap the walk. A `root` that
 cannot be read gives no files and one message.

@@ -1,5 +1,5 @@
 # META
-source_lines=1279
+source_lines=1303
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -10,7 +10,7 @@ import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
+  replaceDurably, stat, walkDir, walkFiles, walkFilesLenient, walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -422,6 +422,30 @@ test "walkFiles of a missing root is an Err naming the root and the host's messa
   (dir =>
     let root = joinPath dir "absent"
     expectErrContains "\{root}: " (walkFiles root))
+
+-- `ok.txt`, and a file named by the one byte 0xff, which is not UTF-8 and
+-- which no `String` can spell, so `sh` makes it and, since `removeTree`
+-- leaves such an entry in place, removes it again.
+withByteNamedFile : (String -> <Exec "sh", FileRead, FileWrite> Expectation) ->
+  <Exec "sh", FileRead, FileWrite> Expectation
+withByteNamedFile check = withScratchDir (dir =>
+  let script = "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""
+  match runVerb "sh" ["-c", script, "sh", dir]
+    Ok (0, _, _) =>
+      let result = check dir
+      match runVerb "sh" ["-c", "rm -f \"$1\"/*", "sh", dir]
+        Ok (0, _, _) => result
+        other => fail "cleanup failed: \{debug other}"
+    other => fail "setup failed: \{debug other}")
+
+test "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" = withByteNamedFile
+  (dir =>
+    let said =
+      "EILSEQ: \{joinPath dir "�"}: the name of this entry is not UTF-8, so no path names it"
+    expectAll [
+      expectEqual (Err said) (walkFiles dir),
+      expectEqual ([joinPath dir "ok.txt"], [said]) (walkFilesLenient dir),
+    ])
 
 test "walkFilesSkipping of a missing root is an Err naming the root" = withGlobTree
   (dir =>
@@ -1286,7 +1310,7 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1366,6 +1390,9 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DTest false "walkFiles lists only files, in sorted order" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))
 (DTest false "walkFiles of a directory with no files is Ok []" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "walkFiles") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty"))))))))
 (DTest false "walkFiles of a missing root is an Err naming the root and the host's message" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": ")))) (EApp (EVar "walkFiles") (EVar "root"))))))))
+(DTypeSig false "withByteNamedFile" (TyFun (TyFun (TyCon "String") (TyEffect ((atom "Exec" "sh") "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ((atom "Exec" "sh") "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withByteNamedFile" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "script") (ELit (LString "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "dir"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "check") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "rm -f \"$1\"/*")) (ELit (LString "sh")) (EVar "dir"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "result")) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "cleanup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString ""))))))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" (EApp (EVar "withByteNamedFile") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "said") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "�"))))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "said"))) (EApp (EVar "walkFiles") (EVar "dir"))) (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ok.txt")))) (EListLit (EVar "said")))) (EApp (EVar "walkFilesLenient") (EVar "dir"))))))))))
 (DTest false "walkFilesSkipping of a missing root is an Err naming the root" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": ")))) (EApp (EApp (EVar "walkFilesSkipping") (ELam (PWild) (EVar "False"))) (EVar "root"))))))))
 (DTest false "walkFilesSkipping does not enter a directory the predicate accepts" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EApp (EVar "walkFilesSkipping") (EApp (EVar "contains") (ELit (LString "/sub")))) (EVar "dir"))))))
 (DTest false "walkFilesSkipping never tests the root itself" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sub")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")))))) (EApp (EApp (EVar "walkFilesSkipping") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "sub")))) (EVar "sub"))))))))
@@ -1507,7 +1534,7 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1587,6 +1614,9 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DTest false "walkFiles lists only files, in sorted order" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))
 (DTest false "walkFiles of a directory with no files is Ok []" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "walkFiles") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty"))))))))
 (DTest false "walkFiles of a missing root is an Err naming the root and the host's message" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": ")))) (EApp (EVar "walkFiles") (EVar "root"))))))))
+(DTypeSig false "withByteNamedFile" (TyFun (TyFun (TyCon "String") (TyEffect ((atom "Exec" "sh") "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ((atom "Exec" "sh") "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withByteNamedFile" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "script") (ELit (LString "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EVar "dir"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "check") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "rm -f \"$1\"/*")) (ELit (LString "sh")) (EVar "dir"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "result")) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "cleanup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString ""))))))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" (EApp (EVar "withByteNamedFile") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "said") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "�"))))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "said"))) (EApp (EVar "walkFiles") (EVar "dir"))) (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ok.txt")))) (EListLit (EVar "said")))) (EApp (EVar "walkFilesLenient") (EVar "dir"))))))))))
 (DTest false "walkFilesSkipping of a missing root is an Err naming the root" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": ")))) (EApp (EApp (EVar "walkFilesSkipping") (ELam (PWild) (EVar "False"))) (EVar "root"))))))))
 (DTest false "walkFilesSkipping does not enter a directory the predicate accepts" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EApp (EVar "walkFilesSkipping") (EApp (EVar "contains") (ELit (LString "/sub")))) (EVar "dir"))))))
 (DTest false "walkFilesSkipping never tests the root itself" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sub")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")))))) (EApp (EApp (EVar "walkFilesSkipping") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EMethodRef "sub")))) (EMethodRef "sub"))))))))
