@@ -1231,6 +1231,37 @@ of up to five elements have both; past that, compare a record. `medaka test .` r
 every `.mdk` file under the directory, a scratch program kept there included, so
 keep those elsewhere.
 
+Several checks in one test go in a list, `expectAll [...]`, and a failure names
+the member that failed: `member 2 of 3: expected ...`. A `Result` has checks of
+its own. `expectOkThen k r` runs `k` on the `Ok` payload and otherwise fails
+naming the error, `expectErrContains "ENOENT" r` passes on an `Err` whose text
+contains the needle, and `expectOk` and `expectErr` check only which side it is.
+A helper of the test file's own that sets something up and then runs the test's
+body takes the body as a function, as `withScratchDir` does. Its signature carries
+an effect row `e` for whatever the body performs, so the helper does not list it:
+
+```medaka-nocheck: a test file, which needs a module to test
+import test.{Expectation, expectAll, expectEqual, expectErrContains, expectOkThen, fail}
+import test_process.{withScratchDir}
+import main.{double}
+
+-- A scratch directory that already holds `notes.txt`.
+withNotes : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
+withNotes body = withScratchDir (dir =>
+  match writeFile "\{dir}/notes.txt" "one\n"
+    Err e => fail e
+    Ok _ => body dir)
+
+test "notes are read back, and a missing file is an error" = withNotes (dir =>
+  expectAll [
+    expectOkThen (text => expectEqual "one\n" text) (readFile "\{dir}/notes.txt"),
+    expectErrContains "ENOENT" (readFile "\{dir}/missing.txt"),
+    expectEqual 4 (double 2),
+  ])
+```
+
+`Expectation` is imported to be named in the signature.
+
 A test can also run the script as a program and read what it printed.
 `test_process.medakaBin ()` is the `medaka` that is running the tests. The
 test's working directory is the one `medaka test` was started in, so a test that
@@ -1261,6 +1292,8 @@ Env = ["MEDAKA", "MEDAKA_ROOT"]
 
 Without it every test of the file is refused, the ones that start nothing
 included, so tests that run the program are best kept in a file of their own.
+A test that starts the program with `process.run` instead of `runCommand` also
+waits on a clock, so its policy adds `Clock = true`.
 A test of that file that uses `withScratchDir` reads and writes files at a path
 known only when it runs, so the policy grants those too, with `FileRead = true`
 and `FileWrite = true`.
