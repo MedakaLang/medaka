@@ -10,10 +10,11 @@ import types.tc_diag_text.{
   aliasArityMsg, ambiguousFieldMsg, backticked, calleeSpelling, derivableIface,
   discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
   instanceQualifiersDifferMsg, kindName, locGoalKey, locKey, missingFieldMsg,
-  noImplFoundMsg, optionOfOtherHint, ordinalWord, overAppliedMsg,
-  shapeMismatchHint, prependDiagOpt, quotedNames, renderCallArgs,
-  renderKindArrow, starSpelling, unboundVarMsg, undeclaredFieldMsg,
-  unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp, writtenDiag
+  containerArgHint, noImplFoundMsg, optionOfOtherHint, ordinalWord,
+  overAppliedMsg, shapeMismatchHint, prependDiagOpt, quotedNames,
+  renderCallArgs, renderKindArrow, starSpelling, unboundVarMsg,
+  undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp,
+  writtenDiag
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
@@ -54,6 +55,19 @@ test "an Array against a List names both literals and both conversions, either w
     expectEqual None (shapeMismatchHint theirs lst),
     expectEqual None (shapeMismatchHint arr arr),
     expectEqual None (shapeMismatchHint int lst),
+  ]
+
+test "a string handed to a container's method is answered for that method" = expectAll
+  [
+    expectEqual
+      "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
+      (containerArgHint (Some "isEmpty") "String"),
+    expectEqual
+      "to work over the string's characters, convert it with `string.toChars` first"
+      (containerArgHint (Some "map") "String"),
+    expectEqual
+      "convert the `Int` to a `List` first"
+      (containerArgHint (Some "isEmpty") "Int"),
   ]
 
 test "a field of a function says how a module's names are reached" =

@@ -1,5 +1,5 @@
 # META
-source_lines=1830
+source_lines=1832
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1018,6 +1018,8 @@ export
 containerArgHint : Option String -> String -> String
 containerArgHint (Some "length") "String" =
   "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint (Some "isEmpty") "String" =
+  "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
@@ -2122,6 +2124,7 @@ helpText help = Some help
 (DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -2673,6 +2676,7 @@ helpText help = Some help
 (DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))

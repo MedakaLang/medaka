@@ -1014,6 +1014,8 @@ export
 containerArgHint : Option String -> String -> String
 containerArgHint (Some "length") "String" =
   "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint (Some "isEmpty") "String" =
+  "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
