@@ -18,7 +18,7 @@
    under the key of its import closure. Its companion `.mdke` holds the marked
    declarations and evidence needed by elaboration. -}
 
-import support.path.{hostText, dirOf, baseName, joinPath}
+import support.path.{hostText, hostTextAt, dirOf, baseName, joinPath}
 import args.{
   Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs,
   flag, flagValues, unknownFlagMessage
@@ -354,19 +354,20 @@ data Staged = Staged { stStaging : String, stTarget : String, stText : String }
 
 stageFile : Staged -> <IO> Result String Unit
 stageFile st = match writeFile st.stStaging st.stText
-  Err e => Err "cannot write `\{st.stStaging}`: \{hostText e}"
+  Err e => Err "cannot write `\{st.stStaging}`: \{hostTextAt st.stStaging e}"
   Ok _ => Ok ()
 
 moveFile : Staged -> <IO> Result String Unit
 moveFile st = match rename st.stStaging st.stTarget
   Ok _ => Ok ()
   Err e =>
-    Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostText e}"
+    Err
+      "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostTextAt st.stStaging e}"
 
 -- The `show` failure for a file that could not be read.
 cannotReadInterface : String -> String -> <IO> Unit
 cannotReadInterface path e =
-  failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
+  failWith "medaka interface show: cannot read `\{path}`: \{hostTextAt path e}"
 
 -- The refusal of a write by a compiler whose build fingerprint is [fingerprint],
 -- if it has none: its files could not be told from another unstamped

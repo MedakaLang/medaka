@@ -297,8 +297,8 @@ program can make creates one. So `fileExists "."` is `True`, and `readFile "."`,
 a write into a directory that does not exist, and a write to a directory are each
 an `Err`. The error texts are Node's, as on `run.js`: `ENOENT: no such file or
 directory, open '<path>'`, `EISDIR: illegal operation on a directory, read`, and
-`ENOTDIR: not a directory, open '<path>'`. Native prints the C library's text,
-for example `ENOENT: No such file or directory`. A file's permission bits are stored per file:
+`ENOTDIR: not a directory, open '<path>'`. Native prints the C library's text with the path named after the token,
+for example `ENOENT: <path>: No such file or directory`. A file's permission bits are stored per file:
 a file made without a mode reads `0o644`, a mode given at write sticks, an overwrite
 without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned by
 `playground/medaka_host_test.mjs` probes (e), (g), (l), (m) and (p).

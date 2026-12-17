@@ -37,7 +37,7 @@ import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.run_policy.{readPolicy}
-import support.path.{hostText}
+import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.parser.{parseResult}
@@ -263,7 +263,7 @@ readPolicyFile : String -> <IO> String
 readPolicyFile path = match readFile path
   Ok text => text
   Err reason =>
-    dieMsg "error: cannot read the policy \{path}: \{hostText reason}"
+    dieMsg "error: cannot read the policy \{path}: \{hostTextAt path reason}"
     ""
 
 -- What the object a run prepares, and the warnings it prints first, are a

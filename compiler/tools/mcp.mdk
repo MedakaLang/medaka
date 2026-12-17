@@ -1,4 +1,4 @@
-import support.path.{hostText}
+import support.path.{hostText, hostTextAt}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -533,7 +533,13 @@ toolArgError msg = toolTextResult msg True
 cannotReadFile : String -> String -> String -> Json
 cannotReadFile tool path e =
   toolArgError
-    (stringConcat [tool, ": cannot read file '", path, "': ", hostText e])
+    (stringConcat [
+      tool,
+      ": cannot read file '",
+      path,
+      "': ",
+      hostTextAt path e,
+    ])
 
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
 -- the {"files":[...]} JSON in a text content block.  isError=true iff any

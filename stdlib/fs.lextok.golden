@@ -1152,16 +1152,9 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "mapErr"
-LPAREN
-IDENT "namePath"
-IDENT "from"
-RPAREN
-LPAREN
 IDENT "copyFile"
 IDENT "from"
 IDENT "to"
-RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -1593,12 +1586,9 @@ RPAREN
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
-INTERP_OPEN ""
+IDENT "renameError"
 IDENT "staged"
-INTERP_MID " -> "
 IDENT "target"
-INTERP_END ""
 RPAREN
 LPAREN
 IDENT "rename"
@@ -1621,6 +1611,104 @@ LPAREN
 IDENT "fsync"
 IDENT "dir"
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "renameError"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "renameError"
+IDENT "staged"
+IDENT "target"
+IDENT "e"
+EQUAL
+IDENT "namePath"
+INTERP_OPEN ""
+IDENT "staged"
+INTERP_MID " -> "
+IDENT "target"
+INTERP_END ""
+LPAREN
+IDENT "unnamed"
+IDENT "e"
+RPAREN
+NEWLINE
+IDENT "unnamed"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unnamed"
+IDENT "e"
+EQUAL
+INDENT
+LET
+LPAREN
+IDENT "code"
+COMMA
+IDENT "rest"
+RPAREN
+EQUAL
+IDENT "splitCode"
+IDENT "e"
+NEWLINE
+LET
+IDENT "text"
+EQUAL
+IDENT "textAfterLastColon"
+IDENT "rest"
+NEWLINE
+IF
+IDENT "code"
+EQ_EQ
+STRING ""
+THEN
+IDENT "text"
+ELSE
+INTERP_OPEN ""
+IDENT "code"
+INTERP_MID ": "
+IDENT "text"
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "textAfterLastColon"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "textAfterLastColon"
+IDENT "rest"
+EQUAL
+MATCH
+IDENT "lastIndexOf"
+STRING ": "
+IDENT "rest"
+INDENT
+UPPER "Some"
+IDENT "i"
+FAT_ARROW
+IDENT "drop"
+LPAREN
+IDENT "i"
+PLUS
+INT 2
+RPAREN
+IDENT "rest"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1674,8 +1762,14 @@ IDENT "path"
 EQUAL
 IDENT "mapErr"
 LPAREN
+IDENT "e"
+FAT_ARROW
 IDENT "namePath"
 IDENT "path"
+LPAREN
+IDENT "unnamed"
+IDENT "e"
+RPAREN
 RPAREN
 LPAREN
 IDENT "makeDirs"

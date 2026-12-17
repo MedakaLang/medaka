@@ -580,7 +580,7 @@ unrosteredTestFiles : String ->
   List String ->
   <FileRead> Result String (List String)
 unrosteredTestFiles dir known = match listDir dir
-  Err e => Err "could not list \{dir}: \{e}"
+  Err e => Err "could not list: \{e}"
   Ok names => Ok (unrosteredUnits testFileStem known names)
 
 {- | The stems in `wanted` that name no `*_test.mdk` file in `dir`.
@@ -591,7 +591,7 @@ missingTestFiles : String ->
   List String ->
   <FileRead> Result String (List String)
 missingTestFiles dir wanted = match listDir dir
-  Err e => Err "could not list \{dir}: \{e}"
+  Err e => Err "could not list: \{e}"
   Ok names => Ok (missingUnits testFileStem wanted names)
 
 -- # Grading a floor roster against its own `test` blocks

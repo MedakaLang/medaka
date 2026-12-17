@@ -867,6 +867,38 @@ test "examining a missing path names it" = withGlobTree (dir =>
     [Err named, Err named, Err named]
     [isDir absent, isFile absent, map (_ => False) (stat absent)])
 
+test "a failed primitive names the path it failed on" = withScratchDir (dir =>
+  let absent = joinPath dir "absent"
+  let below = joinPath absent "x"
+  let named = e => Err "\{e}: \{absent}: No such file or directory"
+  let belowNamed = Err "ENOENT: \{below}: No such file or directory"
+  expectAll [
+    expectEqual
+      [named "ENOENT", named "ENOENT", named "ENOENT", named "ENOENT"]
+      [
+        map (_ => ()) (readFile absent),
+        map (_ => ()) (readFileBytes absent),
+        map (_ => ()) (statFile absent),
+        map (_ => ()) (listDir absent),
+      ],
+    expectEqual
+      [belowNamed, belowNamed, belowNamed]
+      [
+        writeFile below "a",
+        writeFileBytes below [|1|],
+        makeDir below,
+      ],
+    expectEqual
+      [named "ENOENT", named "ENOENT"]
+      [removeFile absent, rename absent (joinPath dir "other")],
+    expectEqual
+      (Err "EISDIR: \{dir}: Is a directory")
+      (map (_ => ()) (readFile dir)),
+    expectEqual
+      (Err "EISDIR: \{dir}: Is a directory")
+      (map (_ => ()) (readFileBytes dir)),
+  ])
+
 test "an error that already names the path is not named twice" =
   let refused =
     "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"

@@ -26,7 +26,9 @@
    timing report — provided once, natively, instead of re-hand-rolled per gate.
    See the `gate run` section below. -}
 
-import support.path.{hostText, dirOf, baseOf, joinPath, canonicalOrSelf}
+import support.path.{
+  hostText, hostTextAt, dirOf, baseOf, joinPath, canonicalOrSelf
+}
 import json.{
   Json(..),
   jArray,
@@ -1121,7 +1123,8 @@ writeReport : Option String -> String -> <IO> Bool
 writeReport None _ = True
 writeReport (Some p) body = match writeFile p body
   Err m =>
-    ePutStrLn "medaka gate run: could not write --report \{p}: \{hostText m}"
+    ePutStrLn
+      "medaka gate run: could not write --report \{p}: \{hostTextAt p m}"
     False
   Ok _ => True
 
@@ -1833,7 +1836,7 @@ pairedHeaderErrors p root g =
     []
   else match readFile (joinPath root g.run)
     Err m => [
-      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{hostText m}",
+      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{hostTextAt (joinPath root g.run) m}",
     ]
     Ok src => match becauseClasses p.tag (splitNl src)
       [] => [
@@ -2567,7 +2570,7 @@ nativeGradeErrors root g
     let path = joinPath root g.run
     match readFile path
       Err m => [
-        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{hostText m}",
+        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{hostTextAt path m}",
       ]
       Ok src =>
         let dir = dirOf path
@@ -3415,7 +3418,7 @@ reachPaths a = match a.pathsFrom
   Some f => match readFile f
     Err m =>
       ePutStrLn
-        "medaka gate reach: cannot read \{f} (\{hostText m}) — failing open to every project"
+        "medaka gate reach: cannot read \{f} (\{hostTextAt f m}) — failing open to every project"
       []
     Ok src => a.paths ++ nonBlankPaths (splitNl src)
 
@@ -3564,7 +3567,7 @@ ciOneRow root gates sh = match ciShardGates sh.name gates
   rowGates => match readFile (joinPath root sh.rationale)
     Err m =>
       Err
-        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostText m}"
+        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostTextAt (joinPath root sh.rationale) m}"
     Ok src => Ok (ciRowLines rowGates (dropTrailBlank (splitNl src)) sh)
 
 ciRowsLoop : String ->
@@ -3684,7 +3687,9 @@ ciWrite : String -> String -> String -> <IO> Unit
 ciWrite wfPath wfSrc out
   | out == wfSrc = putStr "medaka gate ci: \{wfPath} already up to date\n"
   | otherwise = match writeFile wfPath out
-    Err m => emit (Err "medaka gate ci: cannot write \{wfPath}: \{hostText m}")
+    Err m =>
+      emit
+        (Err "medaka gate ci: cannot write \{wfPath}: \{hostTextAt wfPath m}")
     Ok _ => putStr "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
 
 -- The first line at which the on-disk file and the regenerated text part
@@ -3737,7 +3742,9 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
       Err m => emit (Err (registryReadError "ci" m))
       Ok regSrc => match readFile wfPath
         Err m =>
-          emit (Err "medaka gate ci: cannot read \{wfPath}: \{hostText m}")
+          emit
+            (Err
+              "medaka gate ci: cannot read \{wfPath}: \{hostTextAt wfPath m}")
         Ok wfSrc => match ciNewText root regPath regSrc wfSrc
           Err m => emit (Err m)
           Ok out =>
@@ -3787,7 +3794,7 @@ balWrite regPath regSrc out head
     Err m =>
       emit
         (Err
-          "\{head}medaka gate balance: cannot write \{regPath}: \{hostText m}")
+          "\{head}medaka gate balance: cannot write \{regPath}: \{hostTextAt regPath m}")
     Ok _ =>
       putStr
         "\{head}medaka gate balance: rewrote the shard assignments in \{regPath}\n"
@@ -3831,7 +3838,7 @@ balCmdBody argv = match parseBalArgs argv BalArgs {
         Err m =>
           emit
             (Err
-              "medaka gate balance: cannot read cost baseline \{basePath}: \{hostText m}")
+              "medaka gate balance: cannot read cost baseline \{basePath}: \{hostTextAt basePath m}")
         Ok baseSrc =>
           let orcs = balGateOracles root regSrc
           let known = knownOracles root
@@ -3899,7 +3906,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
         Err m =>
           emit
             (Err
-              "medaka gate budget: cannot read cost baseline \{basePath}: \{hostText m}")
+              "medaka gate budget: cannot read cost baseline \{basePath}: \{hostTextAt basePath m}")
         Ok baseSrc =>
           emit
             (budgetOutput

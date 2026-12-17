@@ -324,7 +324,7 @@ import support.util.{
   reverseL,
   anyList,
 }
-import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf, hostTextAt}
 import support.stage_count.{forwardStageLines, stageExit, failWith}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
@@ -5735,7 +5735,8 @@ adoptTestPolicy a engines = match flagValue "--policy" a
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
     else match readFile path
-      Err reason => Err "cannot read the policy \{path}: \{reason}"
+      Err reason =>
+        Err "cannot read the policy \{path}: \{hostTextAt path reason}"
       Ok text => match readPolicy path text
         Err reason => Err "the policy \{reason}"
         Ok _ =>

@@ -667,7 +667,7 @@ main =
 
 ```medaka-expect
 hello
-Err "ENOENT: No such file or directory"
+Err "ENOENT: missing.txt: No such file or directory"
 ```
 
 `readFile` returns text, so a file that is not valid UTF-8 is an `Err`:

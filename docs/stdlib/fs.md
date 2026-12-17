@@ -22,8 +22,11 @@ helpers for tests that walk a directory of fixtures: `fixtureFiles`
 Every operation returns `Result String a`, with the host's error message
 in `Err`. A message may open with an error token, `E` and then upper-case
 letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
-`walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
+reads it. An operation on a path names it in its message, and the token
+stays first: `"ENOENT: <path>: No such file or directory"`. That holds for
+the primitives (`readFile`, `listDir`, `rename`, …) as for the operations
+built on them. A failed `rename` names its first path, and a failed
+`copyFile` the source until it has been read and the destination after.
 
 A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
 judged or any file is touched, and `fileExists` answers `False`.

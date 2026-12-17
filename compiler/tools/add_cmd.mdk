@@ -59,7 +59,7 @@ import support.char.{isHexDigit}
 import support.manifest.{
   ManifestLine(..), linesOfKey, manifestThere, readManifestAt
 }
-import support.path.{canonicalOrSelf, dirOf, hostText}
+import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
 import temp.{createFileIn}
 
 export
@@ -339,7 +339,7 @@ lockHeld file lock why =
   if fileExists lock then
     staleLock file lock
   else
-    "could not make the lock \{lock}: \{hostText why}"
+    "could not make the lock \{lock}: \{hostTextAt lock why}"
 
 -- The lock is a directory, so `rm` without `-r` does not remove it.
 staleLock : String -> String -> String
@@ -359,13 +359,13 @@ unlock lock = match removeDir lock
   Ok _ => ()
   Err why =>
     ePutStrLn
-      "medaka add: could not delete the lock \{lock}: \{hostText why}; delete it before the next medaka add"
+      "medaka add: could not delete the lock \{lock}: \{hostTextAt lock why}; delete it before the next medaka add"
 
 -- Edit [file] to hold `[key] = "[value]"`, judge it, fill the cache and judge
 -- again: the exit code, `add` having said why when it stopped.
 edited : String -> String -> String -> String -> String -> <IO> Int
 edited stdlibDir dir file key value = match readFile file
-  Err why => refuse "could not read \{file}: \{hostText why}"
+  Err why => refuse "could not read \{file}: \{hostTextAt file why}"
   Ok text =>
     match setDependencyLine text NewDep { ndName = key, ndValue = value }
       Err fault =>

@@ -1,4 +1,4 @@
-import support.path.{hostText, dirOf}
+import support.path.{hostTextAt, dirOf}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
 -- share, and `build`'s front-end gate, which the emitter child runs
@@ -284,7 +284,7 @@ writeGateAck _ = match getEnv gateAckEnv
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the gate acknowledgement to \{path}: \{hostText e}"
+        "error: could not write the gate acknowledgement to \{path}: \{hostTextAt path e}"
       stageExit 1
 
 export
@@ -418,7 +418,7 @@ writeDiagJson path cj =
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the diagnostics envelope to \{path}: \{hostText e}"
+        "error: could not write the diagnostics envelope to \{path}: \{hostTextAt path e}"
       stageExit 1
 
 -- The parent's read: (entry key, envelope), or `None` when the child wrote

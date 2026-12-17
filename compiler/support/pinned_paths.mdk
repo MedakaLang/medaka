@@ -21,7 +21,7 @@
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
-import support.path.{hostText, dirOf, canonicalOrSelf}
+import support.path.{hostTextAt, dirOf, canonicalOrSelf}
 import string.{lines, stripPrefix, trim}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
@@ -77,8 +77,9 @@ refusalAt target canon dir =
 
 listVerdict : String -> String -> String -> <IO> Option String
 listVerdict target canon dir =
-  match readFile "\{rootPrefix dir}\{pinnedListPath}"
-    Err e => Some (unreadableMessage target (hostText e))
+  let listPath = "\{rootPrefix dir}\{pinnedListPath}"
+  match readFile listPath
+    Err e => Some (unreadableMessage target (hostTextAt listPath e))
     Ok text =>
       if omHasKey (relativeTo dir canon) (pinnedSet (parsePinnedList text)) then
         Some (pinnedMessage target)
