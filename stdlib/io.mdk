@@ -12,7 +12,7 @@
    works directly. -}
 
 import core.{Debug, Display, Result, optionOr}
-import string.{lines}
+import string.{splitLines}
 
 -- # File permissions
 
@@ -56,25 +56,12 @@ inspect x = putStrLn (debug x)
 
 -- # Files
 
--- `string.lines` keeps the empty line a final newline produces and reads an
--- empty text as one empty line; `readLines` gives neither, so one final `\n`
--- is removed before the split.
-splitLines : String -> List String
--- lint-disable-next-line rule-stdlib-reimpl
-splitLines s =
-  let n = stringByteLength s
-  if n == 0 then
-    []
-  else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
-  else
-    lines s
-
 {- | The lines of a file, or `Err` with the host's message when the file
    cannot be read.
 
    Lines are split on `\n`, with a `\r` before it removed. A trailing
-   newline does not produce a final empty line. -}
+   newline does not produce a final empty line. `string.splitLines` reads
+   text already in hand, such as `readAll ()`, the same way. -}
 export
 readLines : (path : String) -> <FileRead path> Result String (List String)
 readLines path = map splitLines (readFile path)

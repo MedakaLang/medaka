@@ -1204,7 +1204,7 @@ subChars a lo hi =
 
    A `\r` before the `\n` is removed, so Windows line endings work too.
    Unlike `io.readLines`, this keeps the final empty line when `s` ends in
-   a newline.
+   a newline; `splitLines` drops it.
 
    > lines "a\nb\nc"
    ["a", "b", "c"]
@@ -1217,6 +1217,29 @@ lines : String -> List String
 lines s = match stringIndexOf "\n" s
   None => [stripCR s]
   Some _ => linesFrom s (stringByteLength s) 0
+
+{- | The lines of `s`, as a file's lines are read.
+
+   Lines are split on `\n`, with a `\r` before it removed. A final `\n`
+   ends the last line rather than starting an empty one, and the empty
+   string has no lines. `lines` keeps that final empty line.
+
+   > splitLines "a\r\nb\n"
+   ["a", "b"]
+   > splitLines "a\n\n"
+   ["a", ""]
+   > splitLines ""
+   [] -}
+export
+splitLines : String -> List String
+splitLines s =
+  let n = stringByteLength s
+  if n == 0 then
+    []
+  else if stringEndsWith "\n" s then
+    lines (stringSliceBytes 0 (n - 1) s)
+  else
+    lines s
 
 -- The lines from byte `start`.  The scan for each line end returns before the
 -- next line starts, so the call depth under `medaka run` is the line count,

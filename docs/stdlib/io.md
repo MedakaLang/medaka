@@ -93,7 +93,8 @@ The lines of a file, or `Err` with the host's message when the file
 cannot be read.
 
 Lines are split on `\n`, with a `\r` before it removed. A trailing
-newline does not produce a final empty line.
+newline does not produce a final empty line. `string.splitLines` reads
+text already in hand, such as `readAll ()`, the same way.
 
 ## Commands
 
