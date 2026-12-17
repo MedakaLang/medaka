@@ -1,8 +1,9 @@
 """Generate the Unicode 17.0 grapheme tables from the official UCD files.
 
-Pass a directory containing GraphemeBreakProperty.txt, emoji-data.txt and
-DerivedCoreProperties.txt. Each file is checked against its published copy.
-The output is written to stdout. The input files are available under
+Pass a directory containing GraphemeBreakProperty.txt, emoji-data.txt,
+DerivedCoreProperties.txt and EastAsianWidth.txt. Each file is checked against
+its published copy. The output is written to stdout; the committed module is
+that output after `medaka fmt --write`. The input files are available under
 https://www.unicode.org/Public/17.0.0/ucd/auxiliary/, emoji/, and ucd/.
 """
 from hashlib import sha256
@@ -15,6 +16,7 @@ hashes = {
     'GraphemeBreakProperty.txt': 'd6b51d1d2ae5c33b451b7ed994b48f1f4dc62b2272a5831e7fd418514a6bae89',
     'emoji-data.txt': '2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b',
     'DerivedCoreProperties.txt': '24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08',
+    'EastAsianWidth.txt': 'ea7ce50f3444a050333448dffef1cadd9325af55cbb764b4a2280faf52170a33',
 }
 for filename, expected in hashes.items():
     actual = sha256((source / filename).read_bytes()).hexdigest()
@@ -59,6 +61,25 @@ def parse(path, kind):
     return merged
 
 points = [0] * 0x110000
+
+# East_Asian_Width Wide or Fullwidth sets bit 7. Code points the file does not
+# list are N, except the unassigned ones of these ranges, which are W; a listed
+# row overrides that default.
+WIDE = 1 << 7
+for lo, hi in [(0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF),
+               (0x20000, 0x2FFFD), (0x30000, 0x3FFFD)]:
+    for cp in range(lo, hi + 1):
+        points[cp] |= WIDE
+for line in (source / 'EastAsianWidth.txt').read_text().splitlines():
+    parts = [x.strip() for x in line.split('#')[0].split(';')]
+    if len(parts) < 2:
+        continue
+    bounds = parts[0].split('..')
+    for cp in range(int(bounds[0], 16), int(bounds[-1], 16) + 1):
+        if parts[1] in ('W', 'F'):
+            points[cp] |= WIDE
+        else:
+            points[cp] &= ~WIDE
 for name, kind, shift in [
     ('GraphemeBreakProperty.txt', 'gcb', 0),
     ('emoji-data.txt', 'ep', 4),
@@ -196,7 +217,8 @@ findRangeInPage ranges code page = go pageStarts[page] (min (arrayLength ranges 
 {- | The encoded Unicode grapheme properties of a codepoint.
 
    Bits 0 through 3 hold Grapheme_Cluster_Break. Bit 4 is set for
-   Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break. -}
+   Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break. Bit 7 is
+   set when East_Asian_Width is Wide or Fullwidth. -}
 export
 properties : Int -> Int
 properties code =
@@ -225,6 +247,11 @@ extendedPictographic code = (properties code / 16) % 2 == 1
    None is 0, Consonant is 1, Extend is 2, and Linker is 3. -}
 export
 conjunctProperty : Int -> Int
-conjunctProperty code = properties code / 32
+conjunctProperty code = properties code / 32 % 4
+
+-- | Whether the codepoint's East_Asian_Width is Wide or Fullwidth.
+export
+eastAsianWide : Int -> Bool
+eastAsianWide code = properties code / 128 == 1
 '''
 sys.stdout.write(header + '\n'.join(chunks) + '\n' + functions)

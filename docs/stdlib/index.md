@@ -552,6 +552,9 @@ Filesystem helpers built on the host file primitives.
 Unicode extended grapheme clusters.
 
 - [`count`](grapheme.md#count): `String -> Int`
+- [`width`](grapheme.md#width): `String -> Int`
+- [`padLeft`](grapheme.md#padleft): `Int -> Char -> String -> String`
+- [`padRight`](grapheme.md#padright): `Int -> Char -> String -> String`
 - [`boundaries`](grapheme.md#boundaries): `String -> List Int`
 - [`fold`](grapheme.md#fold): `(a -> String -> <e> a) -> a -> String -> <e> a`
 - [`split`](grapheme.md#split): `String -> List String`
@@ -565,6 +568,7 @@ Unicode 17.0.0 grapheme break property tables.
 - [`graphemeProperty`](grapheme_data.md#graphemeproperty): `Int -> Int`
 - [`extendedPictographic`](grapheme_data.md#extendedpictographic): `Int -> Bool`
 - [`conjunctProperty`](grapheme_data.md#conjunctproperty): `Int -> Int`
+- [`eastAsianWide`](grapheme_data.md#eastasianwide): `Int -> Bool`
 
 ## [`hash_map`](hash_map.md)
 

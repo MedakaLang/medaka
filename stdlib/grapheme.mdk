@@ -11,12 +11,15 @@
    ASCII directly and otherwise decodes the input into an array of
    codepoints. `fold`, `boundaries`, and `split` each decode the input into
    an array. `count` allocates no list of clusters, while `fold` constructs
-   one string per cluster. -}
+   one string per cluster.
 
-import grapheme_data.{properties}
+   `width` measures the terminal columns a string takes, and `padLeft` and
+   `padRight` pad to a number of columns rather than codepoints. -}
+
+import grapheme_data.{eastAsianWide, properties}
 import array as A
 import seq as Seq
-import string.{toChars}
+import string.{repeat, toChars}
 
 -- ASCII has only three control classes and needs no Unicode table lookup.
 propertyOf : Int -> Int
@@ -112,7 +115,7 @@ foldStarts f initial chars =
         (SegmentState 0 0 0 0)
         (props % 16)
         (props / 16 % 2 == 1)
-        (props / 32)
+        (props / 32 % 4)
     foldStartsFrom f chars size 1 initialState (f 0 initial)
 
 foldStartsFrom : (Int -> a -> <e> a) ->
@@ -140,7 +143,7 @@ foldStartsFrom f chars size i0 state0 acc0 = snd (walk i0 size state0 acc0)
         let props = propertyOf cp
         let property = props % 16
         let pictographic = props / 16 % 2 == 1
-        let incb = props / 32
+        let incb = props / 32 % 4
         let next = advance state property pictographic incb
         let updated =
           if breakBefore state property pictographic incb then f i acc else acc
@@ -158,6 +161,93 @@ count text =
     size - stringCountOccurrences "\r\n" text
   else
     foldStarts (_ n => n + 1) 0 (toChars text)
+
+{- | The number of terminal columns a string takes.
+
+   Each grapheme cluster takes the columns of its first character: two when
+   that character's East Asian Width is Wide or Fullwidth, none for a control
+   character or a cluster that starts with a combining mark, and one
+   otherwise. A cluster holding the emoji variation selector U+FE0F, or a
+   pair of regional indicators (a flag), takes two. Ambiguous characters
+   take one. A tab is a control character, so expand tabs first where
+   they matter.
+
+   > width "abc"
+   3
+   > width "日本"
+   4
+   > width "e\u{0301}"
+   1
+   > width "🇺🇸 ❤\u{FE0F}"
+   5 -}
+export
+width : String -> Int
+width text =
+  if stringByteLength text == stringLength text then
+    asciiWidth (toChars text) 0 0
+  else
+    fold (n part => n + clusterWidth part) 0 text
+
+-- The columns of an ASCII string: one for each character that is not a control.
+asciiWidth : Array Char -> Int -> Int -> Int
+asciiWidth chars i n
+  | i >= arrayLength chars = n
+  | otherwise =
+    let code = charCode chars[i]
+    asciiWidth chars (i + 1) (if code < 32 || code == 127 then n else n + 1)
+
+-- The columns of one grapheme cluster.
+clusterWidth : String -> Int
+clusterWidth part =
+  let chars = toChars part
+  let first = charCode chars[0]
+  let property = propertyOf first % 16
+  if isControl property then
+    0
+  else if isSome (stringIndexOf "\u{FE0F}" part) || eastAsianWide first then
+    2
+  else if property == 5 then
+    min 2 (arrayLength chars)
+  else if property == 4 || property == 13 then
+    0
+  else
+    1
+
+{- | The string padded on the left with `c` until it takes `n` columns.
+
+   The padding character counts at its own width, and no copy is added that
+   would pass `n`. Unchanged when it already takes at least `n` columns.
+
+   > padLeft 6 '.' "日本"
+   "..日本" -}
+export
+padLeft : Int -> Char -> String -> String
+-- Counts columns where `string.padLeft` counts codepoints; the shared name
+-- is how a reader of either finds the other.
+-- lint-disable-next-line rule-stdlib-reimpl
+padLeft n c text = padding n c text ++ text
+
+{- | The string padded on the right with `c` until it takes `n` columns.
+
+   The padding character counts at its own width, and no copy is added that
+   would pass `n`. Unchanged when it already takes at least `n` columns.
+
+   > padRight 6 '.' "日本"
+   "日本.." -}
+export
+padRight : Int -> Char -> String -> String
+-- Counts columns where `string.padRight` counts codepoints; the shared name
+-- is how a reader of either finds the other.
+-- lint-disable-next-line rule-stdlib-reimpl
+padRight n c text = text ++ padding n c text
+
+-- The copies of `c` that bring `text` closest to `n` columns without passing it.
+padding : Int -> Char -> String -> String
+padding n c text =
+  let piece = charToStr c
+  let each = width piece
+  let short = n - width text
+  if each <= 0 || short < each then "" else repeat (short / each) piece
 
 -- List.reverse uses linear evaluator call depth. Building the result from
 -- an array in bounded ranges keeps the same order without that stack limit.
@@ -229,7 +319,7 @@ nextBreak text start =
       (SegmentState 0 0 0 0)
       (props % 16)
       (props / 16 % 2 == 1)
-      (props / 32)
+      (props / 32 % 4)
   scanWindows text (start + packed % 8) size initial 16
 
 scanWindows : String -> Int -> Int -> SegmentState -> Int -> Int
@@ -270,7 +360,7 @@ scanCluster text start end initial = walk start end initial
         let props = propertyOf (packed / 8)
         let property = props % 16
         let pictographic = props / 16 % 2 == 1
-        let incb = props / 32
+        let incb = props / 32 % 4
         if breakBefore state property pictographic incb then
           (offset, state, True)
         else
