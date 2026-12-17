@@ -22,6 +22,7 @@ import types.tc_mono.{
   findTvName,
   firstIdConflict,
   headIdConflict,
+  headTyconMono,
   headTyconNameMono,
   isPreludeOrigin,
   isUnboundTvar,
@@ -63,6 +64,7 @@ import types.repr.{
   ppTyAtom,
   tupleHeadTagTc,
 }
+import types.registry.{headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
   KeyEntry(..),
@@ -84,6 +86,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  orElseOpt,
   reverseL,
   setRefName,
   sortUniqS,
@@ -553,7 +556,6 @@ sameSpellingHint a b
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
 -- role, so the text names neither side as the position.
-export
 optionOfOtherHint : Mono -> Mono -> Option String
 optionOfOtherHint a b
   | isOptionOf a b || isOptionOf b a =
@@ -568,6 +570,27 @@ isOptionOf opt plain = match normalize opt
     TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
     _ => False
   _ => False
+
+-- One side is an `Array`, the other a `List`.  Their literals differ only by
+-- the bars, and `unify` has no expected/actual role, so the text shows both
+-- spellings and both conversions without naming a side as the position.
+arrayListHint : Mono -> Mono -> Option String
+arrayListHint a b
+  | builtinHeadIs "Array" a && builtinHeadIs "List" b
+    || builtinHeadIs "List" a && builtinHeadIs "Array" b =
+    Some
+      "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
+  | otherwise = None
+
+-- [t] is headed by the language's own type [name].
+builtinHeadIs : String -> Mono -> Bool
+builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
+
+-- A hint for a mismatch between two shapes that commonly stand in for each
+-- other: a value and its `Option`, an array and a list.
+export
+shapeMismatchHint : Mono -> Mono -> Option String
+shapeMismatchHint a b = orElseOpt (optionOfOtherHint a b) (arrayListHint a b)
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"

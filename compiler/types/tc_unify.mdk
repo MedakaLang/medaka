@@ -98,9 +98,9 @@ import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityTermTextIn,
   closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
   deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
-  indexRowMismatchMsg, joinMismatchMsg, optionOfOtherHint,
-  paramVarianceMismatchMsg, patternIndexMsg, renderFlatRow, residualFailureMsg,
-  sameSpellingHint, starSpelling
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
+  shapeMismatchHint, starSpelling
 }
 import types.effect_authority.{
   Authority(..),
@@ -1689,7 +1689,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           None
       None => match (
         argumentNote dyn a b,
-        orElseOpt (importedCalleeHelp dyn) (optionOfOtherHint a b),
+        orElseOpt (importedCalleeHelp dyn) (shapeMismatchHint a b),
       )
         (Some note, Some help) =>
           pushTypeErrorHelpFixAt

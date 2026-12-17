@@ -11,9 +11,9 @@ import types.tc_diag_text.{
   discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
   instanceQualifiersDifferMsg, kindName, locGoalKey, locKey, missingFieldMsg,
   noImplFoundMsg, optionOfOtherHint, ordinalWord, overAppliedMsg,
-  prependDiagOpt, quotedNames, renderCallArgs, renderKindArrow, starSpelling,
-  unboundVarMsg, undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg,
-  wideAnnotateHelp, writtenDiag
+  shapeMismatchHint, prependDiagOpt, quotedNames, renderCallArgs,
+  renderKindArrow, starSpelling, unboundVarMsg, undeclaredFieldMsg,
+  unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp, writtenDiag
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
@@ -38,6 +38,22 @@ test "a value and an Option of it are answered with the Option's remedies, eithe
     expectEqual None (optionOfOtherHint (tconBuiltin "Int") (optOf str)),
     expectEqual None (optionOfOtherHint str mine),
     expectEqual None (optionOfOtherHint str str),
+  ]
+
+test "an Array against a List names both literals and both conversions, either way round" =
+  let int = tconBuiltin "Int"
+  let arr = TApp (tconBuiltin "Array") int
+  let lst = TApp (tconBuiltin "List") int
+  let theirs = TApp (tconFrom (OriginModule "__user__") "Array") int
+  expectAll [
+    expectEqual
+      (Some
+        "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array")
+      (shapeMismatchHint arr lst),
+    expectEqual (shapeMismatchHint arr lst) (shapeMismatchHint lst arr),
+    expectEqual None (shapeMismatchHint theirs lst),
+    expectEqual None (shapeMismatchHint arr arr),
+    expectEqual None (shapeMismatchHint int lst),
   ]
 
 test "a field of a function says how a module's names are reached" =
