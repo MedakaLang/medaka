@@ -409,9 +409,9 @@ grantNote entries wide (label, line) =
   let whole = endsWith " = true" line
   match (whole, optionOr [] (lookup label wide), held)
     (True, names@(_ :: _), []) =>
-      "; \{signatureNote label names}; naming there only the values \{performers names} lets a narrower grant cover it"
+      "; \{signatureNote label names}; naming there only the values \{performers names} lets a narrower grant cover it, and so does naming the parameter that carries a value passed in, \{parameterForm label}"
     (True, names@(_ :: _), _) =>
-      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is"
+      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is; for a value passed in, name the parameter that carries it, \{parameterForm label}, and each call performs only the value it passes"
     (_, _, []) => ""
     (True, [], _) =>
       "; `\{label}` takes `true` because no narrower value covers what the program does"
@@ -424,6 +424,12 @@ signatureNote label names =
     [_] => "the signature of \{quoted} declares"
     _ => "the signatures of \{quoted} declare"
   "`\{label}` takes `true` because \{whose} `\{label}` with no argument, which is every value of it"
+
+-- The signature that ties the label to a parameter, as the stdlib's own
+-- externs do (`process.run : (program : String) -> <Exec program, …>`), for a
+-- binding that performs whatever value it is passed.
+parameterForm : String -> String
+parameterForm label = "`(p : String) -> <\{label} p>`"
 
 performers : List String -> String
 performers [name] = "`\{name}` performs"
