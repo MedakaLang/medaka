@@ -402,13 +402,11 @@ test "an interface another language names differently is answered with ours" = e
   [
     expectEqual
       [
-        "unknown interface `Show`; did you mean `Debug`?",
-        "unknown interface `Monad`; did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
+        "unknown interface `Show`\n  help: did you mean `Debug`?",
+        "unknown interface `Monad`\n  help: did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
         "unknown interface `Speak`",
       ]
-      (map
-        (n => ppResError (UnknownInterface n None))
-        ["Show", "Monad", "Speak"]),
+      (map (n => shown (UnknownInterface n None)) ["Show", "Monad", "Speak"]),
     expectEqual [] (filter ((bad, sug) => bad == sug) interfaceAliases),
   ]
 

@@ -1,5 +1,5 @@
 # META
-source_lines=7028
+source_lines=7037
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -491,6 +491,8 @@ resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownType n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (OrphanSignature n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnknownInterface n _) =
+  map (sug => (n, sug)) (lookupAssoc n interfaceAliases)
 resErrorDidYouMean _ = None
 
 -- The help of an error that carries a suggestion: the did-you-mean, then the
@@ -512,6 +514,7 @@ resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownConstructor _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice _ _ _ = ""
 
 -- True for a PrivateNameAccess, the one did-you-mean error whose location can
@@ -520,6 +523,15 @@ export
 resErrorIsPrivateName : ResError -> Bool
 resErrorIsPrivateName (PrivateNameAccess _ _ _ _) = True
 resErrorIsPrivateName _ = False
+
+-- True for an UnknownInterface. A constraint, superclass or impl head has no
+-- span of its own, so the error's location, when it has one, belongs to
+-- something beside the name, and a did-you-mean fix placed from it would
+-- rewrite other text.
+export
+resErrorLocIsNotTheName : ResError -> Bool
+resErrorLocIsNotTheName (UnknownInterface _ _) = True
+resErrorLocIsNotTheName _ = False
 
 -- The source span carried by a ResError (Stage B): consumed by diagnostics.mdk
 -- to position the Diag (was uniformly `None` pre-Stage-B).
@@ -4002,10 +4014,7 @@ ppResError (DuplicateDefinition "prelude interface" n _) =
   "`\{n}` is a prelude interface, and a program's interface cannot share its name; rename the interface"
 ppResError (DuplicateDefinition k n _) =
   "duplicate definition of `\{n}`; rename this \{k}"
-ppResError (UnknownInterface n _) = match lookupAssoc n interfaceAliases
-  Some sug =>
-    "unknown interface `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
-  None => "unknown interface `\{n}`"
+ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
 ppResError (TypeAsInterface n _) =
   "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 ppResError (MethodNotInInterface m i _) =
@@ -7058,6 +7067,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resErrorDidYouMean" ((PCon "UnknownConstructor" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
 (DFunDef false "resErrorDidYouMean" ((PCon "UnknownType" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
 (DFunDef false "resErrorDidYouMean" ((PCon "OrphanSignature" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
+(DFunDef false "resErrorDidYouMean" ((PCon "UnknownInterface" (PVar "n") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "sug")) (ETuple (EVar "n") (EVar "sug")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases"))))
 (DFunDef false "resErrorDidYouMean" (PWild) (EVar "None"))
 (DTypeSig true "resErrorHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "resErrorHelp" ((PVar "e")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "bad") (PVar "sug"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EVar "e")) (EVar "bad")) (EVar "sug"))))) (EApp (EVar "resErrorDidYouMean") (EVar "e"))))
@@ -7067,10 +7077,14 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownConstructor" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownType" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "PrivateNameAccess" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
+(DFunDef false "resSuggestionAdvice" ((PCon "UnknownInterface" PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" (PWild PWild PWild) (ELit (LString "")))
 (DTypeSig true "resErrorIsPrivateName" (TyFun (TyCon "ResError") (TyCon "Bool")))
 (DFunDef false "resErrorIsPrivateName" ((PCon "PrivateNameAccess" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "resErrorIsPrivateName" (PWild) (EVar "False"))
+(DTypeSig true "resErrorLocIsNotTheName" (TyFun (TyCon "ResError") (TyCon "Bool")))
+(DFunDef false "resErrorLocIsNotTheName" ((PCon "UnknownInterface" PWild PWild)) (EVar "True"))
+(DFunDef false "resErrorLocIsNotTheName" (PWild) (EVar "False"))
 (DTypeSig true "resErrorLoc" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "resErrorLoc" ((PCon "UnboundVariable" PWild (PVar "l") PWild)) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "UnboundVariableExported" PWild PWild (PVar "l"))) (EVar "l"))
@@ -7968,7 +7982,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PLit (LString "prelude constructor")) (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor"))))
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PLit (LString "prelude interface")) (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a prelude interface, and a program's interface cannot share its name; rename the interface"))))
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PVar "k") (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate definition of `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; rename this "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString ""))))
-(DFunDef false "ppResError" ((PCon "UnknownInterface" (PVar "n") PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases")) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))
+(DFunDef false "ppResError" ((PCon "UnknownInterface" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "TypeAsInterface" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"))))
 (DFunDef false "ppResError" ((PCon "MethodNotInInterface" (PVar "m") (PVar "i") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interface `")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "` has no method `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "ExternWithBody" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "extern `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` must not have a body"))))
@@ -8727,6 +8741,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resErrorDidYouMean" ((PCon "UnknownConstructor" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
 (DFunDef false "resErrorDidYouMean" ((PCon "UnknownType" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
 (DFunDef false "resErrorDidYouMean" ((PCon "OrphanSignature" (PVar "n") PWild (PCon "Some" (PVar "sug")))) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "sug"))))
+(DFunDef false "resErrorDidYouMean" ((PCon "UnknownInterface" (PVar "n") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sug")) (ETuple (EVar "n") (EVar "sug")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases"))))
 (DFunDef false "resErrorDidYouMean" (PWild) (EVar "None"))
 (DTypeSig true "resErrorHelp" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "resErrorHelp" ((PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "bad") (PVar "sug"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EApp (EVar "resSuggestionAdvice") (EVar "e")) (EVar "bad")) (EVar "sug"))))) (EApp (EVar "resErrorDidYouMean") (EVar "e"))))
@@ -8736,10 +8751,14 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownConstructor" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "UnknownType" PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" ((PCon "PrivateNameAccess" PWild PWild PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
+(DFunDef false "resSuggestionAdvice" ((PCon "UnknownInterface" PWild PWild) (PVar "bad") (PVar "sug")) (EApp (EApp (EVar "haskellNote") (EVar "bad")) (EVar "sug")))
 (DFunDef false "resSuggestionAdvice" (PWild PWild PWild) (ELit (LString "")))
 (DTypeSig true "resErrorIsPrivateName" (TyFun (TyCon "ResError") (TyCon "Bool")))
 (DFunDef false "resErrorIsPrivateName" ((PCon "PrivateNameAccess" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "resErrorIsPrivateName" (PWild) (EVar "False"))
+(DTypeSig true "resErrorLocIsNotTheName" (TyFun (TyCon "ResError") (TyCon "Bool")))
+(DFunDef false "resErrorLocIsNotTheName" ((PCon "UnknownInterface" PWild PWild)) (EVar "True"))
+(DFunDef false "resErrorLocIsNotTheName" (PWild) (EVar "False"))
 (DTypeSig true "resErrorLoc" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "resErrorLoc" ((PCon "UnboundVariable" PWild (PVar "l") PWild)) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "UnboundVariableExported" PWild PWild (PVar "l"))) (EVar "l"))
@@ -9637,7 +9656,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PLit (LString "prelude constructor")) (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor"))))
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PLit (LString "prelude interface")) (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a prelude interface, and a program's interface cannot share its name; rename the interface"))))
 (DFunDef false "ppResError" ((PCon "DuplicateDefinition" (PVar "k") (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate definition of `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; rename this "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString ""))))
-(DFunDef false "ppResError" ((PCon "UnknownInterface" (PVar "n") PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases")) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))
+(DFunDef false "ppResError" ((PCon "UnknownInterface" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown interface `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "TypeAsInterface" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"))))
 (DFunDef false "ppResError" ((PCon "MethodNotInInterface" (PVar "m") (PVar "i") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interface `")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "` has no method `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "ExternWithBody" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "extern `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` must not have a body"))))
