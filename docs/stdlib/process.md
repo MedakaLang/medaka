@@ -102,6 +102,26 @@ applies the same rules.
 
 Instances: `Eq`, `Debug`
 
+### `spawnOptions`
+
+```
+spawnOptions : SpawnOptions
+```
+
+The options a child starts from: no arguments, the working directory `/`,
+an empty environment, this program's own three streams, and this
+program's process group.
+
+Update the fields a launch needs:
+`{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+
+```medaka
+> spawnOptions.cwd
+"/"
+> spawnOptions.argv
+[]
+```
+
 ## Results
 
 ### `ProcessOperation`
@@ -253,7 +273,7 @@ Any other error is answered as it is.
 came from `checkStart`, which does not hold the options.
 
 ```medaka
-> display (launchPaths "/bin/true" (SpawnOptions { argv = [], cwd = "/no/such", env = [], stdin = Null, stdout = Null, stderr = Null, group = SameGroup }) (SpawnFailed Chdir 2 "child setup"))
+> display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
 "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory"
 ```
 

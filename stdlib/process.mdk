@@ -76,6 +76,29 @@ public export data SpawnOptions = SpawnOptions {
   group : GroupChoice,
 } deriving (Eq, Debug)
 
+{- | The options a child starts from: no arguments, the working directory `/`,
+   an empty environment, this program's own three streams, and this
+   program's process group.
+
+   Update the fields a launch needs:
+   `{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+
+   > spawnOptions.cwd
+   "/"
+   > spawnOptions.argv
+   [] -}
+export
+spawnOptions : SpawnOptions
+spawnOptions = SpawnOptions {
+  argv = [],
+  cwd = "/",
+  env = [],
+  stdin = Inherit,
+  stdout = Inherit,
+  stderr = Inherit,
+  group = SameGroup,
+}
+
 -- # Results
 
 {- | The step of an operation that failed, carried by `SpawnFailed` and
@@ -311,7 +334,7 @@ startResult named (Err (op, err, msg, Some ticket)) =
    `start` and `run` already name them; this is for a launch whose outcome
    came from `checkStart`, which does not hold the options.
 
-   > display (launchPaths "/bin/true" (SpawnOptions { argv = [], cwd = "/no/such", env = [], stdin = Null, stdout = Null, stderr = Null, group = SameGroup }) (SpawnFailed Chdir 2 "child setup"))
+   > display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
    "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
 export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError

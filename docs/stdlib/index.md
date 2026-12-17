@@ -1083,6 +1083,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`GroupChoice`](process.md#groupchoice): `data GroupChoice`
 - [`ProcessSignal`](process.md#processsignal): `data ProcessSignal`
 - [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions`
+- [`spawnOptions`](process.md#spawnoptions-1): `SpawnOptions`
 - [`ProcessOperation`](process.md#processoperation): `data ProcessOperation`
 - [`ProcessError`](process.md#processerror): `data ProcessError`
 - [`OutputStream`](process.md#outputstream): `data OutputStream`

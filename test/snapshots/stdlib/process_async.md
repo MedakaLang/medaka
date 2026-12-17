@@ -1,5 +1,5 @@
 # META
-source_lines=560
+source_lines=559
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -26,7 +26,7 @@ stages=DESUGAR,MARK
    ```medaka
    import async.{runAsync, spawnTask, await, liftIO}
    import process.{
-     SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+     spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
      dispose
    }
    import process_async.{
@@ -40,10 +40,9 @@ stages=DESUGAR,MARK
    capture script = runAsync (defer
      deadline <- after (seconds 10)
      let token = newCancelToken ()
-     let opts = SpawnOptions {
+     let opts = {
+       spawnOptions |
        argv = ["-c", script],
-       cwd = "/",
-       env = [],
        stdin = Null,
        stdout = Piped,
        stderr = Piped,
