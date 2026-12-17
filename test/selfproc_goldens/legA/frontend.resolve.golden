@@ -324,9 +324,11 @@ renderBinderSet : List String -> String
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
+resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
 resErrorSexp : ResError -> String
+resSuggestionAdvice : ResError -> String -> String -> String
 reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram

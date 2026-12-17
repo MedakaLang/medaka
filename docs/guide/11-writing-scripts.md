@@ -647,7 +647,8 @@ text
 
 Medaka has no `show`: the function is `debug`, which renders a value the way a
 program would write it, strings in quotes. `display` renders the plain text.
-Writing `show` gives `` unbound variable `show`; did you mean `debug`? (Haskell's `show` is `debug` in Medaka) ``.
+Writing `show` gives `` unbound variable `show` `` with the help
+`` did you mean `debug`? (Haskell's `show` is `debug` in Medaka) ``.
 
 ### Results are values, not statements
 
@@ -753,7 +754,8 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `list`, and reading a number from text is `string.toInt`, which gives an
   `Option Int`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
-  `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
+  `` unbound variable `concatMap` ``, with the help
+  `` did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
 The [library index](../stdlib/index.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
