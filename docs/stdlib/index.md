@@ -620,10 +620,12 @@ A persistent priority queue, smallest element first.
 
 - [`Heap`](heap.md#heap-1): `data Heap a  -- abstract: the constructors are not exported`
 - [`fromList`](heap.md#fromlist): `Ord a => List a -> Heap a`
-- [`push`](heap.md#push): `Ord a => a -> Heap a -> Heap a`
-- [`pop`](heap.md#pop): `Ord a => Heap a -> Option (a, Heap a)`
+- [`fromListBy`](heap.md#fromlistby): `(a -> a -> Ordering) -> List a -> Heap a`
+- [`emptyBy`](heap.md#emptyby): `(a -> a -> Ordering) -> Heap a`
+- [`push`](heap.md#push): `a -> Heap a -> Heap a`
+- [`pop`](heap.md#pop): `Heap a -> Option (a, Heap a)`
 - [`peek`](heap.md#peek): `Heap a -> Option a`
-- [`merge`](heap.md#merge): `Ord a => Heap a -> Heap a -> Heap a`
+- [`merge`](heap.md#merge): `Heap a -> Heap a -> Heap a`
 - [`size`](heap.md#size): `Heap a -> Int`
 
 ## [`hex`](hex.md)

@@ -7,12 +7,12 @@
 -- rows build their inputs in chunks and consume results with `fold` and
 -- `size` rather than with core walks over the whole list.
 
-import list.{Down(..), drop, head, replicate, sort, unfold}
+import list.{Down(..), drop, head, replicate, sort, sortBy, unfold}
 import test.{
   expectAll, expectEqual, expectFalse, expectNone, expectNotEqual, expectSome,
   expectTrue
 }
-import heap.{Heap, fromList, merge, peek, pop, push, size}
+import heap.{Heap, emptyBy, fromList, fromListBy, merge, peek, pop, push, size}
 
 -- # The reference reading
 
@@ -130,6 +130,42 @@ test "append merges and empty is its identity" =
     expectEqual a (a ++ empty),
   ]
 
+-- # A caller's comparison
+
+-- Largest first, and by distance from 10: two orders no `Ord` impl gives.
+downward : Int -> Int -> Ordering
+downward a b = compare b a
+
+nearTen : Int -> Int -> Ordering
+nearTen a b = compare (abs (a - 10)) (abs (b - 10))
+
+test "a heap built with a comparison keeps it through push and pop" =
+  let h = push 7 (push 0 (fromListBy downward [3, 9, 1]))
+  expectAll [
+    expectEqual [9, 7, 3, 1, 0] (drain h),
+    expectEqual (Some 9) (peek h),
+    expectEqual [9, 7, 3, 1, 0] (toList h),
+    expectEqual [3, 1] (drain (push 1 (push 3 (emptyBy downward)))),
+  ]
+
+test "merging heaps of different orders follows the first" = expectAll [
+  expectEqual
+    [9, 5, 4, 2, 1]
+    (drain (merge (fromListBy downward [1, 9]) (fromList [5, 2, 4]))),
+  expectEqual
+    [1, 2, 4, 5, 9]
+    (drain (merge (fromList [5, 2, 4]) (fromListBy downward [1, 9]))),
+  expectEqual
+    [11, 7, 14, 3]
+    (drain (merge (fromListBy nearTen [14, 3]) (fromListBy downward [11, 7]))),
+]
+
+test "an empty first heap gives the second heap's order" = expectAll [
+  expectEqual [9, 1] (drain (merge (fromList []) (fromListBy downward [1, 9]))),
+  expectEqual [9, 1] (drain (merge (fromListBy downward [1, 9]) (fromList []))),
+  expectEqual [9, 1] (drain (append empty (fromListBy downward [1, 9]))),
+]
+
 -- # Properties
 
 prop "toList is the sorted list" (xs : List Int) =
@@ -137,6 +173,13 @@ prop "toList is the sorted list" (xs : List Int) =
 
 prop "repeated pops give the sorted list" (xs : List Int) =
   drain (fromList xs) == sort xs
+
+prop "a comparison heap pops in that comparison's order" (xs : List Int) =
+  drain (fromListBy downward xs) == sortBy downward xs
+
+prop "merge keeps every element, in the nonempty first heap's order" (x : Int) (xs : List Int) (ys : List Int) =
+  drain (merge (fromListBy downward (x :: xs)) (fromList ys))
+    == sortBy downward (x :: xs ++ ys)
 
 prop "a heap built by pushes pops the sorted list" (xs : List Int) =
   drain (pushedAll xs) == sort xs

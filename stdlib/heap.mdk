@@ -9,7 +9,9 @@
 
    A heap is a value: every operation returns a new heap and leaves its
    argument alone, so popping an old version again gives the same answer.
-   A largest-first queue is a `Heap (Down a)`, with `list.Down`.
+   A largest-first queue is a `Heap (Down a)`, with `list.Down`. To order by
+   a comparison chosen at run time, build the heap with `fromListBy` or
+   `emptyBy`; `push` and `pop` keep the order the heap was built with.
    `empty` and `append` come from `Monoid` and `Semigroup`: the empty heap
    and `merge`. -}
 
@@ -17,16 +19,20 @@
 -- `Node rank element left right`. The rank of a tree is the length of its
 -- right spine, and every node keeps the rank of its left child at least the
 -- rank of its right child, so the right spine, along which `mergeT` walks,
--- has at most log2 (n + 1) nodes. The heap stores the element type's
--- comparison because `Foldable`'s methods cannot ask for `Ord a`, and an
--- ascending walk must compare. There is one `Ord` instance per type, so
--- every heap of a type stores the same comparison.
+-- has at most log2 (n + 1) nodes. The heap stores its comparison because
+-- `Foldable`'s methods cannot ask for `Ord a`, and an ascending walk must
+-- compare. `Natural` marks the element type's `compare`: there is one `Ord`
+-- instance per type, so two such heaps order alike and `merge` can join
+-- their trees. A caller's comparison cannot be compared with another, so
+-- `merge` pushes the second heap's elements instead.
 -- A walk over a whole heap runs under `loop`, which keeps the call depth
 -- logarithmic in the number of steps; a plain recursion over 100,000
 -- elements would overflow the evaluator's stack.
 
 {- | The heap type. Build one with `fromList`, `empty` or `push`. -}
-export data Heap a = Heap (a -> a -> Ordering) Int (Tree a)
+export data Heap a = Heap Origin (a -> a -> Ordering) Int (Tree a)
+
+data Origin = Natural | Given
 
 data Tree a = Leaf | Node Int a (Tree a) (Tree a)
 
@@ -89,7 +95,7 @@ foldStep cmp f (z, t) = match t
 
 -- The elements in ascending order, as an array.
 ascendingArray : Heap a -> Array a
-ascendingArray (Heap cmp n t) = match t
+ascendingArray (Heap _ cmp n t) = match t
   Leaf => arrayFromList []
   Node _ first _ _ =>
     let out = arrayMake n first
@@ -166,7 +172,7 @@ sameDone (Lockstep l _ ok) = not ok || isLeaf l
 -- Whether two heaps of equal size give equal elements at every position of
 -- their ascending walks. Stops at the first difference.
 sameAscending : (a -> a -> Bool) -> Heap a -> Heap a -> Bool
-sameAscending same (Heap ca _ ta) (Heap cb _ tb) =
+sameAscending same (Heap _ ca _ ta) (Heap _ cb _ tb) =
   let ended = loop sameDone (sameStep ca cb same) (Lockstep ta tb True)
   match ended
     Lockstep _ _ ok => ok
@@ -179,16 +185,37 @@ export
 fromList : Ord a => List a -> Heap a
 fromList xs =
   let arr = arrayFromList xs
-  Heap compare (arrayLength arr) (build compare arr 0 (arrayLength arr))
+  Heap Natural compare (arrayLength arr) (build compare arr 0 (arrayLength arr))
+
+{- | A heap holding the elements of a list, smallest first by `cmp`, in `O(n)`.
+
+   `cmp` must be a total order. Elements it ranks equal come out in an
+   unspecified order.
+
+   > toList (fromListBy (a b => compare b a) [3, 1, 2])
+   [3, 2, 1] -}
+export
+fromListBy : (a -> a -> Ordering) -> List a -> Heap a
+fromListBy cmp xs =
+  let arr = arrayFromList xs
+  Heap Given cmp (arrayLength arr) (build cmp arr 0 (arrayLength arr))
+
+{- | The empty heap ordered by `cmp`, smallest first.
+
+   > toList (push "bb" (push "a" (emptyBy (a b => compare (stringLength b) (stringLength a)))))
+   ["bb", "a"] -}
+export
+emptyBy : (a -> a -> Ordering) -> Heap a
+emptyBy cmp = Heap Given cmp 0 Leaf
 
 {- | Add an element, in `O(log n)`.
 
    > toList (push 0 (fromList [3, 1, 2]))
    [0, 1, 2, 3] -}
 export
-push : Ord a => a -> Heap a -> Heap a
-push x (Heap _ n t) =
-  Heap compare (n + 1) (mergeT compare (Node 1 x Leaf Leaf) t)
+push : a -> Heap a -> Heap a
+push x (Heap origin cmp n t) =
+  Heap origin cmp (n + 1) (mergeT cmp (Node 1 x Leaf Leaf) t)
 
 {- | The smallest element and the heap without it, or `None` when empty, in
    `O(log n)`.
@@ -198,10 +225,10 @@ push x (Heap _ n t) =
    > map (toList << snd) (pop (fromList [3, 1, 2]))
    Some [2, 3] -}
 export
-pop : Ord a => Heap a -> Option (a, Heap a)
-pop (Heap _ n t) = match t
+pop : Heap a -> Option (a, Heap a)
+pop (Heap origin cmp n t) = match t
   Leaf => None
-  Node _ x l r => Some (x, Heap compare (n - 1) (mergeT compare l r))
+  Node _ x l r => Some (x, Heap origin cmp (n - 1) (mergeT cmp l r))
 
 {- | The smallest element, or `None` when empty, in `O(1)`.
 
@@ -209,18 +236,25 @@ pop (Heap _ n t) = match t
    Some 1 -}
 export
 peek : Heap a -> Option a
-peek (Heap _ _ t) = match t
+peek (Heap _ _ _ t) = match t
   Leaf => None
   Node _ x _ _ => Some x
 
 {- | A heap holding the elements of both, in `O(log n)`.
 
+   The result is ordered like the first heap, or like the second when the
+   first is empty. When either was built with `fromListBy` or `emptyBy`,
+   the second heap's elements are pushed one at a time, in `O(m log n)`.
+
    > toList (merge (fromList [1, 4]) (fromList [2, 3]))
    [1, 2, 3, 4] -}
 export
-merge : Ord a => Heap a -> Heap a -> Heap a
-merge (Heap _ n1 t1) (Heap _ n2 t2) =
-  Heap compare (n1 + n2) (mergeT compare t1 t2)
+merge : Heap a -> Heap a -> Heap a
+merge (Heap Natural cmp n1 t1) (Heap Natural _ n2 t2) =
+  Heap Natural cmp (n1 + n2) (mergeT cmp t1 t2)
+merge first second
+  | size first == 0 = second
+  | otherwise = fold (h x => push x h) first second
 
 {- | The number of elements, in `O(1)`.
 
@@ -228,7 +262,7 @@ merge (Heap _ n1 t1) (Heap _ n2 t2) =
    3 -}
 export
 size : Heap a -> Int
-size (Heap _ n _) = n
+size (Heap _ _ n _) = n
 
 {- | `fold` and `toList` visit the elements from smallest to largest, and
    `foldRight` combines from the largest down. `foldUntil` walks upward and
@@ -239,12 +273,12 @@ size (Heap _ n _) = n
    > foldRight (x acc => acc * 10 + x) 0 (fromList [3, 1, 2])
    321 -}
 export impl Foldable Heap where
-  fold f z (Heap cmp _ t) =
+  fold f z (Heap _ cmp _ t) =
     fst (loop (st => isLeaf (snd st)) (foldStep cmp f) (z, t))
   foldRight f z h = foldDescending f z (ascendingArray h)
   foldMap f h =
     foldDescending (x acc => append (f x) acc) empty (ascendingArray h)
-  foldUntil f z (Heap cmp _ t) =
+  foldUntil f z (Heap _ cmp _ t) =
     match loop isStopped (untilStep cmp f) (Going z t)
       Going result _ => result
       Stopped result => result
@@ -290,4 +324,4 @@ export impl Semigroup (Heap a) requires Ord a where
    > size (empty : Heap Int)
    0 -}
 export impl Monoid (Heap a) requires Ord a where
-  empty = Heap compare 0 Leaf
+  empty = Heap Natural compare 0 Leaf

@@ -1,5 +1,5 @@
 # META
-source_lines=359
+source_lines=402
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/heap.mdk`.
@@ -11,12 +11,12 @@ stages=DESUGAR,MARK
 -- rows build their inputs in chunks and consume results with `fold` and
 -- `size` rather than with core walks over the whole list.
 
-import list.{Down(..), drop, head, replicate, sort, unfold}
+import list.{Down(..), drop, head, replicate, sort, sortBy, unfold}
 import test.{
   expectAll, expectEqual, expectFalse, expectNone, expectNotEqual, expectSome,
   expectTrue
 }
-import heap.{Heap, fromList, merge, peek, pop, push, size}
+import heap.{Heap, emptyBy, fromList, fromListBy, merge, peek, pop, push, size}
 
 -- # The reference reading
 
@@ -134,6 +134,42 @@ test "append merges and empty is its identity" =
     expectEqual a (a ++ empty),
   ]
 
+-- # A caller's comparison
+
+-- Largest first, and by distance from 10: two orders no `Ord` impl gives.
+downward : Int -> Int -> Ordering
+downward a b = compare b a
+
+nearTen : Int -> Int -> Ordering
+nearTen a b = compare (abs (a - 10)) (abs (b - 10))
+
+test "a heap built with a comparison keeps it through push and pop" =
+  let h = push 7 (push 0 (fromListBy downward [3, 9, 1]))
+  expectAll [
+    expectEqual [9, 7, 3, 1, 0] (drain h),
+    expectEqual (Some 9) (peek h),
+    expectEqual [9, 7, 3, 1, 0] (toList h),
+    expectEqual [3, 1] (drain (push 1 (push 3 (emptyBy downward)))),
+  ]
+
+test "merging heaps of different orders follows the first" = expectAll [
+  expectEqual
+    [9, 5, 4, 2, 1]
+    (drain (merge (fromListBy downward [1, 9]) (fromList [5, 2, 4]))),
+  expectEqual
+    [1, 2, 4, 5, 9]
+    (drain (merge (fromList [5, 2, 4]) (fromListBy downward [1, 9]))),
+  expectEqual
+    [11, 7, 14, 3]
+    (drain (merge (fromListBy nearTen [14, 3]) (fromListBy downward [11, 7]))),
+]
+
+test "an empty first heap gives the second heap's order" = expectAll [
+  expectEqual [9, 1] (drain (merge (fromList []) (fromListBy downward [1, 9]))),
+  expectEqual [9, 1] (drain (merge (fromListBy downward [1, 9]) (fromList []))),
+  expectEqual [9, 1] (drain (append empty (fromListBy downward [1, 9]))),
+]
+
 -- # Properties
 
 prop "toList is the sorted list" (xs : List Int) =
@@ -141,6 +177,13 @@ prop "toList is the sorted list" (xs : List Int) =
 
 prop "repeated pops give the sorted list" (xs : List Int) =
   drain (fromList xs) == sort xs
+
+prop "a comparison heap pops in that comparison's order" (xs : List Int) =
+  drain (fromListBy downward xs) == sortBy downward xs
+
+prop "merge keeps every element, in the nonempty first heap's order" (x : Int) (xs : List Int) (ys : List Int) =
+  drain (merge (fromListBy downward (x :: xs)) (fromList ys))
+    == sortBy downward (x :: xs ++ ys)
 
 prop "a heap built by pushes pops the sorted list" (xs : List Int) =
   drain (pushedAll xs) == sort xs
@@ -363,9 +406,9 @@ test "a heap of Down of 100000 elements pops the largest first" =
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "unfold" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "sortBy" false) (mem "unfold" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
-(DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "fromList" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
+(DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "emptyBy" false) (mem "fromList" false) (mem "fromListBy" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
 (DTypeSig false "drain" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "drain" () (EApp (EVar "unfold") (EVar "pop")))
 (DTypeSig false "pushedAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Heap") (TyCon "Int"))))
@@ -382,8 +425,17 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "heaps with different contents are not equal" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4))))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EVar "empty")) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2))))))))
 (DTest false "a heap of Down pops the largest first" (EBlock (DoLet false false (PVar "h") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "Down")) (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 5)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Down") (ELit (LInt 5))))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Down") (ELit (LInt 5))) (EApp (EVar "Down") (ELit (LInt 4))) (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 1))))) (EApp (EVar "toList") (EVar "h"))) (EApp (EVar "expectSome") (EApp (EVar "pop") (EVar "h"))))))))
 (DTest false "append merges and empty is its identity" (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 1))))) (DoLet false false (PVar "b") (EApp (EVar "fromList") (EListLit (ELit (LInt 4)) (ELit (LInt 2))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "toList") (EBinOp "++" (EVar "a") (EVar "b")))) (EApp (EApp (EVar "expectEqual") (EVar "a")) (EBinOp "++" (EVar "empty") (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EVar "a")) (EBinOp "++" (EVar "a") (EVar "empty"))))))))
+(DTypeSig false "downward" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
+(DFunDef false "downward" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EVar "b")) (EVar "a")))
+(DTypeSig false "nearTen" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
+(DFunDef false "nearTen" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "abs") (EBinOp "-" (EVar "a") (ELit (LInt 10))))) (EApp (EVar "abs") (EBinOp "-" (EVar "b") (ELit (LInt 10))))))
+(DTest false "a heap built with a comparison keeps it through push and pop" (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "push") (ELit (LInt 7))) (EApp (EApp (EVar "push") (ELit (LInt 0))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 7)) (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "drain") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 9)))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 7)) (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "toList") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "push") (ELit (LInt 1))) (EApp (EApp (EVar "push") (ELit (LInt 3))) (EApp (EVar "emptyBy") (EVar "downward")))))))))))
+(DTest false "merging heaps of different orders follows the first" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 2)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 2)) (ELit (LInt 4))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 9)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 2)) (ELit (LInt 4))))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 11)) (ELit (LInt 7)) (ELit (LInt 14)) (ELit (LInt 3)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "nearTen")) (EListLit (ELit (LInt 14)) (ELit (LInt 3))))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 11)) (ELit (LInt 7))))))))))
+(DTest false "an empty first heap gives the second heap's order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EListLit))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))) (EApp (EVar "fromList") (EListLit))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "append") (EVar "empty")) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))))))
 (DProp false "toList is the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
 (DProp false "repeated pops give the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
+(DProp false "a comparison heap pops in that comparison's order" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EVar "xs"))) (EApp (EApp (EVar "sortBy") (EVar "downward")) (EVar "xs"))))
+(DProp false "merge keeps every element, in the nonempty first heap's order" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EApp (EVar "fromList") (EVar "ys")))) (EApp (EApp (EVar "sortBy") (EVar "downward")) (EBinOp "::" (EVar "x") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DProp false "a heap built by pushes pops the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EVar "pushedAll") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
 (DProp false "push adds one element" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "push") (EVar "x")) (EApp (EVar "fromList") (EVar "xs")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "toList") (EVar "h")) (EApp (EVar "sort") (EBinOp "::" (EVar "x") (EVar "xs")))) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (EBinOp "+" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 1))))))))
 (DProp false "merge is the sorted concatenation" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "fromList") (EVar "ys")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "toList") (EVar "h")) (EApp (EVar "sort") (EBinOp "++" (EVar "xs") (EVar "ys")))) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (EBinOp "+" (EApp (EVar "length") (EVar "xs")) (EApp (EVar "length") (EVar "ys"))))))))
@@ -432,9 +484,9 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "a heap of Down of 100000 elements pops the largest first" (EBlock (DoLet false false (PVar "h") (EApp (EVar "fromList") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EVar "Down") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Down") (EVar "big")))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EVar "h"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "unfold" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "sortBy" false) (mem "unfold" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
-(DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "fromList" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
+(DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "emptyBy" false) (mem "fromList" false) (mem "fromListBy" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
 (DTypeSig false "drain" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "drain" () (EApp (EVar "unfold") (EVar "pop")))
 (DTypeSig false "pushedAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Heap") (TyCon "Int"))))
@@ -451,8 +503,17 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "heaps with different contents are not equal" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4))))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EMethodRef "empty")) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2))))))))
 (DTest false "a heap of Down pops the largest first" (EBlock (DoLet false false (PVar "h") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "Down")) (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 5)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Down") (ELit (LInt 5))))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Down") (ELit (LInt 5))) (EApp (EVar "Down") (ELit (LInt 4))) (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 1))))) (EApp (EMethodRef "toList") (EVar "h"))) (EApp (EVar "expectSome") (EApp (EVar "pop") (EVar "h"))))))))
 (DTest false "append merges and empty is its identity" (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 1))))) (DoLet false false (PVar "b") (EApp (EVar "fromList") (EListLit (ELit (LInt 4)) (ELit (LInt 2))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EBinOp "++" (EVar "a") (EVar "b")))) (EApp (EApp (EVar "expectEqual") (EVar "a")) (EBinOp "++" (EMethodRef "empty") (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EVar "a")) (EBinOp "++" (EVar "a") (EMethodRef "empty"))))))))
+(DTypeSig false "downward" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
+(DFunDef false "downward" ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EVar "b")) (EVar "a")))
+(DTypeSig false "nearTen" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
+(DFunDef false "nearTen" ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EMethodRef "abs") (EBinOp "-" (EVar "a") (ELit (LInt 10))))) (EApp (EMethodRef "abs") (EBinOp "-" (EVar "b") (ELit (LInt 10))))))
+(DTest false "a heap built with a comparison keeps it through push and pop" (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "push") (ELit (LInt 7))) (EApp (EApp (EVar "push") (ELit (LInt 0))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 7)) (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "drain") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 9)))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 7)) (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EMethodRef "toList") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "push") (ELit (LInt 1))) (EApp (EApp (EVar "push") (ELit (LInt 3))) (EApp (EVar "emptyBy") (EVar "downward")))))))))))
+(DTest false "merging heaps of different orders follows the first" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 2)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))) (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 2)) (ELit (LInt 4))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 9)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 2)) (ELit (LInt 4))))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 11)) (ELit (LInt 7)) (ELit (LInt 14)) (ELit (LInt 3)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "nearTen")) (EListLit (ELit (LInt 14)) (ELit (LInt 3))))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 11)) (ELit (LInt 7))))))))))
+(DTest false "an empty first heap gives the second heap's order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EListLit))) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))) (EApp (EVar "fromList") (EListLit))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 9)) (ELit (LInt 1)))) (EApp (EVar "drain") (EApp (EApp (EMethodRef "append") (EMethodRef "empty")) (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EListLit (ELit (LInt 1)) (ELit (LInt 9))))))))))
 (DProp false "toList is the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
 (DProp false "repeated pops give the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
+(DProp false "a comparison heap pops in that comparison's order" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EVar "xs"))) (EApp (EApp (EVar "sortBy") (EVar "downward")) (EVar "xs"))))
+(DProp false "merge keeps every element, in the nonempty first heap's order" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EApp (EVar "merge") (EApp (EApp (EVar "fromListBy") (EVar "downward")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EApp (EVar "fromList") (EVar "ys")))) (EApp (EApp (EVar "sortBy") (EVar "downward")) (EBinOp "::" (EVar "x") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DProp false "a heap built by pushes pops the sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "drain") (EApp (EVar "pushedAll") (EVar "xs"))) (EApp (EVar "sort") (EVar "xs"))))
 (DProp false "push adds one element" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "push") (EVar "x")) (EApp (EVar "fromList") (EVar "xs")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "toList") (EVar "h")) (EApp (EVar "sort") (EBinOp "::" (EVar "x") (EVar "xs")))) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (EBinOp "+" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 1))))))))
 (DProp false "merge is the sorted concatenation" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EApp (EVar "merge") (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "fromList") (EVar "ys")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "toList") (EVar "h")) (EApp (EVar "sort") (EBinOp "++" (EVar "xs") (EVar "ys")))) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (EBinOp "+" (EApp (EMethodRef "length") (EVar "xs")) (EApp (EMethodRef "length") (EVar "ys"))))))))
