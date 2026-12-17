@@ -15,6 +15,7 @@ import tools.printer.{
   escStringLit,
   escapeByteLit,
   escapeCharLit,
+  defRhsToLexableString,
   exprToLexableString,
   hiddenAlone,
 }
@@ -394,6 +395,47 @@ propBodyText : String -> String
 propBodyText src = match parse src
   [DProp _ _ _ body] => exprToLexableString body
   _ => panic "propBodyText: expected one prop"
+
+-- The probe spells a prop as a definition: a head and the body's right-hand
+-- side, its `where` block included.
+propDefText : String -> String
+propDefText src = match parse src
+  [DProp _ _ _ body] => "g x" ++ defRhsToLexableString body
+  _ => panic "propDefText: expected one prop"
+
+test "a where of several bindings, or of a value, stays a where in the probe" =
+  let forward =
+    propDefText
+      (join "\n" [
+        "prop \"p\" (x : Int) = first x == x",
+        "  where",
+        "    first y = second y",
+        "    second y = y",
+        "",
+      ])
+  let value =
+    propDefText
+      (join "\n" [
+        "prop \"p\" (x : Int) =",
+        "  let n = length tree",
+        "  n >= 0",
+        "  where",
+        "    tree = [x]",
+        "",
+      ])
+  expectEach [
+    ("the group keeps its where", expectTrue (contains "\n  where\n" forward)),
+    ("the group takes no let rec", expectFalse (contains "let rec" forward)),
+    (
+      "the forward reference parses",
+      expectTrue (isSome (parseWithPositionsOpt "\{forward}\n")),
+    ),
+    ("the value takes no let rec", expectFalse (contains "let rec" value)),
+    (
+      "the value binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "\{value}\n")),
+    ),
+  ]
 
 -- A `where` over a block body: after `in` a block does not open, so the binding
 -- becomes the block's first statement.

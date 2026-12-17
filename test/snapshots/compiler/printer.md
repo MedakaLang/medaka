@@ -1,5 +1,5 @@
 # META
-source_lines=3242
+source_lines=3250
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -3135,6 +3135,14 @@ export
 exprToLexableString : Expr -> String
 exprToLexableString e = spellGenerated (exprToString e)
 
+-- The right-hand side of a top-level definition, ` = body` with its `where`
+-- block, for text the lexer reads again.  The bindings of a `where` see each
+-- other and may bind values, which nested `let rec … in` cannot say, so a body
+-- that carries one is printed as a definition's, not as an expression.
+export
+defRhsToLexableString : Expr -> String
+defRhsToLexableString e = spellGenerated (render (printDefRhs e))
+
 spellGenerated : String -> String
 spellGenerated text =
   let (pieces, rest) = generatedPieces text
@@ -4298,6 +4306,8 @@ effAxesDoc axes =
 (DFunDef false "exprToString" ((PVar "e")) (EApp (EVar "render") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e"))))
 (DTypeSig true "exprToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "exprToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "exprToString") (EVar "e"))))
+(DTypeSig true "defRhsToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
+(DFunDef false "defRhsToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "render") (EApp (EVar "printDefRhs") (EVar "e")))))
 (DTypeSig false "spellGenerated" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PTuple (PVar "pieces") (PVar "rest")) (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EBinOp "++" (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces"))) (EVar "rest"))))))))
 (DTypeSig false "freshNamePrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
@@ -5375,6 +5385,8 @@ effAxesDoc axes =
 (DFunDef false "exprToString" ((PVar "e")) (EApp (EVar "render") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e"))))
 (DTypeSig true "exprToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "exprToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "exprToString") (EVar "e"))))
+(DTypeSig true "defRhsToLexableString" (TyFun (TyCon "Expr") (TyCon "String")))
+(DFunDef false "defRhsToLexableString" ((PVar "e")) (EApp (EVar "spellGenerated") (EApp (EVar "render") (EApp (EVar "printDefRhs") (EVar "e")))))
 (DTypeSig false "spellGenerated" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "spellGenerated" ((PVar "text")) (EBlock (DoLet false false (PTuple (PVar "pieces") (PVar "rest")) (EApp (EVar "generatedPieces") (EVar "text"))) (DoLet false false (PVar "names") (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "pieces")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EVar "text") (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "spellings") (EApp (EApp (EVar "freshNamePrefix") (ELit (LInt 0))) (EVar "text"))) (ELit (LInt 0))) (EVar "names"))) (DoExpr (EBinOp "++" (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EApp (EVar "spellPiece") (EVar "spelled"))) (EVar "pieces"))) (EVar "rest"))))))))
 (DTypeSig false "freshNamePrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
