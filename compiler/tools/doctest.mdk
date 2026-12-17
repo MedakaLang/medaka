@@ -29,7 +29,7 @@ import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
 import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
-import string.{repeat, trimAscii}
+import string.{indexOf, repeat, trimAscii}
 import list.{dropWhileEnd, takeWhile}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -172,15 +172,30 @@ doctestFailSuffix result
     " (\{intToString (runFailed result)} failed, \{intToString (runErrors result)} errors)"
   | otherwise = ""
 
+-- An error of several lines that an earlier example already printed, as a file
+-- whose doctests do not build gives each of them, is printed once and then
+-- named by that example's line, as the test phase does.
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
-printDoctestDetails _ [] = ()
-printDoctestDetails target ((ex, res) :: rest) =
-  printDoctestOne target ex res
-  printDoctestDetails target rest
+printDoctestDetails target results = go None results
+  where
+    go _ [] = ()
+    go told ((ex, res) :: rest) =
+      printDoctestOne target told ex res
+      go (nextTold told ex res) rest
 
-printDoctestOne : String -> Example -> ExResult -> <IO> Unit
-printDoctestOne target ex res =
+-- The first error of several lines and the line of its example.
+nextTold : Option (String, Int) -> Example -> ExResult -> Option (String, Int)
+nextTold None ex (Errored msg) =
+  if isSome (indexOf "\n" msg) then Some (msg, exampleLine ex) else None
+nextTold told _ _ = told
+
+printDoctestOne : String ->
+  Option (String, Int) ->
+  Example ->
+  ExResult ->
+  <IO> Unit
+printDoctestOne target told ex res =
   let loc = "\{target}:\{intToString (exampleLine ex)}"
   match res
     Pass _ _ => putStrLn "  ok   \{loc}: \{exampleLabel ex}"
@@ -190,7 +205,11 @@ printDoctestOne target ex res =
       putStrLn ("         actual: " ++ actual)
     Errored msg =>
       putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
-      putStrLn ("        " ++ msg)
+      match told
+        Some (shown, line) if shown == msg =>
+          putStrLn
+            "        the same error as \{target}:\{intToString line}, above"
+        _ => putStrLn ("        " ++ msg)
 
 -- ── small string helpers (compiler avoids the stdlib) ──────────────────────
 

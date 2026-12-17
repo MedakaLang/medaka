@@ -3160,6 +3160,8 @@ parseFunOrSig pub = defer
       skipNewlines
       deferPure (DFunDef pub name params (EGuards [arm]) site noBinderId)
     TIf => failP clauseGuardIf
+    TRec => fatalP (reservedKeywordMsg "rec")
+    TLet => fatalP (reservedKeywordMsg "let")
     _ => failP "expected `:` or `=` after the definition head"
 
 -- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
@@ -4673,6 +4675,8 @@ whereBindRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (name, pats, EGuards [arm])
 whereBindRest _ _ TIf = failP clauseGuardIf
+whereBindRest _ _ TRec = fatalP (reservedKeywordMsg "rec")
+whereBindRest _ _ TLet = fatalP (reservedKeywordMsg "let")
 whereBindRest _ _ _ = failP "expected a body for the `where` binding"
 
 -- group CONSECUTIVE same-name bindings into one LetBind (mirrors the reference
