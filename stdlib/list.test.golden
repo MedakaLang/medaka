@@ -152,16 +152,20 @@ running doctests in stdlib/list.mdk
   ok   stdlib/list.mdk:1390: zip3 [1, 2, 3] [4, 5] [6]
   ok   stdlib/list.mdk:1398: zipWith (x y => x + y) [1, 2, 3] [10, 20, 30]
   ok   stdlib/list.mdk:1406: zipWith (x y => x * y) [1, 2, 3, 4] [10, 20]
-  ok   stdlib/list.mdk:1413: zip4 [1, 2] [3, 4] [5, 6] [7, 8]
-  ok   stdlib/list.mdk:1423: zip4 [1, 2] [3] [5, 6] [7, 8]
-  ok   stdlib/list.mdk:1430: zipWith3 (x y z => x + y + z) [1, 2] [10, 20] [100, 200]
-  ok   stdlib/list.mdk:1439: zipWith3 (x y z => x + y + z) [1, 2, 3] [10, 20] [100]
-  ok   stdlib/list.mdk:1444: unzip [(1, 2), (3, 4)]
-  ok   stdlib/list.mdk:1451: unzip ([] : List (Int, Int))
-  ok   stdlib/list.mdk:1456: unzip3 [(1, 2, 3), (4, 5, 6)]
-  ok   stdlib/list.mdk:1464: unzip3 ([] : List (Int, Int, Int))
+  ok   stdlib/list.mdk:1412: zipExact [1, 2] ["a", "b"]
+  ok   stdlib/list.mdk:1414: zipExact [1, 2, 3] ["a", "b"]
+  ok   stdlib/list.mdk:1426: zipWithExact (x y => x + y) [1, 2] [10, 20]
+  ok   stdlib/list.mdk:1428: zipWithExact (x y => x + y) [1] [10, 20]
+  ok   stdlib/list.mdk:1439: zip4 [1, 2] [3, 4] [5, 6] [7, 8]
+  ok   stdlib/list.mdk:1449: zip4 [1, 2] [3] [5, 6] [7, 8]
+  ok   stdlib/list.mdk:1456: zipWith3 (x y z => x + y + z) [1, 2] [10, 20] [100, 200]
+  ok   stdlib/list.mdk:1465: zipWith3 (x y z => x + y + z) [1, 2, 3] [10, 20] [100]
+  ok   stdlib/list.mdk:1470: unzip [(1, 2), (3, 4)]
+  ok   stdlib/list.mdk:1477: unzip ([] : List (Int, Int))
+  ok   stdlib/list.mdk:1482: unzip3 [(1, 2, 3), (4, 5, 6)]
+  ok   stdlib/list.mdk:1490: unzip3 ([] : List (Int, Int, Int))
 
-stdlib/list.mdk: 161/161 passed
+stdlib/list.mdk: 165/165 passed
 Testing "reverse is an involution" [eval] ... OK (100 tests passed)
 Testing "take n ++ drop n recovers the list" [eval] ... OK (100 tests passed)
 Testing "splitAt agrees with take/drop" [eval] ... OK (100 tests passed)
@@ -195,4 +199,4 @@ Testing "isSorted agrees with isSortedBy (<=)" [eval] ... OK (100 tests passed)
 
 stdlib/list.mdk: properties 30/30 passed
 
-stdlib/list.mdk: total 191/191 passed
+stdlib/list.mdk: total 195/195 passed
