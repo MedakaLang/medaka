@@ -1,5 +1,5 @@
 # META
-source_lines=1348
+source_lines=1506
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -8,10 +8,10 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
-  fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
-  walkFilesLenient, walkFilesSkipping
+  FileKind(..), WalkProblem(..), copyFile, copyTree, editFile, entryKind,
+  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
+  mkdirAllDurably, namePath, replaceDurably, replaceDurablyBytes, stat, walkDir,
+  walkFiles, walkFilesLenient, walkFilesSkipping, walkTree
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -1350,12 +1350,170 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
       expectEqual (Ok "v1") (readFile target),
       expectEqual (Ok ownerOnlyMode) (fileMode target),
     ])
+
+-- # walkTree
+
+-- `tree/`, a directory holding `file.txt`, `dir/inner.txt`, `lnfile` (a link to
+-- the file), `lndir` (a link to the directory), `dangling` (a link to nothing)
+-- and `dir/up` (a link to its own parent).
+buildTreeKinds : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+buildTreeKinds root = do
+  () <- mkdirAll (joinPath root "tree/dir")
+  () <- writeFile (joinPath root "tree/file.txt") "x"
+  () <- writeFile (joinPath root "tree/dir/inner.txt") "i"
+  _ <- runVerb "ln" ["-s", "file.txt", joinPath root "tree/lnfile"]
+  _ <- runVerb "ln" ["-s", "dir", joinPath root "tree/lndir"]
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "tree/dangling"]
+  _ <- runVerb "ln" ["-s", "..", joinPath root "tree/dir/up"]
+  Ok ()
+
+withTreeKinds : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTreeKinds check = withBuilt buildTreeKinds check
+
+test "walkTree lists each entry with its kind, a link never followed" = withTreeKinds
+  (dir =>
+    let root = joinPath dir "tree"
+    expectEqual
+      (
+        [
+          (joinPath root "dangling", SymbolicLink),
+          (joinPath root "dir", Directory),
+          (joinPath root "dir/inner.txt", RegularFile),
+          (joinPath root "dir/up", SymbolicLink),
+          (joinPath root "file.txt", RegularFile),
+          (joinPath root "lndir", SymbolicLink),
+          (joinPath root "lnfile", SymbolicLink),
+        ],
+        [],
+      )
+      (walkTree (_ => True) root))
+
+test "walkTree lists the files in the order walkFilesLenient does" = withGlobTree
+  (dir =>
+    let (entries, problems) = walkTree (_ => True) dir
+    let files = map fst (filter ((_, kind) => kind == RegularFile) entries)
+    expectAll [
+      expectEqual (fst (walkFilesLenient dir)) files,
+      expectEqual [] problems,
+      expectEqual
+        (rooted dir [
+          "a.txt", "empty", "empty/inner", "m.mdk", "sub", "sub/b.txt",
+          "sub/deep", "sub/deep/d.mdk", "sub/x.mdk", "zed", "zed/e.txt"
+        ])
+        (map fst entries),
+    ])
+
+test "walkTree sorts a name that sorts before the slash ahead of the directory" = withScratchDir
+  (dir => match buildTricky dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ =>
+      expectEqual
+        (rooted dir ["a b", "a-d", "a.c", "a", "a/x"])
+        (map fst (fst (walkTree (_ => True) dir))))
+
+test "walkTree does not enter a directory keep refuses" = withTreeKinds (dir =>
+  let root = joinPath dir "tree"
+  let dirPath = joinPath root "dir"
+  expectEqual
+    (
+      [
+        (joinPath root "dangling", SymbolicLink),
+        (joinPath root "file.txt", RegularFile),
+        (joinPath root "lndir", SymbolicLink),
+        (joinPath root "lnfile", SymbolicLink),
+      ],
+      [],
+    )
+    (walkTree (/= dirPath) root))
+
+test "walkTree reports no problem for a dangling link, kept or refused" = withTreeKinds
+  (dir =>
+    let root = joinPath dir "tree"
+    let broken = joinPath root "dangling"
+    expectAll [
+      expectEqual [] (snd (walkTree (/= broken) root)),
+      expectEqual [] (snd (walkTree (_ => True) root)),
+    ])
+
+test "walkTree never tests the root" = withTreeKinds (dir =>
+  let root = joinPath dir "tree"
+  let only = joinPath root "file.txt"
+  expectEqual [only] (map fst (fst (walkTree (== only) root))))
+
+test "walkTree of a missing root is no entries and one problem naming the root" = withScratchDir
+  (dir =>
+    let root = joinPath dir "absent"
+    match walkTree (_ => True) root
+      ([], [problem]) => expectAll [
+        expectEqual root problem.path,
+        expectEqual "ENOENT" problem.code,
+        expectEqual "No such file or directory" problem.detail,
+      ]
+      other => fail "unexpected: \{debug other}")
+
+test "walkTree keeps a path that holds a colon and a space intact" = withScratchDir
+  (dir =>
+    let sub = joinPath dir "x: y"
+    match mkdirAll sub
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFile (joinPath sub "a: b.txt") "t"
+        Err e => fail "setup failed: \{e}"
+        Ok _ =>
+          expectEqual
+            (
+              [(sub, Directory), (joinPath sub "a: b.txt", RegularFile)],
+              [],
+            )
+            (walkTree (_ => True) dir))
+
+-- A directory with no permission bits is unreadable, except for root, which
+-- ignores the mode, so the test passes without asserting when it runs as root.
+test "walkTree lists a directory it cannot read and reports it" = withScratchDir
+  (dir =>
+    let sub = joinPath dir "closed"
+    match (
+      mkdirAll sub,
+      runVerb "chmod" ["000", sub],
+      runVerb "id" ["-u"],
+    )
+      (Ok _, Ok _, Ok (0, uid, _)) =>
+        let result =
+          if uid == "0\n" then
+            pass
+          else match walkTree (_ => True) dir
+            ([(path, Directory)], [problem]) => expectAll [
+              expectEqual sub path,
+              expectEqual sub problem.path,
+              expectEqual "EACCES" problem.code,
+            ]
+            other => fail "unexpected: \{debug other}"
+        match runVerb "chmod" ["755", sub]
+          Ok _ => result
+          Err e => fail "cleanup failed: \{e}"
+      _ => fail "setup failed")
+
+test "walkTree names an entry whose name is not UTF-8 as EILSEQ and goes on" = withByteNamedFile
+  (dir =>
+    let bad = joinPath dir "\u{fffd}"
+    expectEqual
+      (
+        [(joinPath dir "ok.txt", RegularFile)],
+        [
+          WalkProblem {
+            path = bad,
+            code = "EILSEQ",
+            detail = "the name of this entry is not UTF-8, so no path names it",
+          },
+        ],
+      )
+      (walkTree (_ => True) dir))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "WalkProblem" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1578,12 +1736,26 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DTest false "replaceDurablyBytes writes bytes that are not UTF-8 and keeps the mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes")))) (DoLet false false (PVar "payload") (EArrayLit (ELit (LInt 0)) (ELit (LInt 10)) (ELit (LInt 195)) (ELit (LInt 40)) (ELit (LInt 254)) (ELit (LInt 255)))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurablyBytes") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes.tmp")))) (EVar "target")) (EVar "payload"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "payload"))) (EApp (EVar "readFileBytes") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 420)))) (EApp (EVar "fileMode") (EVar "target"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes.tmp"))))))))))))))
 (DTest false "replaceDurablyBytes does not widen a leftover staged file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "narrow")))) (DoLet false false (PVar "staged") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "narrow.tmp")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (ELit (LInt 511))) (ELit (LString "left over"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurablyBytes") (EVar "staged")) (EVar "target")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "readFileBytes") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))))
 (DTest false "replaceDurably creates a new file at the owner-only mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new.tmp")))) (EVar "target")) (ELit (LString "v1")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v1")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))
+(DTypeSig false "buildTreeKinds" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildTreeKinds" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/file.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir/inner.txt")))) (ELit (LString "i")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "file.txt")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/lnfile")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "dir")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/lndir")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dangling")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "..")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir/up")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))
+(DTypeSig false "withTreeKinds" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withTreeKinds" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildTreeKinds")) (EVar "check")))
+(DTest false "walkTree lists each entry with its kind, a link never followed" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir"))) (EVar "Directory")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir/inner.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir/up"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lndir"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lnfile"))) (EVar "SymbolicLink"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root"))))))))
+(DTest false "walkTree lists the files in the order walkFilesLenient does" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "kind"))) (EBinOp "==" (EVar "kind") (EVar "RegularFile")))) (EVar "entries")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "fst") (EApp (EVar "walkFilesLenient") (EVar "dir")))) (EVar "files")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "problems")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "empty")) (ELit (LString "empty/inner")) (ELit (LString "m.mdk")) (ELit (LString "sub")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed")) (ELit (LString "zed/e.txt"))))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "entries"))))))))))
+(DTest false "walkTree sorts a name that sorts before the slash ahead of the directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildTricky") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a b")) (ELit (LString "a-d")) (ELit (LString "a.c")) (ELit (LString "a")) (ELit (LString "a/x"))))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "fst") (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))))
+(DTest false "walkTree does not enter a directory keep refuses" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "dirPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lndir"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lnfile"))) (EVar "SymbolicLink"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "dirPath")))) (EVar "root"))))))))
+(DTest false "walkTree reports no problem for a dangling link, kept or refused" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "broken") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "snd") (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "broken")))) (EVar "root")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "snd") (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root")))))))))))
+(DTest false "walkTree never tests the root" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "only") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "only"))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "fst") (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "only")))) (EVar "root"))))))))))
+(DTest false "walkTree of a missing root is no entries and one problem naming the root" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EMatch (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root")) (arm (PTuple (PList) (PList (PVar "problem"))) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "root")) (EFieldAccess (EVar "problem") "path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EFieldAccess (EVar "problem") "code")) (EApp (EApp (EVar "expectEqual") (ELit (LString "No such file or directory"))) (EFieldAccess (EVar "problem") "detail"))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "walkTree keeps a path that holds a colon and a space intact" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "x: y")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "sub")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "sub")) (ELit (LString "a: b.txt")))) (ELit (LString "t"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EVar "sub") (EVar "Directory")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "sub")) (ELit (LString "a: b.txt"))) (EVar "RegularFile"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))))))
+(DTest false "walkTree lists a directory it cannot read and reports it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "closed")))) (DoExpr (EMatch (ETuple (EApp (EVar "mkdirAll") (EVar "sub")) (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "000")) (EVar "sub"))) (EApp (EApp (EVar "runVerb") (ELit (LString "id"))) (EListLit (ELit (LString "-u"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "uid") PWild))) () (EBlock (DoLet false false (PVar "result") (EIf (EBinOp "==" (EVar "uid") (ELit (LString "0\n"))) (EVar "pass") (EMatch (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir")) (arm (PTuple (PList (PTuple (PVar "path") (PCon "Directory"))) (PList (PVar "problem"))) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "sub")) (EVar "path")) (EApp (EApp (EVar "expectEqual") (EVar "sub")) (EFieldAccess (EVar "problem") "path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EACCES"))) (EFieldAccess (EVar "problem") "code"))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (EVar "sub"))) (arm (PCon "Ok" PWild) () (EVar "result")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "cleanup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "setup failed"))))))))))
+(DTest false "walkTree names an entry whose name is not UTF-8 as EILSEQ and goes on" (EApp (EVar "withByteNamedFile") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "�")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ok.txt"))) (EVar "RegularFile"))) (EListLit (ERecordCreate "WalkProblem" ((fa "path" (EVar "bad")) (fa "code" (ELit (LString "EILSEQ"))) (fa "detail" (ELit (LString "the name of this entry is not UTF-8, so no path names it")))))))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "WalkProblem" true) (mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
@@ -1806,3 +1978,17 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 (DTest false "replaceDurablyBytes writes bytes that are not UTF-8 and keeps the mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes")))) (DoLet false false (PVar "payload") (EArrayLit (ELit (LInt 0)) (ELit (LInt 10)) (ELit (LInt 195)) (ELit (LInt 40)) (ELit (LInt 254)) (ELit (LInt 255)))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "target")) (ELit (LInt 420))) (ELit (LString "v1"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurablyBytes") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes.tmp")))) (EVar "target")) (EVar "payload"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "payload"))) (EApp (EVar "readFileBytes") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 420)))) (EApp (EVar "fileMode") (EVar "target"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bytes.tmp"))))))))))))))
 (DTest false "replaceDurablyBytes does not widen a leftover staged file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "narrow")))) (DoLet false false (PVar "staged") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "narrow.tmp")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (ELit (LInt 511))) (ELit (LString "left over"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurablyBytes") (EVar "staged")) (EVar "target")) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "readFileBytes") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))))
 (DTest false "replaceDurably creates a new file at the owner-only mode" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EApp (EVar "replaceDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "new.tmp")))) (EVar "target")) (ELit (LString "v1")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "v1")))) (EApp (EVar "readFile") (EVar "target"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "ownerOnlyMode"))) (EApp (EVar "fileMode") (EVar "target"))))))))))
+(DTypeSig false "buildTreeKinds" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildTreeKinds" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/file.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir/inner.txt")))) (ELit (LString "i")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "file.txt")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/lnfile")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "dir")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/lndir")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dangling")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "..")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tree/dir/up")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))
+(DTypeSig false "withTreeKinds" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withTreeKinds" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildTreeKinds")) (EVar "check")))
+(DTest false "walkTree lists each entry with its kind, a link never followed" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir"))) (EVar "Directory")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir/inner.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir/up"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lndir"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lnfile"))) (EVar "SymbolicLink"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root"))))))))
+(DTest false "walkTree lists the files in the order walkFilesLenient does" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))) (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "kind"))) (EBinOp "==" (EVar "kind") (EVar "RegularFile")))) (EVar "entries")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "fst") (EApp (EVar "walkFilesLenient") (EVar "dir")))) (EVar "files")) (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "problems")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "empty")) (ELit (LString "empty/inner")) (ELit (LString "m.mdk")) (ELit (LString "sub")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed")) (ELit (LString "zed/e.txt"))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "entries"))))))))))
+(DTest false "walkTree sorts a name that sorts before the slash ahead of the directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildTricky") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a b")) (ELit (LString "a-d")) (ELit (LString "a.c")) (ELit (LString "a")) (ELit (LString "a/x"))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "fst") (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))))
+(DTest false "walkTree does not enter a directory keep refuses" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "dirPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dir")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EVar "RegularFile")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lndir"))) (EVar "SymbolicLink")) (ETuple (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "lnfile"))) (EVar "SymbolicLink"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "dirPath")))) (EVar "root"))))))))
+(DTest false "walkTree reports no problem for a dangling link, kept or refused" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "broken") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "snd") (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "broken")))) (EVar "root")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "snd") (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root")))))))))))
+(DTest false "walkTree never tests the root" (EApp (EVar "withTreeKinds") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tree")))) (DoLet false false (PVar "only") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "only"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "fst") (EApp (EApp (EVar "walkTree") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "only")))) (EVar "root"))))))))))
+(DTest false "walkTree of a missing root is no entries and one problem naming the root" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EMatch (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "root")) (arm (PTuple (PList) (PList (PVar "problem"))) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "root")) (EFieldAccess (EVar "problem") "path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EFieldAccess (EVar "problem") "code")) (EApp (EApp (EVar "expectEqual") (ELit (LString "No such file or directory"))) (EFieldAccess (EVar "problem") "detail"))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
+(DTest false "walkTree keeps a path that holds a colon and a space intact" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "x: y")))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EMethodRef "sub")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EMethodRef "sub")) (ELit (LString "a: b.txt")))) (ELit (LString "t"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EMethodRef "sub") (EVar "Directory")) (ETuple (EApp (EApp (EVar "joinPath") (EMethodRef "sub")) (ELit (LString "a: b.txt"))) (EVar "RegularFile"))) (EListLit))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))))))
+(DTest false "walkTree lists a directory it cannot read and reports it" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "sub") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "closed")))) (DoExpr (EMatch (ETuple (EApp (EVar "mkdirAll") (EMethodRef "sub")) (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "000")) (EMethodRef "sub"))) (EApp (EApp (EVar "runVerb") (ELit (LString "id"))) (EListLit (ELit (LString "-u"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "uid") PWild))) () (EBlock (DoLet false false (PVar "result") (EIf (EBinOp "==" (EVar "uid") (ELit (LString "0\n"))) (EVar "pass") (EMatch (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir")) (arm (PTuple (PList (PTuple (PVar "path") (PCon "Directory"))) (PList (PVar "problem"))) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EMethodRef "sub")) (EVar "path")) (EApp (EApp (EVar "expectEqual") (EMethodRef "sub")) (EFieldAccess (EVar "problem") "path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EACCES"))) (EFieldAccess (EVar "problem") "code"))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "unexpected: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))) (DoExpr (EMatch (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (EMethodRef "sub"))) (arm (PCon "Ok" PWild) () (EVar "result")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "cleanup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "setup failed"))))))))))
+(DTest false "walkTree names an entry whose name is not UTF-8 as EILSEQ and goes on" (EApp (EVar "withByteNamedFile") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "�")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ok.txt"))) (EVar "RegularFile"))) (EListLit (ERecordCreate "WalkProblem" ((fa "path" (EVar "bad")) (fa "code" (ELit (LString "EILSEQ"))) (fa "detail" (ELit (LString "the name of this entry is not UTF-8, so no path names it")))))))) (EApp (EApp (EVar "walkTree") (ELam (PWild) (EVar "True"))) (EVar "dir"))))))))

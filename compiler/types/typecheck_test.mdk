@@ -3423,6 +3423,19 @@ test "a leak through a row variable is told at the call that performed it" =
     ]
     (ioJoinCheck None [("entry", source)])
 
+test "the same mismatch with a help line at two calls is two diagnostics" =
+  let source = joinNl [
+    "f : List Int -> Int",
+    "f xs = 1",
+    "",
+    "a = f [|1, 2|]",
+    "b = f [|3, 4|]",
+    "",
+  ]
+  expectEqual
+    [4, 5]
+    (map ((_, line, _, _) => line) (ioJoinCheck None [("entry", source)]))
+
 -- A constrained function of one module that shares its name with an interface method, used at a
 -- type with no impl by a second module that imports it: the rejection names the missing impl at
 -- the call.

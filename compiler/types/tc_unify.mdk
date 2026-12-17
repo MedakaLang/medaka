@@ -91,16 +91,16 @@ import types.tc_env.{
   declTopFnNames, domainHasPatterns, qualKey, tabNameLookup, tyTabKey
 }
 import types.tc_diag.{
-  firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
-  recordTypeError
+  firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
+  pushTypeErrorHelpFixAt, recordTypeError
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityTermTextIn,
   closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
   deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
-  indexRowMismatchMsg, joinMismatchMsg, optionOfOtherHint,
-  paramVarianceMismatchMsg, patternIndexMsg, renderFlatRow, residualFailureMsg,
-  sameSpellingHint, starSpelling
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
+  shapeMismatchHint, starSpelling
 }
 import types.effect_authority.{
   Authority(..),
@@ -1661,6 +1661,8 @@ ifacesConstrainingVar mctx id =
   let onVar = filter (o => anyList (sameRootId id) o.pred.args) pending
   dedup (map (o => o.pred.iface.irName) onVar)
 
+-- Each mismatch is reported at its own site, with or without a help line, so two
+-- calls that clash the same way are two diagnostics.
 typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportRest dyn a b = match activeDo dyn
   Some doCtx => typeMismatchInDo dyn.dcModule a b doCtx
@@ -1680,33 +1682,27 @@ typeMismatchReportRest dyn a b = match activeDo dyn
       -- identical sides (`Type mismatch: T vs T`) — true, and useless without
       -- this hint.
       Some help =>
-        pushTypeErrorHelpFixAt
+        pushTypeErrorHelp
           dyn.dcModule
           TTypeMismatch
-          dyn.dcModule.mcLoc
           "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
           help
-          None
       None => match (
         argumentNote dyn a b,
-        orElseOpt (importedCalleeHelp dyn) (optionOfOtherHint a b),
+        orElseOpt (importedCalleeHelp dyn) (shapeMismatchHint a b),
       )
         (Some note, Some help) =>
-          pushTypeErrorHelpFixAt
+          pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            dyn.dcModule.mcLoc
             "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
             help
-            None
         (None, Some help) =>
-          pushTypeErrorHelpFixAt
+          pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            dyn.dcModule.mcLoc
             "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
             help
-            None
         (Some note, None) =>
           pushTypeError
             dyn.dcModule

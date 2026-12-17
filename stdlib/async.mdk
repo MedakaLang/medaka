@@ -4,6 +4,8 @@
    until `runAsync` drives it, and the row `e` records the effects it
    performs when it does. Build one in a `defer` block, which sequences
    `Async` steps the way a `do` block sequences `Option` or `Result` steps.
+   `deferPure` makes the step that produces a value and does nothing else:
+   it ends a `defer` block where `pure` ends a `do` block.
 
    Tasks change over only where one of them yields or parks, so the code
    between two such points runs without interruption. `sleep` parks a task
@@ -340,7 +342,7 @@ export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque (Ref Bool)))
    An `n` below 1 is taken as 1. One `Async` value run twice makes a new
    semaphore each time, so two runs do not share permits.
 
-   > runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (Done "in")))
+   > runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
    "in" -}
 export
 newSemaphore : Int -> Async e Semaphore
@@ -362,7 +364,7 @@ freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList []))
    `withPermit` on a semaphore of one permit inside a `withPermit` on the
    same semaphore never finishes.
 
-   > runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (Done (k * k))) [1, 2, 3, 4])))
+   > runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
    [1, 4, 9, 16]
 
    Counting the tasks inside in a `Ref` shows the limit holding; five tasks
@@ -665,40 +667,40 @@ isWriteOf _ _ = False
 
 {- Doctests.
 
-   > runAsync (Done 5)
+   > runAsync (deferPure 5)
    5
 
-   > runAsync (deferMap (x => x + 1) (Done 4))
+   > runAsync (deferMap (x => x + 1) (deferPure 4))
    5
 
-   > runAsync (deferAp (Done (x => x * 2)) (Done 21))
+   > runAsync (deferAp (deferPure (x => x * 2)) (deferPure 21))
    42
 
-   > runAsync (deferThen (Done 10) (x => Done (x + 5)))
+   > runAsync (deferThen (deferPure 10) (x => deferPure (x + 5)))
    15
 
-   > runAsync (deferThen yield (_ => Done 99))
+   > runAsync (deferThen yield (_ => deferPure 99))
    99
 
    > runAsync (liftIO (u => 21 + 21))
    42
 
-   > runAsync (concurrent [Done 1, Done 2, Done 3])
+   > runAsync (concurrent [deferPure 1, deferPure 2, deferPure 3])
    [1, 2, 3]
 
-   > runAsync (concurrentAtMost 2 [Done 1, Done 2, Done 3, Done 4, Done 5])
+   > runAsync (concurrentAtMost 2 [deferPure 1, deferPure 2, deferPure 3, deferPure 4, deferPure 5])
    [1, 2, 3, 4, 5]
 
-   > runAsync (concurrentAtMost 2 [deferThen yield (_ => Done "slow"), Done "quick"])
+   > runAsync (concurrentAtMost 2 [deferThen yield (_ => deferPure "slow"), deferPure "quick"])
    ["slow", "quick"]
 
-   > runAsync (concurrentAtMost 0 [Done 1, Done 2])
+   > runAsync (concurrentAtMost 0 [deferPure 1, deferPure 2])
    [1, 2]
 
-   > runAsync (deferThen (spawnTask (Done 7)) await)
+   > runAsync (deferThen (spawnTask (deferPure 7)) await)
    7
 
-   > runAsync (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => Done 8))) await)
+   > runAsync (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => deferPure 8))) await)
    8
 
    > runAsync (deferMap length (concurrent [sleep (millis 5), sleep (millis 5), sleep (millis 5)]))

@@ -1,5 +1,5 @@
 # META
-source_lines=1807
+source_lines=1832
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -26,6 +26,7 @@ import types.tc_mono.{
   findTvName,
   firstIdConflict,
   headIdConflict,
+  headTyconMono,
   headTyconNameMono,
   isPreludeOrigin,
   isUnboundTvar,
@@ -67,6 +68,7 @@ import types.repr.{
   ppTyAtom,
   tupleHeadTagTc,
 }
+import types.registry.{headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
   KeyEntry(..),
@@ -88,6 +90,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  orElseOpt,
   reverseL,
   setRefName,
   sortUniqS,
@@ -557,7 +560,6 @@ sameSpellingHint a b
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
 -- role, so the text names neither side as the position.
-export
 optionOfOtherHint : Mono -> Mono -> Option String
 optionOfOtherHint a b
   | isOptionOf a b || isOptionOf b a =
@@ -572,6 +574,27 @@ isOptionOf opt plain = match normalize opt
     TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
     _ => False
   _ => False
+
+-- One side is an `Array`, the other a `List`.  Their literals differ only by
+-- the bars, and `unify` has no expected/actual role, so the text shows both
+-- spellings and both conversions without naming a side as the position.
+arrayListHint : Mono -> Mono -> Option String
+arrayListHint a b
+  | builtinHeadIs "Array" a && builtinHeadIs "List" b
+    || builtinHeadIs "List" a && builtinHeadIs "Array" b =
+    Some
+      "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
+  | otherwise = None
+
+-- [t] is headed by the language's own type [name].
+builtinHeadIs : String -> Mono -> Bool
+builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
+
+-- A hint for a mismatch between two shapes that commonly stand in for each
+-- other: a value and its `Option`, an array and a list.
+export
+shapeMismatchHint : Mono -> Mono -> Option String
+shapeMismatchHint a b = orElseOpt (optionOfOtherHint a b) (arrayListHint a b)
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
@@ -995,6 +1018,8 @@ export
 containerArgHint : Option String -> String -> String
 containerArgHint (Some "length") "String" =
   "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint (Some "isEmpty") "String" =
+  "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
@@ -1811,14 +1836,15 @@ helpText "" = None
 helpText help = Some help
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "lookup" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -1950,10 +1976,16 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "arrayListHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "arrayListHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "builtinHeadIs" ((PVar "name") (PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "name")))))
+(DTypeSig true "shapeMismatchHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "shapeMismatchHint" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "optionOfOtherHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "arrayListHint") (EVar "a")) (EVar "b"))))
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
@@ -2092,6 +2124,7 @@ helpText help = Some help
 (DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -2355,14 +2388,15 @@ helpText help = Some help
 (DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "lookup" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "effLabelName" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authIsTop" false) (mem "Authority" true))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2494,10 +2528,16 @@ helpText help = Some help
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EMatch (EApp (EVar "normalize") (EVar "h")) (arm (PCon "TCon" (PLit (LString "Option")) (PVar "o")) () (EBinOp "&&" (EApp (EVar "isPreludeOrUnstamped") (EVar "o")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "arrayListHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "arrayListHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "builtinHeadIs" ((PVar "name") (PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "name")))))
+(DTypeSig true "shapeMismatchHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "shapeMismatchHint" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "optionOfOtherHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "arrayListHint") (EVar "a")) (EVar "b"))))
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
@@ -2636,6 +2676,7 @@ helpText help = Some help
 (DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))

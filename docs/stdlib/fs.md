@@ -12,7 +12,7 @@ and `setModifiedTime`. This module adds a `FileStat` record over
 the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
 `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
-`glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+`walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
@@ -449,6 +449,56 @@ directory adds no files and no messages.
 ```medaka
 > walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
 ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+```
+
+### `WalkProblem`
+
+```
+data WalkProblem
+  = WalkProblem { path : String, code : String, detail : String }
+```
+
+One thing a `walkTree` could not read: the path, the host's error token
+and the host's message.
+
+`path` is the path as the walk joined it onto the root. `code` is the token
+`errCode` reads, or `""` when the host gave none. `detail` is the host's
+text with neither the token nor the path.
+
+Instances: `Eq`, `Debug`
+
+### `walkTree`
+
+```
+walkTree : (String -> Bool) -> String -> <FileRead> (List (String, FileKind), List WalkProblem)
+walkTree keep root
+```
+
+Every entry under `root` with its `FileKind`, and a `WalkProblem` for each
+part of the tree that could not be read.
+
+The entries come in the order `walkFilesLenient` lists files: sorted as
+`walkFiles` sorts, a directory ahead of its contents, each path joined onto
+`root`. `root` itself is not listed. A kind is judged as `entryKind` judges
+it, without following a link. A directory is listed and then entered. A
+symbolic link is listed and never followed, whatever it points at, so a
+dangling link is a listed `SymbolicLink`, not a problem, and a link to its
+own parent cannot trap the walk.
+
+`keep` sees each entry's joined path before the entry is examined, and
+`root` is never tested. An entry that `keep` refuses is not listed, not
+examined and not entered, and it adds no problem.
+
+A problem is an entry that could not be examined, a directory that could
+not be read, or a `root` that cannot be read, which gives no entries and one
+problem. An entry whose name is not UTF-8 is `EILSEQ`. The problems are in
+walk order.
+
+```medaka
+> fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
+[]
+> map (p => (p.path, p.code)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
+[("stdlib/no-such-walk-doctest-dir", "ENOENT")]
 ```
 
 ### `removeTree`

@@ -2471,6 +2471,44 @@ graphSexps mods =
         (map ((mid, src) => (mid, desugar (parse src))) mods))
     |> map resErrorSexp
 
+-- The errors a graph of (id, source) modules resolves to, as messages, from
+-- source parsed with spans.
+graphMessages : List (String, String) -> List String
+graphMessages mods =
+  resolvedErrors
+      (resolveGraph
+        (openWalk [] [])
+        (map ((mid, src) => (mid, desugar (parseLocated src))) mods))
+    |> map ppResError
+
+test "an import of a name the module declares says where the module declares it" =
+  let shapes =
+    """export
+size : Int -> Int
+size x = x
+
+public export data Shape = Dot | Node Int
+"""
+  let main =
+    """import shapes.{size, Shape(..)}
+
+data Shape = Square
+
+data Mine =
+  | Node Int
+  | Spare
+
+size : Int -> Int
+size x = x + 1
+"""
+  expectEqual
+    [
+      "`Node` is imported here and also declared in this module, by `data Mine` at line 5; rename one of them",
+      "`Shape` is imported here and also declared in this module at line 3; rename one of them",
+      "`size` is imported here and also declared in this module at line 9; rename one of them",
+    ]
+    (sort (graphMessages [("shapes", shapes), ("main", main)]))
+
 -- One spelling of each of the four scope-answered namespaces beside values,
 -- declared differently by `a` and by `b`: the modules `name_scope_test.mdk`'s
 -- `spacesA` and `spacesB` declare, kept equal by hand because a test module

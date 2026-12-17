@@ -3131,6 +3131,14 @@ export
 exprToLexableString : Expr -> String
 exprToLexableString e = spellGenerated (exprToString e)
 
+-- The right-hand side of a top-level definition, ` = body` with its `where`
+-- block, for text the lexer reads again.  The bindings of a `where` see each
+-- other and may bind values, which nested `let rec … in` cannot say, so a body
+-- that carries one is printed as a definition's, not as an expression.
+export
+defRhsToLexableString : Expr -> String
+defRhsToLexableString e = spellGenerated (render (printDefRhs e))
+
 spellGenerated : String -> String
 spellGenerated text =
   let (pieces, rest) = generatedPieces text

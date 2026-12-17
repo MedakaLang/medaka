@@ -22,6 +22,7 @@ argAtomsUncoveredMsg : String -> String -> String -> List Atom -> String
 argOnlyEffVarMsg : String -> String -> String -> String
 argumentCount : Int -> String
 argumentNoun : Int -> String
+arrayListHint : Mono -> Mono -> Option String
 authorityAsTypeMsg : String -> String
 authorityAtomicLabelMsg : String -> String
 authorityCoverMsg : Authority -> Authority -> String
@@ -42,6 +43,7 @@ binderTypeMsg : String -> String -> String
 boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
+builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
@@ -184,6 +186,7 @@ rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
 sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
+shapeMismatchHint : Mono -> Mono -> Option String
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> String
 sigTooGeneralMsg : String -> Ty -> String

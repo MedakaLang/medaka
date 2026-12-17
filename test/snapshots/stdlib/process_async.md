@@ -1,5 +1,5 @@
 # META
-source_lines=509
+source_lines=553
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -17,7 +17,55 @@ stages=DESUGAR,MARK
    through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
    waits for it to exit, and `terminateUntil` stops it. The `process` module holds the types they share and the forms
    that do not wait. Like `process`, this works in a program built with
-   `medaka build` and under `medaka run --policy <file>`. -}
+   `medaka build` and under `medaka run --policy <file>`.
+
+   A child's output is read while it runs: each stream is drained in a task
+   of its own, so a child that fills one pipe while the other is being read
+   cannot stall, and the child is waited for meanwhile.
+
+   ```medaka
+   import async.{runAsync, spawnTask, await, liftIO}
+   import process.{
+     SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+     dispose
+   }
+   import process_async.{
+     after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
+     DrainResult, WaitResult
+   }
+   import time.{seconds}
+
+   capture : String ->
+     <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
+   capture script = runAsync (defer
+     deadline <- after (seconds 10)
+     let token = newCancelToken ()
+     let opts = SpawnOptions {
+       argv = ["-c", script],
+       cwd = "/",
+       env = [],
+       stdin = Null,
+       stdout = Piped,
+       stderr = Piped,
+       group = OwnGroup,
+     }
+     started <- startUntil "/bin/sh" opts deadline token
+     match started
+       Ok (Started p) => defer
+         out <- spawnTask (drainUntil p ChildStdout None deadline token)
+         err <- spawnTask (drainUntil p ChildStderr None deadline token)
+         ended <- waitUntil p deadline token
+         o <- await out
+         e <- await err
+         _ <- liftIO (u => dispose p)
+         deferPure (Some (ended, o, e))
+       _ => deferPure None)
+
+   main = println (debug (capture "echo out; echo err >&2; exit 3"))
+   ```
+
+   A wait that answers `WaitTimedOut` or `WaitCancelled` leaves the child
+   running; stop it with `terminateUntil` before `process.dispose`. -}
 
 import async.{
   Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitFlag, waitRead,
@@ -350,10 +398,6 @@ public export data StartResult process ticket =
    token is cancelled first, the launch is aborted, and the result says
    whether that finished. An `Err` is a launch that failed on its own, as
    `process.start` reports it.
-
-   It launches through `process.submit`, so the options carry its limits:
-   at most 256 arguments and 256 variables, and less than 64 KiB of strings
-   in all. Larger options are `Err (StartRejected (InvalidSpawn …))`.
 
    Any number of tasks may be starting a program at one time. The runtime
    queues a few launches at once, and a call that finds the queue full
