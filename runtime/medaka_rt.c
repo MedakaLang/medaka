@@ -5416,10 +5416,14 @@ int mdk_stdin_legacy_read = 0;
 
 /* A reader that stopped on a read error, not at the end of input, reports it
    and exits 1: standard input that is a directory or a closed descriptor is
-   not an empty stream.  Called straight after the read, before errno moves. */
+   not an empty stream.  A descriptor with nothing to read yet (EAGAIN on a
+   non-blocking standard input) or a read cut by a signal has not failed, and
+   the reader returns what it has, as it always did.  Called straight after
+   the read, before errno moves. */
 static void mdk_stdin_check(void) {
   if (!ferror(stdin)) return;
   int failure = errno ? errno : EIO;
+  if (failure == EAGAIN || failure == EWOULDBLOCK || failure == EINTR) return;
   const char *why = strerror(failure);
   mdk_flush_run_stdout_on_abort();
   mdk_abort_coded(0, "E-STDIN-READ", "a read from standard input failed: ", why, strlen(why), NULL);
