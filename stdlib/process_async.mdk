@@ -22,7 +22,7 @@
    ```medaka
    import async.{runAsync, spawnTask, await, liftIO}
    import process.{
-     SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+     spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
      dispose
    }
    import process_async.{
@@ -36,10 +36,9 @@
    capture script = runAsync (defer
      deadline <- after (seconds 10)
      let token = newCancelToken ()
-     let opts = SpawnOptions {
+     let opts = {
+       spawnOptions |
        argv = ["-c", script],
-       cwd = "/",
-       env = [],
        stdin = Null,
        stdout = Piped,
        stderr = Piped,
@@ -73,7 +72,8 @@ import list.{reverse}
 import process.{
   ProcessError(..), OutputStream, outputStreamCode, ExitStatus, tryRead,
   tryWrite, streamFd, exitFd, pollExit, SpawnOptions, StartError(..),
-  LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal
+  LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal,
+  launchPaths
 }
 import time.{Duration, millis, toMillis}
 
@@ -404,7 +404,7 @@ startUntil : (program : String) ->
   Deadline <Clock, Exec program | e> ->
   CancelToken ->
   Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
-startUntil program opts deadline token = go 0
+startUntil program opts deadline token = deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0)
   where
     go looks =
       deferThen
@@ -421,6 +421,12 @@ startUntil program opts deadline token = go 0
               go (looks + 1))
             Err err => deferPure (Err (StartRejected err))))
         identity
+
+-- [e] with [f] applied to the error it carries.
+startErrorWith : (ProcessError -> ProcessError) -> StartError t -> StartError t
+startErrorWith f (StartRejected e) = StartRejected (f e)
+startErrorWith f (StartCleanupPending e ticket) =
+  StartCleanupPending (f e) ticket
 
 startPoll : LaunchTicket p ->
   Deadline <Clock, Exec p | e> ->

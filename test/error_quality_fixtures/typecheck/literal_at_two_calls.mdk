@@ -1,0 +1,7 @@
+f : Option Int -> Int
+f o = 1
+
+a = f 3
+b = f 4
+
+main = println (debug (a + b))

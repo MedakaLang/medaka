@@ -24,7 +24,7 @@ cannot stall, and the child is waited for meanwhile.
 ```medaka
 import async.{runAsync, spawnTask, await, liftIO}
 import process.{
-SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
 dispose
 }
 import process_async.{
@@ -38,10 +38,9 @@ capture : String ->
 capture script = runAsync (defer
 deadline <- after (seconds 10)
 let token = newCancelToken ()
-let opts = SpawnOptions {
+let opts = {
+spawnOptions |
 argv = ["-c", script],
-cwd = "/",
-env = [],
 stdin = Null,
 stdout = Piped,
 stderr = Piped,

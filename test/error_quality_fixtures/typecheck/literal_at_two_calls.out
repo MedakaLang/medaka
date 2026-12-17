@@ -1,0 +1,11 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/literal_at_two_calls.mdk:5:6: type mismatch: Int literal vs Option Int
+  |
+5 | b = f 4
+  |       ^
+error: test/error_quality_fixtures/typecheck/literal_at_two_calls.mdk:4:6: type mismatch: Int literal vs Option Int
+  |
+4 | a = f 3
+  |       ^

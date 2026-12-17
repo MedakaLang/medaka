@@ -557,6 +557,15 @@ drainShell script limit ms prepare =
       mapErr debug drained
     _ => Err "the child did not start"
 
+test "a launch into a missing directory names it" =
+  let deadline = runAsync (after (millis 5000))
+  let opts = { options | cwd = "/medaka-no-such-dir" }
+  expectEqual
+    "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
+    (match runAsync (startUntil "/bin/true" opts deadline (newCancelToken ()))
+      Err e => display e
+      Ok _ => "the launch did not fail")
+
 test "a launch carries many arguments, many variables and a long argument" =
   let deadline = runAsync (after (millis 5000))
   let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
