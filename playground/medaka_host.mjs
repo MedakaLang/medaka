@@ -1329,13 +1329,17 @@ export function createHost(profile, opts = {}) {
     },
     // Standard input: one buffer behind all four readers, as the C `stdin` stream is.
     // End of input is sticky once the source has answered with no bytes.
-    // readLine/readLineOpt: 1 with the line (newline stripped, any CR kept) on the
-    // result channel; 0 at end of input with nothing read.
+    // readLine/readLineOpt: 1 with the line on the result channel, without its LF
+    // and a CR just before it (a last line with no LF keeps its bytes); 0 at end
+    // of input with nothing read.
     mdk_read_line: () => {
       let from = host.stdinPos;
       for (;;) {
         const i = host.stdinBuf.indexOf(10, from);
-        if (i >= 0) { host.resultBuf = host.stdinBuf.slice(host.stdinPos, i); host.stdinPos = i + 1; return 1; }
+        if (i >= 0) {
+          const end = i > host.stdinPos && host.stdinBuf[i - 1] === 13 ? i - 1 : i;
+          host.resultBuf = host.stdinBuf.slice(host.stdinPos, end); host.stdinPos = i + 1; return 1;
+        }
         const scanned = host.stdinBuf.length - host.stdinPos;
         if (!stdinMore()) {
           host.resultBuf = host.stdinBuf.slice(host.stdinPos);
