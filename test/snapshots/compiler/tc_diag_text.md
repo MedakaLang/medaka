@@ -1,5 +1,5 @@
 # META
-source_lines=1848
+source_lines=1855
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1850,6 +1850,13 @@ export
 helpText : String -> Option String
 helpText "" = None
 helpText help = Some help
+
+-- Two diagnostics with one message and different help are two defects (two
+-- calls of different functions clash the same way), so `pushTypeErrorHelpFixAt`
+-- folds on the message together with its help.
+export
+helpedKey : String -> String -> String
+helpedKey msg help = "\{msg}\t+help\t\{help}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -2409,6 +2416,8 @@ helpText help = Some help
 (DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
 (DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
+(DTypeSig true "helpedKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "helpedKey" ((PVar "msg") (PVar "help")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t+help\t"))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -2968,3 +2977,5 @@ helpText help = Some help
 (DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
 (DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
+(DTypeSig true "helpedKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "helpedKey" ((PVar "msg") (PVar "help")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t+help\t"))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))

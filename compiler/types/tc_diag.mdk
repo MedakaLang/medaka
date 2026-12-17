@@ -35,6 +35,7 @@ import support.util.{anyList, filterList, listLen}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
+  helpedKey,
   boundaryAmbiguityMsg,
   findTupleCand,
   helpText,
@@ -92,25 +93,13 @@ recordTypeError mctx raw =
     (mctx.mcCells.currentModuleRef.value, d)
       :: mctx.mcGraph.typeErrorsStickyDiags.value
   noteTypeErrorDetected mctx ()
+  let seen = omInsert (tcMsg d) () mctx.mcCells.typeErrorMsgSetRef.value
+  let seenHelped = match d
+    TcDiag _ _ _ msg (Some help) _ => omInsert (helpedKey msg help) () seen
+    _ => seen
   mctx.mcCells.typeErrorMsgSetRef :=
-    omInsert
-      (msgAtKey (tcMsg d) (tcLoc d))
-      ()
-      (insertHelped
-        d
-        (omInsert (tcMsg d) () mctx.mcCells.typeErrorMsgSetRef.value))
+    omInsert (msgAtKey (tcMsg d) (tcLoc d)) () seenHelped
   wPush mctx.mcCells.typeErrors d
-
--- Two diagnostics with one message and different help are two defects (two
--- calls of different functions clash the same way), so `pushTypeErrorHelpFixAt`
--- folds on the message together with its help.
-helpedKey : String -> String -> String
-helpedKey msg help = "\{msg}\t+help\t\{help}"
-
-insertHelped : TcDiag -> OrdMap Unit -> OrdMap Unit
-insertHelped (TcDiag _ _ _ msg (Some help) _) seen =
-  omInsert (helpedKey msg help) () seen
-insertHelped _ seen = seen
 
 -- The counter's ONLY incrementing statement, so "an error was
 -- detected" is written in one place whether or not the diagnostic is stored.

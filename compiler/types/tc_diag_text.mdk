@@ -1846,3 +1846,10 @@ export
 helpText : String -> Option String
 helpText "" = None
 helpText help = Some help
+
+-- Two diagnostics with one message and different help are two defects (two
+-- calls of different functions clash the same way), so `pushTypeErrorHelpFixAt`
+-- folds on the message together with its help.
+export
+helpedKey : String -> String -> String
+helpedKey msg help = "\{msg}\t+help\t\{help}"

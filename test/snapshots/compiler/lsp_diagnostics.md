@@ -1,5 +1,5 @@
 # META
-source_lines=171
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{fixEditsJson}
@@ -17,14 +17,18 @@ import frontend.parse_diagnostic.{
   diagnosticLoc, diagnosticEdits
 }
 import json.{Json(..), jObject, jArray}
+import string.{contains}
 
 severityCode : Severity -> Int
 severityCode SevError = 1
 severityCode SevWarning = 2
 
--- Editors show only `message`, so the help follows it on its own line.
+-- Editors show only `message`, so the help follows it on its own line, unless
+-- the message already says it.
 lspMessage : String -> Option String -> String
-lspMessage msg (Some h) = "\{msg}\nhelp: \{h}"
+lspMessage msg (Some h)
+  | contains h msg = msg
+  | otherwise = "\{msg}\nhelp: \{h}"
 lspMessage msg None = msg
 
 fields : Json -> Diag -> List (String, Json)
@@ -185,11 +189,12 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
 (DTypeSig false "lspMessage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EIf (EApp (EApp (EVar "contains") (EVar "h")) (EVar "msg")) (EVar "msg") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "lspMessage" ((PVar "msg") (PCon "None")) (EVar "msg"))
 (DTypeSig false "fields" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EApp (EVar "lspMessage") (EVar "msg")) (EVar "help")))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
@@ -226,11 +231,12 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
 (DTypeSig false "lspMessage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EIf (EApp (EApp (EVar "contains") (EVar "h")) (EVar "msg")) (EVar "msg") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "lspMessage" ((PVar "msg") (PCon "None")) (EVar "msg"))
 (DTypeSig false "fields" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EApp (EVar "lspMessage") (EVar "msg")) (EVar "help")))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
