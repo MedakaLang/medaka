@@ -341,6 +341,9 @@ static int child_main(void *arg) {
   if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
   failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
   failure[0] = 4; execve(s->program, s->argv, s->env);
+  /* ENOENT for a program file that exists: the file `execve` did not find
+     is the interpreter its `#!` line names. */
+  if (errno == ENOENT && !access(s->program, F_OK)) { failure[0] = 14; errno = ENOENT; }
 child_failure:
   failure[1] = errno;
   while (write(c->error_fd, failure, sizeof(failure)) < 0 && errno == EINTR) {}
@@ -739,7 +742,9 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
     if (n > 0) p->record_len += (size_t)n;
     if (p->record_len == sizeof(p->record)) {
       int pair[2]; memcpy(pair, p->record, sizeof(pair));
-      p->failure = (MdkProcessError){pair[0] == 1 || pair[0] == 3 || pair[0] == 4 || pair[0] == 10 ? pair[0] : 11, pair[1], "child setup"};
+      p->failure = pair[0] == 14
+        ? (MdkProcessError){4, pair[1], "interpreter missing"}
+        : (MdkProcessError){pair[0] == 1 || pair[0] == 3 || pair[0] == 4 || pair[0] == 10 ? pair[0] : 11, pair[1], "child setup"};
       close_once(&p->error_fd); close_streams(p); p->state = FAILING;
     } else if (!n) {
       close_once(&p->error_fd);

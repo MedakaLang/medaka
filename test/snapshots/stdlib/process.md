@@ -1,5 +1,5 @@
 # META
-source_lines=1198
+source_lines=1203
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -344,6 +344,11 @@ export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
 launchPaths _ opts (SpawnFailed Chdir number _) =
   SpawnFailed Chdir number "chdir \{opts.cwd}"
+launchPaths program _ (SpawnFailed ExecImage number "interpreter missing") =
+  SpawnFailed
+    ExecImage
+    number
+    "execve \{program}: the file exists; the interpreter its #! line names was not found"
 launchPaths program _ (SpawnFailed ExecImage number _) =
   SpawnFailed ExecImage number "execve \{program}"
 launchPaths _ _ e = e
@@ -1309,6 +1314,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "Some" (PVar "ticket"))))) (EApp (EVar "Err") (EApp (EApp (EVar "StartCleanupPending") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg"))))) (EVar "ticket"))))
 (DTypeSig true "launchPaths" (TyFun (TyCon "String") (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "ProcessError") (TyCon "ProcessError")))))
 (DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "chdir ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "opts") "cwd"))) (ELit (LString "")))))
+(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") (PLit (LString "interpreter missing")))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString ": the file exists; the interpreter its #! line names was not found")))))
 (DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "")))))
 (DFunDef false "launchPaths" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "progressResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Process") (TyVar "p"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p"))))))
@@ -1565,6 +1571,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "Some" (PVar "ticket"))))) (EApp (EVar "Err") (EApp (EApp (EVar "StartCleanupPending") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg"))))) (EVar "ticket"))))
 (DTypeSig true "launchPaths" (TyFun (TyCon "String") (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "ProcessError") (TyCon "ProcessError")))))
 (DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "chdir ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "opts") "cwd"))) (ELit (LString "")))))
+(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") (PLit (LString "interpreter missing")))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString ": the file exists; the interpreter its #! line names was not found")))))
 (DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "")))))
 (DFunDef false "launchPaths" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "progressResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Process") (TyVar "p"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p"))))))
