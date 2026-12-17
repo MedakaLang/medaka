@@ -57,8 +57,8 @@ import io_error.{
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, lines, split, startsWith,
-  stripPrefix, stripSuffix, take
+  contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines,
+  startsWith, stripPrefix, stripSuffix, take
 }
 
 -- # Files and directories
@@ -86,24 +86,11 @@ readFileBytes path =
     fromArrayAssumeByteDomain
     (mapErr (fromHostTextAt path) (Host.readFileBytesRaw path))
 
--- `string.lines` keeps the empty line a final newline produces and reads an
--- empty text as one empty line; `readLines` gives neither, so one final `\n`
--- is removed before the split.
-splitLines : String -> List String
--- lint-disable-next-line rule-stdlib-reimpl
-splitLines s =
-  let n = stringByteLength s
-  if n == 0 then
-    []
-  else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
-  else
-    lines s
-
 {- | The lines of a file, or `Err` when the file cannot be read.
 
    Lines are split on `\n`, with a `\r` before it removed. A trailing
-   newline does not produce a final empty line.
+   newline does not produce a final empty line. `string.splitLines` reads
+   text already in hand, such as `readAll ()`, the same way.
 
    > mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
    Err NotFound -}
