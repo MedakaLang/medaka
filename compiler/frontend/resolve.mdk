@@ -460,9 +460,19 @@ public export data ResError =
   -- later of the two declarations.
   | DuplicateMethodValue String String (Option Loc)
   -- An explicit import binding a name the module also declares at top level.
-  -- Fields: the bound name, the span of the import member.  A wildcard import
-  -- of the name is not an error: the module's own declaration answers.
-  | ImportOwnName String (Option Loc)
+  -- Fields: the bound name, the span of the import member, and the module's
+  -- own declaration of it when one has a span.  A wildcard import of the name
+  -- is not an error: the module's own declaration answers.
+  | ImportOwnName String (Option Loc) (Option OwnDecl)
+
+-- Where a module declares a name: a function or value at the line of its
+-- first signature or clause, a type at its `data` line, a constructor at the
+-- line of the `data` declaration that owns it, named.
+public export data OwnDecl =
+  | OwnValue Int
+  | OwnType Int
+  | OwnCtorOf String Int
+  deriving (Eq, Debug)
 
 -- The did-you-mean pair (misspelled name, suggested name) for a resolve error,
 -- or None.  Only an error that carries a suggestion qualifies.
@@ -549,7 +559,7 @@ resErrorLoc (InternalExternWrapped _ _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
-resErrorLoc (ImportOwnName _ l) = l
+resErrorLoc (ImportOwnName _ l _) = l
 
 -- ── The name environment ──────────────────────────────────────────────────
 -- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
@@ -3792,7 +3802,7 @@ resErrorSexp (DuplicateInterfaceMethod m a b _) =
   "(DuplicateInterfaceMethod \{escStr m} \{escStr a} \{escStr b})"
 resErrorSexp (DuplicateMethodValue n i _) =
   "(DuplicateMethodValue \{escStr n} \{escStr i})"
-resErrorSexp (ImportOwnName n _) = "(ImportOwnName \{escStr n})"
+resErrorSexp (ImportOwnName n _ _) = "(ImportOwnName \{escStr n})"
 
 -- String key for an `Option Loc`, used only to distinguish dedup candidates
 -- (NOT a serialization contract like resErrorSexp): `None` collapses to a
@@ -4118,8 +4128,8 @@ ppResError (DuplicateInterfaceMethod m a b _) =
   "method `\{m}` is declared by two interfaces in this module, `\{a}` and `\{b}`; rename it in one of them"
 ppResError (DuplicateMethodValue n i _) =
   "duplicate definition of `\{n}`: this module declares it as a method of interface `\{i}` and as a top-level binding; rename one of them"
-ppResError (ImportOwnName n _) =
-  "`\{n}` is imported here and also declared in this module; rename one of them"
+ppResError (ImportOwnName n _ own) =
+  "`\{n}` is imported here and also declared in this module\{ownDeclText own}; rename one of them"
 ppResError (ReassignImmutable n _) =
   "cannot reassign `\{n}`: bindings are immutable; shadow it with `let \{n} = ...`, or make it a `Ref` and write `\{n} := ...`"
 
@@ -4188,7 +4198,7 @@ resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
-resErrorCode (ImportOwnName _ _) = RImportOwnName
+resErrorCode (ImportOwnName _ _ _) = RImportOwnName
 
 -- Two modules → "both `a` and `b`";
 -- otherwise a comma-separated list of backtick-quoted module names.
@@ -5131,13 +5141,57 @@ surfaceOfModule ps known mid
 
 -- An explicit import of a name the module declares in the same namespace
 -- (`frontend/name_scope.mdk`, rung 3 against rung 2), at the import member.
-importOwnNameErrors : NameScope -> List ResError
-importOwnNameErrors scope =
+-- The declaration is looked up only for a collision, so a module without one
+-- walks nothing.
+importOwnNameErrors : List Decl -> NameScope -> List ResError
+importOwnNameErrors prog scope =
   flatMap
     (c => match c.ncRungs
-      (RungOwn, RungExplicit) => [ImportOwnName c.ncName c.ncLoc]
+      (RungOwn, RungExplicit) =>
+        [ImportOwnName c.ncName c.ncLoc (firstOwnDecl c.ncName prog)]
       _ => [])
     (scopeCollisions scope)
+
+firstOwnDecl : String -> List Decl -> Option OwnDecl
+firstOwnDecl _ [] = None
+firstOwnDecl name (d :: rest) = match ownDeclOf name d
+  Some found => Some found
+  None => firstOwnDecl name rest
+
+-- The declaration of [name] in one top-level declaration, when it has a span.
+-- A type's own name is tried before its constructors, so `data T = T` reports
+-- the type for an import of either.
+ownDeclOf : String -> Decl -> Option OwnDecl
+ownDeclOf name (DAttrib _ d) = ownDeclOf name d
+ownDeclOf name (DTypeSig _ n _ l)
+  | n == name = map OwnValue (spannedLine l)
+ownDeclOf name (DFunDef _ n _ _ l _)
+  | n == name = map OwnValue (spannedLine l)
+ownDeclOf name (DData { dataName, dataCtors, dataNameLoc = (Some (Loc _ line _ _ _)) })
+  | dataName == name = Some (OwnType line)
+  | anyList (v => variantName v == name) dataCtors =
+    Some (OwnCtorOf dataName line)
+-- Other declarations bind no name an import can collide with here, or carry no
+-- span to point at.
+-- lint-disable-next-line rule-walker-wildcard
+ownDeclOf _ _ = None
+
+-- The line of a span the parser read; a synthesized declaration has none.
+spannedLine : Loc -> Option Int
+spannedLine (l@(Loc _ line _ _ _))
+  | l == noDeclLoc = None
+  | otherwise = Some line
+
+variantName : Variant -> String
+variantName (Variant n _) = n
+
+ownDeclText : Option OwnDecl -> String
+ownDeclText None = ""
+ownDeclText (Some (OwnValue l)) = " at line " ++ intToString l
+ownDeclText (Some (OwnType l)) = " at line " ++ intToString l
+ownDeclText (Some (OwnCtorOf t l)) =
+  let decl = backticked ("data " ++ t)
+  ", by \{decl} at line \{intToString l}"
 
 -- (modId, expValues) pairs for every non-`core` import in the program,
 -- regardless of import form (bare `UseName`, selective `UseGroup`, wildcard) —
@@ -5231,7 +5285,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
   let adds = collectImports seen prog
   let importErrs =
     map (preludeNameImport ps.psNames) adds.iaErrors
-      ++ importOwnNameErrors scope
+      ++ importOwnNameErrors prog scope
       ++ privilegedReexportErrors known seen subject prog
   let errors =
     if checked then
