@@ -496,19 +496,19 @@ entryDirectory : String -> Option String
 entryDirectory entry =
   if entry == textEntry then None else Some (parentDir entry)
 
--- The whole program text from standard input, or why there is none.  `readAll`
--- decodes lossily and cannot tell a read failure from an empty stream, so an
--- empty result is refused as unreadable, and a U+FFFD in the text is refused
--- the way a non-UTF-8 source file is (a program that spells U+FFFD itself is
--- refused too; write it as an escape).
+-- The whole program text from standard input, or why there is none.  A failed
+-- read stops the process (`E-STDIN-READ`) before this sees it, so an empty
+-- result is an empty stream.  `readAll` decodes lossily, so a U+FFFD in the
+-- text is refused the way a non-UTF-8 source file is (a program that spells
+-- U+FFFD itself is refused too; write it as an escape).
 export
 readStdinProgram : Unit -> <Stdin> Result String String
 readStdinProgram _ =
   let text = readAll ()
   if text == "" then
     Err
-      "\{stdinEntry}: no program text could be read from standard input (it is empty, closed or unreadable)"
-  else if Str.contains "�" text then
+      "\{stdinEntry}: standard input is empty, so there is no program text to run"
+  else if Str.contains "\u{fffd}" text then
     Err (sourceNotUtf8Message stdinEntry)
   else
     Ok text
@@ -3626,7 +3626,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig true "entryDirectory" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "entryDirectory" ((PVar "entry")) (EIf (EBinOp "==" (EVar "entry") (EVar "textEntry")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "parentDir") (EVar "entry")))))
 (DTypeSig true "readStdinProgram" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": no program text could be read from standard input (it is empty, closed or unreadable)")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
+(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
 (DTypeSig true "stdinReadOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdinReadOverride" ((PVar "text") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))
 (DTypeSig false "entryUnderRoots" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -4303,7 +4303,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig true "entryDirectory" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "entryDirectory" ((PVar "entry")) (EIf (EBinOp "==" (EVar "entry") (EVar "textEntry")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "parentDir") (EVar "entry")))))
 (DTypeSig true "readStdinProgram" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": no program text could be read from standard input (it is empty, closed or unreadable)")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
+(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
 (DTypeSig true "stdinReadOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdinReadOverride" ((PVar "text") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))
 (DTypeSig false "entryUnderRoots" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))

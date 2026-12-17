@@ -85,7 +85,9 @@ readAll : Unit -> <Stdin> String
 ```
 
 Reads all of standard input. Bytes that are not valid UTF-8 read as
-U+FFFD, one per ill-formed sequence.
+U+FFFD, one per ill-formed sequence. A read that fails, rather than reaching
+the end of input, stops the program with the runtime error `E-STDIN-READ`;
+so do the other readers here.
 
 ### `readAllBytes`
 
@@ -95,8 +97,9 @@ readAllBytes : Unit -> <Stdin> Array Int
 
 Reads all of standard input as bytes, one `Int` from 0 to 255 per byte,
 with no decoding. This is `readAll` without the UTF-8 step: every byte
-arrives as written, ill-formed sequences and NUL bytes included. Closed or
-empty input gives `[||]`. `bytes.fromArrayAssumeByteDomain` turns the result
+arrives as written, ill-formed sequences and NUL bytes included. Empty input
+gives `[||]`; a read that fails, from a directory or a closed descriptor,
+stops the program with `E-STDIN-READ`. `bytes.fromArrayAssumeByteDomain` turns the result
 into `bytes.Bytes`, which `bytes.decodeUtf8` decodes.
 
 ### `readExactly`
