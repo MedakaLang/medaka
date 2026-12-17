@@ -48,7 +48,8 @@ import ir.core_ir.{
 import set as Labels
 import map as M
 import list.{filterMap, reverse, zip}
-import support.util.{fallthroughName}
+import support.symbol_encoding.{encodePair}
+import support.util.{fallthroughName, preludeModuleId}
 import support.ordmap.{omFromNames, omEmpty}
 
 child : FunctionEmit -> FramedNode -> ChildRole -> Result EmitFault FramedNode
@@ -347,8 +348,16 @@ emitFunctionCall state output head args mode tail loc =
         instruction output opcode operands
       else
         instruction output located (operands ++ [site])
-  match (direct, resolvedMode)
-    (Some (_, (index, arity)), CallExact) => do
+  let indexRead = match (direct, args)
+    (Some (name, (_, 3)), [(_, site), array, index]) if name
+      == coreArrayIndexAt =>
+      map (at => (at, [array, index])) (indexReadSite state site)
+    _ => None
+  match (indexRead, direct, resolvedMode)
+    (Some (site, operands), _, _) => do
+      emitMany state output operands
+      Ok (instruction output 114 [site])
+    (_, Some (_, (index, arity)), CallExact) => do
       emitArgs output args
       match M.get index !state.inlineOpcodes
         Some opcode if arity == count => Ok (instruction output opcode [])
@@ -358,16 +367,31 @@ emitFunctionCall state output head args mode tail loc =
               (if tail then 33 else 29)
               (if tail then 112 else 111)
               index)
-    (Some (_, (index, _)), CallPartial _) => do
+    (_, Some (_, (index, _)), CallPartial _) => do
       emitArgs output args
       Ok (instruction output 30 [index, count])
-    (Some (_, (index, _)), CallOver _) if not tail => do
+    (_, Some (_, (index, _)), CallOver _) if not tail => do
       emitArgs output args
       Ok (directCall 31 113 index)
     _ => do
       emitExpr state output head
       emitArgs { output | stackBase = output.stackBase + 1 } args
       Ok (emitDynamicCall state output loc tail count)
+
+-- The prelude's `Array` read twin, as a linked program names it.
+coreArrayIndexAt : String
+coreArrayIndexAt = encodePair preludeModuleId "arrayIndexAt"
+
+-- The VM site an `arrayIndexAt` call's site argument names, when it is the site
+-- sentinel.  Any other argument, such as the literal 0 the `Index` impl passes,
+-- keeps the call: with no site the abort takes its location from the calls
+-- around it, and running the read in place removes one of them.
+indexReadSite : EmitState -> FramedNode -> Option Int
+indexReadSite state node = match node.source
+  CApp (CVar name _) [CLit (LString file), CLit (LInt line), CLit (LInt column), CLit (LInt endLine), CLit (LInt endColumn)] _ if name
+    == siteSentinelName =>
+    Some (sourceSite state (Loc file line column endLine endColumn))
+  _ => None
 
 emitPackedArgument : EmitState ->
   (Loc -> Int) ->
