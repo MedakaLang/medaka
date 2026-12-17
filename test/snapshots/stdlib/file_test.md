@@ -1,5 +1,5 @@
 # META
-source_lines=625
+source_lines=652
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -197,6 +197,33 @@ test "buffered reads, seeking, and closed readers" =
 
 test "buffered writes flush on seek and close" =
   withScratchDir (dir => expectAll [writerChecks dir, writerCleanupCheck dir])
+
+test "readBytes gives the whole file, past several blocks" = withScratchDir
+  (dir =>
+    let path = joinPath dir "whole.bin"
+    let payload = A.makeWith 200005 (i => i * 7 % 256)
+    match writeFileBytes path payload
+      Err e => fail e
+      Ok () =>
+        expectEqual
+          (Ok (B.fromArrayAssumeByteDomain payload))
+          (F.readBytes path))
+
+test "readBytes of an empty file is the empty bytes" = withScratchDir (dir =>
+  let path = joinPath dir "empty.bin"
+  match writeFileBytes path [||]
+    Err e => fail e
+    Ok () => expectEqual (Ok 0) (map B.length (F.readBytes path)))
+
+test "readBytes of a directory or a missing path names it and says why" = withScratchDir
+  (dir =>
+    let missing = joinPath dir "missing"
+    expectEqual
+      [Some (F.WrongKind, dir), Some (F.NotFound, missing)]
+      [
+        map (e => (e.kind, e.path)) (getError (F.readBytes dir)),
+        map (e => (e.kind, e.path)) (getError (F.readBytes missing)),
+      ])
 
 test "opening a missing file reports its kind and its path" =
   withScratchDir missingChecks
@@ -664,6 +691,9 @@ test "an append larger than the buffer lands after the existing bytes" =
 (DFunDef false "writerCleanupCheck" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "writer-cleanup.bin")))) (DoLet false false (PVar "saved") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "expected") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.InvalidInput")) (fa "path" (EVar "path")) (fa "message" (ELit (LString "callback")))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "F.withWriter") (EVar "path")) (ELam ((PVar "writer")) (ELet false PWild (EApp (EApp (EVar "$setRef") (EVar "saved")) (EApp (EVar "Some") (EVar "writer"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 42)))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "expected")) (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Unit"))))))))))) (DoLet false false (PVar "after") (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "saved"))) (ELam ((PVar "writer")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "kind"))) (EApp (EVar "getError") (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 1)))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "expected"))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "F.Closed"))) (EVar "after")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 42))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
 (DTest false "buffered reads, seeking, and closed readers" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "readerChecks") (EVar "dir")) (EApp (EVar "readerCleanupCheck") (EVar "dir")))))))
 (DTest false "buffered writes flush on seek and close" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "writerChecks") (EVar "dir")) (EApp (EVar "writerCleanupCheck") (EVar "dir")))))))
+(DTest false "readBytes gives the whole file, past several blocks" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "whole.bin")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 200005))) (ELam ((PVar "i")) (EBinOp "%" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (ELit (LInt 256)))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "payload")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "payload")))) (EApp (EVar "F.readBytes") (EVar "path"))))))))))
+(DTest false "readBytes of an empty file is the empty bytes" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EApp (EVar "map") (EVar "B.length")) (EApp (EVar "F.readBytes") (EVar "path")))))))))))
+(DTest false "readBytes of a directory or a missing path names it and says why" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (EVar "F.WrongKind") (EVar "dir"))) (EApp (EVar "Some") (ETuple (EVar "F.NotFound") (EVar "missing"))))) (EListLit (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "kind") (EFieldAccess (EVar "e") "path")))) (EApp (EVar "getError") (EApp (EVar "F.readBytes") (EVar "dir")))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "kind") (EFieldAccess (EVar "e") "path")))) (EApp (EVar "getError") (EApp (EVar "F.readBytes") (EVar "missing")))))))))))
 (DTest false "opening a missing file reports its kind and its path" (EApp (EVar "withScratchDir") (EVar "missingChecks")))
 (DTest false "reading crosses the internal buffer boundary" (EApp (EVar "withScratchDir") (EVar "boundaryChecks")))
 (DTest false "writes larger than the buffer retain every byte" (EApp (EVar "withScratchDir") (EVar "writerBoundaryChecks")))
@@ -766,6 +796,9 @@ test "an append larger than the buffer lands after the existing bytes" =
 (DFunDef false "writerCleanupCheck" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "writer-cleanup.bin")))) (DoLet false false (PVar "saved") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "expected") (ERecordCreate "F.FileError" ((fa "kind" (EVar "F.InvalidInput")) (fa "path" (EVar "path")) (fa "message" (ELit (LString "callback")))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "F.withWriter") (EVar "path")) (ELam ((PVar "writer")) (ELet false PWild (EApp (EApp (EVar "$setRef") (EVar "saved")) (EApp (EVar "Some") (EVar "writer"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 42)))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "expected")) (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyCon "Unit"))))))))))) (DoLet false false (PVar "after") (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "saved"))) (ELam ((PVar "writer")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "kind"))) (EApp (EVar "getError") (EApp (EApp (EVar "F.write") (EVar "writer")) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 1)))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "expected"))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "F.Closed"))) (EVar "after")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EArrayLit (ELit (LInt 42))))) (EApp (EVar "readFileBytes") (EVar "path"))))))))
 (DTest false "buffered reads, seeking, and closed readers" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "readerChecks") (EVar "dir")) (EApp (EVar "readerCleanupCheck") (EVar "dir")))))))
 (DTest false "buffered writes flush on seek and close" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "writerChecks") (EVar "dir")) (EApp (EVar "writerCleanupCheck") (EVar "dir")))))))
+(DTest false "readBytes gives the whole file, past several blocks" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "whole.bin")))) (DoLet false false (PVar "payload") (EApp (EApp (EVar "A.makeWith") (ELit (LInt 200005))) (ELam ((PVar "i")) (EBinOp "%" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (ELit (LInt 256)))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "payload")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "payload")))) (EApp (EVar "F.readBytes") (EVar "path"))))))))))
+(DTest false "readBytes of an empty file is the empty bytes" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "empty.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EApp (EMethodRef "map") (EVar "B.length")) (EApp (EVar "F.readBytes") (EVar "path")))))))))))
+(DTest false "readBytes of a directory or a missing path names it and says why" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "missing")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (EVar "F.WrongKind") (EVar "dir"))) (EApp (EVar "Some") (ETuple (EVar "F.NotFound") (EVar "missing"))))) (EListLit (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "kind") (EFieldAccess (EVar "e") "path")))) (EApp (EVar "getError") (EApp (EVar "F.readBytes") (EVar "dir")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "kind") (EFieldAccess (EVar "e") "path")))) (EApp (EVar "getError") (EApp (EVar "F.readBytes") (EVar "missing")))))))))))
 (DTest false "opening a missing file reports its kind and its path" (EApp (EVar "withScratchDir") (EVar "missingChecks")))
 (DTest false "reading crosses the internal buffer boundary" (EApp (EVar "withScratchDir") (EVar "boundaryChecks")))
 (DTest false "writes larger than the buffer retain every byte" (EApp (EVar "withScratchDir") (EVar "writerBoundaryChecks")))

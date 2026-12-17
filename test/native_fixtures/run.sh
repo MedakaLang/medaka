@@ -769,4 +769,6 @@ if [ "$fail" -eq 0 ]; then
 else
   echo "native_fixtures: FAILED ($fail)"
 fi
-exit $fail
+# A count is not an exit status: 2 reads as "oracle not built" to run_gates.sh
+# and 256 wraps to 0.
+[ "$fail" -eq 0 ] || exit 1

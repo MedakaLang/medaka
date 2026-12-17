@@ -1,5 +1,5 @@
 # META
-source_lines=1153
+source_lines=1158
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -383,6 +383,10 @@ namePath0 path e =
    `staged` is not flushed, and neither is the entry of `target`'s
    directory in its own parent; `mkdirAllDurably` covers that.
 
+   When `target` is a symbolic link, the rename replaces the link with a
+   regular file and the file it named is left as it was. To rewrite that
+   file instead, pass `canonicalizePath target` as `target`.
+
    > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
    Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
 export
@@ -399,8 +403,9 @@ replaceDurably staged target content = do
 {- | Replaces `target` with the bytes `content`, `0` to `255` each, as
    `replaceDurably` replaces it with a string: a crash leaves either the old
    file or the new one, the new file has the permission bits `target` already
-   has or `0600` when it is new, and `staged` must be on the same filesystem as
-   `target`.
+   has or `0600` when it is new, `staged` must be on the same filesystem as
+   `target`, and a `target` that is a symbolic link is replaced, not written
+   through.
 
    > replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
    Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}

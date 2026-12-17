@@ -953,7 +953,7 @@ panicRows path = [
   "interpreter test worker aborted (exit 1) — \{path}:11:23: runtime error [E-PANIC]: boom; the abort happened while this test was running",
   "ok   \{path}:17: never reached [eval]",
   "\{path}: 2/3 passed (0 failed, 1 errors, 0 known-red)",
-  "\{path}: total 3/4 passed (1 failed)",
+  "\{path}: total 3/4 passed (1 errors)",
 ]
 
 test "eval worker: a panicking test is an errored row and the later tests still run" =
@@ -1056,7 +1056,7 @@ test "eval worker: --engines eval,native prints both groups in full" =
       "FAIL \{path}:15: panics [native]",
       "native test run ended (probe exit 1)",
       "ok   \{path}:17: never reached [native]",
-      "\{path}: total 6/8 passed (2 failed)",
+      "\{path}: total 6/8 passed (2 errors)",
     ]
 
 -- The rows of eval_worker_prop_panic.mdk (three properties, the second

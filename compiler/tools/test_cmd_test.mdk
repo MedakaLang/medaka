@@ -8,12 +8,12 @@ import tools.doctest.{
   Engine(..), Example(..), ExResult(..), RunResult(..), engineName, exampleLine
 }
 import tools.test_cmd.{
-  treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
-  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
-  childDied, attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs,
-  walkAckLine, childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows,
-  Report(..)
+  totalLineText, Tally(..), treesUnread, childJobsPrefix, childGcMarkersPrefix,
+  helperElabDiags, runTest, besideRuntime, abortEnvelopeTemplate,
+  parseTestEngines, testArgSpec, armResultsFor, noSelectedResult,
+  typecheckFirst, cliGradedTestReportJson, childDied, attributeEvalAbort,
+  abortLine, parseTestQuiet, testChildArgs, walkAckLine, childAckPrefix,
+  quietDoctestRows, quietTestRows, quietPropRows, Report(..)
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{
@@ -3245,3 +3245,24 @@ test "--quiet with --json is a usage error that says the two do not combine" =
       expectEqual "" out,
       expectTrue (contains "--quiet and --json do not combine" err),
     ]))
+
+test "the total line counts errors apart from failures, as each section's line does" =
+  let tally p f e = Tally {
+    tallyPassed = p,
+    tallyFailed = f,
+    tallyErrors = e,
+    tallyKnownRed = 0,
+  }
+  expectEqual
+    [
+      "f: total 0/14 passed (2 failed, 12 errors)",
+      "f: total 1/3 passed (2 errors)",
+      "f: total 2/3 passed (1 failed)",
+      "f: total 3/3 passed",
+    ]
+    [
+      totalLineText "f" (tally 0 14 12),
+      totalLineText "f" (tally 1 2 2),
+      totalLineText "f" (tally 2 1 0),
+      totalLineText "f" (tally 3 0 0),
+    ]

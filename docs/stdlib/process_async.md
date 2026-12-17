@@ -109,7 +109,11 @@ on it wake. A token cannot be reset.
 cancelled : CancelToken -> Bool
 ```
 
-Whether the token has been cancelled.
+Whether the token has been cancelled, as of when the call is evaluated.
+
+A check written where a list of tasks is built runs once, then: put a
+check that should see a later `cancel` inside the task, or wait on the
+token with `cancelWait`.
 
 ### `cancelWait`
 

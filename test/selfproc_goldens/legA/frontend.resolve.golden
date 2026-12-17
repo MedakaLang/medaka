@@ -28,6 +28,7 @@ ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
+backticked : String -> String
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
 bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String

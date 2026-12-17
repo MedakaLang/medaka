@@ -1553,8 +1553,12 @@ printExprRaw _ (EDictApp n) = text n
 printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
 printExprRaw _ (ELam pats body) =
   Cat (sepBy (text " ") (map printPatAtom pats)) (sepBody " =>" body)
-printExprRaw _ (ELet _ isf pat rhs e2) = printELet isf pat rhs e2
-printExprRaw _ (ELetGroup bindings body) = letRecInDoc bindings body
+printExprRaw _ (e@(ELet _ isf pat rhs e2)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => printELet isf pat rhs e2
+printExprRaw _ (e@(ELetGroup bindings body)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => letRecInDoc bindings body
 printExprRaw _ (EIf c t e) = printIf c t e
 printExprRaw _ (EBinOp op l r rf) = printBinOp (EBinOp op l r rf)
 printExprRaw _ (EUnOp op e _) =
@@ -1750,7 +1754,47 @@ stmtPiece st = match stmtSpan st
     (s2, sc2) => Piece s2 sc2 en ec (_ => printDoStmt st)
 
 printBlock : List DoStmt -> Doc
-printBlock stmts = indentBlock (joinHard (pieceDocsHard (map stmtPiece stmts)))
+printBlock stmts = printBlockPieces (map stmtPiece stmts)
+
+printBlockPieces : List Piece -> Doc
+printBlockPieces pieces = indentBlock (joinHard (pieceDocsHard pieces))
+
+-- A `let … in` chain whose innermost body is a block, as the pieces of one
+-- block with each binding a `let` statement: the parser opens a block after
+-- `=` or `=>`, never after `in`, so `let … in` followed by a block on the next
+-- lines does not read back.  Desugar makes this shape from a `where` over a
+-- block body.
+letBlockPieces : Expr -> Option (List Piece)
+letBlockPieces (ELoc _ e) = letBlockPieces e
+letBlockPieces (EBlock stmts) = Some (map stmtPiece stmts)
+letBlockPieces (ELet site isf pat rhs body) =
+  map (stmtPiece (DoLet False isf pat rhs site) :: _) (letBlockPieces body)
+letBlockPieces (ELetGroup binds body) = do
+  heads <- letRecPieces binds
+  rest <- letBlockPieces body
+  pure (heads ++ rest)
+-- Any other node ends the chain on a body that is not a block.
+-- lint-disable-next-line rule-walker-wildcard
+letBlockPieces _ = None
+
+-- One `let rec name args = rhs` statement per binding; a binding of several
+-- clauses has no one-statement spelling, so the group stays `let rec … in`.
+letRecPieces : List LetBind -> Option (List Piece)
+letRecPieces [] = Some []
+letRecPieces ((LetBind name [FunClause pats rhs] _ _) :: rest) =
+  map (letRecPiece name pats rhs :: _) (letRecPieces rest)
+letRecPieces _ = None
+
+letRecPiece : String -> List Pat -> Expr -> Piece
+letRecPiece name pats rhs = match exprSpan rhs
+  (s, sc, en, ec) => Piece s sc en ec (_ =>
+    Cat
+      (text "let rec ")
+      (Cat
+        (text name)
+        (Cat
+          (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))
+          (sepBody " =" rhs))))
 
 printDoStmt : DoStmt -> Doc
 printDoStmt (DoBind pat e) =

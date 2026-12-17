@@ -280,6 +280,8 @@ public export data ResError =
   | ExternWithBody String (Option Loc)
   -- multi-module path (resolve_module): import validation against real exports
   | PrivateNameAccess String String (Option Loc) (Option String)
+  -- A name the imported module does not export, and the modules that do.
+  | PrivateNameElsewhere String String (List String) (Option Loc)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
   -- name, owning module: the module declares the name and does not export it
@@ -508,6 +510,7 @@ resErrorLoc (TypeAsInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
+resErrorLoc (PrivateNameElsewhere _ _ _ l) = l
 resErrorLoc (UnexportedName _ _ l) = l
 resErrorLoc (PreludeNameImport _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
@@ -1454,6 +1457,10 @@ hintFromExports exports (UnknownTypeExported n imported l) =
     n
     (imported ++ filter (m => not (contains m imported)) others)
     l
+hintFromExports exports (PrivateNameAccess n m l None) =
+  match filter (/= m) (sortUniqS (flatMap (matchesExport n) exports))
+    [] => PrivateNameAccess n m l None
+    mods => PrivateNameElsewhere n m mods l
 hintFromExports exports (InternalExternAccess n cls l) =
   match publicTwin exports n
     Some (mid, member) => InternalExternWrapped n mid member l
@@ -1501,6 +1508,7 @@ hintableName (UnboundVariableExported n _ _) = [n]
 hintableName (UnknownType n _ _) = [n]
 hintableName (UnknownTypeExported n _ _) = [n]
 hintableName (InternalExternAccess n _ _) = memberGuesses n
+hintableName (PrivateNameAccess n _ _ None) = [n]
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -3714,6 +3722,8 @@ resErrorSexp (MethodNotInInterface m i _) =
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
+resErrorSexp (PrivateNameElsewhere n m ms _) =
+  "(PrivateNameElsewhere \{escStr n} \{escStr m} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnexportedName n m _) = "(UnexportedName \{escStr n} \{escStr m})"
 resErrorSexp (PreludeNameImport n m _) =
   "(PreludeNameImport \{escStr n} \{escStr m})"
@@ -3869,6 +3879,9 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
+backticked : String -> String
+backticked s = "`" ++ s ++ "`"
+
 importChoices : String -> List String -> String
 importChoices n ms = orChoices (map (m => "`import \{m}.{\{n}}`") ms)
 
@@ -3977,6 +3990,8 @@ ppResError (PrivateNameAccess n m _ s) = match s
     "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
+ppResError (PrivateNameElsewhere n m ms _) =
+  "module `\{m}` has no export `\{n}`; it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
 ppResError (UnexportedName n m _) =
   "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
 ppResError (PreludeNameImport n m _) =
@@ -4134,6 +4149,7 @@ resErrorCode (TypeAsInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
+resErrorCode (PrivateNameElsewhere _ _ _ _) = RPrivateName
 resErrorCode (UnexportedName _ _ _) = RPrivateName
 resErrorCode (PreludeNameImport _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors

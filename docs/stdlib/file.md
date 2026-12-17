@@ -274,6 +274,20 @@ An `Err`'s `path` names the file it is about. A directory, or any other path tha
 `WrongKind`, and a missing path is one of kind `NotFound`. Both files are
 closed on every path.
 
+## `readBytes`
+
+```
+readBytes : (path : String) -> <FileRead path> Result FileError Bytes
+readBytes path
+```
+
+The whole file at `path` as bytes, links followed.
+
+The file is opened, read to its end and closed, on every path. A missing
+path is an `Err` of kind `NotFound`, and a directory one of kind
+`WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
+or one too large to hold, is what `withReader` and `read` are for.
+
 ## Instances
 
 ### `Display FileError`

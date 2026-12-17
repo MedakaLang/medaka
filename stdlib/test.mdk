@@ -100,7 +100,8 @@ expectEqual expected actual =
 
 -- The message for two renderings that differ: the one line `expected e but
 -- got a` while that is short enough to read, else one that starts where they
--- first differ.
+-- first differ, followed by both in full while they are short enough to
+-- scan, as pytest truncates a long comparison.
 equalFailure : String -> String -> String
 equalFailure e a
   | stringLength e + stringLength a <= 160 = "expected \{e} but got \{a}"
@@ -111,8 +112,22 @@ equalFailure e a
       around k e,
       " but got ",
       around k a,
-      "\nexpected: \{e}\ngot: \{a}",
+      "\n",
+      inFull e a,
     ]
+
+-- The longest pair of renderings a failure prints whole.
+inFullLimit : Int
+inFullLimit = 4000
+
+inFull : String -> String -> String
+inFull e a =
+  let n = stringLength e
+  let m = stringLength a
+  if n + m <= inFullLimit then
+    "expected: \{e}\ngot: \{a}"
+  else
+    "the printed forms are \{n} and \{m} characters long, too long to print whole"
 
 -- The index of the first character where [e] and [a] differ, or the length of
 -- the shorter when it is a prefix of the other.

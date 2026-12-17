@@ -31,6 +31,14 @@ test "a long failure gives both values in full on lines of their own" =
     ["expected: \{debug longList}", "got: \{debug changedAt31}"]
     (drop 1 (lines message))
 
+test "a failure too long to print whole gives the lengths instead" =
+  let message = messageOf (expectEqual [1..=2000] [0..=1999])
+  expectEqual
+    [
+      "the printed forms are 10893 and 10890 characters long, too long to print whole",
+    ]
+    (drop 1 (lines message))
+
 test "a long value that the other one starts with differs where the shorter ends" =
   let message = messageOf (expectEqual [1..=60] [1..=59])
   expectTrue (contains "first differ at character" message)
