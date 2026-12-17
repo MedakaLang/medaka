@@ -459,6 +459,35 @@ test "VM CLI supports checked indexing and slicing" = expectAll [
   ],
 ]
 
+test "VM CLI reads a located array index in one bounds-checked instruction" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let listing = dir ++ "/listing"
+    let source =
+      "main =\n  let xs = [|10, 20, 30|]\n  println (xs[0] + xs[2])\n  println (xs[3])\n"
+    match writeFile path source
+      Err reason => fail reason
+      Ok () => match boundedVerb "env" [
+        "MEDAKA_VM_LISTING=\{listing}",
+        underRoot "medaka",
+        "run",
+        path,
+      ]
+        Err reason => fail reason
+        Ok (code, out, err) =>
+          expectOkThen
+            (text => expectAll [
+              expectEqual (1, "40\n") (code, out),
+              expectTextContainsAll
+                [
+                  "main.mdk:4:11: runtime error [E-INDEX-OOB]: index 3 out of bounds",
+                ]
+                err,
+              expectTextContainsAll [" ARRAY_INDEX site "] text,
+              expectTrue (not (contains "arrayIndexAt" text)),
+            ])
+            (readFile listing))
+
 trapCase : String ->
   Int ->
   List String ->

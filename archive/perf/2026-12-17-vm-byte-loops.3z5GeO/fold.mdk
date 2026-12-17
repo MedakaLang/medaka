@@ -1,0 +1,3 @@
+main = do
+  let bytes = readAllBytes ()
+  println (fold (acc b => if b == 0 then acc + 1 else acc) 0 bytes)

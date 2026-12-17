@@ -70,11 +70,14 @@ makeWrapper state key arity lowering = do
         (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
         !state.functions
   let target = reference state (BytecodeFunction index)
-  -- Fixed-width integer primitives consume only their arguments and need no
-  -- caller site. Their wrappers also serve first-class function values.
+  -- An opcode with no operands consumes only its arguments and needs no caller
+  -- site, so a saturated call runs it in place. The wrapper still serves
+  -- first-class function values and partial applications.
   let _ = match lowering
-    VmOpcode opcode if opcode >= 77 && opcode <= 94 =>
-      state.integerOpcodes := M.set target opcode !state.integerOpcodes
+    VmOpcode opcode => match inlineShape key opcode arity
+      Ok (row, []) if row.flow == Next =>
+        state.inlineOpcodes := M.set target opcode !state.inlineOpcodes
+      _ => ()
     _ => ()
   Ok target
 

@@ -196,7 +196,7 @@ strictInit dir =
         noForcer "init_order_xmod" xmodWat,
         expectEqual [] (startCalls helloWat),
         expectEqual
-          (map initCall ["core", "init_order_xmod.lib", "init_order_xmod"])
+          (map initCall ["init_order_xmod.lib", "init_order_xmod"])
           (startCalls xmodWat),
         expectTextContainsAll ["\n  (start $__init)\n"] xmodWat,
       ]
@@ -205,7 +205,9 @@ strictInit dir =
       (_, _, Err e) => fail e
 
 -- One initialiser per module with a value, called from `start` in module order,
--- prelude first (hello holds no value: every prelude value is total and unread), with no `$force_` function or state global (#3380, #4787, #4788).
+-- with no `$force_` function or state global (#3380, #4787, #4788). Neither
+-- probe reads a prelude value that needs initialising, so the prelude has no
+-- initialiser to call.
 test "wasm strict init: one start-called initialiser per module, no lazy symbol" =
   withScratchDir strictInit
 

@@ -18,7 +18,9 @@ import ir.core_ir.{
   noDeclFacts,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
-import ir.core_opt_simplify.{SimplifyFacts(..), simplifyExpr, simplifyProgram}
+import ir.core_opt_simplify.{
+  SimplifyFacts(..), coreOtherwise, simplifyExpr, simplifyProgram
+}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
 import support.ordmap.{omEmpty}
@@ -377,6 +379,16 @@ test "R1: a read under a rebinding of the name is another variable" =
 
 test "R1: a read under a binder of the atom's name keeps the let" =
   let e = letVar "m" (name "n") (CLam [pvar "n"] (name "m"))
+  expectEqual (sexpOf e) (simplified e)
+
+test "R3: the prelude's otherwise takes the then branch" =
+  expectEqual
+    (sexpOf (name "a"))
+    (simplified (CIf (name coreOtherwise) (name "a") (name "b")))
+
+test "R3: an otherwise under a binder of its name is another variable" =
+  let e =
+    CLam [pvar coreOtherwise] (CIf (name coreOtherwise) (name "a") (name "b"))
   expectEqual (sexpOf e) (simplified e)
 
 test "R1: a body that assigns the name keeps the let" =
