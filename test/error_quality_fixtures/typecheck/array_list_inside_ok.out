@@ -2,3 +2,7 @@ cmd: medaka check
 exit: 1
 ---
 error: test/error_quality_fixtures/typecheck/array_list_inside_ok.mdk:6:39: type mismatch: List a vs Array Int; the argument is `Result String (Array Int)` where `expectEqual` takes `Result String (List a)`
+  |
+6 | test "bytes" = expectEqual (Ok [1, 2]) bytes
+  |                                        ^
+  help: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array
