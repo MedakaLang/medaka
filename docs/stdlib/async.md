@@ -6,6 +6,8 @@ An `Async e a` describes work that produces an `a`. Nothing in it runs
 until `runAsync` drives it, and the row `e` records the effects it
 performs when it does. Build one in a `defer` block, which sequences
 `Async` steps the way a `do` block sequences `Option` or `Result` steps.
+`deferPure` makes the step that produces a value and does nothing else:
+it ends a `defer` block where `pure` ends a `do` block.
 
 Tasks change over only where one of them yields or parks, so the code
 between two such points runs without interruption. `sleep` parks a task
@@ -264,7 +266,7 @@ An `n` below 1 is taken as 1. One `Async` value run twice makes a new
 semaphore each time, so two runs do not share permits.
 
 ```medaka
-> runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (Done "in")))
+> runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
 "in"
 ```
 
@@ -289,7 +291,7 @@ waits: take the permit only around the work, after the awaits. Using
 same semaphore never finishes.
 
 ```medaka
-> runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (Done (k * k))) [1, 2, 3, 4])))
+> runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
 [1, 4, 9, 16]
 ```
 
