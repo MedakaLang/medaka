@@ -74,12 +74,20 @@ static inline size_t heap_bytes(const void *pointer) {
   return measure(pointer, now);
 }
 
-mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
+/* The heap cell `value` names, with its block's size, asked once: a check
+   that bounds a field by the block reads `bytes` instead of asking again. */
+static inline mdk_vm_word *heap_cell_sized(mdk_vm_word value, size_t minimum_words,
+                                           size_t *bytes) {
   if (!value || (value & 1) || minimum_words > SIZE_MAX / sizeof(mdk_vm_word)) return NULL;
   void *pointer = (void *)(uintptr_t)value;
-  size_t bytes = heap_bytes(pointer);
-  if (!bytes || bytes < minimum_words * sizeof(mdk_vm_word)) return NULL;
+  *bytes = heap_bytes(pointer);
+  if (!*bytes || *bytes < minimum_words * sizeof(mdk_vm_word)) return NULL;
   return pointer;
+}
+
+mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
+  size_t bytes;
+  return heap_cell_sized(value, minimum_words, &bytes);
 }
 
 mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
@@ -103,26 +111,35 @@ size_t mdk_vm_storage_words(mdk_vm_word value) {
 }
 
 int mdk_vm_string(mdk_vm_word value) {
-  mdk_vm_word *cell = mdk_vm_cell(value, 3);
-  if (!cell || cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
+  size_t capacity;
+  mdk_vm_word *cell = heap_cell_sized(value, 3, &capacity);
+  if (!cell) {
+    if (!value || (value & 1)) return 0;
+    cell = (mdk_vm_word *)(uintptr_t)value;
+    long long bytes = mdk_static_cell_bytes(cell);
+    if (bytes <= 0 || (uint64_t)bytes < 3 * sizeof(*cell)) return 0;
+    capacity = (size_t)bytes;
+  }
+  if (cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
     return 0;
-  size_t capacity = cell_bytes(cell);
   return capacity > MDK_STRING_BYTES_OFFSET &&
          (uint64_t)cell[1] < capacity - MDK_STRING_BYTES_OFFSET &&
          ((const unsigned char *)cell)[MDK_STRING_BYTES_OFFSET + (size_t)cell[1]] == 0;
 }
 
 int mdk_vm_byteblock(mdk_vm_word value, size_t *length) {
-  mdk_vm_word *cell = mdk_vm_heap_cell(value, 2);
+  size_t bytes;
+  mdk_vm_word *cell = heap_cell_sized(value, 2, &bytes);
   if (!cell || cell[0] != MDK_BYTEBLOCK_TAG || cell[1] < 0 ||
-      (uint64_t)cell[1] > heap_bytes(cell) - 2 * sizeof(*cell)) return 0;
+      (uint64_t)cell[1] > bytes - 2 * sizeof(*cell)) return 0;
   *length = (size_t)cell[1];
   return 1;
 }
 
 int mdk_vm_array(mdk_vm_word value, size_t *length) {
-  mdk_vm_word *cell = mdk_vm_heap_cell(value, 1);
-  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > heap_bytes(cell) / sizeof(*cell) - 1)
+  size_t bytes;
+  mdk_vm_word *cell = heap_cell_sized(value, 1, &bytes);
+  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > bytes / sizeof(*cell) - 1)
     return 0;
   *length = (size_t)cell[0];
   return 1;

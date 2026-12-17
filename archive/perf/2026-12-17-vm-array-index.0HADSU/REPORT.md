@@ -61,3 +61,32 @@ boundaries included. `vm_run_test` pins that a located read lists as
   native twins.
 - The VM's native-call boundary itself, paid by every stdlib call from VM code
   and by `fold`'s callback in the other direction, is not measured here.
+
+## Follow-up: one size lookup per array check
+
+**Baseline:** the `ARRAY_INDEX` commit above. **Candidate:** that commit with
+`runtime/vm/value.c` asking a block's size once per check.
+
+A callgrind call count on `loop.mdk` showed `mdk_vm_array` reaching
+`measure`, the collector's size lookup, twice per call: once through
+`mdk_vm_heap_cell` and again to bound the length word. A block larger than the
+page table's 2 KiB limit has no page row, so a large array pays the
+out-of-line lookup both times. `mdk_vm_byteblock` and `mdk_vm_string` asked
+twice in the same way. The three now take the size from the one lookup that
+validates the cell (`heap_cell_sized`); the checks themselves are unchanged.
+
+| Workload | Instructions per element, before | After | Change |
+|---|---:|---:|---:|
+| `loop.mdk` | 866 | 814 | -6% |
+| `idx2.mdk` | 1307 | 1203 | -8% |
+| `fold.mdk` | 1031 | 1031 | 0 |
+
+Raw counts: `ir-size-once.txt`.
+
+**Rejected first:** a one-entry "last block measured" cache inside the inline
+`heap_bytes`. It saved 51 instructions per element on `loop.mdk`, but `fold`
+rose by 17 with the check before the page table and by 40 with it after: the
+larger inline body stopped `mdk_vm_heap_cell` being inlined into
+`mdk_vm_closure_target`, which `fold`'s callback runs twice per element.
+Removing the second lookup gives the same saving without touching
+`heap_bytes`.
