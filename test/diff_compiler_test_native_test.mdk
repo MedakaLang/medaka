@@ -1078,6 +1078,28 @@ test "eval worker: a panicking property and passing tests report both kinds" =
     ["--engines", "eval", path]
     (propPanicRows path)
 
+-- A failed property of two arguments names both on its report line, joined
+-- the same way on every engine.
+test "a two-argument counterexample is one line on every engine" =
+  let path = fixture "prop_two_args_fails.mdk"
+  expectAll [
+    evalWorkerRun
+      "native"
+      1
+      ["--engines", "native", path]
+      ["Testing \"two args\" [native] ... FAILED (a = 5, b = 0)"],
+    evalWorkerRun
+      "vm"
+      1
+      ["--engines", "vm", path]
+      ["Testing \"two args\" [vm] ... FAILED (a = 5, b = 0)"],
+    evalWorkerRun
+      "eval"
+      1
+      ["--engines", "eval", path]
+      ["counterexample: a = 5, b = 0)"],
+  ]
+
 -- The worker is the binary that was run, whatever MEDAKA names: a MEDAKA that
 -- is missing or cannot run a worker gives the verdicts of an unset one.
 test "eval worker: MEDAKA does not choose the worker, for test rows and property rows" =
