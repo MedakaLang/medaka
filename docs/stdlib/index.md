@@ -1119,6 +1119,7 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`Deadline`](process_async.md#deadline): `data Deadline (e : Effect)  -- abstract: the constructors are not exported`
 - [`CancelToken`](process_async.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
 - [`ReadResult`](process_async.md#readresult): `data ReadResult`
+- [`DrainResult`](process_async.md#drainresult): `data DrainResult`
 - [`WriteResult`](process_async.md#writeresult): `data WriteResult`
 - [`WaitResult`](process_async.md#waitresult): `data WaitResult`
 - [`newCancelToken`](process_async.md#newcanceltoken): `Unit -> CancelToken`
@@ -1129,6 +1130,7 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`deadlineWait`](process_async.md#deadlinewait): `Deadline e -> Wait e`
 - [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
 - [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
+- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
 - [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
 - [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
 - [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
