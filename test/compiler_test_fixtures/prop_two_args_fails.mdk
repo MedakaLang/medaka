@@ -1,0 +1,4 @@
+-- A property of two arguments that fails. Its shrunk counterexample is
+-- a = 5 and b = 0, which every engine reports on one line.
+
+prop "two args" (a : Int) (b : Int) = a < 5

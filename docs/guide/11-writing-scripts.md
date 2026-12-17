@@ -1341,6 +1341,14 @@ what those runs print would bury the case that matters. When a property fails,
 its law is run once more on the counterexample it ended at, and only what that
 last run prints is shown, under the counterexample.
 
+A doctest sits in the module it documents, not in the test file: a `-- > expr`
+line in a function's doc comment, then the expected value. `medaka test main.mdk`
+runs them. The example is one expression, so a name it needs is bound with
+`let ... in` on the same line, `-- > let rows = [1, 2] in total rows`; a `let`
+with no `in` does not parse. It sees the names the module sees, so an example that
+needs another import belongs in the test file instead
+([chapter 10](10-tooling-and-workflow.md) has the rest).
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a

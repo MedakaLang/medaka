@@ -2473,6 +2473,8 @@ plannedDetailSlotsGo nonce graph i ((PropParam name _ _ _) :: rest) (plan :: pla
   "\"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{plannedDetailSlotsTail nonce graph i rest plans (j + 1)}"
 plannedDetailSlotsGo _ _ _ _ _ _ = "\"counterexample\""
 
+-- The later bindings, each after ", " as the evaluator's report joins them, so
+-- the report's `FAILED (...)` stays on one line.
 plannedDetailSlotsTail : String ->
   NativeGraph ->
   Int ->
@@ -2484,7 +2486,7 @@ plannedDetailSlotsTail nonce graph i p0 pl0 j0 = go p0 pl0 j0
   where
     go [] _ _ = ""
     go ((PropParam name _ _ _) :: rest) (plan :: plans) j =
-      " ++ \"\\n\" ++ \"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{go rest plans (j + 1)}"
+      " ++ \", \" ++ \"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{go rest plans (j + 1)}"
     go _ _ _ = ""
 
 tupleVars : Int -> List String
