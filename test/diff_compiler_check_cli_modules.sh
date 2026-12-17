@@ -72,7 +72,7 @@ else fail=$((fail+1)); printf 'FAIL exit0/good (exit %d)\n' "$?"; fi
 #    accumulated per-module diagnostics LOCATED (`file:L:C: message` + caret), the
 #    same surface `--json` mirrors, instead of the old loc-free `TYPE ERROR: …`.  We
 #    require the entry error to carry its `bad.mdk:LINE:COL:` location AND the message.
-bad_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/bad.mdk" 2>/dev/null)"
+bad_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/bad.mdk" 2>&1)"
 bad_code=$?
 case "$bad_out" in
   *bad.mdk:*:*:*"type mismatch"*) if [ "$bad_code" -eq 1 ]; then pass=$((pass+1)); printf 'ok   type-err/bad (located file:L:C diagnostic, exit 1)\n'
@@ -80,14 +80,20 @@ case "$bad_out" in
   *) fail=$((fail+1)); printf 'FAIL type-err/bad (no located diagnostic: [%s])\n' "$bad_out" ;;
 esac
 
-# 3b. The multi-module error block must end in a newline, so the caret line is not
-#     joined to whatever is printed next. `$(...)` strips trailing newlines, so the
-#     last byte is read from a file instead.
-MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/bad.mdk" >"$TMP/bad_stdout.txt" 2>/dev/null
-if [ -s "$TMP/bad_stdout.txt" ] && [ "$(tail -c 1 "$TMP/bad_stdout.txt" | wc -l | tr -d ' ')" = 1 ]; then
+# 3b. The multi-module error block goes to stderr, as the single-file arm's does
+#     (docs/ops/CLI-CONFORMANCE.md C4), and ends in a newline, so the caret line is
+#     not joined to whatever is printed next.  `$(...)` strips trailing newlines, so
+#     the last byte is read from a file instead.
+MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/bad.mdk" >"$TMP/bad_stdout.txt" 2>"$TMP/bad_stderr.txt"
+if [ -s "$TMP/bad_stderr.txt" ] && [ "$(tail -c 1 "$TMP/bad_stderr.txt" | wc -l | tr -d ' ')" = 1 ]; then
   pass=$((pass+1)); printf 'ok   type-err/trailing-newline (error block ends in a newline)\n'
 else
   fail=$((fail+1)); printf 'FAIL type-err/trailing-newline (error block is empty or has no trailing newline)\n'
+fi
+if grep -q "type mismatch" "$TMP/bad_stdout.txt"; then
+  fail=$((fail+1)); printf 'FAIL type-err/stderr (the error is on stdout)\n'
+else
+  pass=$((pass+1)); printf 'ok   type-err/stderr (stdout carries no error)\n'
 fi
 
 # 4. agree: build rejects the SAME type-error project (exit 1) — check==build.
@@ -116,7 +122,7 @@ cat > "$TMP/numbad.mdk" <<'EOF'
 import numlib.{g}
 main = println (g [1, 2] 5)
 EOF
-num_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/numbad.mdk" 2>/dev/null)"
+num_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/numbad.mdk" 2>&1)"
 num_code=$?
 case "$num_out" in
   *"no impl of Num for List (List Int)"*|*"Int literal vs List (List Int)"*) if [ "$num_code" -eq 1 ]; then pass=$((pass+1)); printf 'ok   numlit-soundness (cross-module literal Num obligation enforced)\n'
@@ -153,7 +159,7 @@ impl Mono Color where
 
 main = println "ok"
 EOF
-sup_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/mono_ok.mdk" 2>/dev/null)"
+sup_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/mono_ok.mdk" 2>&1)"
 sup_code=$?
 case "$sup_out" in
   *superinterface*) fail=$((fail+1)); printf 'FAIL super-xmod/accept (false reject: [%s])\n' "$sup_out" ;;
@@ -178,7 +184,7 @@ impl Mono Color where
 
 main = println "ok"
 EOF
-nosup_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/mono_bad.mdk" 2>/dev/null)"
+nosup_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/mono_bad.mdk" 2>&1)"
 nosup_code=$?
 case "$nosup_out" in
   *'requires the superinterface `Semi Color`, which no impl covers'*)
@@ -202,7 +208,7 @@ cat > "$TMP/orduse.mdk" <<'EOF'
 import ordlib.{pick}
 main = println (pick 3 7)
 EOF
-ord_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/orduse.mdk" 2>/dev/null)"
+ord_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/orduse.mdk" 2>&1)"
 ord_code=$?
 case "$ord_out" in
   *"no impl of Ord"*) fail=$((fail+1)); printf 'FAIL ord-xmod (spurious prelude-Ord reject: [%s])\n' "$ord_out" ;;
@@ -241,7 +247,7 @@ main =
   println cuseM1
   println cuseM2
 EOF
-coh_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/cohtop.mdk" 2>/dev/null)"
+coh_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/cohtop.mdk" 2>&1)"
 coh_code=$?
 case "$coh_out" in
   *onflicting*)
@@ -282,7 +288,7 @@ main =
   println duseM1
   println duseM2
 EOF
-dia_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/dtop.mdk" 2>/dev/null)"
+dia_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/dtop.mdk" 2>&1)"
 dia_code=$?
 case "$dia_out" in
   *onflicting*) fail=$((fail+1)); printf 'FAIL coh-xmod/diamond (benign shared impl falsely rejected: [%s])\n' "$dia_out" ;;
@@ -742,7 +748,7 @@ unA : TA -> Int
 unA (Node x) = x
 main = println (intToString (unA ma))
 EOF
-bare_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x674_bare.mdk" 2>/dev/null)"
+bare_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x674_bare.mdk" 2>&1)"
 bare_code=$?
 case "$bare_out" in
   *"type mismatch"*|*Ambiguous*) fail=$((fail+1)); printf 'FAIL 674c/bare-import-valid (bare import wrongly rejected: [%s])\n' "$bare_out" ;;
@@ -759,7 +765,7 @@ import x674b.{TB(..), mb}
 import x674a.{TA(..), ma}
 main = println "hi"
 EOF
-unused_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x674_unused.mdk" 2>/dev/null)"
+unused_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x674_unused.mdk" 2>&1)"
 unused_code=$?
 case "$unused_out" in
   *Ambiguous*) fail=$((fail+1)); printf 'FAIL 674d/import-both-use-neither (false ambiguity on unused ctor: [%s])\n' "$unused_out" ;;
@@ -780,7 +786,7 @@ cat > "$TMP/x673_reject.mdk" <<'EOF'
 import helper.{double}
 main = println (double 1, double 1, double 1, double 1, double 1, double 1)
 EOF
-x673r_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x673_reject.mdk" 2>/dev/null)"
+x673r_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x673_reject.mdk" 2>&1)"
 x673r_code=$?
 case "$x673r_out" in
   *"no impl of Display for (Int, Int, Int, Int, Int, Int)"*)
@@ -815,7 +821,7 @@ main =
   let _ = bar NoD
   println "ok"
 EOF
-x673c_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x673_collide.mdk" 2>/dev/null)"
+x673c_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x673_collide.mdk" 2>&1)"
 x673c_code=$?
 case "$x673c_out" in
   *"No impl"*) fail=$((fail+1)); printf 'FAIL 673b/samename-no-overreject (misattributed foreign constraint: [%s])\n' "$x673c_out" ;;
@@ -890,7 +896,7 @@ main =
   let _ = bar NoD
   println "ok"
 EOF
-x749_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x749_use.mdk" 2>/dev/null)"
+x749_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x749_use.mdk" 2>&1)"
 x749_code=$?
 case "$x749_out" in
   *"no impl of Display for NoD"*)
@@ -920,7 +926,7 @@ main =
   let _ = bz NoD
   println "ok"
 EOF
-x749a_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x749_alias.mdk" 2>/dev/null)"
+x749a_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/x749_alias.mdk" 2>&1)"
 x749a_code=$?
 case "$x749a_out" in
   *"no impl of Display for NoD"*)

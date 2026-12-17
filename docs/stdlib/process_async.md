@@ -24,39 +24,39 @@ cannot stall, and the child is waited for meanwhile.
 ```medaka
 import async.{runAsync, spawnTask, await, liftIO}
 import process.{
-spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
-dispose
+  spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+  dispose
 }
 import process_async.{
-after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
-DrainResult, WaitResult
+  after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
+  DrainResult, WaitResult
 }
 import time.{seconds}
 
 capture : String ->
-<Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
+  <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
 capture script = runAsync (defer
-deadline <- after (seconds 10)
-let token = newCancelToken ()
-let opts = {
-spawnOptions |
-argv = ["-c", script],
-stdin = Null,
-stdout = Piped,
-stderr = Piped,
-group = OwnGroup,
-}
-started <- startUntil "/bin/sh" opts deadline token
-match started
-Ok (Started p) => defer
-out <- spawnTask (drainUntil p ChildStdout None deadline token)
-err <- spawnTask (drainUntil p ChildStderr None deadline token)
-ended <- waitUntil p deadline token
-o <- await out
-e <- await err
-_ <- liftIO (u => dispose p)
-deferPure (Some (ended, o, e))
-_ => deferPure None)
+  deadline <- after (seconds 10)
+  let token = newCancelToken ()
+  let opts = {
+    spawnOptions |
+    argv = ["-c", script],
+    stdin = Null,
+    stdout = Piped,
+    stderr = Piped,
+    group = OwnGroup,
+  }
+  started <- startUntil "/bin/sh" opts deadline token
+  match started
+    Ok (Started p) => defer
+      out <- spawnTask (drainUntil p ChildStdout None deadline token)
+      err <- spawnTask (drainUntil p ChildStderr None deadline token)
+      ended <- waitUntil p deadline token
+      o <- await out
+      e <- await err
+      _ <- liftIO (u => dispose p)
+      deferPure (Some (ended, o, e))
+    _ => deferPure None)
 
 main = println (debug (capture "echo out; echo err >&2; exit 3"))
 ```

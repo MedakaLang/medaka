@@ -566,7 +566,7 @@ import list.{reverse}
 import test.{expectEqual, holds}
 
 prop "reversing twice gives the list back" (xs : List Int) =
-holds (expectEqual xs (reverse (reverse xs)))
+  holds (expectEqual xs (reverse (reverse xs)))
 ```
 
 ```medaka

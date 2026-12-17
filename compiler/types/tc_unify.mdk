@@ -1689,7 +1689,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           help
       None => match (
         argumentNote dyn a b,
-        orElseOpt (importedCalleeHelp dyn) (shapeMismatchHint a b),
+        orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
       )
         (Some note, Some help) =>
           pushTypeErrorHelp

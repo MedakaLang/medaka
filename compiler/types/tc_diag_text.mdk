@@ -1489,12 +1489,15 @@ effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
 -- The `help:` line of an effect that a binding performs beyond the closed
--- row of its own signature.
+-- row of its own signature.  [passed] is the row variable its arguments
+-- carry, which the written row must keep open for an argument the body runs.
 export
-signatureRowHelp : String -> List Atom -> List Atom -> String
-signatureRowHelp name [] extras =
+signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
+signatureRowHelp name [] extras None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
-signatureRowHelp name declared _ =
+signatureRowHelp name [] extras (Some row) =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
+signatureRowHelp name declared _ _ =
   "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
 
 renderDeclaredRow : List Atom -> List String -> String
@@ -1730,6 +1733,22 @@ export
 derivableIface : String -> Bool
 derivableIface iface =
   contains iface ["Eq", "Ord", "Debug", "Display", "Generic"]
+
+-- The prelude's tuple impls (`stdlib/core.mdk`) are written for two to
+-- [tupleImplArity] elements, for these interfaces.
+export
+tupleImplArity : Int
+tupleImplArity = 5
+
+export
+tupleImplIface : String -> Bool
+tupleImplIface iface =
+  contains iface ["Eq", "Ord", "Debug", "Display", "Hashable", "Arbitrary"]
+
+export
+tupleImplLimitHint : String -> Int -> String
+tupleImplLimitHint iface n =
+  "the prelude's `\{iface}` impls for tuples stop at \{intToString tupleImplArity} elements and this tuple has \{intToString n}; keep the values in a record with `deriving (\{iface})`, or nest a tuple"
 
 quotedNames : List String -> String
 quotedNames names = joinWith ", " (map (n => "`" ++ n ++ "`") names)

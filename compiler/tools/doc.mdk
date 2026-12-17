@@ -73,7 +73,8 @@ import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
 import set as S
-import string.{countWhere, split, toLowerAscii, trimAscii}
+import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
+import string as Str
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
@@ -271,8 +272,8 @@ unescapeGtPrefix line =
   if startsWith "\\> " line then dsub 1 (dlen line) line else line
 
 -- Expand a comment into table rows.  Block comments expand to one row per
--- inner line (bare trimmed), all tagged with the block's start line.  Line
--- comments → [(line, docLineBody text, 0)].
+-- inner line, all tagged with the block's start line.  Line comments →
+-- [(line, docLineBody text, 0)].
 expandComment : Comment -> List CommentRow
 expandComment c =
   let t = commentText c
@@ -281,15 +282,42 @@ expandComment c =
     -- OCaml String.sub t 2 (n-4): start 2, LENGTH n-4 → end index n-2.
     -- stringSlice takes (start, end), so end = n-2 (drops the 2-char `-}`).
     let inner = if n >= 4 then dsub 2 (n - 2) t else ""
-    expandBlockLines (commentLine c) 0 (splitNl inner)
+    expandBlockLines (commentLine c) 0 None (splitNl inner)
   else
     [(commentLine c, docLineBody t, 0)]
 
-expandBlockLines : Int -> Int -> List String -> List CommentRow
-expandBlockLines _ _ [] = []
-expandBlockLines baseLine i (line :: rest) =
-  (baseLine + i, trimAscii line, baseLine)
-    :: expandBlockLines baseLine (i + 1) rest
+-- A prose line is trimmed.  Inside a fenced code block a line keeps its
+-- indentation past the opening fence's, as CommonMark reads a fence, so an
+-- indented example renders as written.  [fence] is the open fence's marker
+-- and indentation.
+expandBlockLines : Int ->
+  Int ->
+  Option (String, Int) ->
+  List String ->
+  List CommentRow
+expandBlockLines _ _ _ [] = []
+expandBlockLines baseLine i fence (line :: rest) =
+  let t = trimAscii line
+  let (text, next) = match fence
+    None => match fenceMarker t
+      Some marker => (t, Some (marker, leadingSpaces line))
+      None => (t, None)
+    Some (marker, indent) =>
+      if startsWith marker t then
+        (t, None)
+      else
+        (trimRight (Str.drop (min indent (leadingSpaces line)) line), fence)
+  (baseLine + i, text, baseLine) :: expandBlockLines baseLine (i + 1) next rest
+
+-- The run of backticks or tildes, three or more, that opens a fence.
+fenceMarker : String -> Option String
+fenceMarker t
+  | startsWith "```" t = Some (Str.takeWhile (== '`') t)
+  | startsWith "~~~" t = Some (Str.takeWhile (== '~') t)
+  | otherwise = None
+
+leadingSpaces : String -> Int
+leadingSpaces line = stringLength (Str.takeWhile (== ' ') line)
 
 -- splitNl → support/util.mdk (imported above; #242 dedup of the splitNl cluster).
 
