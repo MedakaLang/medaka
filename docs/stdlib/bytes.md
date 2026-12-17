@@ -68,6 +68,9 @@ fromArray arr
 The byte string holding the elements of `arr`, or `None` when any element
 falls outside `0` to `255`.
 
+A constant is written with `fromU8Array`, which needs no `Option`:
+`fromU8Array [|50, 48, 255|]`.
+
 ```medaka
 > option [||] toArray (fromArray [|104, 105|])
 [|104, 105|]
