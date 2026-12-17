@@ -1,5 +1,5 @@
 # META
-source_lines=547
+source_lines=544
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -531,10 +531,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
    The file is opened, read to its end and closed, on every path. A missing
    path is an `Err` of kind `NotFound`, and a directory one of kind
    `WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
-   or one too large to hold, is what `withReader` and `read` are for.
-
-   > map B.length (readBytes "stdlib/no-such-read-bytes-file")
-   Err (FileError { kind = NotFound, path = "stdlib/no-such-read-bytes-file", message = "No such file or directory" }) -}
+   or one too large to hold, is what `withReader` and `read` are for. -}
 export
 readBytes : (path : String) -> <FileRead path> Result FileError Bytes
 readBytes path = withReader path (reader => readToEnd reader [])

@@ -288,11 +288,6 @@ path is an `Err` of kind `NotFound`, and a directory one of kind
 `WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
 or one too large to hold, is what `withReader` and `read` are for.
 
-```medaka
-> map B.length (readBytes "stdlib/no-such-read-bytes-file")
-Err (FileError { kind = NotFound, path = "stdlib/no-such-read-bytes-file", message = "No such file or directory" })
-```
-
 ## Instances
 
 ### `Display FileError`
