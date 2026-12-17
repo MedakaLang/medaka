@@ -1,1 +1,2 @@
 main : <Stdout> Unit
+-- <ROOT>/test/cross_project_fixtures/consumer/main.mdk: ok (1 declaration(s) checked, 0 errors)

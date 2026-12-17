@@ -919,6 +919,7 @@ checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
           stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
+        putStrLn (checkOkLine target report)
         let entryWarns = match last front.foDiags
           Some (_, ds) => filter diagIsWarn ds
           None => []
