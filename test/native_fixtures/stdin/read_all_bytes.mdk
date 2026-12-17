@@ -1,0 +1,2 @@
+-- readAllBytes: every stdin byte, undecoded, one Int per byte.
+main = println (readAllBytes ())

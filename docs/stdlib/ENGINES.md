@@ -41,6 +41,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `readLine` | refused | real | refused | real | real | real |
 | `readLineOpt` | refused | real | refused | real | real | real |
 | `readAll` | refused | real | refused | real | real | real |
+| `readAllBytes` | refused | real | refused | real | real | real |
 | `readExactly` | refused | real | refused | real | real | real |
 | `fileOpenReadRaw` | refused | real | refused | real | refused | real |
 | `fileOpenWriteRaw` | refused | real | refused | real | refused | real |

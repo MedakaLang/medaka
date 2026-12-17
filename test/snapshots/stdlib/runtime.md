@@ -1,5 +1,5 @@
 # META
-source_lines=1415
+source_lines=1422
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -59,6 +59,13 @@ extern readLineOpt : Unit -> <Stdin> Option String
 -- | Reads all of standard input. Bytes that are not valid UTF-8 read as
 -- U+FFFD, one per ill-formed sequence.
 extern readAll : Unit -> <Stdin> String
+
+-- | Reads all of standard input as bytes, one `Int` from 0 to 255 per byte,
+-- with no decoding. This is `readAll` without the UTF-8 step: every byte
+-- arrives as written, ill-formed sequences and NUL bytes included. Closed or
+-- empty input gives `[||]`. `bytes.fromArrayAssumeByteDomain` turns the result
+-- into `bytes.Bytes`, which `bytes.decodeUtf8` decodes.
+extern readAllBytes : Unit -> <Stdin> Array Int
 
 -- | Reads exactly the given number of bytes from standard input, or `None`
 -- at end of input or on a short read. Like every string read from outside the
@@ -1426,6 +1433,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "readAll" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
+(DExtern false "readAllBytes" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Array") (TyCon "Int")))))
 (DExtern false "readExactly" (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern true "Ref" (TyFun (TyVar "a") (TyApp (TyCon "Ref") (TyVar "a"))))
 (DExtern false "setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
@@ -1699,6 +1707,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "readAll" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
+(DExtern false "readAllBytes" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Array") (TyCon "Int")))))
 (DExtern false "readExactly" (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern true "Ref" (TyFun (TyVar "a") (TyApp (TyCon "Ref") (TyVar "a"))))
 (DExtern false "setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))

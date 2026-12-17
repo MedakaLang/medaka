@@ -713,6 +713,62 @@ test "stdin allocation failure is not reported as EOF" = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+-- The bytes `ff fe 00 41 0a`: ill-formed UTF-8, a NUL and ASCII.
+readAllBytesProgram : String
+readAllBytesProgram = "main = println (readAllBytes ())\n"
+
+-- Feeds the file `input` to the built program `binary` as its standard input.
+nativeWithInput : String ->
+  String ->
+  <IO, Exec> Result String (Int, String, String)
+nativeWithInput binary input = boundedVerb "sh" [
+  "-c",
+  "exec \"$1\" < \"$2\"",
+  "native-input",
+  binary,
+  input,
+]
+
+test "readAllBytes returns every stdin byte undecoded on eval, VM and native" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let bin = dir ++ "/main.bin"
+    let raw = dir ++ "/raw"
+    let empty = dir ++ "/empty"
+    let setup = do
+      _ <- writeFileBytes raw [|255, 254, 0, 65, 10|]
+      _ <- writeFileBytes empty [||]
+      _ <- writeFile path readAllBytesProgram
+      boundedVerbSeconds 300 (underRoot "medaka") ["build", path, "-o", bin]
+    match setup
+      Err reason => fail reason
+      Ok _ =>
+        let rows = [
+          ("raw", raw, "[|255, 254, 0, 65, 10|]\n"),
+          ("empty", empty, "[||]\n"),
+        ]
+        expectEach
+          (flatMap
+            ((label, input, shown) => [
+              (
+                "eval " ++ label,
+                expectEqual
+                  (Ok (0, shown, ""))
+                  (runWithInput "eval" path input (underRoot "medaka")),
+              ),
+              (
+                "vm " ++ label,
+                expectEqual
+                  (Ok (0, shown, ""))
+                  (runWithInput "vm" path input (underRoot "medaka")),
+              ),
+              (
+                "native " ++ label,
+                expectEqual (Ok (0, shown, "")) (nativeWithInput bin input),
+              ),
+            ])
+            rows))
+
 test "VM CLI reads environment values without losing empty or Unicode text" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"

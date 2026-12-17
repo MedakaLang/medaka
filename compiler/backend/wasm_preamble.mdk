@@ -3224,6 +3224,26 @@ ioReadAllLines callW _tailW = [
   "    (\{callW "mdk_io_result_to_str" 0}))",
 ]
 
+-- readAllBytes : Unit -> Array Int.  The host's stdin buffer, left on the result
+-- channel as bytes, one array element per byte.
+ioReadAllBytesLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioReadAllBytesLines callW _tailW = [
+  "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.",
+  "  (func $mdk_read_all_bytes_io (result (ref eq))",
+  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (\{callW "mdk_read_all" 0})",
+  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
+  "    (local.set $i (i32.const 0))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
+  "    (local.get $out))",
+]
+
 ioReadExactlyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -4267,6 +4287,8 @@ plannedHelperBlock callW tailW _plan _files "ioReadLineLines" =
   ioReadLineLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadAllLines" =
   ioReadAllLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioReadAllBytesLines" =
+  ioReadAllBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadExactlyLines" =
   ioReadExactlyLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioExecutablePathLines" =

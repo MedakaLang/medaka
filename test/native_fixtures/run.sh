@@ -750,6 +750,34 @@ readAll 0/0/0 ""'
 }
 stdin_case
 
+# readAllBytes hands back every stdin byte undecoded: ff fe 00 41 0a (ill-formed
+# UTF-8, a NUL, ASCII) is those five values, and empty input is the empty array.
+stdin_bytes_case() {
+  bin="${TMPDIR:-/tmp}/medaka_stdin_bytes_$$"
+  (cd "$FIX" && perl -e 'alarm 180; exec @ARGV or die qq(exec: $!)' -- "$M" build "$FIX/stdin/read_all_bytes.mdk" -o "$bin" >/dev/null 2>&1)
+  engines=build
+  if [ "$wasm_ok" -eq 1 ]; then
+    wasm_build "$FIX/stdin/read_all_bytes.mdk" "$bin.wasm"
+    engines="build wasm"
+  fi
+  detail=""
+  for input in '\377\376\000A\n:[|255, 254, 0, 65, 10|]' ':[||]'; do
+    printf "${input%%:*}" > "$bin.in"
+    want="${input#*:}"
+    for engine in $engines; do
+      if [ "$engine" = build ]; then
+        got="$("$bin" < "$bin.in" 2>&1)"
+      else
+        got="$(perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- node "$ROOT/test/wasm/run.js" "$bin.wasm" < "$bin.in" 2>&1)"
+      fi
+      [ "$got" = "$want" ] || detail="$detail $engine printed [$got], want [$want];"
+    done
+  done
+  rm -rf "$bin" "$bin.ll" "$bin.wasm" "$bin.in"
+  if [ -z "$detail" ]; then ok stdin_read_all_bytes; else bad stdin_read_all_bytes "$detail"; fi
+}
+stdin_bytes_case
+
 echo
 
 # ── The ledger bites in BOTH directions ───────────────────────────────────────
