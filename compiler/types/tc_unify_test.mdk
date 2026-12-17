@@ -257,6 +257,8 @@ test "a clash inside an argument names the argument's whole type and the slot's"
   let listOf = TApp (tconBuiltin "List")
   let arrayOf = TApp (tconBuiltin "Array")
   let inSlot = slot arg => { dynFor m | dcArgument = Some (slot, arg) }
+  let arrayListClash =
+    "type mismatch: List Int vs Array Int; one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
   -- A part of each type clashes: the note carries both whole types.
   unifyIn
     (inSlot (listOf (listOf int)) (listOf (arrayOf int)))
@@ -266,7 +268,8 @@ test "a clash inside an argument names the argument's whole type and the slot's"
     { inSlot (listOf int) (listOf bool) | dcCallee = Some "sum" }
     (listOf int)
     (listOf bool)
-  -- The clash is the two whole types, in either order: nothing to add.
+  -- The clash is the two whole types, in either order: no argument to add,
+  -- though a clash of an array with a list names the conversions.
   unifyIn (inSlot int bool) int bool
   unifyIn (inSlot int bool) bool int
   unifyIn (inSlot (listOf int) (arrayOf int)) (listOf int) (arrayOf int)
@@ -293,8 +296,8 @@ test "a clash inside an argument names the argument's whole type and the slot's"
         "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
         "type mismatch: Int vs Bool",
         "type mismatch: Bool vs Int",
-        "type mismatch: List Int vs Array Int",
-        "type mismatch: List Int vs Array Int",
+        arrayListClash,
+        arrayListClash,
       ]
       (messagesOf m),
     expectEqual

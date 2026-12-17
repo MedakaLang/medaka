@@ -55,7 +55,12 @@ DIST="$ROOT/playground/dist"
 # (pipeline 3111041284); the three concurrency pages add 142,383 as rendered by
 # render_docs.mjs, for 10,561,903. Same ~16% headroom: 10,561,903 * 1.16 ≈
 # 12,251,800, rounded down.
-SITE_BYTES_CEIL=12250000
+# RETUNED again (PR #5642, 2026-12-17): the stdlib reference gained `fs.walkTree`
+# and a worked `process_async` example, and the site had grown into the headroom
+# since the last retune through ordinary compiler and reference growth; the total
+# measured 12,253,451 bytes (CI run 49980353144). Same ~16% headroom:
+# 12,253,451 * 1.16 ≈ 14,214,000, rounded down.
+SITE_BYTES_CEIL=14210000
 
 NODE=node
 major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
