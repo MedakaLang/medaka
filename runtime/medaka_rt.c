@@ -3910,15 +3910,19 @@ static long long mdk_confine(long long path, long long grant, int entry) {
     if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
       return 0;
   }
+  /* A path that does not canonicalise (a dangling link, such as /dev/stdin
+   * with fd 0 closed, or `..` past a missing directory) is refused too, and
+   * the message says so rather than calling it outside the grant. */
   long long msg = mdk_string_append(
-      path, mdk_str_cstr(" is outside the granted authority ["));
+      path, mdk_str_cstr(ok ? " is outside the granted authority ["
+                            : " cannot be resolved to a real path, so the granted authority ["));
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     if (g != grant) msg = mdk_string_append(msg, mdk_str_cstr(", "));
     msg = mdk_string_append(msg, mdk_str_cstr("\""));
     msg = mdk_string_append(msg, ((const long long *)g)[1]);
     msg = mdk_string_append(msg, mdk_str_cstr("\""));
   }
-  return mdk_string_append(msg, mdk_str_cstr("]"));
+  return mdk_string_append(msg, mdk_str_cstr(ok ? "]" : "] cannot admit it"));
 }
 
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;

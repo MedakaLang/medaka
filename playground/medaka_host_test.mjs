@@ -544,6 +544,8 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   };
   const cfg = [`${t}/cfg/*`];
   const out = (p) => `${p} is outside the granted authority ["${t}/cfg/*"]`;
+  const unresolved = (p) =>
+    `${p} cannot be resolved to a real path, so the granted authority ["${t}/cfg/*"] cannot admit it`;
   const fe = [`${t}/cfg/fe/*`];
   const cases = [
     ['a name that is not UTF-8', `${t}/cfg/fe/x.txt`, fe, null],
@@ -553,7 +555,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     ['a new file inside', `${t}/cfg/new.txt`, cfg, null],
     ['a symlink in the prefix', `${t}/cfg/link/x.txt`, cfg, out(`${t}/cfg/link/x.txt`)],
     ['`..` after a symlink', `${t}/cfg/link/../a.txt`, cfg, out(`${t}/cfg/link/../a.txt`)],
-    ['a dangling symlink', `${t}/cfg/dangling`, cfg, out(`${t}/cfg/dangling`)],
+    ['a dangling symlink', `${t}/cfg/dangling`, cfg, unresolved(`${t}/cfg/dangling`)],
     ['`..` out of the grant', `${t}/cfg/../secret.txt`, cfg, out(`${t}/cfg/../secret.txt`)],
     ['the whole domain', `${t}/secret.txt`, [], null],
   ];
