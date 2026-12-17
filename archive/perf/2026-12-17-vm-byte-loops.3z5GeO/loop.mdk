@@ -1,0 +1,9 @@
+countSevens : Array Int -> Int -> Int -> Int
+countSevens bytes i acc
+  | i >= length bytes = acc
+  | i == 7 = countSevens bytes (i + 1) (acc + 1)
+  | otherwise = countSevens bytes (i + 1) acc
+
+main = do
+  let bytes = readAllBytes ()
+  println (countSevens bytes 0 0)

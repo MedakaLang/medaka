@@ -1,0 +1,9 @@
+countZeros : Array Int -> Int -> Int -> Int
+countZeros bytes i acc
+  | i >= length bytes = acc
+  | bytes[i] == 0 = countZeros bytes (i + 1) (acc + 1)
+  | otherwise = countZeros bytes (i + 1) acc
+
+main = do
+  let bytes = readAllBytes ()
+  println (countZeros bytes 0 0)

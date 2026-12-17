@@ -1,5 +1,5 @@
 # META
-source_lines=1060
+source_lines=1057
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -42,6 +42,7 @@ import ir.core_walk.{
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
 import ir.core_opt_simplify.{
   SimplifyFacts(..),
+  coreOtherwise,
   programFacts,
   simpleComponent,
   simplifyExpr,
@@ -50,7 +51,6 @@ import list.{last}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
-import support.symbol_encoding.{encodePair}
 import string.{indexOf}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
@@ -864,9 +864,6 @@ dropOtherwise (CIf (CVar o _) taken _)
   | o == coreOtherwise = taken
 dropOtherwise e = e
 
-coreOtherwise : String
-coreOtherwise = encodePair "core" "otherwise"
-
 -- ── the callee table ──────────────────────────────────────────────────────
 
 calleeTable : List String ->
@@ -1068,10 +1065,9 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallSite" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "instanceWord" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOwner" false))))
-(DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
+(DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "coreOtherwise" false) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
@@ -1279,8 +1275,6 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "dropOtherwise" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "dropOtherwise" ((PCon "CIf" (PCon "CVar" (PVar "o") PWild) (PVar "taken") PWild)) (EIf (EBinOp "==" (EVar "o") (EVar "coreOtherwise")) (EVar "taken") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropOtherwise" ((PVar "e")) (EVar "e"))
-(DTypeSig false "coreOtherwise" (TyCon "String"))
-(DFunDef false "coreOtherwise" () (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (ELit (LString "otherwise"))))
 (DTypeSig false "calleeTable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Callee")))))))
 (DFunDef false "calleeTable" ((PVar "noInline") (PVar "table") (PVar "facts") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "excluded") (EApp (EApp (EVar "omFromNames") (EVar "noInline")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "calleeRow") (EVar "excluded")) (EVar "table")) (EVar "facts")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))))
 (DTypeSig false "calleeRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Callee")) (TyApp (TyCon "OrdMap") (TyCon "Callee"))))))))
@@ -1363,10 +1357,9 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallSite" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "instanceWord" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOwner" false))))
-(DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
+(DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "coreOtherwise" false) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
@@ -1574,8 +1567,6 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "dropOtherwise" (TyFun (TyCon "CExpr") (TyCon "CExpr")))
 (DFunDef false "dropOtherwise" ((PCon "CIf" (PCon "CVar" (PVar "o") PWild) (PVar "taken") PWild)) (EIf (EBinOp "==" (EVar "o") (EVar "coreOtherwise")) (EVar "taken") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropOtherwise" ((PVar "e")) (EVar "e"))
-(DTypeSig false "coreOtherwise" (TyCon "String"))
-(DFunDef false "coreOtherwise" () (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (ELit (LString "otherwise"))))
 (DTypeSig false "calleeTable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Callee")))))))
 (DFunDef false "calleeTable" ((PVar "noInline") (PVar "table") (PVar "facts") (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "excluded") (EApp (EApp (EVar "omFromNames") (EVar "noInline")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "calleeRow") (EVar "excluded")) (EVar "table")) (EVar "facts")) (EVar "b")) (EVar "acc")))) (EVar "omEmpty")) (EVar "binds")))))
 (DTypeSig false "calleeRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "BinderTypeTable")) (TyFun (TyCon "SimplifyFacts") (TyFun (TyCon "CBind") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Callee")) (TyApp (TyCon "OrdMap") (TyCon "Callee"))))))))

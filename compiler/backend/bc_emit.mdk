@@ -350,7 +350,7 @@ emitFunctionCall state output head args mode tail loc =
   match (direct, resolvedMode)
     (Some (_, (index, arity)), CallExact) => do
       emitArgs output args
-      match M.get index !state.integerOpcodes
+      match M.get index !state.inlineOpcodes
         Some opcode if arity == count => Ok (instruction output opcode [])
         _ =>
           Ok

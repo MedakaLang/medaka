@@ -1,5 +1,5 @@
 # META
-source_lines=1095
+source_lines=1106
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -303,8 +303,9 @@ fired fires x =
 
 -- One rule at the root of [e]; [scope] holds the binders enclosing it.
 step : SimplifyFacts -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
-step _ fires _ (CIf cond yes no)
-  | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
+step _ fires scope (CIf cond yes no)
+  | (Some taken) <- knownBool scope cond =
+    fired fires (if taken then yes else no)
 step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
@@ -340,15 +341,25 @@ step facts fires scope (e@(CDecision scrut arms tree)) =
             (topLevelDecision facts scope scrut arms tree))
 step _ _ _ e = e
 
--- The Bool a condition is known to be: a literal, or the lowered constructor
--- `True`/`False`.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
--- so the stamp proves nothing; the rule is sound because no local binder can
--- spell a capitalised constructor name.
-knownBool : CExpr -> Option Bool
-knownBool (CLit (LBool b)) = Some b
-knownBool (CVar "True" AGlobal) = Some True
-knownBool (CVar "False" AGlobal) = Some False
-knownBool _ = None
+-- The Bool a condition is known to be: a literal, the lowered constructor
+-- `True`/`False`, or the prelude's `otherwise` where no binder in [scope]
+-- rebinds it.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
+-- so the stamp proves nothing; the constructor rows are sound because no local
+-- binder can spell a capitalised constructor name.  A program compiled apart
+-- from the prelude cannot read `otherwise` through the value table, so it is
+-- named here.
+knownBool : OrdMap Unit -> CExpr -> Option Bool
+knownBool _ (CLit (LBool b)) = Some b
+knownBool _ (CVar "True" AGlobal) = Some True
+knownBool _ (CVar "False" AGlobal) = Some False
+knownBool scope (CVar x _)
+  | x == coreOtherwise && not (omHasKey x scope) = Some True
+knownBool _ _ = None
+
+-- The prelude's `otherwise`, as a top-level read names it.
+export
+coreOtherwise : String
+coreOtherwise = encodePair preludeModuleId "otherwise"
 
 -- ── an arm that rebuilds its scrutinee ────────────────────────────────────
 
@@ -1158,7 +1169,7 @@ touches _ _ = False
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
-(DFunDef false "step" (PWild (PVar "fires") PWild (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "step" (PWild (PVar "fires") (PVar "scope") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EApp (EVar "knownBool") (EVar "scope")) (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") PWild (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
 (DFunDef false "step" (PWild (PVar "fires") PWild (PAs "e" (PCon "CApp" (PCon "CLam" (PVar "pats") (PVar "body")) (PVar "args") PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EVar "boundBlock") (EVar "pats")) (EVar "args")) (EVar "body")))))
 (DFunDef false "step" ((PVar "facts") (PVar "fires") PWild (PAs "e" (PCon "CLet" (PCon "False") (PAs "pat" (PCon "PVar" (PVar "y") PWild (PVar "bid"))) (PVar "rhs") (PVar "body")))) (EMatch (EApp (EApp (EApp (EVar "atomFor") (EFieldAccess (EVar "facts") "binders")) (EVar "bid")) (EVar "rhs")) (arm (PCon "Some" (PVar "atom")) () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "bindingRule") (EFieldAccess (EVar "facts") "ctors")) (EVar "y")) (EVar "rhs")) (EVar "body")) (arm (PCon "Some" (PCon "Rebound" (PCon "True") (PVar "body2"))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EVar "pat")) (EVar "rhs")) (EVar "body2")))) (arm (PCon "Some" (PCon "Rebound" (PCon "False") (PVar "body2"))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2"))) (arm (PCon "None") () (EVar "e"))))))
@@ -1166,11 +1177,14 @@ touches _ _ = False
 (DFunDef false "step" ((PVar "facts") (PVar "fires") PWild (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "bindStmts") (EFieldAccess (EVar "facts") "ctors")) (EVar "fires")) (EApp (EApp (EApp (EVar "stepStmts") (EFieldAccess (EVar "facts") "binders")) (EVar "fires")) (EVar "stmts")))))
 (DFunDef false "step" ((PVar "facts") (PVar "fires") (PVar "scope") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EMatch (EApp (EApp (EApp (EApp (EVar "knownDecision") (EVar "facts")) (EVar "scrut")) (EVar "arms")) (EVar "tree")) (arm (PCon "Some" (PVar "known")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "known"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "caseOfCase") (EVar "facts")) (EVar "arms")) (EVar "tree")) (EVar "scrut")) (arm (PCon "Some" (PVar "out")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out"))) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EApp (EApp (EVar "topLevelDecision") (EVar "facts")) (EVar "scope")) (EVar "scrut")) (EVar "arms")) (EVar "tree")))))))))
 (DFunDef false "step" (PWild PWild PWild (PVar "e")) (EVar "e"))
-(DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
-(DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
-(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
-(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
-(DFunDef false "knownBool" (PWild) (EVar "None"))
+(DTypeSig false "knownBool" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool")))))
+(DFunDef false "knownBool" (PWild (PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
+(DFunDef false "knownBool" (PWild (PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
+(DFunDef false "knownBool" (PWild (PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
+(DFunDef false "knownBool" ((PVar "scope") (PCon "CVar" (PVar "x") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "coreOtherwise")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "Some") (EVar "True")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "knownBool" (PWild PWild) (EVar "None"))
+(DTypeSig true "coreOtherwise" (TyCon "String"))
+(DFunDef false "coreOtherwise" () (EApp (EApp (EVar "encodePair") (EVar "preludeModuleId")) (ELit (LString "otherwise"))))
 (DTypeSig false "sameScrutinee" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "sameScrutinee" ((PVar "ctors") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EVar "sameArms") (EVar "ctors")) (EVar "scrut")) (EVar "arms")) (EVar "tree"))))
 (DFunDef false "sameScrutinee" (PWild (PVar "e")) (EVar "e"))
@@ -1465,7 +1479,7 @@ touches _ _ = False
 (DTypeSig false "fired" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "fired" ((PVar "fires") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fires")) (EBinOp "+" (EUnOp "!" (EVar "fires")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))
 (DTypeSig false "step" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
-(DFunDef false "step" (PWild (PVar "fires") PWild (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EVar "knownBool") (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "step" (PWild (PVar "fires") (PVar "scope") (PCon "CIf" (PVar "cond") (PVar "yes") (PVar "no"))) (EMatch (EApp (EApp (EVar "knownBool") (EVar "scope")) (EVar "cond")) (arm (PCon "Some" (PVar "taken")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EIf (EVar "taken") (EVar "yes") (EVar "no")))) (arm PWild () (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "step" (PWild (PVar "fires") PWild (PAs "e" (PCon "CBinPrim" (PVar "op") (PCon "CLit" (PCon "LInt" (PVar "a"))) (PCon "CLit" (PCon "LInt" (PVar "b"))) (PLit (LString "Int")) PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "answer")) (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "answer")))))) (EApp (EApp (EApp (EVar "compareInts") (EVar "op")) (EVar "a")) (EVar "b")))))
 (DFunDef false "step" (PWild (PVar "fires") PWild (PAs "e" (PCon "CApp" (PCon "CLam" (PVar "pats") (PVar "body")) (PVar "args") PWild))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EVar "boundBlock") (EVar "pats")) (EVar "args")) (EVar "body")))))
 (DFunDef false "step" ((PVar "facts") (PVar "fires") PWild (PAs "e" (PCon "CLet" (PCon "False") (PAs "pat" (PCon "PVar" (PVar "y") PWild (PVar "bid"))) (PVar "rhs") (PVar "body")))) (EMatch (EApp (EApp (EApp (EVar "atomFor") (EFieldAccess (EVar "facts") "binders")) (EVar "bid")) (EVar "rhs")) (arm (PCon "Some" (PVar "atom")) () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EVar "substitute") (EVar "y")) (EVar "atom")) (EVar "body"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "bindingRule") (EFieldAccess (EVar "facts") "ctors")) (EVar "y")) (EVar "rhs")) (EVar "body")) (arm (PCon "Some" (PCon "Rebound" (PCon "True") (PVar "body2"))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EVar "pat")) (EVar "rhs")) (EVar "body2")))) (arm (PCon "Some" (PCon "Rebound" (PCon "False") (PVar "body2"))) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "body2"))) (arm (PCon "None") () (EVar "e"))))))
@@ -1473,11 +1487,14 @@ touches _ _ = False
 (DFunDef false "step" ((PVar "facts") (PVar "fires") PWild (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EApp (EApp (EVar "bindStmts") (EFieldAccess (EVar "facts") "ctors")) (EVar "fires")) (EApp (EApp (EApp (EVar "stepStmts") (EFieldAccess (EVar "facts") "binders")) (EVar "fires")) (EVar "stmts")))))
 (DFunDef false "step" ((PVar "facts") (PVar "fires") (PVar "scope") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EMatch (EApp (EApp (EApp (EApp (EVar "knownDecision") (EVar "facts")) (EVar "scrut")) (EVar "arms")) (EVar "tree")) (arm (PCon "Some" (PVar "known")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "known"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "caseOfCase") (EVar "facts")) (EVar "arms")) (EVar "tree")) (EVar "scrut")) (arm (PCon "Some" (PVar "out")) () (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out"))) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "out")) (EApp (EApp (EVar "fired") (EVar "fires")) (EVar "out")))) (EApp (EApp (EApp (EApp (EApp (EVar "topLevelDecision") (EVar "facts")) (EVar "scope")) (EVar "scrut")) (EVar "arms")) (EVar "tree")))))))))
 (DFunDef false "step" (PWild PWild PWild (PVar "e")) (EVar "e"))
-(DTypeSig false "knownBool" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool"))))
-(DFunDef false "knownBool" ((PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
-(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
-(DFunDef false "knownBool" ((PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
-(DFunDef false "knownBool" (PWild) (EVar "None"))
+(DTypeSig false "knownBool" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Bool")))))
+(DFunDef false "knownBool" (PWild (PCon "CLit" (PCon "LBool" (PVar "b")))) (EApp (EVar "Some") (EVar "b")))
+(DFunDef false "knownBool" (PWild (PCon "CVar" (PLit (LString "True")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "True")))
+(DFunDef false "knownBool" (PWild (PCon "CVar" (PLit (LString "False")) (PCon "AGlobal"))) (EApp (EVar "Some") (EVar "False")))
+(DFunDef false "knownBool" ((PVar "scope") (PCon "CVar" (PVar "x") PWild)) (EIf (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "coreOtherwise")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")))) (EApp (EVar "Some") (EVar "True")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "knownBool" (PWild PWild) (EVar "None"))
+(DTypeSig true "coreOtherwise" (TyCon "String"))
+(DFunDef false "coreOtherwise" () (EApp (EApp (EVar "encodePair") (EVar "preludeModuleId")) (ELit (LString "otherwise"))))
 (DTypeSig false "sameScrutinee" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "sameScrutinee" ((PVar "ctors") (PAs "e" (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EVar "sameArms") (EVar "ctors")) (EVar "scrut")) (EVar "arms")) (EVar "tree"))))
 (DFunDef false "sameScrutinee" (PWild (PVar "e")) (EVar "e"))
