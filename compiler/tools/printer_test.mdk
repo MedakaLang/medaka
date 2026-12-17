@@ -9,7 +9,7 @@ import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
 import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, join}
-import test.{Expectation, expectEach, expectEqual, expectTrue}
+import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
 import tools.printer.{
   escStringLit,
@@ -394,6 +394,33 @@ propBodyText : String -> String
 propBodyText src = match parse src
   [DProp _ _ _ body] => exprToLexableString body
   _ => panic "propBodyText: expected one prop"
+
+-- A `where` over a block body: after `in` a block does not open, so the binding
+-- becomes the block's first statement.
+test "a let rec over a block body reads back as one block" =
+  let printed =
+    propBodyText
+      (join "\n" [
+        "prop \"p\" (xs : List Int) =",
+        "  let ys = map (x => Some x) xs",
+        "  length (keep ys) == length xs",
+        "  where",
+        "    keep zs = flatMap (o => match o",
+        "      Some x => [x]",
+        "      None => []) zs",
+        "",
+      ])
+  expectEach [
+    (
+      "the binding leads the block",
+      expectTrue (contains "\n  let rec keep zs =" printed),
+    ),
+    ("no `in` is left", expectFalse (contains " in\n" printed)),
+    (
+      "the probe binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "g xs = \{printed}\n")),
+    ),
+  ]
 
 test "a let rec whose right side ends in a match reads back" =
   let printed =
