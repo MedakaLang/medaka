@@ -27,10 +27,7 @@ import types.capability_manifest.{
 -- subcommand falls through to the catch-all, which prints "not yet in native
 -- CLI" and exits 1.
 
-import tools.check.{
-  checkModulesReport,
-  entryExhaust,
-}
+import tools.check.{checkModulesReport}
 import tools.snapshot.{
   runSnapshotWorker,
   runSnapshotSupervisor,
@@ -151,7 +148,7 @@ import driver.diagnostics.{
   diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
   CheckJson(..), ppCheckJson, readFileSafe, diagIsError, diagIsWarn,
-  renderTripleWarnings, residualOrGeneric, coherenceWarnCode, mainShapeWarnings
+  renderTripleWarnings, residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -898,53 +895,48 @@ checkProjectReport : String ->
   List (String, List Decl) ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
+checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
   match front.foDriven
     None => dieMsg (ppDiagBuckets front.foDiags)
-    Some dump =>
-      -- The entry's guard-exhaustiveness lines, rendered whenever resolve accepted
-      -- the graph.
-      let exWarns =
-        entryExhaust
-          (desugaredPrelude rsrc)
-          (desugaredPrelude csrc)
-          sibling
-          modPairs
-      match locatedProjectDiags front.foDiags
-        -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
-        -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
-        -- across ALL modules — reusing the exact analyzeProject surface `--json`
-        -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
-        -- also dropped every imported-module error's location).  Clean ⇒ the schemes
-        -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
-        -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
-        (Some errText, _, _) =>
-          emitAbortTotal ()
-          ePutStrLn errText
-          stageExit 1
-        (None, projWarns, hiddenCount) =>
-          let report = checkModulesReport exWarns front.foReport.trDiagnostics
-          checkTargetGate rsrc csrc tsrc target dump.cdDrive
-          putStrLn report
-          -- An IMPORTED module's ⊑-incomparable pair, LOCATED against that module's
-          -- own file.  The line above reaches the ENTRY's diagnostics only, which is
-          -- why the entry triple is special-cased here (not the whole list) — see
-          -- `trimEntryTriple` for the four graph positions the entry report misses,
-          -- and for why the entry is trimmed by code rather than dropped whole.
-          emitWarningLines
-            (flatMap renderTripleWarnings (trimEntryTriple projWarns))
-          -- #1719: a non-entry module can carry OTHER warnings (chiefly
-          -- non-exhaustive-match) that the line above does not surface — human
-          -- `check` would otherwise drop these with no trace, reading as a clean
-          -- bill of health.  Say so instead of staying silent; `--json` already
-          -- reports them per-file.
-          emitHiddenDiagNote hiddenCount
-          -- The main-shape warning reads the entry module's raw decls alone, so its
-          -- first three (ignored) parameters are passed empty.
-          let mainWarns = match last (map dropPathTriple mods)
-            Some (_, edecls) => mainShapeWarnings [] [] [] edecls
-            None => []
-          emitLocatedWarnings tsrc target mainWarns
+    Some dump => match locatedProjectDiags front.foDiags
+      -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
+      -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
+      -- across ALL modules — reusing the exact analyzeProject surface `--json`
+      -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
+      -- also dropped every imported-module error's location).  Clean ⇒ the schemes
+      -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
+      -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
+      (Some errText, _, _) =>
+        emitAbortTotal ()
+        ePutStrLn errText
+        stageExit 1
+      (None, projWarns, hiddenCount) =>
+        -- The schemes go to stdout and every warning to stderr, located, as
+        -- the single-file arm does: the entry's own warnings from its
+        -- diagnostics (guard coverage included), and an imported module's
+        -- coherence warning against that module's file.
+        let report =
+          stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
+        checkTargetGate rsrc csrc tsrc target dump.cdDrive
+        putStrLn report
+        let entryWarns = match last front.foDiags
+          Some (_, ds) => filter diagIsWarn ds
+          None => []
+        emitLocatedWarnings tsrc target entryWarns
+        emitWarningLines
+          (flatMap renderTripleWarnings (importedTriples projWarns))
+        -- #1719: a non-entry module can carry OTHER warnings (chiefly
+        -- non-exhaustive-match) that the line above does not surface — human
+        -- `check` would otherwise drop these with no trace, reading as a clean
+        -- bill of health.  Say so instead of staying silent; `--json` already
+        -- reports them per-file.
+        emitHiddenDiagNote hiddenCount
+        -- The main-shape warning reads the entry module's raw decls alone, so its
+        -- first three (ignored) parameters are passed empty.
+        let mainWarns = match last (map dropPathTriple mods)
+          Some (_, edecls) => mainShapeWarnings [] [] [] edecls
+          None => []
+        emitLocatedWarnings tsrc target mainWarns
 
 -- ── main shape ──────────────────────────────────────────────────────────────
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
@@ -1398,35 +1390,12 @@ emitHiddenDiagNote n =
   ePutStrLn
     "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"
 
--- #1499: the human multi-module `check` EMIT site trims the entry triple instead
--- of dropping it, and the difference is one measured cell.  `dropEntryTriple`
--- exists because the entry report — printed immediately above that emit — already
--- carries the ENTRY module's `W-INCOMPARABLE-IMPLS` on the typecheck warning
--- channel, so re-rendering the entry triple would print it TWICE.
--- `W-PRELUDE-METHOD-SHADOW` is NOT on that channel (it is an `analyzeProject`-side
--- Diag from `preludeStandaloneShadows`), so dropping the entry triple whole left it
--- silent in exactly one cell: multi-module human `check` with the collision in the
--- ENTRY module — while `check --json`, `run`, `build` and the imported-module
--- position all reported it (all five measured on this diff).  Trimming BY CODE
--- keeps the de-duplication that motivated `dropEntryTriple` and gives every other
--- allowlisted code exactly one channel.  A code added to `runBuildWarnCodes` that
--- the entry report DOES print must be added to `onTypecheckWarnChannel` too, or
--- human `check` will double-report it on the entry.
-trimEntryTriple : List (String, String, List Diag) ->
+-- Every triple but the entry's, which the loader puts last.
+importedTriples : List (String, String, List Diag) ->
   List (String, String, List Diag)
-trimEntryTriple [] = []
-trimEntryTriple [(p, s, ds)] =
-  [(p, s, filter (d => not (onTypecheckWarnChannel d)) ds)]
-trimEntryTriple (t :: rest) = t :: trimEntryTriple rest
-
--- `coherenceWarnCode` is pushed off the entry module's own diags, so the entry
--- report already prints it; without this test `trimEntryTriple` would leave it in
--- the entry triple and `check` would print it twice. `W-PRELUDE-METHOD-SHADOW` is NOT
--- included — it is an `analyzeProject`-side `Diag` the entry report does not print
--- (see `trimEntryTriple`'s own comment), so this is a one-code test, not a
--- membership test over `runBuildWarnCodes`.
-onTypecheckWarnChannel : Diag -> Bool
-onTypecheckWarnChannel (Diag _ c _ _ _ _) = c == Coded coherenceWarnCode
+importedTriples [] = []
+importedTriples [_] = []
+importedTriples (t :: rest) = t :: importedTriples rest
 
 -- #1348: writing REQUIRES `--write`. The bare form would otherwise default to
 -- FmtWrite (silent in-place rewrite, no output, exit 0 whether or not

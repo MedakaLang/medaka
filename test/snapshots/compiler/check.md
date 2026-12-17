@@ -1,5 +1,5 @@
 # META
-source_lines=168
+source_lines=140
 stages=DESUGAR,MARK
 # SOURCE
 -- Composed self-hosted front-end LOGIC — wires the stage ports into one
@@ -28,11 +28,9 @@ stages=DESUGAR,MARK
 -- batch/modules harnesses.
 
 import frontend.ast.{Decl}
-import frontend.ast.{SiblingPair}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
-import list.{last}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
   userModuleId,
@@ -43,7 +41,6 @@ import frontend.resolve.{
   resolvedErrors,
   singleFileImportErrors,
   ppResError,
-  importedCtorDeclsLast,
 }
 import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -140,45 +137,18 @@ checkHasErrors rsrc csrc tsrc =
 -- per-module diagnostics.  Imports are RESOLVED (vs the single-file path's
 -- `UnknownModule`), mirroring how `build`/`run` route through loadProgram → the
 -- multi-module typecheck.  Output mirrors runCheck's shape over the entry module.
--- The guard-exhaustiveness pass (`entryExhaust`) is AST-only (no typecheck) over
--- the same entry module; the entry report is a projection of `perMod`, never a
--- second graph pass.  `exWarns` is the entry's guard-exhaustiveness lines, already
--- rendered by a caller that renders them before the graph is typechecked so the
--- desugared modules they read need not stay live through the typecheck.
+-- The entry report is a projection of `perMod`, never a second graph pass; its
+-- warnings are rendered located by the caller from the same diagnostics.
 export
-checkModulesReport : String -> List ModDiags -> String
-checkModulesReport exWarns perMod =
-  joinNonEmpty exWarns (entryReportFromDiags perMod)
-
--- guard-exhaustiveness warnings on the ENTRY module (last) — the multi-module
--- analog of runCheck's `exhaustToLines raw`.  exhaustToLines runs on the desugared
--- decls here (the loaded mods are already desugared); guard-coverage lowering does
--- not erase the `match` shape exhaust inspects, so this surfaces the same warnings.
--- The oracle is the entry's own decls, the decls declaring a constructor its
--- imports bind, and runtime + core — the same scope `typecheckDiagsFold`
--- (`driver/diagnostics.mdk`) gives every module.  `rtD`/`coreD`/`mods` are the
--- DESUGARED decls, which still carry the DData the oracle reads.
-export
-entryExhaust : List Decl ->
-  List Decl ->
-  List SiblingPair ->
-  List (String, List Decl) ->
-  String
-entryExhaust rtD coreD sibling mods = match last mods
-  None => ""
-  Some (_, prog) =>
-    checkedGuardLines
-      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
-      prog
+checkModulesReport : List ModDiags -> String
+checkModulesReport perMod = entryReportFromDiags perMod
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDeclsLast" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "ppResError" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
@@ -193,19 +163,15 @@ entryExhaust rtD coreD sibling mods = match last mods
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
-(DTypeSig true "checkModulesReport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String"))))
-(DFunDef false "checkModulesReport" ((PVar "exWarns") (PVar "perMod")) (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EApp (EVar "entryReportFromDiags") (EVar "perMod"))))
-(DTypeSig true "entryExhaust" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple PWild (PVar "prog"))) () (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsLast") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods")) (EBinOp "++" (EVar "rtD") (EVar "coreD")))) (EVar "prog")))))
+(DTypeSig true "checkModulesReport" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String")))
+(DFunDef false "checkModulesReport" ((PVar "perMod")) (EApp (EVar "entryReportFromDiags") (EVar "perMod")))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "ppResError" false) (mem "importedCtorDeclsLast" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "ppResError" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
@@ -220,7 +186,5 @@ entryExhaust rtD coreD sibling mods = match last mods
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
-(DTypeSig true "checkModulesReport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String"))))
-(DFunDef false "checkModulesReport" ((PVar "exWarns") (PVar "perMod")) (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EApp (EVar "entryReportFromDiags") (EVar "perMod"))))
-(DTypeSig true "entryExhaust" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String"))))))
-(DFunDef false "entryExhaust" ((PVar "rtD") (PVar "coreD") (PVar "sibling") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple PWild (PVar "prog"))) () (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsLast") (EVar "coreD")) (EVar "sibling")) (EVar "mods")) (EVar "mods")) (EBinOp "++" (EVar "rtD") (EVar "coreD")))) (EVar "prog")))))
+(DTypeSig true "checkModulesReport" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String")))
+(DFunDef false "checkModulesReport" ((PVar "perMod")) (EApp (EVar "entryReportFromDiags") (EVar "perMod")))

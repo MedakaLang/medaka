@@ -24,11 +24,9 @@
 -- batch/modules harnesses.
 
 import frontend.ast.{Decl}
-import frontend.ast.{SiblingPair}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
-import list.{last}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
   userModuleId,
@@ -39,7 +37,6 @@ import frontend.resolve.{
   resolvedErrors,
   singleFileImportErrors,
   ppResError,
-  importedCtorDeclsLast,
 }
 import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -136,33 +133,8 @@ checkHasErrors rsrc csrc tsrc =
 -- per-module diagnostics.  Imports are RESOLVED (vs the single-file path's
 -- `UnknownModule`), mirroring how `build`/`run` route through loadProgram → the
 -- multi-module typecheck.  Output mirrors runCheck's shape over the entry module.
--- The guard-exhaustiveness pass (`entryExhaust`) is AST-only (no typecheck) over
--- the same entry module; the entry report is a projection of `perMod`, never a
--- second graph pass.  `exWarns` is the entry's guard-exhaustiveness lines, already
--- rendered by a caller that renders them before the graph is typechecked so the
--- desugared modules they read need not stay live through the typecheck.
+-- The entry report is a projection of `perMod`, never a second graph pass; its
+-- warnings are rendered located by the caller from the same diagnostics.
 export
-checkModulesReport : String -> List ModDiags -> String
-checkModulesReport exWarns perMod =
-  joinNonEmpty exWarns (entryReportFromDiags perMod)
-
--- guard-exhaustiveness warnings on the ENTRY module (last) — the multi-module
--- analog of runCheck's `exhaustToLines raw`.  exhaustToLines runs on the desugared
--- decls here (the loaded mods are already desugared); guard-coverage lowering does
--- not erase the `match` shape exhaust inspects, so this surfaces the same warnings.
--- The oracle is the entry's own decls, the decls declaring a constructor its
--- imports bind, and runtime + core — the same scope `typecheckDiagsFold`
--- (`driver/diagnostics.mdk`) gives every module.  `rtD`/`coreD`/`mods` are the
--- DESUGARED decls, which still carry the DData the oracle reads.
-export
-entryExhaust : List Decl ->
-  List Decl ->
-  List SiblingPair ->
-  List (String, List Decl) ->
-  String
-entryExhaust rtD coreD sibling mods = match last mods
-  None => ""
-  Some (_, prog) =>
-    checkedGuardLines
-      (importedCtorDeclsLast coreD sibling mods mods ++ (rtD ++ coreD))
-      prog
+checkModulesReport : List ModDiags -> String
+checkModulesReport perMod = entryReportFromDiags perMod

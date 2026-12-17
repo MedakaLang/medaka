@@ -1,0 +1,14 @@
+import list.{take}
+
+data Color = Red | Green | Blue
+
+name : Color -> String
+name Red = "red"
+name Blue = "blue"
+
+sign : Int -> Int
+sign n
+  | n > 0 = 1
+  | n < 0 = -1
+
+main = println (take 1 [name Red])

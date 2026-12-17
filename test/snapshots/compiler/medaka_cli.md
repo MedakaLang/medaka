@@ -1,5 +1,5 @@
 # META
-source_lines=3834
+source_lines=3803
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -31,10 +31,7 @@ import types.capability_manifest.{
 -- subcommand falls through to the catch-all, which prints "not yet in native
 -- CLI" and exits 1.
 
-import tools.check.{
-  checkModulesReport,
-  entryExhaust,
-}
+import tools.check.{checkModulesReport}
 import tools.snapshot.{
   runSnapshotWorker,
   runSnapshotSupervisor,
@@ -155,7 +152,7 @@ import driver.diagnostics.{
   diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
   CheckJson(..), ppCheckJson, readFileSafe, diagIsError, diagIsWarn,
-  renderTripleWarnings, residualOrGeneric, coherenceWarnCode, mainShapeWarnings
+  renderTripleWarnings, residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -902,53 +899,48 @@ checkProjectReport : String ->
   List (String, List Decl) ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkProjectReport rsrc csrc tsrc target sibling mods modPairs front =
+checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
   match front.foDriven
     None => dieMsg (ppDiagBuckets front.foDiags)
-    Some dump =>
-      -- The entry's guard-exhaustiveness lines, rendered whenever resolve accepted
-      -- the graph.
-      let exWarns =
-        entryExhaust
-          (desugaredPrelude rsrc)
-          (desugaredPrelude csrc)
-          sibling
-          modPairs
-      match locatedProjectDiags front.foDiags
-        -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
-        -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
-        -- across ALL modules — reusing the exact analyzeProject surface `--json`
-        -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
-        -- also dropped every imported-module error's location).  Clean ⇒ the schemes
-        -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
-        -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
-        (Some errText, _, _) =>
-          emitAbortTotal ()
-          ePutStrLn errText
-          stageExit 1
-        (None, projWarns, hiddenCount) =>
-          let report = checkModulesReport exWarns front.foReport.trDiagnostics
-          checkTargetGate rsrc csrc tsrc target dump.cdDrive
-          putStrLn report
-          -- An IMPORTED module's ⊑-incomparable pair, LOCATED against that module's
-          -- own file.  The line above reaches the ENTRY's diagnostics only, which is
-          -- why the entry triple is special-cased here (not the whole list) — see
-          -- `trimEntryTriple` for the four graph positions the entry report misses,
-          -- and for why the entry is trimmed by code rather than dropped whole.
-          emitWarningLines
-            (flatMap renderTripleWarnings (trimEntryTriple projWarns))
-          -- #1719: a non-entry module can carry OTHER warnings (chiefly
-          -- non-exhaustive-match) that the line above does not surface — human
-          -- `check` would otherwise drop these with no trace, reading as a clean
-          -- bill of health.  Say so instead of staying silent; `--json` already
-          -- reports them per-file.
-          emitHiddenDiagNote hiddenCount
-          -- The main-shape warning reads the entry module's raw decls alone, so its
-          -- first three (ignored) parameters are passed empty.
-          let mainWarns = match last (map dropPathTriple mods)
-            Some (_, edecls) => mainShapeWarnings [] [] [] edecls
-            None => []
-          emitLocatedWarnings tsrc target mainWarns
+    Some dump => match locatedProjectDiags front.foDiags
+      -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
+      -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
+      -- across ALL modules — reusing the exact analyzeProject surface `--json`
+      -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
+      -- also dropped every imported-module error's location).  Clean ⇒ the schemes
+      -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
+      -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
+      (Some errText, _, _) =>
+        emitAbortTotal ()
+        ePutStrLn errText
+        stageExit 1
+      (None, projWarns, hiddenCount) =>
+        -- The schemes go to stdout and every warning to stderr, located, as
+        -- the single-file arm does: the entry's own warnings from its
+        -- diagnostics (guard coverage included), and an imported module's
+        -- coherence warning against that module's file.
+        let report =
+          stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
+        checkTargetGate rsrc csrc tsrc target dump.cdDrive
+        putStrLn report
+        let entryWarns = match last front.foDiags
+          Some (_, ds) => filter diagIsWarn ds
+          None => []
+        emitLocatedWarnings tsrc target entryWarns
+        emitWarningLines
+          (flatMap renderTripleWarnings (importedTriples projWarns))
+        -- #1719: a non-entry module can carry OTHER warnings (chiefly
+        -- non-exhaustive-match) that the line above does not surface — human
+        -- `check` would otherwise drop these with no trace, reading as a clean
+        -- bill of health.  Say so instead of staying silent; `--json` already
+        -- reports them per-file.
+        emitHiddenDiagNote hiddenCount
+        -- The main-shape warning reads the entry module's raw decls alone, so its
+        -- first three (ignored) parameters are passed empty.
+        let mainWarns = match last (map dropPathTriple mods)
+          Some (_, edecls) => mainShapeWarnings [] [] [] edecls
+          None => []
+        emitLocatedWarnings tsrc target mainWarns
 
 -- ── main shape ──────────────────────────────────────────────────────────────
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
@@ -1402,35 +1394,12 @@ emitHiddenDiagNote n =
   ePutStrLn
     "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"
 
--- #1499: the human multi-module `check` EMIT site trims the entry triple instead
--- of dropping it, and the difference is one measured cell.  `dropEntryTriple`
--- exists because the entry report — printed immediately above that emit — already
--- carries the ENTRY module's `W-INCOMPARABLE-IMPLS` on the typecheck warning
--- channel, so re-rendering the entry triple would print it TWICE.
--- `W-PRELUDE-METHOD-SHADOW` is NOT on that channel (it is an `analyzeProject`-side
--- Diag from `preludeStandaloneShadows`), so dropping the entry triple whole left it
--- silent in exactly one cell: multi-module human `check` with the collision in the
--- ENTRY module — while `check --json`, `run`, `build` and the imported-module
--- position all reported it (all five measured on this diff).  Trimming BY CODE
--- keeps the de-duplication that motivated `dropEntryTriple` and gives every other
--- allowlisted code exactly one channel.  A code added to `runBuildWarnCodes` that
--- the entry report DOES print must be added to `onTypecheckWarnChannel` too, or
--- human `check` will double-report it on the entry.
-trimEntryTriple : List (String, String, List Diag) ->
+-- Every triple but the entry's, which the loader puts last.
+importedTriples : List (String, String, List Diag) ->
   List (String, String, List Diag)
-trimEntryTriple [] = []
-trimEntryTriple [(p, s, ds)] =
-  [(p, s, filter (d => not (onTypecheckWarnChannel d)) ds)]
-trimEntryTriple (t :: rest) = t :: trimEntryTriple rest
-
--- `coherenceWarnCode` is pushed off the entry module's own diags, so the entry
--- report already prints it; without this test `trimEntryTriple` would leave it in
--- the entry triple and `check` would print it twice. `W-PRELUDE-METHOD-SHADOW` is NOT
--- included — it is an `analyzeProject`-side `Diag` the entry report does not print
--- (see `trimEntryTriple`'s own comment), so this is a one-code test, not a
--- membership test over `runBuildWarnCodes`.
-onTypecheckWarnChannel : Diag -> Bool
-onTypecheckWarnChannel (Diag _ c _ _ _ _) = c == Coded coherenceWarnCode
+importedTriples [] = []
+importedTriples [_] = []
+importedTriples (t :: rest) = t :: importedTriples rest
 
 -- #1348: writing REQUIRES `--write`. The bare form would otherwise default to
 -- FmtWrite (silent in-place rewrite, no output, exit 0 whether or not
@@ -3845,7 +3814,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false) (mem "isDir" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
-(DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false) (mem "entryExhaust" false))))
+(DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false))))
 (DUse false (UseGroup ("tools" "snapshot") ((mem "runSnapshotWorker" false) (mem "runSnapshotSupervisor" false) (mem "parseStages" false) (mem "SnapMode" true))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
@@ -3879,7 +3848,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "EntryTrust" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "mainShapeWarnings" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "mainShapeWarnings" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "asString" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
@@ -3964,7 +3933,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "checkFileReport" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "checkFileReport" ((PVar "typesMode") (PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "decls") (PVar "front")) (EBlock (DoLet false false (PVar "diags") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoLet false false (PVar "errs") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EVar "diags"))) (DoLet false false (PVar "dumpLines") (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "Some" (PVar "d")) () (EFieldAccess (EVar "d") "cdLines")) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "dump") (EApp (EVar "stripWarningLines") (EApp (EVar "joinNl") (EVar "dumpLines")))) (DoLet false false (PVar "filtered") (EApp (EApp (EVar "userSchemeLines") (EVar "decls")) (EVar "dump"))) (DoLet false false (PVar "report") (EIf (EVar "typesMode") (EVar "dump") (EVar "filtered"))) (DoLet false false PWild (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "d") "cdDrive"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoLet false false PWild (EIf (EVar "typesMode") (ELit LUnit) (EApp (EVar "putStrLn") (EApp (EApp (EVar "checkOkLine") (EVar "target")) (EVar "filtered"))))) (DoLet false false (PVar "mainWarns") (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EBinOp "++" (EVar "warns") (EVar "mainWarns")))) (DoExpr (ELit LUnit)))) (arm PWild () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig false "checkProjectReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")) (TyEffect ("IO") None (TyCon "Unit")))))))))))
-(DFunDef false "checkProjectReport" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "sibling") (PVar "mods") (PVar "modPairs") (PVar "front")) (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "dieMsg") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "dump")) () (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EApp (EApp (EVar "entryExhaust") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EVar "sibling")) (EVar "modPairs"))) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "errText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple (PCon "None") (PVar "projWarns") (PVar "hiddenCount")) () (EBlock (DoLet false false (PVar "report") (EApp (EApp (EVar "checkModulesReport") (EVar "exWarns")) (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trDiagnostics"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "dump") "cdDrive"))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoExpr (EApp (EVar "emitWarningLines") (EApp (EApp (EVar "flatMap") (EVar "renderTripleWarnings")) (EApp (EVar "trimEntryTriple") (EVar "projWarns"))))) (DoExpr (EApp (EVar "emitHiddenDiagNote") (EVar "hiddenCount"))) (DoLet false false (PVar "mainWarns") (EMatch (EApp (EVar "last") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "mods"))) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "mainWarns")))))))))))
+(DFunDef false "checkProjectReport" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "_sibling") (PVar "mods") (PVar "_modPairs") (PVar "front")) (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "dieMsg") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "dump")) () (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "errText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple (PCon "None") (PVar "projWarns") (PVar "hiddenCount")) () (EBlock (DoLet false false (PVar "report") (EApp (EVar "stripWarningLines") (EApp (EVar "checkModulesReport") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trDiagnostics")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "dump") "cdDrive"))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoLet false false (PVar "entryWarns") (EMatch (EApp (EVar "last") (EFieldAccess (EVar "front") "foDiags")) (arm (PCon "Some" (PTuple PWild (PVar "ds"))) () (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EVar "ds"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "entryWarns"))) (DoExpr (EApp (EVar "emitWarningLines") (EApp (EApp (EVar "flatMap") (EVar "renderTripleWarnings")) (EApp (EVar "importedTriples") (EVar "projWarns"))))) (DoExpr (EApp (EVar "emitHiddenDiagNote") (EVar "hiddenCount"))) (DoLet false false (PVar "mainWarns") (EMatch (EApp (EVar "last") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "mods"))) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "mainWarns")))))))))
 (DTypeSig false "checkTargetGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "checkTargetGate" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "drive")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive")) (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "tsrc"))) (EVar "ds"))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
 (DTypeSig false "checkTargetRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag")))))))))
@@ -4021,12 +3990,10 @@ runMcpServerFromEnv _ =
 (DFunDef false "emitHiddenDiagNote" ((PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "emitHiddenDiagNote" ((PLit (LInt 1))) (EApp (EVar "ePutStrLn") (ELit (LString "1 further diagnostic in imported modules; rerun with --json to see it"))))
 (DFunDef false "emitHiddenDiagNote" ((PVar "n")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " further diagnostics in imported modules; rerun with --json to see them")))))
-(DTypeSig false "trimEntryTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "trimEntryTriple" ((PList)) (EListLit))
-(DFunDef false "trimEntryTriple" ((PList (PTuple (PVar "p") (PVar "s") (PVar "ds")))) (EListLit (ETuple (EVar "p") (EVar "s") (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "onTypecheckWarnChannel") (EVar "d"))))) (EVar "ds")))))
-(DFunDef false "trimEntryTriple" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "trimEntryTriple") (EVar "rest"))))
-(DTypeSig false "onTypecheckWarnChannel" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "onTypecheckWarnChannel" ((PCon "Diag" PWild (PVar "c") PWild PWild PWild PWild)) (EBinOp "==" (EVar "c") (EApp (EVar "Coded") (EVar "coherenceWarnCode"))))
+(DTypeSig false "importedTriples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "importedTriples" ((PList)) (EListLit))
+(DFunDef false "importedTriples" ((PList PWild)) (EListLit))
+(DFunDef false "importedTriples" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "importedTriples") (EVar "rest"))))
 (DTypeSig false "fmtHelpText" (TyCon "String"))
 (DFunDef false "fmtHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fmt — Format .mdk file(s)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka fmt [--check | --stdout | --write] <path>...\n")) (ELit (LString "\n")) (ELit (LString "Read-only unless --write is given.\n")) (ELit (LString "\n")) (ELit (LString "  (default)    same as --check: reports files that are not formatted\n")) (ELit (LString "               (exit 1 if any); prints nothing when already formatted.\n")) (ELit (LString "               Never writes.\n")) (ELit (LString "  --check      explicit form of the default\n")) (ELit (LString "  --stdout     print the formatted result to stdout (single file only);\n")) (ELit (LString "               never writes\n")) (ELit (LString "  --write, -w  rewrite the file(s) in place and print a one-line summary\n")) (ELit (LString "               (\"formatted N file(s)\" / \"already formatted\")\n")) (ELit (LString "\n")) (ELit (LString "A path may be a file or a directory (recursively expanded; dotfiles and\n")) (ELit (LString "dot-dirs are skipped).\n")))))
 (DTypeSig false "runFmtCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4337,7 +4304,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false) (mem "isDir" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
-(DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false) (mem "entryExhaust" false))))
+(DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false))))
 (DUse false (UseGroup ("tools" "snapshot") ((mem "runSnapshotWorker" false) (mem "runSnapshotSupervisor" false) (mem "parseStages" false) (mem "SnapMode" true))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false) (mem "FmtMode" true))))
 (DUse false (UseGroup ("tools" "gate_cmd") ((mem "gateHelpText" false) (mem "runGateCmd" false))))
@@ -4371,7 +4338,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "EntryTrust" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "mainShapeWarnings" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "mainShapeWarnings" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "asString" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
@@ -4456,7 +4423,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "checkFileReport" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "checkFileReport" ((PVar "typesMode") (PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "decls") (PVar "front")) (EBlock (DoLet false false (PVar "diags") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags"))) (DoLet false false (PVar "errs") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EVar "diags"))) (DoLet false false (PVar "dumpLines") (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "Some" (PVar "d")) () (EFieldAccess (EVar "d") "cdLines")) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "dump") (EApp (EVar "stripWarningLines") (EApp (EVar "joinNl") (EVar "dumpLines")))) (DoLet false false (PVar "filtered") (EApp (EApp (EVar "userSchemeLines") (EVar "decls")) (EVar "dump"))) (DoLet false false (PVar "report") (EIf (EVar "typesMode") (EVar "dump") (EVar "filtered"))) (DoLet false false PWild (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "d") "cdDrive"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoLet false false PWild (EIf (EVar "typesMode") (ELit LUnit) (EApp (EVar "putStrLn") (EApp (EApp (EVar "checkOkLine") (EVar "target")) (EVar "filtered"))))) (DoLet false false (PVar "mainWarns") (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EBinOp "++" (EVar "warns") (EVar "mainWarns")))) (DoExpr (ELit LUnit)))) (arm PWild () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "tsrc"))) (EVar "target"))) (EVar "errs"))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig false "checkProjectReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")) (TyEffect ("IO") None (TyCon "Unit")))))))))))
-(DFunDef false "checkProjectReport" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "sibling") (PVar "mods") (PVar "modPairs") (PVar "front")) (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "dieMsg") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "dump")) () (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EApp (EApp (EVar "entryExhaust") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EVar "sibling")) (EVar "modPairs"))) (DoExpr (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "errText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple (PCon "None") (PVar "projWarns") (PVar "hiddenCount")) () (EBlock (DoLet false false (PVar "report") (EApp (EApp (EVar "checkModulesReport") (EVar "exWarns")) (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trDiagnostics"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "dump") "cdDrive"))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoExpr (EApp (EVar "emitWarningLines") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleWarnings")) (EApp (EVar "trimEntryTriple") (EVar "projWarns"))))) (DoExpr (EApp (EVar "emitHiddenDiagNote") (EVar "hiddenCount"))) (DoLet false false (PVar "mainWarns") (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "mods"))) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "mainWarns")))))))))))
+(DFunDef false "checkProjectReport" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "_sibling") (PVar "mods") (PVar "_modPairs") (PVar "front")) (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "dieMsg") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "dump")) () (EMatch (EApp (EVar "locatedProjectDiags") (EFieldAccess (EVar "front") "foDiags")) (arm (PTuple (PCon "Some" (PVar "errText")) PWild PWild) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EVar "errText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple (PCon "None") (PVar "projWarns") (PVar "hiddenCount")) () (EBlock (DoLet false false (PVar "report") (EApp (EVar "stripWarningLines") (EApp (EVar "checkModulesReport") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trDiagnostics")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetGate") (EVar "rsrc")) (EVar "csrc")) (EVar "tsrc")) (EVar "target")) (EFieldAccess (EVar "dump") "cdDrive"))) (DoExpr (EApp (EVar "putStrLn") (EVar "report"))) (DoLet false false (PVar "entryWarns") (EMatch (EApp (EVar "last") (EFieldAccess (EVar "front") "foDiags")) (arm (PCon "Some" (PTuple PWild (PVar "ds"))) () (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EVar "ds"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "entryWarns"))) (DoExpr (EApp (EVar "emitWarningLines") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleWarnings")) (EApp (EVar "importedTriples") (EVar "projWarns"))))) (DoExpr (EApp (EVar "emitHiddenDiagNote") (EVar "hiddenCount"))) (DoLet false false (PVar "mainWarns") (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "mods"))) (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "emitLocatedWarnings") (EVar "tsrc")) (EVar "target")) (EVar "mainWarns")))))))))
 (DTypeSig false "checkTargetGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "checkTargetGate" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc") (PVar "target") (PVar "drive")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive")) (arm (PList) () (ELit LUnit)) (arm (PVar "ds") () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EVar "tsrc"))) (EVar "ds"))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
 (DTypeSig false "checkTargetRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag")))))))))
@@ -4513,12 +4480,10 @@ runMcpServerFromEnv _ =
 (DFunDef false "emitHiddenDiagNote" ((PLit (LInt 0))) (ELit LUnit))
 (DFunDef false "emitHiddenDiagNote" ((PLit (LInt 1))) (EApp (EVar "ePutStrLn") (ELit (LString "1 further diagnostic in imported modules; rerun with --json to see it"))))
 (DFunDef false "emitHiddenDiagNote" ((PVar "n")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " further diagnostics in imported modules; rerun with --json to see them")))))
-(DTypeSig false "trimEntryTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "trimEntryTriple" ((PList)) (EListLit))
-(DFunDef false "trimEntryTriple" ((PList (PTuple (PVar "p") (PVar "s") (PVar "ds")))) (EListLit (ETuple (EVar "p") (EVar "s") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "onTypecheckWarnChannel") (EVar "d"))))) (EVar "ds")))))
-(DFunDef false "trimEntryTriple" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "trimEntryTriple") (EVar "rest"))))
-(DTypeSig false "onTypecheckWarnChannel" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "onTypecheckWarnChannel" ((PCon "Diag" PWild (PVar "c") PWild PWild PWild PWild)) (EBinOp "==" (EVar "c") (EApp (EVar "Coded") (EVar "coherenceWarnCode"))))
+(DTypeSig false "importedTriples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "importedTriples" ((PList)) (EListLit))
+(DFunDef false "importedTriples" ((PList PWild)) (EListLit))
+(DFunDef false "importedTriples" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "importedTriples") (EVar "rest"))))
 (DTypeSig false "fmtHelpText" (TyCon "String"))
 (DFunDef false "fmtHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fmt — Format .mdk file(s)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka fmt [--check | --stdout | --write] <path>...\n")) (ELit (LString "\n")) (ELit (LString "Read-only unless --write is given.\n")) (ELit (LString "\n")) (ELit (LString "  (default)    same as --check: reports files that are not formatted\n")) (ELit (LString "               (exit 1 if any); prints nothing when already formatted.\n")) (ELit (LString "               Never writes.\n")) (ELit (LString "  --check      explicit form of the default\n")) (ELit (LString "  --stdout     print the formatted result to stdout (single file only);\n")) (ELit (LString "               never writes\n")) (ELit (LString "  --write, -w  rewrite the file(s) in place and print a one-line summary\n")) (ELit (LString "               (\"formatted N file(s)\" / \"already formatted\")\n")) (ELit (LString "\n")) (ELit (LString "A path may be a file or a directory (recursively expanded; dotfiles and\n")) (ELit (LString "dot-dirs are skipped).\n")))))
 (DTypeSig false "runFmtCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
