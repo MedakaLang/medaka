@@ -493,15 +493,36 @@ resErrorDidYouMean _ = None
 
 -- The help of an error that carries a suggestion: the did-you-mean, then the
 -- advice that rides with it (the other language's name for it, or the import
--- that brings the suggested name into scope).  `ppResError` states only what
--- is wrong, so the suggestion is written here once.  None for an error without
--- a did-you-mean.
+-- that brings the suggested name into scope), or the imports that bind a name
+-- another module exports.  `ppResError` states only what is wrong, so the
+-- suggestion is written here once.  None for an error with no suggestion.
 export
 resErrorHelp : ResError -> Option String
-resErrorHelp e =
-  map
-    ((bad, sug) => "did you mean `\{sug}`?" ++ resSuggestionAdvice e bad sug)
-    (resErrorDidYouMean e)
+resErrorHelp e = match resErrorDidYouMean e
+  Some (bad, sug) =>
+    Some ("did you mean `\{sug}`?" ++ resSuggestionAdvice e bad sug)
+  None => resImportHelp e
+
+-- The imports that would bind a name a module the file does not import
+-- exports, for the errors that know of one.
+resImportHelp : ResError -> Option String
+resImportHelp (UnboundVariableExported n ms _) =
+  Some "add \{importChoices n ms}\{preludeNameNote n}"
+resImportHelp (UnknownTypeExported n ms _) = Some "add \{importChoices n ms}"
+resImportHelp (CtorTypeNotImported _ homes _) =
+  Some "add \{orChoices (map ctorImport homes)}"
+resImportHelp (PrivateNameElsewhere n _ ms _) =
+  Some
+    "it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
+resImportHelp _ = None
+
+-- A resolve error as one text for a report that prints no caret block: the
+-- message, then its help on a `help:` line of its own.
+export
+resErrorText : ResError -> String
+resErrorText e = match resErrorHelp e
+  Some h => "\{ppResError e}\n  help: \{h}"
+  None => ppResError e
 
 resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
@@ -3973,8 +3994,7 @@ ppResError (UnboundVariable n _ s) = match s
   None => match lookupAssoc n foreignKeywordNotes
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
-ppResError (UnboundVariableExported n ms _) =
-  "unbound variable `\{n}`; add \{importChoices n ms}\{preludeNameNote n}"
+ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
@@ -3988,8 +4008,7 @@ ppResError (UnboundQualifiedElsewhere n a b _) =
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
 ppResError (UnknownConstructor n _ _) = "unknown constructor `\{n}`"
-ppResError (UnknownTypeExported n ms _) =
-  "unknown type `\{n}`; add \{importChoices n ms}"
+ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnknownType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
   if n == "Mut" || n == "Panic" then
@@ -4017,8 +4036,7 @@ ppResError (MethodNotInInterface m i _) =
   "interface `\{i}` has no method `\{m}`"
 ppResError (ExternWithBody n _) = "extern `\{n}` must not have a body"
 ppResError (PrivateNameAccess n m _ _) = "module `\{m}` has no export `\{n}`"
-ppResError (PrivateNameElsewhere n m ms _) =
-  "module `\{m}` has no export `\{n}`; it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
+ppResError (PrivateNameElsewhere n m _ _) = "module `\{m}` has no export `\{n}`"
 ppResError (UnexportedName n m _) =
   "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
 ppResError (PreludeNameImport n m _) =
@@ -4043,8 +4061,7 @@ ppResError (NewtypeCtorUnbound n _) =
   "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
 ppResError (AbstractCtorUnbound n m _) =
   "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
-ppResError (CtorTypeNotImported n homes _) =
-  "unknown constructor `\{n}`; add \{orChoices (map ctorImport homes)}"
+ppResError (CtorTypeNotImported n _ _) = "unknown constructor `\{n}`"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -5543,7 +5560,7 @@ userModuleId = "__user__"
 export
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveErrorsReport [] clean = clean ()
-resolveErrorsReport errs _ = joinNl (map ppResError errs)
+resolveErrorsReport errs _ = joinNl (map resErrorText errs)
 
 -- [prog] as a single file named [name], under the internal-extern guard
 -- [walk] gives that name (`resolveProgramG2`'s resolve).

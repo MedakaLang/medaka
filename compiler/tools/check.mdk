@@ -36,7 +36,7 @@ import frontend.resolve.{
   resolveFile,
   resolvedErrors,
   singleFileImportErrors,
-  ppResError,
+  resErrorText,
 }
 import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -68,7 +68,7 @@ runCheckFromDecls rsrc csrc raw =
   let runtimeP = desugaredPrelude rsrc
   let coreP = parsePrelude csrc
   let importErrs = singleFileImportErrors desugared
-  let importDiags = joinNl (map ppResError importErrs)
+  let importDiags = joinNl (map resErrorText importErrs)
   routeImportCheck importDiags rsrc csrc runtimeP coreP raw desugared
 -- R3: check for imports of unknown modules before resolve so we emit
 -- UnknownModule (right category) rather than falling through to a

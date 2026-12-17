@@ -1,7 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unbound_exported_other_language_name.mdk:2:23: unbound variable `concat`; add `import array.{concat}`, `import bytes.{concat}` or `import string.{concat}`; or write `flat`, the prelude's name for what other languages call `concat`
+error: test/error_quality_fixtures/resolve/unbound_exported_other_language_name.mdk:2:23: unbound variable `concat`
   |
 2 | main = println (debug (concat [[1], [2]]))
   |                        ^
+  help: add `import array.{concat}`, `import bytes.{concat}` or `import string.{concat}`; or write `flat`, the prelude's name for what other languages call `concat`

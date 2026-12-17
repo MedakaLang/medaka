@@ -1,7 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/forgot_stdlib_import.mdk:3:16: unbound variable `reverse`; add `import array.{reverse}`, `import list.{reverse}` or `import string.{reverse}`
+error: test/error_quality_fixtures/resolve/forgot_stdlib_import.mdk:3:16: unbound variable `reverse`
   |
 3 | main = println (reverse nums)
   |                 ^
+  help: add `import array.{reverse}`, `import list.{reverse}` or `import string.{reverse}`

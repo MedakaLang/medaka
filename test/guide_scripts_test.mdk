@@ -147,7 +147,7 @@ rejections = [
   ),
   (
     "bad/bare_import",
-    ["unbound variable `walkDir`; add `import fs.{walkDir}`"],
+    ["unbound variable `walkDir`", "add `import fs.{walkDir}`"],
   ),
   (
     "bad/show",

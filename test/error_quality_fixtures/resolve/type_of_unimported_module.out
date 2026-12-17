@@ -1,15 +1,18 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:1:7: unknown type `Map`; add `import map.{Map}`
+error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:1:7: unknown type `Map`
   |
 1 | size : Map String Int -> Int
   |        ^
-error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:4:7: unknown type `Bytes`; add `import bytes.{Bytes}`
+  help: add `import map.{Map}`
+error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:4:7: unknown type `Bytes`
   |
 4 | keep : Bytes -> Set Int
   |        ^
-error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:4:16: unknown type `Set`; add `import set.{Set}`
+  help: add `import bytes.{Bytes}`
+error: test/error_quality_fixtures/resolve/type_of_unimported_module.mdk:4:16: unknown type `Set`
   |
 4 | keep : Bytes -> Set Int
   |                 ^
+  help: add `import set.{Set}`
