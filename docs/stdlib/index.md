@@ -906,6 +906,8 @@ Operations on `List a`.
 - [`zip`](list.md#zip): `List a -> List b -> List (a, b)`
 - [`zip3`](list.md#zip3): `List a -> List b -> List c -> List (a, b, c)`
 - [`zipWith`](list.md#zipwith): `(a -> b -> <e> c) -> List a -> List b -> <e> List c`
+- [`zipExact`](list.md#zipexact): `List a -> List b -> Option (List (a, b))`
+- [`zipWithExact`](list.md#zipwithexact): `(a -> b -> <e> c) -> List a -> List b -> <e> Option (List c)`
 - [`zip4`](list.md#zip4): `List a -> List b -> List c -> List d -> List (a, b, c, d)`
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`

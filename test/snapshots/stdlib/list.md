@@ -1,5 +1,5 @@
 # META
-source_lines=1644
+source_lines=1670
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `List a`.
@@ -1365,7 +1365,7 @@ tally xs = go xs []
 {- | The elements of two lists paired up by position.
 
    The result is as long as the shorter input. Extra elements of the longer
-   one are dropped.
+   one are dropped; `zipExact` refuses lists of different lengths instead.
 
    > zip [1, 2, 3] [10, 20]
    [(1, 10), (2, 20)] -}
@@ -1396,8 +1396,8 @@ zip3 (x :: xs) (y :: ys) (z :: zs) = (x, y, z) :: zip3 xs ys zs
 
 {- | The elements of two lists combined by position with `f`.
 
-   The result is as long as the shorter input. `zip` is `zipWith` with a
-   pairing function.
+   The result is as long as the shorter input; `zipWithExact` refuses lists
+   of different lengths instead. `zip` is `zipWith` with a pairing function.
 
    > zipWith (x y => x + y) [1, 2, 3] [10, 20, 30]
    [11, 22, 33] -}
@@ -1409,6 +1409,32 @@ zipWith f (x :: xs) (y :: ys) = f x y :: zipWith f xs ys
 
 -- > zipWith (x y => x * y) [1, 2, 3, 4] [10, 20]
 -- [10, 40]
+
+{- | The elements of two lists paired up by position, or `None` when their
+   lengths differ.
+
+   > zipExact [1, 2] ["a", "b"]
+   Some [(1, "a"), (2, "b")]
+   > zipExact [1, 2, 3] ["a", "b"]
+   None -}
+export
+zipExact : List a -> List b -> Option (List (a, b))
+zipExact xs ys = if length xs == length ys then Some (zip xs ys) else None
+
+{- | The elements of two lists combined by position with `f`, or `None` when
+   their lengths differ.
+
+   The lengths are compared first, so `f` is not called on lists of
+   different lengths.
+
+   > zipWithExact (x y => x + y) [1, 2] [10, 20]
+   Some [11, 22]
+   > zipWithExact (x y => x + y) [1] [10, 20]
+   None -}
+export
+zipWithExact : (a -> b -> <e> c) -> List a -> List b -> <e> Option (List c)
+zipWithExact f xs ys =
+  if length xs == length ys then Some (zipWith f xs ys) else None
 
 {- | The elements of four lists grouped into 4-tuples by position.
 
@@ -1909,6 +1935,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "zipWith" (PWild (PList) PWild) (EListLit))
 (DFunDef false "zipWith" (PWild PWild (PList)) (EListLit))
 (DFunDef false "zipWith" ((PVar "f") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "x")) (EVar "y")) (EApp (EApp (EApp (EVar "zipWith") (EVar "f")) (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "zipExact" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b")))))))
+(DFunDef false "zipExact" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "length") (EVar "xs")) (EApp (EVar "length") (EVar "ys"))) (EApp (EVar "Some") (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))) (EVar "None")))
+(DTypeSig true "zipWithExact" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "c")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "c"))))))))
+(DFunDef false "zipWithExact" ((PVar "f") (PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "length") (EVar "xs")) (EApp (EVar "length") (EVar "ys"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "zipWith") (EVar "f")) (EVar "xs")) (EVar "ys"))) (EVar "None")))
 (DTypeSig true "zip4" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyFun (TyApp (TyCon "List") (TyVar "c")) (TyFun (TyApp (TyCon "List") (TyVar "d")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d"))))))))
 (DFunDef false "zip4" ((PList) PWild PWild PWild) (EListLit))
 (DFunDef false "zip4" (PWild (PList) PWild PWild) (EListLit))
@@ -2239,6 +2269,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "zipWith" (PWild (PList) PWild) (EListLit))
 (DFunDef false "zipWith" (PWild PWild (PList)) (EListLit))
 (DFunDef false "zipWith" ((PVar "f") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "x")) (EVar "y")) (EApp (EApp (EApp (EVar "zipWith") (EVar "f")) (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "zipExact" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b")))))))
+(DFunDef false "zipExact" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "xs")) (EApp (EMethodRef "length") (EVar "ys"))) (EApp (EVar "Some") (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))) (EVar "None")))
+(DTypeSig true "zipWithExact" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "c")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "c"))))))))
+(DFunDef false "zipWithExact" ((PVar "f") (PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "xs")) (EApp (EMethodRef "length") (EVar "ys"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "zipWith") (EVar "f")) (EVar "xs")) (EVar "ys"))) (EVar "None")))
 (DTypeSig true "zip4" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyFun (TyApp (TyCon "List") (TyVar "c")) (TyFun (TyApp (TyCon "List") (TyVar "d")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d"))))))))
 (DFunDef false "zip4" ((PList) PWild PWild PWild) (EListLit))
 (DFunDef false "zip4" (PWild (PList) PWild PWild) (EListLit))

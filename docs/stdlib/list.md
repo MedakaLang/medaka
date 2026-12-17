@@ -1195,7 +1195,7 @@ zip : List a -> List b -> List (a, b)
 The elements of two lists paired up by position.
 
 The result is as long as the shorter input. Extra elements of the longer
-one are dropped.
+one are dropped; `zipExact` refuses lists of different lengths instead.
 
 ```medaka
 > zip [1, 2, 3] [10, 20]
@@ -1226,12 +1226,49 @@ zipWith f _ _
 
 The elements of two lists combined by position with `f`.
 
-The result is as long as the shorter input. `zip` is `zipWith` with a
-pairing function.
+The result is as long as the shorter input; `zipWithExact` refuses lists
+of different lengths instead. `zip` is `zipWith` with a pairing function.
 
 ```medaka
 > zipWith (x y => x + y) [1, 2, 3] [10, 20, 30]
 [11, 22, 33]
+```
+
+### `zipExact`
+
+```
+zipExact : List a -> List b -> Option (List (a, b))
+zipExact xs ys
+```
+
+The elements of two lists paired up by position, or `None` when their
+lengths differ.
+
+```medaka
+> zipExact [1, 2] ["a", "b"]
+Some [(1, "a"), (2, "b")]
+> zipExact [1, 2, 3] ["a", "b"]
+None
+```
+
+### `zipWithExact`
+
+```
+zipWithExact : (a -> b -> <e> c) -> List a -> List b -> <e> Option (List c)
+zipWithExact f xs ys
+```
+
+The elements of two lists combined by position with `f`, or `None` when
+their lengths differ.
+
+The lengths are compared first, so `f` is not called on lists of
+different lengths.
+
+```medaka
+> zipWithExact (x y => x + y) [1, 2] [10, 20]
+Some [11, 22]
+> zipWithExact (x y => x + y) [1] [10, 20]
+None
 ```
 
 ### `zip4`

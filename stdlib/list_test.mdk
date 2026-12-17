@@ -1,7 +1,9 @@
--- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted` and `sortBy` in `stdlib/list.mdk`.
+-- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `zipExact`
+-- and `zipWithExact` in `stdlib/list.mdk`.
 
 import list.{
-  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unsnoc, zip
+  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unsnoc, unzip,
+  zip, zipExact, zipWithExact
 }
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
@@ -298,3 +300,25 @@ test "a comparator that alternates Lt and Gt returns a permutation of the input"
 test "20000 random Ints sort into order and keep their count" =
   let sorted = sortBy compare (randomInts 20000 1 1000000)
   expectAll [expectEqual 20000 (length sorted), expectTrue (isSorted sorted)]
+
+-- # Exact zips
+
+prop "zipExact of equal lengths undoes unzip" (pairs : List (Int, Bool)) =
+  let (xs, ys) = unzip pairs
+  zipExact xs ys == Some pairs
+
+prop "zipExact refuses lists of different lengths" (xs : List Int) (y : Int) =
+  zipExact xs (y :: xs) == None && zipExact (y :: xs) xs == None
+
+test "zipWithExact calls nothing when the lengths differ" =
+  let calls : Ref Int = Ref 0
+  let add a b =
+    calls := !calls + 1
+    a + b
+  let refused = zipWithExact add [1, 2, 3] [10, 20]
+  let combined = zipWithExact add [1, 2] [10, 20]
+  expectAll [
+    expectEqual None refused,
+    expectEqual (Some [11, 22]) combined,
+    expectEqual 2 !calls,
+  ]
