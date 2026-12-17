@@ -557,6 +557,26 @@ drainShell script limit ms prepare =
       mapErr debug drained
     _ => Err "the child did not start"
 
+test "a launch carries many arguments, many variables and a long argument" =
+  let deadline = runAsync (after (millis 5000))
+  let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
+  let opts = { options |
+    argv = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
+    env = map (i => ("V\{intToString i}", "y")) [0..300],
+  }
+  let result =
+    match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+      Ok (Started p) =>
+        let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+        match dispose p
+          Ok _ => debug exited
+          Err e => "dispose failed: \{debug e}"
+      Ok _ => "the launch ended without a child"
+      Err e => debug e
+  expectEqual
+    (debug (Ok (ChildExited (Exited 0)) : Result ProcessError WaitResult))
+    result
+
 drainedText : Result String DrainResult -> Result String String
 drainedText r = match r
   Ok (Drained b) => Ok "Drained \{text b}"

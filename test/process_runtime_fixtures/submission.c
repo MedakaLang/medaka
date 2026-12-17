@@ -236,12 +236,18 @@ static void trylocks(void) {
 }
 static void bounds(void) {
   int baseline=fds();long long args=nil(),env=nil();
-  for (int i=0;i<257;++i) args=cons(mdk_runtime_string("x"),args);
-  CHECK(code(submit("/bin/true",args,nil()))==0);
-  for (int i=0;i<257;++i) env=cons(pair(mdk_runtime_string("x"),mdk_runtime_string("y")),env);
-  CHECK(code(submit("/bin/true",nil(),env))==0);
-  char *large=malloc(65537);memset(large,'x',65536);large[65536]=0;
-  CHECK(code(submit("/bin/true",cons(mdk_runtime_string(large),nil()),nil()))==0);free(large);
+  for (int i=0;i<300;++i) args=cons(mdk_runtime_string("x"),args);
+  for (int i=0;i<300;++i) {
+    char name[16];snprintf(name,sizeof name,"V%d",i);
+    env=cons(pair(mdk_runtime_string(name),mdk_runtime_string("y")),env);
+  }
+  long long many=submit("/bin/true",args,env);CHECK(field(many,0)==MDK_TAG_OK);
+  CHECK(kind(drain(field(many,1),0))==1);finish(field(many,1));empty();
+  char *large=malloc(100001);memset(large,'x',100000);large[100000]=0;
+  long long big=submit("/bin/true",cons(mdk_runtime_string(large),nil()),nil());free(large);
+  CHECK(field(big,0)==MDK_TAG_OK);CHECK(kind(drain(field(big,1),0))==1);finish(field(big,1));empty();
+  size_t limit=(size_t)sysconf(_SC_ARG_MAX);char *over=malloc(limit+1);memset(over,'x',limit);over[limit]=0;
+  CHECK(code(submit("/bin/true",cons(mdk_runtime_string(over),nil()),nil()))==0);free(over);
   long long bad=mdk_runtime_string("a");((long long *)bad)[MDK_STRING_BYTE_LENGTH_SLOT]=INT64_MAX;
   CHECK(code(submit("/bin/true",cons(bad,nil()),nil()))==0);
   long long nul=mdk_runtime_string("abc");((char *)nul)[MDK_STRING_BYTES_OFFSET+1]=0;
@@ -250,7 +256,7 @@ static void bounds(void) {
   env=cons(pair(mdk_runtime_string("X"),mdk_runtime_string("a")),cons(pair(mdk_runtime_string("X"),mdk_runtime_string("b")),nil()));
   long long r=submit("/bin/true",nil(),env);CHECK(field(r,0)==MDK_TAG_OK);
   CHECK(kind(drain(field(r,1),0))==2);empty();CHECK(fds()==baseline);
-  puts("bounded metadata rejects counts, oversize lengths, embedded NUL and duplicate env passed");
+  puts("metadata past the system limit, oversize lengths, embedded NUL and duplicate env are refused passed");
 }
 static void pipe_failure_slots(void) {
   struct rlimit before,limited;

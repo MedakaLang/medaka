@@ -1,5 +1,5 @@
 # META
-source_lines=557
+source_lines=553
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -398,10 +398,6 @@ public export data StartResult process ticket =
    token is cancelled first, the launch is aborted, and the result says
    whether that finished. An `Err` is a launch that failed on its own, as
    `process.start` reports it.
-
-   It launches through `process.submit`, so the options carry its limits:
-   at most 256 arguments and 256 variables, and less than 64 KiB of strings
-   in all. Larger options are `Err (StartRejected (InvalidSpawn …))`.
 
    Any number of tasks may be starting a program at one time. The runtime
    queues a few launches at once, and a call that finds the queue full
