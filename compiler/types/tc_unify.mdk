@@ -313,10 +313,18 @@ performEffect mctx cur eff =
 
 -- Most performed rows carry no atom of their own (a pure call, a row that
 -- is one tail variable), and those cost nothing here: the key is built only
--- for an atom that is present.
+-- for an atom that is present.  A row that is only a tail already solved
+-- carries the atoms it was solved to, as `runAsync`'s row does once its
+-- argument has fixed it, and is followed.
 recordEffectSites : ModuleCtx -> EffRow -> Unit
-recordEffectSites _mctx (EffRow [] _) = ()
-recordEffectSites mctx eff =
+recordEffectSites _mctx (EffRow [] None) = ()
+recordEffectSites mctx (eff@(EffRow [] (Some cell))) = match cell.value
+  EUnbound _ _ => ()
+  _ => recordAtomSites mctx eff
+recordEffectSites mctx eff = recordAtomSites mctx eff
+
+recordAtomSites : ModuleCtx -> EffRow -> Unit
+recordAtomSites mctx eff =
   fold
     (_ atom =>
       let key = effectSiteKey mctx.mcCells.currentFn.value (atomKey atom)

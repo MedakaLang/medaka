@@ -143,6 +143,7 @@ qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
+recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit
 recordEffectSites : ModuleCtx -> EffRow -> Unit
 recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit

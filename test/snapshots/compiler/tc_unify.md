@@ -1,5 +1,5 @@
 # META
-source_lines=3225
+source_lines=3233
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -317,10 +317,18 @@ performEffect mctx cur eff =
 
 -- Most performed rows carry no atom of their own (a pure call, a row that
 -- is one tail variable), and those cost nothing here: the key is built only
--- for an atom that is present.
+-- for an atom that is present.  A row that is only a tail already solved
+-- carries the atoms it was solved to, as `runAsync`'s row does once its
+-- argument has fixed it, and is followed.
 recordEffectSites : ModuleCtx -> EffRow -> Unit
-recordEffectSites _mctx (EffRow [] _) = ()
-recordEffectSites mctx eff =
+recordEffectSites _mctx (EffRow [] None) = ()
+recordEffectSites mctx (eff@(EffRow [] (Some cell))) = match cell.value
+  EUnbound _ _ => ()
+  _ => recordAtomSites mctx eff
+recordEffectSites mctx eff = recordAtomSites mctx eff
+
+recordAtomSites : ModuleCtx -> EffRow -> Unit
+recordAtomSites mctx eff =
   fold
     (_ atom =>
       let key = effectSiteKey mctx.mcCells.currentFn.value (atomKey atom)
@@ -3287,8 +3295,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "performEffect" ((PVar "mctx") (PVar "cur") (PVar "eff")) (EBlock (DoExpr (EApp (EApp (EVar "recordEffectSites") (EVar "mctx")) (EVar "eff"))) (DoExpr (EApp (EApp (EVar "recordEffect") (EVar "cur")) (EVar "eff")))))
 (DTypeSig false "recordEffectSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
-(DFunDef false "recordEffectSites" ((PVar "_mctx") (PCon "EffRow" (PList) PWild)) (ELit LUnit))
-(DFunDef false "recordEffectSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "atom")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EVar "atomKey") (EVar "atom")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EApp (EVar "atomAuth") (EVar "atom")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "sites"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))))))) (ELit LUnit)) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "eff")))))
+(DFunDef false "recordEffectSites" ((PVar "_mctx") (PCon "EffRow" (PList) (PCon "None"))) (ELit LUnit))
+(DFunDef false "recordEffectSites" ((PVar "mctx") (PAs "eff" (PCon "EffRow" (PList) (PCon "Some" (PVar "cell"))))) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "EUnbound" PWild PWild) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "recordAtomSites") (EVar "mctx")) (EVar "eff")))))
+(DFunDef false "recordEffectSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EVar "recordAtomSites") (EVar "mctx")) (EVar "eff")))
+(DTypeSig false "recordAtomSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
+(DFunDef false "recordAtomSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "atom")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EVar "atomKey") (EVar "atom")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EApp (EVar "atomAuth") (EVar "atom")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "sites"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))))))) (ELit LUnit)) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "eff")))))
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig false "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
@@ -3878,8 +3889,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "performEffect" ((PVar "mctx") (PVar "cur") (PVar "eff")) (EBlock (DoExpr (EApp (EApp (EVar "recordEffectSites") (EVar "mctx")) (EVar "eff"))) (DoExpr (EApp (EApp (EVar "recordEffect") (EVar "cur")) (EVar "eff")))))
 (DTypeSig false "recordEffectSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
-(DFunDef false "recordEffectSites" ((PVar "_mctx") (PCon "EffRow" (PList) PWild)) (ELit LUnit))
-(DFunDef false "recordEffectSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "atom")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EVar "atomKey") (EVar "atom")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EApp (EVar "atomAuth") (EVar "atom")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "sites"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))))))) (ELit LUnit)) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "eff")))))
+(DFunDef false "recordEffectSites" ((PVar "_mctx") (PCon "EffRow" (PList) (PCon "None"))) (ELit LUnit))
+(DFunDef false "recordEffectSites" ((PVar "mctx") (PAs "eff" (PCon "EffRow" (PList) (PCon "Some" (PVar "cell"))))) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "EUnbound" PWild PWild) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "recordAtomSites") (EVar "mctx")) (EVar "eff")))))
+(DFunDef false "recordEffectSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EVar "recordAtomSites") (EVar "mctx")) (EVar "eff")))
+(DTypeSig false "recordAtomSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
+(DFunDef false "recordAtomSites" ((PVar "mctx") (PVar "eff")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "atom")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EApp (EVar "atomKey") (EVar "atom")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EApp (EVar "atomAuth") (EVar "atom")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "sites"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))))))) (ELit LUnit)) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "eff")))))
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig false "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
