@@ -709,21 +709,23 @@ fi
 # of an error.  `runtime/medaka_rt.c`'s mdk_read_file / mdk_read_file_bytes
 # now stat() the path and reject S_ISDIR up front — filesystem-independent,
 # so this is CI-safe.  DIR is test/native_cli_fixtures/run (this gate's own
-# fixture dir, not a scratch path), so no shared-corpus footgun.
+# fixture dir, not a scratch path), so no shared-corpus footgun.  The probe is
+# `run`, which reads its target as one file; `check` takes a directory as a
+# set of files to check.
 DIR="$FIX/run"
-dir_got="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$DIR" 2>&1)"; dir_ec=$?
+dir_got="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$DIR" 2>&1)"; dir_ec=$?
 case "$dir_got" in
   *"GC Warning"*|*"Out of Memory"*)
-    fail=$((fail+1)); printf 'FAIL dirguard/check (GC-OOM spew on a directory)\n'
+    fail=$((fail+1)); printf 'FAIL dirguard/run (GC-OOM spew on a directory)\n'
     printf '  got:  [%s]\n' "$dir_got" ;;
   *"Is a directory"*)
     if [ "$dir_ec" -ne 0 ]; then
-      pass=$((pass+1)); printf 'ok   dirguard/check\n'
+      pass=$((pass+1)); printf 'ok   dirguard/run\n'
     else
-      fail=$((fail+1)); printf 'FAIL dirguard/check (clean message but exit 0)\n'
+      fail=$((fail+1)); printf 'FAIL dirguard/run (clean message but exit 0)\n'
     fi ;;
   *)
-    fail=$((fail+1)); printf 'FAIL dirguard/check (unexpected output)\n'
+    fail=$((fail+1)); printf 'FAIL dirguard/run (unexpected output)\n'
     printf '  got:  [%s]\n' "$dir_got" ;;
 esac
 

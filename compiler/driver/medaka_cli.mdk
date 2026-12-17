@@ -82,7 +82,7 @@ import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
-import list.{sortOn, head, last}
+import list.{sortOn, head, last, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import driver.source_stamp.{sourceFingerprint}
 import types.target_profile.{
@@ -252,6 +252,7 @@ import tools.lint_cmd.{
   inactiveInternalRuleUse,
 }
 import support.cli_targets.{lintTargetExists, expandLintTarget}
+import test_process.{testJobs}
 import tools.check_policy.{
   runCheckPolicy,
   PolicyArgs(..),
@@ -651,7 +652,20 @@ runCheckCmd argv =
   let jsonMode = flag "--json" a
   let allowInternal = flag "--allow-internal" a
   let typesMode = flag "--types" a
+  let manyFlags = CheckFlags {
+    cfTypes = typesMode,
+    cfArgs =
+      (if typesMode then ["--types"] else [])
+        ++ (if allowInternal then ["--allow-internal"] else [])
+        ++ (match lastValue "--target" a
+          Some t => ["--target", t]
+          None => []),
+  }
   match a.positionals
+    [] if not jsonMode => runCheckProjectCmd manyFlags
+    [target] if not jsonMode
+      && isOk (listDir target) => runCheckManyTargets manyFlags [target]
+    _ :: _ :: _ if not jsonMode => runCheckManyTargets manyFlags a.positionals
     [target] =>
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
@@ -748,8 +762,69 @@ runCheckCmd argv =
                   emitTotal perfOn (perfTCheck - perfT0)
     _ =>
       ePutStrLn
-        "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] <file.mdk>"
+        "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
       stageExit 1
+
+-- `medaka check` with no target checks the project around the cwd: the
+-- nearest directory above it holding a `medaka.toml`, as `medaka test` finds
+-- it.  The chosen root goes to stderr, because a run started in a
+-- subdirectory checks more than that subdirectory.
+runCheckProjectCmd : CheckFlags -> <IO> Unit
+runCheckProjectCmd flags =
+  let cwd = canonicalOrSelf "."
+  match findProjectRoot cwd
+    None =>
+      dieMsg
+        "medaka check: no target given and no medaka.toml in \{cwd} or any directory above it; pass a file.mdk or directory target, or run inside a project"
+    Some root =>
+      ePutStrLn "medaka check: no target given; checking the project at \{root}"
+      runCheckManyTargets flags [root]
+
+-- The flags a multi-file check hands each child, and whether a clean file's
+-- scheme dump is shown (`--types`) or only its `-- file: ok (…)` line.
+data CheckFlags = CheckFlags { cfTypes : Bool, cfArgs : List String }
+
+-- Checks every `.mdk` file under the targets, each in a child `medaka check`
+-- run in parallel, then prints one total and exits 1 if any file failed.  A
+-- failing file's diagnostics are shown as the child wrote them.
+runCheckManyTargets : CheckFlags -> List String -> <IO> Unit
+runCheckManyTargets flags targets = match flatMap expandLintTarget targets
+  [] => dieMsg "medaka check: no .mdk files found"
+  files =>
+    let results =
+      runCommandBatch
+        (executablePath ())
+        (testJobs ())
+        (map (f => ["check"] ++ flags.cfArgs ++ [f]) files)
+    let failed =
+      listLen
+        (filterList
+          not
+          (zipWith (checkChildReport flags.cfTypes) files results))
+    let total = listLen files
+    if failed == 0 then
+      putStrLn "-- checked \{intToString total} file(s): all ok"
+    else
+      putStrLn
+        "-- checked \{intToString total} file(s): \{intToString failed} with errors"
+      stageExit 1
+
+-- Shows one child check's outcome and says whether the file passed.
+checkChildReport : Bool ->
+  String ->
+  Result String (Int, String, String) ->
+  <IO> Bool
+checkChildReport types file (Ok (code, out, err)) =
+  ePutStr err
+  let okLines = filterList (startsWith "-- ") (splitNl out)
+  if code /= 0 || types then
+    putStr out
+  else
+    putStrLn (optionOr "-- \{file}: ok" (last okLines))
+  code == 0
+checkChildReport _ file (Err e) =
+  ePutStrLn "medaka check: \{file}: \{e}"
+  False
 -- G1: print the report (byte-identical stdout for no-import files:
 -- diff_native_cli gate), then gate the EXIT CODE on the error predicate
 -- so CI `$?` matches OCaml `check` (exit 1 on any error).

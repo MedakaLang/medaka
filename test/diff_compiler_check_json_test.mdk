@@ -350,3 +350,42 @@ test "2373/check-json-perf: MEDAKA_PERF=1 writes [perf] rows to stderr, stdout u
             (placeholder file "<fixture>" out),
           expectTextContainsAll ["[perf] check\t", "[perf] total\t"] err,
         ]
+
+-- A project of three files, one of them ill-typed, two levels deep.
+writeCheckProject : String -> <FileWrite> Result String Unit
+writeCheckProject dir = do
+  writeFile "\{dir}/medaka.toml" "[package]\nname = \"proj\"\n"
+  writeFile "\{dir}/a.mdk" "export\na : Int\na = 1\n"
+  writeFile "\{dir}/b.mdk" "main = println (1 + \"a\")\n"
+  makeDir "\{dir}/sub"
+  writeFile "\{dir}/sub/c.mdk" "export\nc : Int\nc = 2\n"
+
+test "check over a directory checks every file under it and ends with one total" = withScratchDir
+  (dir => match writeCheckProject dir
+    Err e => fail e
+    Ok () => match boundedVerb (medakaBin ()) ["check", dir]
+      Err e => fail e
+      Ok (code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectTextContainsAll
+          [
+            "-- \{dir}/a.mdk: ok (",
+            "-- \{dir}/sub/c.mdk: ok (",
+            "-- checked 3 file(s): 1 with errors",
+          ]
+          out,
+        expectTextContainsAll ["\{dir}/b.mdk:1:"] err,
+      ])
+
+test "check with no target checks the project around the working directory" = withScratchDir
+  (dir => match writeCheckProject dir
+    Err e => fail e
+    Ok () =>
+      let inSub = "cd \"$1/sub\" && exec \"$2\" check"
+      match boundedVerb "sh" ["-c", inSub, "sh", dir, medakaBin ()]
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll ["-- checked 3 file(s): 1 with errors"] out,
+          expectTextContainsAll ["checking the project at "] err,
+        ])
