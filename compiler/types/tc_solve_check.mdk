@@ -2322,17 +2322,22 @@ reportNumOrNoImpl mctx iface args loc
     numlitMismatchPush mctx args loc
   | otherwise = pushNoImplError mctx iface loc args
 
+-- The literals of one join share one cause, and the same text folds to one
+-- report; a literal in no join is its own cause, reported at its own site.
 numlitMismatchPush : ModuleCtx -> List Mono -> Option Loc -> Unit
 numlitMismatchPush mctx args loc =
   let hint = numlitMismatchHint mctx loc args
   let msg = numlitMismatchMsg mctx loc args
-  pushTypeErrorHelpFixAt
-    mctx
-    TTypeMismatch
-    loc
-    (if hint == "" then msg else "\{msg}; \{hint}")
-    hint
-    None
+  match numlitCtxKind mctx loc
+    None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
+    Some _ =>
+      pushTypeErrorHelpFixAt
+        mctx
+        TTypeMismatch
+        loc
+        (if hint == "" then msg else "\{msg}; \{hint}")
+        hint
+        None
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.
