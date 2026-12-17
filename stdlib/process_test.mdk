@@ -107,7 +107,7 @@ test "a failed start prints as its constructors" =
   match start "/medaka-no-such-image" options
     Err e =>
       expectEqual
-        "StartRejected (SpawnFailed ExecImage 2 \"child setup\")"
+        "StartRejected (SpawnFailed ExecImage 2 \"execve /medaka-no-such-image\")"
         (debug e)
     Ok _ => fail "missing image started"
 
@@ -589,10 +589,11 @@ test "run answers a program that does not exist with an error" = expectAll [
     _ => False),
 ]
 
-test "run answers an unreadable working directory with an error" = expectTrue
+test "run answers a missing working directory with an error that names it" = expectEqual
+  "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
   (match run "/bin/sh" { sh "exit 0" | workDir = "/medaka-no-such-dir" }
-    Err (SpawnFailed Chdir _ _) => True
-    _ => False)
+    Err e => display e
+    Ok _ => "ran")
 
 test "run replaces bytes that are not UTF-8 and runBytes keeps them" =
   let raw = B.fromArrayAssumeByteDomain [|255, 97|]

@@ -1089,6 +1089,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`ExitStatus`](process.md#exitstatus): `data ExitStatus`
 - [`StartError`](process.md#starterror): `data StartError ticket`
 - [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process`
+- [`launchPaths`](process.md#launchpaths): `String -> SpawnOptions -> ProcessError -> ProcessError`
 - [`submit`](process.md#submit): `(program : String) -> SpawnOptions -> <Exec program> Result ProcessError (LaunchTicket program)`
 - [`start`](process.md#start): `(program : String) -> SpawnOptions -> <Exec program> Result (StartError (LaunchTicket program)) (Process program)`
 - [`retryStart`](process.md#retrystart): `LaunchTicket p -> <Exec p> Result (StartError (LaunchTicket p)) (Process p)`

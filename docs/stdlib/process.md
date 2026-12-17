@@ -154,8 +154,10 @@ Why a process operation failed.
 
 Where an `Int` and a `String` are carried, the `Int` is the host's error
 number (`0` when there is none) and the `String` names the step or host
-call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`. It
-is not the host's message text: read the number for the reason.
+call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
+after `launchPaths` the path that call was given, as in
+`"chdir /no/such"`. It is not the host's message text: read the number
+for the reason.
 
 - `InvalidSpawn`: the options were refused before any child was created.
 - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -235,6 +237,25 @@ carries the running process, which the caller now owns. `LaunchFailed`
 and `LaunchAborted` are final, and leave nothing to clean up.
 
 Instances: `Debug`
+
+### `launchPaths`
+
+```
+launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
+launchPaths program opts e
+```
+
+The error, naming the path its failed launch step was given: the working
+directory when entering it failed, the program when running it failed.
+Any other error is answered as it is.
+
+`start` and `run` already name them; this is for a launch whose outcome
+came from `checkStart`, which does not hold the options.
+
+```medaka
+> display (launchPaths "/bin/true" (SpawnOptions { argv = [], cwd = "/no/such", env = [], stdin = Null, stdout = Null, stderr = Null, group = SameGroup }) (SpawnFailed Chdir 2 "child setup"))
+"could not start the program: entering its working directory failed (chdir /no/such): no such file or directory"
+```
 
 ## Starting a process
 

@@ -104,8 +104,10 @@ public export data ProcessOperation =
 
    Where an `Int` and a `String` are carried, the `Int` is the host's error
    number (`0` when there is none) and the `String` names the step or host
-   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`. It
-   is not the host's message text: read the number for the reason.
+   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
+   after `launchPaths` the path that call was given, as in
+   `"chdir /no/such"`. It is not the host's message text: read the number
+   for the reason.
 
    - `InvalidSpawn`: the options were refused before any child was created.
    - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -293,13 +295,31 @@ rawError (16, _, _) = SubmissionQueueFull
 rawError (17, _, _) = ProcessBusy
 rawError _ = panic "process: invalid error code"
 
-startResult : Result (Int, Int, String, Option (LaunchTicket p)) (Process p) ->
+startResult : (ProcessError -> ProcessError) ->
+  Result (Int, Int, String, Option (LaunchTicket p)) (Process p) ->
   Result (StartError (LaunchTicket p)) (Process p)
-startResult (Ok p) = Ok p
-startResult (Err (op, err, msg, None)) =
-  Err (StartRejected (rawError (op, err, msg)))
-startResult (Err (op, err, msg, Some ticket)) =
-  Err (StartCleanupPending (rawError (op, err, msg)) ticket)
+startResult _ (Ok p) = Ok p
+startResult named (Err (op, err, msg, None)) =
+  Err (StartRejected (named (rawError (op, err, msg))))
+startResult named (Err (op, err, msg, Some ticket)) =
+  Err (StartCleanupPending (named (rawError (op, err, msg))) ticket)
+
+{- | The error, naming the path its failed launch step was given: the working
+   directory when entering it failed, the program when running it failed.
+   Any other error is answered as it is.
+
+   `start` and `run` already name them; this is for a launch whose outcome
+   came from `checkStart`, which does not hold the options.
+
+   > display (launchPaths "/bin/true" (SpawnOptions { argv = [], cwd = "/no/such", env = [], stdin = Null, stdout = Null, stderr = Null, group = SameGroup }) (SpawnFailed Chdir 2 "child setup"))
+   "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
+export
+launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
+launchPaths _ opts (SpawnFailed Chdir number _) =
+  SpawnFailed Chdir number "chdir \{opts.cwd}"
+launchPaths program _ (SpawnFailed ExecImage number _) =
+  SpawnFailed ExecImage number "execve \{program}"
+launchPaths _ _ e = e
 
 progressResult : Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String)) ->
   Result ProcessError (LaunchProgress (Process p))
@@ -350,6 +370,7 @@ start : (program : String) ->
   <Exec program> Result (StartError (LaunchTicket program)) (Process program)
 start program opts =
   startResult
+    (launchPaths program opts)
     (processStartRaw
       program
       opts.argv
@@ -368,7 +389,7 @@ start program opts =
 export
 retryStart : LaunchTicket p ->
   <Exec p> Result (StartError (LaunchTicket p)) (Process p)
-retryStart ticket = startResult (processRetryStartRaw ticket)
+retryStart ticket = startResult identity (processRetryStartRaw ticket)
 
 {- | Where the launch behind `ticket` stands, without waiting.
 
