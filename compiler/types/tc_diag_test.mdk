@@ -14,7 +14,7 @@ import test.{
 }
 import frontend.ast.{Loc(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
-import list.{replicate, reverse}
+import list.{replicate, reverse, sort}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.tc_diag.{
   erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
@@ -163,18 +163,20 @@ test "an ambiguity is one diagnostic per span, and the goal-naming message wins"
     ]
     (stored m)
 
-test "a help-bearing push folds on its text and carries its help" =
+test "a help-bearing push folds on its text and help together, and carries its help" =
   let m = freshCtx ()
   pushTypeErrorHelpFixAt m TTypeMismatch siteA "text" "try this" None
+  pushTypeErrorHelpFixAt m TTypeMismatch siteB "text" "try this" None
   pushTypeErrorHelpFixAt m TTypeMismatch siteB "text" "or this" None
   expectAll [
-    expectEqual 1 (storedCount m),
+    expectEqual 2 (storedCount m),
     expectEqual
-      [Some "try this"]
-      (map
-        (d => match d
-          TcDiag _ _ _ _ help _ => help)
-        (wAll m.mcCells.typeErrors)),
+      ["or this", "try this"]
+      (sort
+        (map
+          (d => match d
+            TcDiag _ _ _ _ help _ => optionOr "" help)
+          (wAll m.mcCells.typeErrors))),
   ]
 
 test "a missing impl for a builtin type is a T-NO-IMPL naming the interface and type" =

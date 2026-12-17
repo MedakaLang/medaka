@@ -484,7 +484,9 @@ A piece is what one read returned, so a line can arrive in two pieces, and so ca
 character of several bytes: `forward` hands the bytes on as they are
 (`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
-whichever the child wrote first. A script that wants whole lines keeps the bytes left
+whichever the child wrote first, so error lines can show before output the child wrote
+earlier. A wrapper that only passes the output on keeps the child's order with
+`runAttached`, below; `runStreaming` is for a script that reads or captures what passes. A script that wants whole lines keeps the bytes left
 over from the piece before, puts the new piece after them and cuts at the newline with
 `bytes.split`: every piece of the answer but the last is a whole line, and the last is
 the start of the line still to come.
@@ -625,7 +627,8 @@ most of them; the aim here is to save the round trip.
 
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
-`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
+`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit` ``,
+with the help `` a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
 
 ```medaka
 main =

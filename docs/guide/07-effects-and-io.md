@@ -145,11 +145,12 @@ a `do` block is an error:
 
 ```
 error: probe.mdk:3:12: this `do` block needs a `Thenable` value here, such as `Option` or
-`Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do`
-block it is written `let _ = …`
+`Result`, but got `Unit`
   |
 3 |     println "step one"
   |             ^
+  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written
+  `let _ = …`
 ```
 
 A second error, `Ambiguous instance for Display`, follows it and points at the `do`

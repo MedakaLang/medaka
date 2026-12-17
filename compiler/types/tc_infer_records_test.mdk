@@ -44,6 +44,7 @@ import types.tc_test_support.{
   envWithData,
   intM,
   messagesOf,
+  shownOf,
   recordShapes,
   scoped,
   scopedWith,
@@ -227,8 +228,8 @@ test "inferFieldOfRecord rejects a field the record does not declare and offers 
   (m ri =>
     let t = inferFieldOfRecord (dynFor m) (varM 9) "Cfg" ri "nmae"
     expectEqual
-      ("a", ["no field `nmae` in `Cfg`; did you mean `name`?"])
-      (ppMono t, messagesOf m))
+      ("a", ["no field `nmae` in `Cfg`\nhelp: did you mean `name`?"])
+      (ppMono t, shownOf m))
 
 test "a field name too short to suggest from is rejected without a suggestion" = withRecord
   "P"
@@ -399,16 +400,16 @@ suggestionFor fields fname =
   match lookupRecordByName m "S"
     Some ri =>
       let _ = inferFieldOfRecord (dynFor m) (varM 9) "S" ri fname
-      messagesOf m
+      shownOf m
     None => ["no record S"]
 
 test "the nearest field is offered, and of two equally near the earlier in alphabetical order" = expectAll
   [
     expectEqual
-      ["no field `namex` in `S`; did you mean `nama`?"]
+      ["no field `namex` in `S`\nhelp: did you mean `nama`?"]
       (suggestionFor "namb : Int, nama : Int" "namex"),
     expectEqual
-      ["no field `namexx` in `S`; did you mean `namex1`?"]
+      ["no field `namexx` in `S`\nhelp: did you mean `namex1`?"]
       (suggestionFor "nameab : Int, namex1 : Int" "namexx"),
   ]
 

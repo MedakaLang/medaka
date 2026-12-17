@@ -126,7 +126,7 @@ rejections : List (String, String)
 rejections = [
   (
     "bad/do_block",
-    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
   ),
   (
     "bad/result_statement",
@@ -467,7 +467,7 @@ test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
   "stdin_bytes"
   (bin file =>
     expectEqual
-      (Ok "\"a�b\"\n")
+      (Ok "\"a\u{fffd}b\"\n")
       (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
 
 test "medaka run /dev/stdin does not run a program that arrives through a pipe" =

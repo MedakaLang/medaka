@@ -672,7 +672,7 @@ gradeLookalike param dir =
         expectSpawnFails
           (medakaBin ())
           ["build", "--json", entry, "-o", "\{dir}/jbin"]
-          "\"code\":\"T-NO-IMPL\",\"help\":\"write `impl core.Display (Async a b)`\",\"kind\":\"type\",\"message\":\"\{lookalikeRefusal}; write `impl core.Display (Async a b)`\",\"range\":{\"end\":{\"character\":4,\"line\":3},\"start\":{\"character\":0,\"line\":3}}",
+          "\"code\":\"T-NO-IMPL\",\"help\":\"write `impl core.Display (Async a b)`\",\"kind\":\"type\",\"message\":\"\{lookalikeRefusal}\",\"range\":{\"end\":{\"character\":4,\"line\":3},\"start\":{\"character\":0,\"line\":3}}",
       ),
     ]
 
