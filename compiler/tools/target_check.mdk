@@ -698,10 +698,8 @@ refusedBuiltin terms profile file paths analysis name alike route =
   map
     ((kind, why) =>
       if deliberateRefusal column kind name then
-        mkDiag
-          SevError
-          targetNotProvidedCode
-          (deliberateMessage
+        let (msg, help) =
+          deliberateMessage
             terms
             profile
             file
@@ -710,8 +708,14 @@ refusedBuiltin terms profile file paths analysis name alike route =
             name
             why
             alike
-            route)
-          (deliberateLoc terms paths analysis route)
+            route
+        withHelp
+          (Some help)
+          (mkDiag
+            SevError
+            targetNotProvidedCode
+            msg
+            (deliberateLoc terms paths analysis route))
       else
         mkDiag
           SevError
@@ -736,7 +740,7 @@ deliberateMessage : RunTerms ->
   String ->
   List String ->
   List (String, String) ->
-  String
+  (String, String)
 deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ analysis name why alike route =
   testRefusal name why alike (map snd route) (testPolicyLines analysis)
 deliberateMessage terms profile file paths analysis name why alike route =
@@ -754,16 +758,21 @@ deliberateMessage terms profile file paths analysis name why alike route =
         "the tree evaluator starts no subprocess",
         "run it on the default engine: leave `--engine eval` out",
       )
-  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}\nhelp: \{help}"
+  (
+    "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}",
+    help,
+  )
 
 -- The built-ins a refusal speaks for besides its own: those reached too and
--- refused for its reason.
+-- refused for its reason.  Past two they are counted, not named: the remedy
+-- the help gives covers them all.
 alikeNote : List String -> String
 alikeNote [] = ""
 alikeNote [other] = "; the same holds for `\{other}`, which is reached too"
+alikeNote [a, b] =
+  "; the same holds for `\{a}` and `\{b}`, which are reached too"
 alikeNote others =
-  let names = joinWith ", " (map (n => "`\{n}`") others)
-  "; the same holds for \{intToString (length others)} more built-ins that are reached: \{names}"
+  "; the same holds for \{intToString (length others)} more built-ins that are reached"
 
 -- The refusal of a built-in that a probe of `medaka test` reaches.  The route
 -- is told from the first step that is the file's own: a generated step is
@@ -773,7 +782,7 @@ testRefusal : String ->
   List String ->
   List String ->
   List String ->
-  String
+  (String, String)
 testRefusal name why alike chain grants =
   let own = ownSteps chain
   let via = match own
@@ -789,7 +798,10 @@ testRefusal name why alike chain grants =
       ", or hold the VM run to a policy that grants it: `medaka test --engines vm --policy <file>`\{needs}"
     else
       ""
-  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why})\{alikeNote alike}\nhelp: run the tests natively: leave `vm` out of `--engines`\{held}"
+  (
+    "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why})\{alikeNote alike}",
+    "run the tests natively: leave `vm` out of `--engines`\{held}",
+  )
 
 -- The steps of a probe's route that are the file's own: a generated step is
 -- `main` or carries the probe's `__` prefix.

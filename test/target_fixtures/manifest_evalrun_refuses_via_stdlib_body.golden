@@ -2,7 +2,7 @@ exit=1
 --- stdout
 --- stderr
 error: <root>/stdlib/io.mdk:97:0: the built-in `runCommand` is reached via `main → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
-help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/project_evalrun/main.mdk`, or build it with `medaka build <fixtures>/project_evalrun/main.mdk -o <bin>`, then run `<bin>`
   |
 97 | runCommandOk cmd args = match runCommand cmd args
   | ^
+  help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/project_evalrun/main.mdk`, or build it with `medaka build <fixtures>/project_evalrun/main.mdk -o <bin>`, then run `<bin>`
