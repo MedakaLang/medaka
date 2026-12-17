@@ -10,8 +10,8 @@
    first, then the deadline.
 
    `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
-   through its pipes, `waitUntil` waits for it to exit, and `terminateUntil`
-   stops it. The `process` module holds the types they share and the forms
+   through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
+   waits for it to exit, and `terminateUntil` stops it. The `process` module holds the types they share and the forms
    that do not wait. Like `process`, this works in a program built with
    `medaka build` and under `medaka run --policy <file>`. -}
 
@@ -21,6 +21,7 @@ import async.{
 }
 import bytes.{Bytes}
 import bytes as B
+import list.{reverse}
 import process.{
   ProcessError(..), OutputStream, outputStreamCode, ExitStatus, tryRead,
   tryWrite, streamFd, exitFd, pollExit, SpawnOptions, StartError(..),
@@ -51,6 +52,16 @@ public export data ReadResult =
   | EndOfStream
   | ReadTimedOut
   | ReadCancelled
+  deriving (Eq, Debug)
+
+{- | How `drainUntil` ended, with the bytes it read: `Drained` when the
+   stream ended, `DrainLimited` when the child wrote more than the limit, or
+   the reason it stopped early. -}
+public export data DrainResult =
+  | Drained Bytes
+  | DrainLimited Bytes
+  | DrainTimedOut Bytes
+  | DrainCancelled Bytes
   deriving (Eq, Debug)
 
 {- | How a write ended. Every case carries the number of bytes written
@@ -203,6 +214,53 @@ writeUntil p bytes deadline token = go 0
       Err ProcessBusy => deferThen (park deadline token []) (_ => go offset)
       Err err => deferPure (Err (err, offset))
 
+{- | Reads `stream` to its end and answers everything it held.
+
+   `limit` is the most bytes kept: when the child writes more, reading
+   stops and the answer is `DrainLimited` with the first `limit` bytes,
+   with the rest left in the pipe. A limit of zero or less stops at the
+   first byte, and `None` keeps everything. A drain that stops early
+   answers the bytes read before it stopped.
+
+   To run a child and collect its output, start it with standard output
+   and standard error piped, drain each stream in a task of its own
+   (`async.spawnTask`), and `waitUntil` it: a child that fills a pipe
+   nobody reads waits for ever. -}
+export
+drainUntil : Process p ->
+  OutputStream ->
+  Option Int ->
+  Deadline <Clock, Exec p | e> ->
+  CancelToken ->
+  Async <Clock, Exec p | e> (Result ProcessError DrainResult)
+drainUntil p stream limit deadline token = go 0 []
+  where
+    go kept chunks = deferThen (readUntil
+      p
+      stream
+      (drainChunk limit kept)
+      deadline
+      token) (got => match got
+      Err err => deferPure (Err err)
+      Ok (Read bytes) => match limit
+        Some most if kept + B.length bytes > most =>
+          deferPure
+            (Ok (DrainLimited (B.take (max 0 most) (joined (bytes :: chunks)))))
+        _ => go (kept + B.length bytes) (bytes :: chunks)
+      Ok EndOfStream => deferPure (Ok (Drained (joined chunks)))
+      Ok ReadTimedOut => deferPure (Ok (DrainTimedOut (joined chunks)))
+      Ok ReadCancelled => deferPure (Ok (DrainCancelled (joined chunks))))
+
+-- The chunks of a drain, held newest first, as one byte string.
+joined : List Bytes -> Bytes
+joined chunks = B.concat (reverse chunks)
+
+-- The most one read of a drain asks for: a byte past the limit, so that a
+-- child writing exactly `limit` bytes is told from one writing more.
+drainChunk : Option Int -> Int -> Int
+drainChunk None _ = 65536
+drainChunk (Some most) kept = min 65536 (max 1 (most - kept + 1))
+
 limitWaits : List (Deadline e) -> List (Wait e)
 -- `map deadlineWait` does not typecheck here: it loses the effect row the
 -- deadlines carry, so the recursion is kept.
@@ -288,6 +346,10 @@ public export data StartResult process ticket =
    token is cancelled first, the launch is aborted, and the result says
    whether that finished. An `Err` is a launch that failed on its own, as
    `process.start` reports it.
+
+   It launches through `process.submit`, so the options carry its limits:
+   at most 256 arguments and 256 variables, and less than 64 KiB of strings
+   in all. Larger options are `Err (StartRejected (InvalidSpawn …))`.
 
    Any number of tasks may be starting a program at one time. The runtime
    queues a few launches at once, and a call that finds the queue full

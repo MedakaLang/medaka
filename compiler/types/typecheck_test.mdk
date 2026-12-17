@@ -3398,6 +3398,31 @@ ioJoinCheck name sources =
         (openWalk [] (desugar (parseLocated ioJoinPrelude)))
         (map (s => (fst s, desugar (parseLocated (snd s)))) sources)))
 
+-- A runner polymorphic in its row performs whatever its argument does, as
+-- `async.runAsync` does: the leak is told at the call whose argument fixed
+-- the row, not at the body's last line.
+test "a leak through a row variable is told at the call that performed it" =
+  let source = joinNl [
+    "run : (Unit -> <e> a) -> <e> a",
+    "run k = k ()",
+    "",
+    "shout : Int -> Int",
+    "shout n =",
+    "  let d = run (_ => say \"x\")",
+    "  n + 1",
+    "",
+  ]
+  expectEqual
+    [
+      (
+        "entry",
+        6,
+        "T-EFFECT-LEAK",
+        "performs <Stdout> where only <> is allowed",
+      ),
+    ]
+    (ioJoinCheck None [("entry", source)])
+
 -- A constrained function of one module that shares its name with an interface method, used at a
 -- type with no impl by a second module that imports it: the rejection names the missing impl at
 -- the call.

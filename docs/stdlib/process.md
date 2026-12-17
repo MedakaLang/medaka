@@ -98,7 +98,8 @@ The options are refused with `InvalidSpawn` when the program or `cwd` is
 not an absolute path, or when any string holds a NUL character. `submit`,
 which copies them into a slot of its queue, also refuses more than 256
 arguments, more than 256 variables, and strings that together come to
-64 KiB or more; `start` and `run` have no such limits.
+64 KiB or more; `start` and `run` have no such limits, and
+`process_async.startUntil`, which launches through `submit`, has them.
 
 Instances: `Eq`, `Debug`
 

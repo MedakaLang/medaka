@@ -12,8 +12,8 @@ When more than one of those is true at once, cancellation is reported
 first, then the deadline.
 
 `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
-through its pipes, `waitUntil` waits for it to exit, and `terminateUntil`
-stops it. The `process` module holds the types they share and the forms
+through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
+waits for it to exit, and `terminateUntil` stops it. The `process` module holds the types they share and the forms
 that do not wait. Like `process`, this works in a program built with
 `medaka build` and under `medaka run --policy <file>`.
 
@@ -55,6 +55,22 @@ data ReadResult
 
 How a read ended: `Read` with the bytes that arrived, `EndOfStream`
 when the other side closed the stream, or the reason it stopped early.
+
+Instances: `Eq`, `Debug`
+
+### `DrainResult`
+
+```
+data DrainResult
+  = Drained Bytes
+  | DrainLimited Bytes
+  | DrainTimedOut Bytes
+  | DrainCancelled Bytes
+```
+
+How `drainUntil` ended, with the bytes it read: `Drained` when the
+stream ended, `DrainLimited` when the child wrote more than the limit, or
+the reason it stopped early.
 
 Instances: `Eq`, `Debug`
 
@@ -171,6 +187,26 @@ A write that stops early reports how many bytes it had written, and so
 does a failed one, in the second half of its `Err`. To resume, write the
 rest of `bytes`, from that count on.
 
+### `drainUntil`
+
+```
+drainUntil : Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
+drainUntil p stream limit deadline token
+```
+
+Reads `stream` to its end and answers everything it held.
+
+`limit` is the most bytes kept: when the child writes more, reading
+stops and the answer is `DrainLimited` with the first `limit` bytes,
+with the rest left in the pipe. A limit of zero or less stops at the
+first byte, and `None` keeps everything. A drain that stops early
+answers the bytes read before it stopped.
+
+To run a child and collect its output, start it with standard output
+and standard error piped, drain each stream in a task of its own
+(`async.spawnTask`), and `waitUntil` it: a child that fills a pipe
+nobody reads waits for ever.
+
 ## Waiting and stopping
 
 ### `waitUntil`
@@ -230,6 +266,10 @@ The parking form of `process.start`. When the deadline passes or the
 token is cancelled first, the launch is aborted, and the result says
 whether that finished. An `Err` is a launch that failed on its own, as
 `process.start` reports it.
+
+It launches through `process.submit`, so the options carry its limits:
+at most 256 arguments and 256 variables, and less than 64 KiB of strings
+in all. Larger options are `Err (StartRejected (InvalidSpawn …))`.
 
 Any number of tasks may be starting a program at one time. The runtime
 queues a few launches at once, and a call that finds the queue full
