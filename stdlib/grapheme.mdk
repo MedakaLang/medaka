@@ -169,7 +169,8 @@ count text =
    character or a cluster that starts with a combining mark, and one
    otherwise. A cluster holding the emoji variation selector U+FE0F, or a
    pair of regional indicators (a flag), takes two. Ambiguous characters
-   take one. A tab is a control character, so expand tabs first where
+   take one, and so does the soft hyphen U+00AD, which a terminal draws as
+   a hyphen. A tab is a control character, so expand tabs first where
    they matter.
 
    > width "abc"
@@ -178,6 +179,8 @@ count text =
    4
    > width "e\u{0301}"
    1
+   > width "co\u{AD}op"
+   5
    > width "🇺🇸 ❤\u{FE0F}"
    5 -}
 export
@@ -202,7 +205,9 @@ clusterWidth part =
   let chars = toChars part
   let first = charCode chars[0]
   let property = propertyOf first % 16
-  if isControl property then
+  if first == 0xAD then
+    1
+  else if isControl property then
     0
   else if isSome (stringIndexOf "\u{FE0F}" part) || eastAsianWide first then
     2
