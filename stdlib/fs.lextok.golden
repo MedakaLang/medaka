@@ -666,6 +666,31 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "createNew"
+COLON
+LPAREN
+IDENT "path"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "path"
+GT
+UPPER "Result"
+UPPER "String"
+UPPER "Bool"
+NEWLINE
+IDENT "createNew"
+IDENT "path"
+EQUAL
+IDENT "createPrivateEntryRaw"
+IDENT "path"
+UPPER "False"
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "copyFile"
 COLON
 LPAREN

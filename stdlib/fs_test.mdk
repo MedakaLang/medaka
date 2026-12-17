@@ -4,10 +4,10 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), WalkProblem(..), copyFile, copyTree, editFile, entryKind,
-  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
-  mkdirAllDurably, namePath, replaceDurably, replaceDurablyBytes, stat, walkDir,
-  walkFiles, walkFilesLenient, walkFilesSkipping, walkTree
+  FileKind(..), WalkProblem(..), copyFile, copyTree, createNew, editFile,
+  entryKind, errCode, findProgram, fixtureFilesIn, glob, isDir, isFile,
+  mkdirAll, mkdirAllDurably, namePath, replaceDurably, replaceDurablyBytes,
+  stat, walkDir, walkFiles, walkFilesLenient, walkFilesSkipping, walkTree
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -95,6 +95,23 @@ test "file externs open an Err with the errno token of the failure" = withScratc
       expectEqual "ENOTDIR" (codeOf (listDir (joinPath dir "f.txt"))),
       expectEqual "ENOTCAPABLE" (codeOf (readUnderCfg "../f.txt")),
     ])
+
+test "createNew creates a file once and leaves an existing path alone" = withScratchDir
+  (dir =>
+    let lock = joinPath dir "job.lock"
+    let other = joinPath dir "taken"
+    match writeFile other "kept"
+      Err e => fail e
+      Ok () => expectAll [
+        expectEqual (Ok True) (createNew lock),
+        expectEqual (Ok "") (readFile lock),
+        expectEqual (Ok ownerOnlyMode) (fileMode lock),
+        expectEqual (Ok False) (createNew lock),
+        expectEqual (Ok False) (createNew other),
+        expectEqual (Ok "kept") (readFile other),
+        expectEqual (Ok False) (createNew dir),
+        expectErrContains "ENOENT" (createNew (joinPath dir "no/such")),
+      ])
 
 test "mkdirAll of a directory that exists is Ok" =
   withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))

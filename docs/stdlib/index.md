@@ -526,6 +526,7 @@ Filesystem helpers built on the host file primitives.
 - [`FileKind`](fs.md#filekind): `data FileKind`
 - [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
+- [`createNew`](fs.md#createnew): `(path : String) -> <FileWrite path> Result String Bool`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`

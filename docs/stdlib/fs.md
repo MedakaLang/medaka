@@ -9,7 +9,7 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
 `setFileMode` and `setModifiedTime`. This module adds a `FileStat` record over
 `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
-the composed operations `copyFile`, `editFile`,
+the composed operations `createNew`, `copyFile`, `editFile`,
 `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
 `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
 `walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
@@ -161,6 +161,22 @@ that is executable only for another user is still found.
 On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
 
 ## Operations
+
+### `createNew`
+
+```
+createNew : (path : String) -> <FileWrite path> Result String Bool
+createNew path
+```
+
+Creates an empty file at `path` only if nothing is there yet: `Ok True`
+when this call created it, `Ok False` when the path already existed, file
+or not. Of several programs creating the same path at once, exactly one
+gets `Ok True`, so the file can serve as a lock or as the claim on a job.
+The new file is readable and writable by its owner only (`0600`).
+
+`Err` is a failure other than an existing path, such as a missing parent
+directory.
 
 ### `copyFile`
 
