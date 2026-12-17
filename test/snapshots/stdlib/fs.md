@@ -1,5 +1,5 @@
 # META
-source_lines=1158
+source_lines=1268
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
    the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
    `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
-   `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+   `walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
    (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
@@ -802,6 +802,116 @@ lenientSorted skip ((_, full, kind) :: rest) =
         let (innerFiles, innerNotes) = lenientDir skip full subs
         (innerFiles ++ files, innerNotes ++ notes)
 
+{- | One thing a `walkTree` could not read: the path, the host's error token
+   and the host's message.
+
+   `path` is the path as the walk joined it onto the root. `code` is the token
+   `errCode` reads, or `""` when the host gave none. `detail` is the host's
+   text with neither the token nor the path. -}
+public export data WalkProblem = WalkProblem {
+  path : String,
+  code : String,
+  detail : String,
+} deriving (Eq, Debug)
+
+{- | Every entry under `root` with its `FileKind`, and a `WalkProblem` for each
+   part of the tree that could not be read.
+
+   The entries come in the order `walkFilesLenient` lists files: sorted as
+   `walkFiles` sorts, a directory ahead of its contents, each path joined onto
+   `root`. `root` itself is not listed. A kind is judged as `entryKind` judges
+   it, without following a link. A directory is listed and then entered. A
+   symbolic link is listed and never followed, whatever it points at, so a
+   dangling link is a listed `SymbolicLink`, not a problem, and a link to its
+   own parent cannot trap the walk.
+
+   `keep` sees each entry's joined path before the entry is examined, and
+   `root` is never tested. An entry that `keep` refuses is not listed, not
+   examined and not entered, and it adds no problem.
+
+   A problem is an entry that could not be examined, a directory that could
+   not be read, or a `root` that cannot be read, which gives no entries and one
+   problem. An entry whose name is not UTF-8 is `EILSEQ`. The problems are in
+   walk order.
+
+   > fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
+   []
+   > map (p => (p.path, p.code)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
+   [("stdlib/no-such-walk-doctest-dir", "ENOENT")] -}
+export
+walkTree : (String -> Bool) ->
+  String ->
+  <FileRead> (List (String, FileKind), List WalkProblem)
+walkTree keep root = match listDir root
+  Err e => ([], [walkProblem root e])
+  Ok names => treeDir keep root names
+
+-- The problem for `e`, the host's text about `full`. `entryError` leaves the
+-- token first and the path next, unless the host text never named the path,
+-- so the order of the two tells which is which.
+walkProblem : String -> String -> WalkProblem
+walkProblem full e =
+  let msg = entryError full e
+  match stripAfterPath full msg
+    Some detail => WalkProblem { path = full, code = "", detail = detail }
+    None =>
+      let (code, rest) = splitCode msg
+      WalkProblem {
+        path = full,
+        code = code,
+        detail = optionOr rest (stripAfterPath full rest),
+      }
+
+stripAfterPath : String -> String -> Option String
+stripAfterPath full msg = match stripPrefix "\{full}: " msg
+  Some rest => Some rest
+  None => stripPrefix "\{full} " msg
+
+-- An entry as (sort key, full path, its kind or the problem with it), keyed as
+-- `walkFilesTo` keys.
+type TreeEntry = (String, String, Result WalkProblem FileKind)
+
+treeCollect : (String -> Bool) ->
+  String ->
+  List String ->
+  <FileRead> List TreeEntry
+treeCollect keep root names = go names
+  where
+    go [] = []
+    go (name :: rest) =
+      let full = joinPath root name
+      if not (keep full) then
+        go rest
+      else match entryKind full
+        Err e => (name, full, Err (walkProblem full e)) :: go rest
+        Ok Directory => ("\{name}/", full, Ok Directory) :: go rest
+        Ok kind => (name, full, Ok kind) :: go rest
+
+treeDir : (String -> Bool) ->
+  String ->
+  List String ->
+  <FileRead> (List (String, FileKind), List WalkProblem)
+treeDir keep root names =
+  treeSorted keep (sortOn ((key, _, _) => key) (treeCollect keep root names))
+
+treeSorted : (String -> Bool) ->
+  List TreeEntry ->
+  <FileRead> (List (String, FileKind), List WalkProblem)
+treeSorted _ [] = ([], [])
+treeSorted keep ((_, full, item) :: rest) =
+  let (entries, problems) = treeSorted keep rest
+  match item
+    Err problem => (entries, problem :: problems)
+    Ok Directory => match listDir full
+      Err e => ((full, Directory) :: entries, walkProblem full e :: problems)
+      Ok subs =>
+        let (innerEntries, innerProblems) = treeDir keep full subs
+        (
+          (full, Directory) :: innerEntries ++ entries,
+          innerProblems ++ problems,
+        )
+    Ok kind => ((full, kind) :: entries, problems)
+
 {- | Removes a file, a symbolic link, or a directory with everything under it.
 
    A symbolic link is removed and never followed, so what it points at stays.
@@ -1282,6 +1392,23 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "lenientSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
+(DData Public "WalkProblem" () ((variant "WalkProblem" (ConNamed (field "path" (TyCon "String")) (field "code" (TyCon "String")) (field "detail" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "WalkProblem")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) (PRec "WalkProblem" ((rf "path" (PVar "$der$b0")) (rf "code" (PVar "$der$b1")) (rf "detail" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "WalkProblem")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WalkProblem {")) (ELit (LString " path = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", code = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", detail = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "walkProblem") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "walkProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "WalkProblem"))))
+(DFunDef false "walkProblem" ((PVar "full") (PVar "e")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "msg")) (arm (PCon "Some" (PVar "detail")) () (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (ELit (LString ""))) (fa "detail" (EVar "detail"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "msg"))) (DoExpr (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (EVar "code")) (fa "detail" (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "rest")))))))))))))
+(DTypeSig false "stripAfterPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stripAfterPath" ((PVar "full") (PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": ")))) (EVar "msg")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "Some") (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " ")))) (EVar "msg")))))
+(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "WalkProblem")) (TyCon "FileKind"))))
+(DTypeSig false "treeCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "TreeEntry")))))))
+(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
+(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem"))))))))
+(DFunDef false "treeDir" ((PVar "keep") (PVar "root") (PVar "names")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "treeCollect") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DFunDef false "treeSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
+(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
 (DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -1461,6 +1588,23 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "lenientSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
+(DData Public "WalkProblem" () ((variant "WalkProblem" (ConNamed (field "path" (TyCon "String")) (field "code" (TyCon "String")) (field "detail" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "WalkProblem")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) (PRec "WalkProblem" ((rf "path" (PVar "$der$b0")) (rf "code" (PVar "$der$b1")) (rf "detail" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "WalkProblem")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WalkProblem {")) (ELit (LString " path = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", code = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", detail = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "walkProblem") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "walkProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "WalkProblem"))))
+(DFunDef false "walkProblem" ((PVar "full") (PVar "e")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "msg")) (arm (PCon "Some" (PVar "detail")) () (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (ELit (LString ""))) (fa "detail" (EVar "detail"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "msg"))) (DoExpr (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (EVar "code")) (fa "detail" (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "rest")))))))))))))
+(DTypeSig false "stripAfterPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stripAfterPath" ((PVar "full") (PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": ")))) (EVar "msg")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "Some") (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " ")))) (EVar "msg")))))
+(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "WalkProblem")) (TyCon "FileKind"))))
+(DTypeSig false "treeCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "TreeEntry")))))))
+(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
+(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem"))))))))
+(DFunDef false "treeDir" ((PVar "keep") (PVar "root") (PVar "names")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "treeCollect") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DFunDef false "treeSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
+(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
 (DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))

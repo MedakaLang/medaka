@@ -177,7 +177,7 @@ roster = [
   ),
   (
     "fs",
-    Ledgered 18 [
+    Ledgered 20 [
       ledger "entryKind \"stdlib/no-such-entry-doctest\"",
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
