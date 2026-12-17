@@ -4,8 +4,8 @@
    `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
    `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
    `canonicalizePath`, and for links, permission bits and file times
-   `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
-   and `setModifiedTime`. This module adds a `FileStat` record over
+   `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
+   `setFileMode` and `setModifiedTime`. This module adds a `FileStat` record over
    `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
    the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,

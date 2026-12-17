@@ -1,0 +1,4 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/array_list_inside_ok.mdk:6:39: type mismatch: List a vs Array Int; the argument is `Result String (Array Int)` where `expectEqual` takes `Result String (List a)`

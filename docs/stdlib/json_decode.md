@@ -12,8 +12,8 @@ A decoder for a record can combine its fields with `deferMap` and
 ```medaka
 data User = User { name : String, age : Int } deriving (Eq, Debug)
 user = deferAp
-(deferMap (name age => User { name = name, age = age }) (field "name" string))
-(field "age" int)
+  (deferMap (name age => User { name = name, age = age }) (field "name" string))
+  (field "age" int)
 ```
 
 Each field lookup scans an object's members from the start. Array elements

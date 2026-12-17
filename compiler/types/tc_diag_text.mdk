@@ -1734,6 +1734,22 @@ derivableIface : String -> Bool
 derivableIface iface =
   contains iface ["Eq", "Ord", "Debug", "Display", "Generic"]
 
+-- The prelude's tuple impls (`stdlib/core.mdk`) are written for two to
+-- [tupleImplArity] elements, for these interfaces.
+export
+tupleImplArity : Int
+tupleImplArity = 5
+
+export
+tupleImplIface : String -> Bool
+tupleImplIface iface =
+  contains iface ["Eq", "Ord", "Debug", "Display", "Hashable", "Arbitrary"]
+
+export
+tupleImplLimitHint : String -> Int -> String
+tupleImplLimitHint iface n =
+  "the prelude's `\{iface}` impls for tuples stop at \{intToString tupleImplArity} elements and this tuple has \{intToString n}; keep the values in a record with `deriving (\{iface})`, or nest a tuple"
+
 quotedNames : List String -> String
 quotedNames names = joinWith ", " (map (n => "`" ++ n ++ "`") names)
 

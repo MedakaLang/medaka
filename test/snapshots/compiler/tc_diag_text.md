@@ -1,5 +1,5 @@
 # META
-source_lines=1835
+source_lines=1851
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1738,6 +1738,22 @@ derivableIface : String -> Bool
 derivableIface iface =
   contains iface ["Eq", "Ord", "Debug", "Display", "Generic"]
 
+-- The prelude's tuple impls (`stdlib/core.mdk`) are written for two to
+-- [tupleImplArity] elements, for these interfaces.
+export
+tupleImplArity : Int
+tupleImplArity = 5
+
+export
+tupleImplIface : String -> Bool
+tupleImplIface iface =
+  contains iface ["Eq", "Ord", "Debug", "Display", "Hashable", "Arbitrary"]
+
+export
+tupleImplLimitHint : String -> Int -> String
+tupleImplLimitHint iface n =
+  "the prelude's `\{iface}` impls for tuples stop at \{intToString tupleImplArity} elements and this tuple has \{intToString n}; keep the values in a record with `deriving (\{iface})`, or nest a tuple"
+
 quotedNames : List String -> String
 quotedNames names = joinWith ", " (map (n => "`" ++ n ++ "`") names)
 
@@ -2353,6 +2369,12 @@ helpText help = Some help
 (DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivableIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Generic")))))
+(DTypeSig true "tupleImplArity" (TyCon "Int"))
+(DFunDef false "tupleImplArity" () (ELit (LInt 5)))
+(DTypeSig true "tupleImplIface" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "tupleImplIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Hashable")) (ELit (LString "Arbitrary")))))
+(DTypeSig true "tupleImplLimitHint" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "tupleImplLimitHint" ((PVar "iface") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the prelude's `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` impls for tuples stop at "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "tupleImplArity")))) (ELit (LString " elements and this tuple has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "; keep the values in a record with `deriving ("))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")`, or nest a tuple"))))
 (DTypeSig false "quotedNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "quotedNames" ((PVar "names")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "n")) (ELit (LString "`"))))) (EVar "names"))))
 (DTypeSig true "locKey" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))
@@ -2906,6 +2928,12 @@ helpText help = Some help
 (DFunDef false "implHeadText" ((PVar "n") (PVar "applied")) (EIf (EBinOp "<=" (EVar "applied") (ELit (LInt 0))) (EVar "n") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "take") (EVar "applied")) (EVar "missingArgNames"))))) (ELit (LString ")"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "derivableIface" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivableIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Generic")))))
+(DTypeSig true "tupleImplArity" (TyCon "Int"))
+(DFunDef false "tupleImplArity" () (ELit (LInt 5)))
+(DTypeSig true "tupleImplIface" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "tupleImplIface" ((PVar "iface")) (EApp (EApp (EVar "contains") (EVar "iface")) (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Debug")) (ELit (LString "Display")) (ELit (LString "Hashable")) (ELit (LString "Arbitrary")))))
+(DTypeSig true "tupleImplLimitHint" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "tupleImplLimitHint" ((PVar "iface") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the prelude's `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` impls for tuples stop at "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "tupleImplArity")))) (ELit (LString " elements and this tuple has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "; keep the values in a record with `deriving ("))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")`, or nest a tuple"))))
 (DTypeSig false "quotedNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "quotedNames" ((PVar "names")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "n")) (ELit (LString "`"))))) (EVar "names"))))
 (DTypeSig true "locKey" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))

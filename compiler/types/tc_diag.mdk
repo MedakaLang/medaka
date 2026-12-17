@@ -23,7 +23,7 @@ import frontend.ast.{
   orElseLoc,
   TabKey(..),
 }
-import types.repr.{IfaceRef(..), Mono(..), normalize, ppMono}
+import types.repr.{IfaceRef(..), Mono(..), normalize, ppMono, tupleSpine}
 import types.tc_types.{
   GraphCtx(..),
   ModuleCtx(..),
@@ -31,7 +31,7 @@ import types.tc_types.{
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, filterList}
+import support.util.{anyList, filterList, listLen}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
@@ -42,6 +42,9 @@ import types.tc_diag_text.{
   msgAtKey,
   noImplAdvice,
   noImplFoundMsg,
+  tupleImplArity,
+  tupleImplIface,
+  tupleImplLimitHint,
   writtenDiag,
 }
 
@@ -365,14 +368,22 @@ boundaryOwnsOpen mctx rigidIds i =
 -- select the wrong module's row; the worst a collision can do is offer
 -- applicable advice for the right reason under the wrong module's declaration.
 noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
-noImplHint mctx iface label [arg] = do
+noImplHint mctx iface label [arg] = match tupleSpine arg
+  Some items if listLen items > tupleImplArity
+    && tupleImplIface label
+    && ifaceIsStdlibOwned mctx.mcGraph iface =>
+    Some (tupleImplLimitHint label (listLen items))
+  _ => noImplHintNamed mctx iface label arg
+noImplHint _mctx _ _ _ = None
+
+noImplHintNamed : ModuleCtx -> IfaceRef -> String -> Mono -> Option String
+noImplHintNamed mctx iface label arg = do
   n <- headTyconNameMono arg
   if ifaceIsStdlibOwned mctx.mcGraph iface
     && headIsStdlibOwned mctx.mcGraph arg then
     None
   else
     noImplHintFor mctx label n (appliedArgs arg)
-noImplHint _mctx _ _ _ = None
 
 -- The stdlib's interface at the stdlib's type has no remedy a program can
 -- write: the type cannot take `deriving`, and an `impl` would be an orphan

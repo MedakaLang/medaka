@@ -201,6 +201,9 @@ tcDiagGoalKey : (String, TcDiag) -> String
 thenableArgHint : String -> String
 thenableArgMsg : Option String -> String -> String
 topLevelEffectMsg : String -> String -> String
+tupleImplArity : Int
+tupleImplIface : String -> Bool
+tupleImplLimitHint : String -> Int -> String
 tyOfMsg : Option TabKey -> String
 tyVarNoun : List String -> String
 typeAsAuthorityMsg : String -> String -> String
