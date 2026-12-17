@@ -703,6 +703,39 @@ test "VM CLI reads sequential input and flushes output" = withScratchDir (dir =>
           ))
           ["eval", "vm"]))
 
+test "stdin lines lose a CR before their LF, as file lines do" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let input = dir ++ "/input"
+    let setup = do
+      _ <- writeFile input "a\r\nb\r\n\r\nc\r"
+      writeFile
+        path
+        """
+        main =
+          println (debug (readLine ()))
+          println (debug (readLineOpt ()))
+          println (debug (readLineOpt ()))
+          println (debug (readLineOpt ()))
+          println (debug (readLineOpt ()))
+        """
+    match setup
+      Err reason => fail reason
+      Ok () =>
+        expectEach
+          (map
+            (engine => (
+              engine,
+              expectEqual
+                (Ok (
+                  0,
+                  "\"a\"\nSome \"b\"\nSome \"\"\nSome \"c\\r\"\nNone\n",
+                  "",
+                ))
+                (runWithInput engine path input (underRoot "medaka")),
+            ))
+            ["eval", "vm"]))
+
 test "VM CLI stdin source leaves EOF for program readers" = withScratchDir
   (dir =>
     let input = dir ++ "/source"

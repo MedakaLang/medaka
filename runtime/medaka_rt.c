@@ -5442,14 +5442,25 @@ static void mdk_stdin_check(void) {
   exit(1);
 }
 
-/* readLine : Unit -> String — one line, newline stripped. */
+/* The length of a line read by getline without its line end: the LF and a CR
+   just before it, as file.readLine reads a line.  A last line with no LF
+   keeps its bytes, a trailing CR included. */
+static ssize_t mdk_line_body(const char *line, ssize_t n) {
+  if (n > 0 && line[n-1] == '\n') {
+    n--;
+    if (n > 0 && line[n-1] == '\r') n--;
+  }
+  return n;
+}
+
+/* readLine : Unit -> String — one line, its line end stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { mdk_stdin_check(); free(line); return mdk_str_cstr(""); }
-  if (n > 0 && line[n-1] == '\n') n--;
+  n = mdk_line_body(line, n);
   long long r = mdk_str_lossy(line, (long long)n); free(line); return r;
 }
 
@@ -5460,7 +5471,7 @@ long long mdk_read_line_opt(long long u) {
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { mdk_stdin_check(); free(line); return mdk_none(); }
-  if (n > 0 && line[n-1] == '\n') n--;
+  n = mdk_line_body(line, n);
   long long r = mdk_some(mdk_str_lossy(line, (long long)n)); free(line); return r;
 }
 
