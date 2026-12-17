@@ -424,6 +424,30 @@ test "a type of a module the file does not import is answered with its import" =
         UnknownTypeExported "Bytes" ["mine"] None,
       ]))
 
+test "a name the imported module does not export names the module that does" =
+  let exports = [("process_async", ["cancelWait"]), ("async", ["runAsync"])]
+  expectEqual
+    [
+      "module `async` has no export `cancelWait`; it is exported by `process_async`: write `import process_async.{cancelWait}`",
+      "module `async` has no export `nowhere`",
+      "module `async` has no export `runAsnc`; did you mean `runAsync`?",
+    ]
+    (map
+      ppResError
+      (withStdlibExports exports [
+        PrivateNameAccess "cancelWait" "async" None None,
+        PrivateNameAccess "nowhere" "async" None None,
+        PrivateNameAccess "runAsnc" "async" None (Some "runAsync"),
+      ]))
+
+test "a name an import asks of a module that lacks it is looked up" =
+  expectEqual
+    ["cancelWait"]
+    (hintableUnboundNames [
+      PrivateNameAccess "cancelWait" "async" None None,
+      PrivateNameAccess "runAsnc" "async" None (Some "runAsync"),
+    ])
+
 test "a type no import binds is one of the names the driver looks up" =
   expectEqual
     ["Bytes", "Map"]
