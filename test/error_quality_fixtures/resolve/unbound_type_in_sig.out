@@ -1,12 +1,12 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unbound_type_in_sig.mdk:1:4: unknown type `Strng`; did you mean `String`?
+error: test/error_quality_fixtures/resolve/unbound_type_in_sig.mdk:1:4: unknown type `Strng`
   |
 1 | f : Strng -> Strng
   |     ^
   help: did you mean `String`?
-error: test/error_quality_fixtures/resolve/unbound_type_in_sig.mdk:1:13: unknown type `Strng`; did you mean `String`?
+error: test/error_quality_fixtures/resolve/unbound_type_in_sig.mdk:1:13: unknown type `Strng`
   |
 1 | f : Strng -> Strng
   |              ^

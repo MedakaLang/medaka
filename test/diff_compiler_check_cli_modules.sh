@@ -3053,7 +3053,8 @@ esac
 #     either channel — reading as a clean bill of health — while `check --json`
 #     already reported the warning against `mid26.mdk`.  The fix adds a
 #     one-line stderr NOTE naming the hidden count and pointing at `--json`,
-#     without changing stdout (still just the scheme dump) or the exit code.
+#     without changing stdout (the scheme dump, then the summary line, which
+#     counts errors only) or the exit code.
 cat > "$TMP/mid26.mdk" <<'EOF'
 public export data Shape26 = Circle26 Int | Square26 Int
 
@@ -3069,8 +3070,10 @@ EOF
 main26_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/main26.mdk" 2>/tmp/main26.err)"
 main26_code=$?
 main26_err="$(cat /tmp/main26.err)"
+main26_ok="-- $TMP/main26.mdk: ok (1 declaration(s) checked, 0 errors)"
 case "$main26_out" in
-  "main : <Stdout> Unit")
+  "main : <Stdout> Unit
+$main26_ok")
     case "$main26_err" in
       *"further diagnostic"*"--json"*)
         if [ "$main26_code" -eq 0 ]; then

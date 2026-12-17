@@ -1,37 +1,37 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:10: unbound variable `S.strip`: module `string` has no export `strip`; did you mean `S.trim`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:10: unbound variable `S.strip`: module `string` has no export `strip`
   |
 8 | clean s = S.strip (S.upper s)
   |           ^
   help: did you mean `S.trim`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:19: unbound variable `S.upper`: module `string` has no export `upper`; did you mean `S.toUpper`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:8:19: unbound variable `S.upper`: module `string` has no export `upper`
   |
 8 | clean s = S.strip (S.upper s)
   |                    ^
   help: did you mean `S.toUpper`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:11: unbound variable `L.len`: module `list` has no export `len`; did you mean `length`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:11: unbound variable `L.len`: module `list` has no export `len`
   |
 11 | count xs = L.len (L.uniq xs)
   |            ^
   help: did you mean `length`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:18: unbound variable `L.uniq`: module `list` has no export `uniq`; did you mean `L.nub`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:18: unbound variable `L.uniq`: module `list` has no export `uniq`
   |
 11 | count xs = L.len (L.uniq xs)
   |                   ^
   help: did you mean `L.nub`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:14:8: unbound variable `B.fromString`: module `bytes` has no export `fromString`; did you mean `B.encodeUtf8`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:14:8: unbound variable `B.fromString`: module `bytes` has no export `fromString`
   |
 14 | raw s = B.fromString s
   |         ^
   help: did you mean `B.encodeUtf8`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:17:10: unbound variable `J.loads`: module `json` has no export `loads`; did you mean `J.parse`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:17:10: unbound variable `J.loads`: module `json` has no export `loads`
   |
 17 | value s = J.loads s
   |           ^
   help: did you mean `J.parse`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.join`: module `path` has no export `join`; did you mean `P.joinPath`?
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.join`: module `path` has no export `join`
   |
 20 | file dir = P.join dir "a.txt"
   |            ^

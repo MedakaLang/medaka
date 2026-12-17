@@ -70,6 +70,7 @@ import frontend.resolve.{
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorHelp,
   resErrorLoc,
   resErrorSexp,
   resolveFile,
@@ -210,11 +211,18 @@ test "every ModuleExports export-namespace field has an ns* descriptor, derived 
 -- #3848: a top-level type signature that no declaration in its module binds
 -- is rejected as `R-ORPHAN-SIGNATURE`.  Each source is resolved on its own,
 -- with no runtime or prelude decls, so only this rule's messages are kept.
+-- A resolve error as `check` prints it: the message, then its help on a line of
+-- its own.
+shown : ResError -> String
+shown e = match resErrorHelp e
+  Some h => "\{ppResError e}\n  help: \{h}"
+  None => ppResError e
+
 orphanMessages : String -> List String
 orphanMessages src =
   let errs = resolveProgram [] [] (parse src)
   map
-    ppResError
+    shown
     (filterList (e => codeText (resErrorCode e) == "R-ORPHAN-SIGNATURE") errs)
 
 orphanMessage : String -> String
@@ -290,18 +298,18 @@ foreignMemberGraph = [
 test "a module member named as another language names it is answered with this library's name" =
   expectEqual
     [
-      "module `kv` has no export `lookup`; did you mean `get`?",
-      "unbound variable `B.add`: module `bag` has no export `add`; did you mean `B.insert`?",
-      "unbound variable `K.add`: module `kv` has no export `add`; did you mean `K.set`?",
+      "module `kv` has no export `lookup`\n  help: did you mean `get`?",
+      "unbound variable `B.add`: module `bag` has no export `add`\n  help: did you mean `B.insert`?",
+      "unbound variable `K.add`: module `kv` has no export `add`\n  help: did you mean `K.set`?",
       "unbound variable `K.frobnicate`: module `kv` has no export `frobnicate`",
-      "unbound variable `K.insert`: module `kv` has no export `insert`; did you mean `K.set`?",
-      "unbound variable `K.member`: module `kv` has no export `member`; did you mean `K.has`?",
-      "unbound variable `K.remove`: module `kv` has no export `remove`; did you mean `K.delete`?",
-      "unbound variable `K.toList`: module `kv` has no export `toList`; did you mean `K.entries`?",
+      "unbound variable `K.insert`: module `kv` has no export `insert`\n  help: did you mean `K.set`?",
+      "unbound variable `K.member`: module `kv` has no export `member`\n  help: did you mean `K.has`?",
+      "unbound variable `K.remove`: module `kv` has no export `remove`\n  help: did you mean `K.delete`?",
+      "unbound variable `K.toList`: module `kv` has no export `toList`\n  help: did you mean `K.entries`?",
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) foreignMemberGraph)
-      |> map ppResError
+      |> map shown
       |> sort)
 
 test "a name the library has under another spelling is answered with it and its import" =
@@ -316,11 +324,11 @@ test "a name the library has under another spelling is answered with it and its 
       (hintableUnboundNames errs),
     expectEqual
       [
-        "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
-        "unbound variable `isUpper`; did you mean `upper`?",
+        "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+        "unbound variable `isUpper`\n  help: did you mean `upper`?",
         "unbound variable `isOdd`",
       ]
-      (map ppResError (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
+      (map shown (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
     expectEqual
       (Some ("isAlpha", "isAlphaAscii"))
       (resErrorDidYouMean
@@ -344,11 +352,11 @@ renamedImportGraph = [
 test "the other spelling is found in a module the file already imports" =
   expectEqual
     [
-      "unbound variable `isAlpha`; did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+      "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
-      |> map ppResError)
+      |> map shown)
 
 -- `shapes` exports two types with their constructors; the importer imports
 -- one of its functions and writes the constructors.
@@ -409,13 +417,13 @@ test "a type of a module the file does not import is answered with its import" =
   expectEqual
     [
       "unknown type `Bytes`; add `import blob.{Bytes}` or `import bytes.{Bytes}`",
-      "unknown type `Byte`; did you mean `Bytes`?",
+      "unknown type `Byte`\n  help: did you mean `Bytes`?",
       "unknown type `load`",
       "unbound variable `Bytes`",
       "unknown type `Bytes`; add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
     ]
     (map
-      ppResError
+      shown
       (withStdlibExports exports [
         UnknownType "Bytes" None (Some "Byte"),
         UnknownType "Byte" None (Some "Bytes"),
@@ -430,10 +438,10 @@ test "a name the imported module does not export names the module that does" =
     [
       "module `async` has no export `cancelWait`; it is exported by `process_async`: write `import process_async.{cancelWait}`",
       "module `async` has no export `nowhere`",
-      "module `async` has no export `runAsnc`; did you mean `runAsync`?",
+      "module `async` has no export `runAsnc`\n  help: did you mean `runAsync`?",
     ]
     (map
-      ppResError
+      shown
       (withStdlibExports exports [
         PrivateNameAccess "cancelWait" "async" None None,
         PrivateNameAccess "nowhere" "async" None None,
@@ -480,18 +488,18 @@ memberGuessErrors : String -> List String
 memberGuessErrors entry =
   resolvedErrors
       (resolveGraph (openWalk catalogDecls scopeCore) (memberGuessGraph entry))
-    |> map ppResError
+    |> map shown
 
 test "a member another language names differently is answered with the module's name for it" = expectAll
   [
     expectEqual
       [
-        "unbound variable `S.strip`: module `string` has no export `strip`; did you mean `S.trim`?",
+        "unbound variable `S.strip`: module `string` has no export `strip`\n  help: did you mean `S.trim`?",
       ]
       (memberGuessErrors "import string as S\nmain = S.strip 1\n"),
     expectEqual
       [
-        "unbound variable `S.parseInt`: module `string` has no export `parseInt`; did you mean `S.toInt`?",
+        "unbound variable `S.parseInt`: module `string` has no export `parseInt`\n  help: did you mean `S.toInt`?",
       ]
       (memberGuessErrors "import string as S\nmain = S.parseInt 1\n"),
     expectEqual
@@ -499,11 +507,11 @@ test "a member another language names differently is answered with the module's 
       (memberGuessErrors "import u8 as U\nmain = U.parseInt 1\n"),
     expectEqual
       [
-        "unbound variable `U.len`: module `u8` has no export `len`; did you mean `U.length`?",
+        "unbound variable `U.len`: module `u8` has no export `len`\n  help: did you mean `U.length`?",
       ]
       (memberGuessErrors "import u8 as U\nmain = U.len 1\n"),
     expectEqual
-      ["module `string` has no export `strip`; did you mean `trim`?"]
+      ["module `string` has no export `strip`\n  help: did you mean `trim`?"]
       (memberGuessErrors "import string.{strip}\nmain = 1\n"),
   ]
 
@@ -511,7 +519,7 @@ test "a member that is the prelude's under another name is answered without the 
   [
     expectEqual
       [
-        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`; did you mean `optionOr`?",
+        "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`\n  help: did you mean `optionOr`?",
       ]
       (memberGuessErrors "import string as S\nmain = S.unwrapOr 1\n"),
     expectEqual
@@ -524,13 +532,13 @@ test "a member that is the prelude's under another name is answered without the 
 
 renamedWith : List (String, List String) -> String -> List String
 renamedWith exports name =
-  map ppResError (withStdlibExports exports [UnboundVariable name None None])
+  map shown (withStdlibExports exports [UnboundVariable name None None])
 
 test "a rename is offered from the modules it is meant in and no other" = expectAll
   [
     expectEqual
       [
-        "unbound variable `parseInt`; did you mean `toInt`? add `import string.{toInt}`",
+        "unbound variable `parseInt`\n  help: did you mean `toInt`? add `import string.{toInt}`",
       ]
       (renamedWith [("string", ["toInt"]), ("u8", ["toInt"])] "parseInt"),
     expectEqual
@@ -538,7 +546,7 @@ test "a rename is offered from the modules it is meant in and no other" = expect
       (renamedWith [("u8", ["toInt"])] "parseInt"),
     expectEqual
       [
-        "unbound variable `isPrefixOf`; did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`",
+        "unbound variable `isPrefixOf`\n  help: did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`",
       ]
       (renamedWith
         [
@@ -555,7 +563,7 @@ test "a rename is offered from the modules it is meant in and no other" = expect
 test "an unbound name that is a library module's id is answered with that module" =
   let exports = [("json_decode", ["list", "int"]), ("list", ["get", "head"])]
   let answer name sug =
-    map ppResError (withStdlibExports exports [UnboundVariable name None sug])
+    map shown (withStdlibExports exports [UnboundVariable name None sug])
   expectAll [
     expectEqual
       [
@@ -583,11 +591,11 @@ test "an import of a prelude name says the name needs no import" =
       "module `tools` has no export `Option`: `Option` is in the prelude, so every module has it without an import; delete it from this import",
       "module `tools` has no export `intToString`: `intToString` is in the prelude, so every module has it without an import; delete it from this import",
       "module `tools` has no export `optionOr`: `optionOr` is in the prelude, so every module has it without an import; delete it from this import",
-      "module `tools` has no export `stepp`; did you mean `step`?",
+      "module `tools` has no export `stepp`\n  help: did you mean `step`?",
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) preludeImportGraph)
-      |> map ppResError
+      |> map shown
       |> sort)
 
 -- `pairs` has `zip` from `seqs` and declares `bump` without exporting it.  Its
@@ -622,10 +630,10 @@ test "a sibling's import hint names where its subject has a name from, and the s
       |> map ppResError
       |> sort)
 
-test "a misspelled binding is named in the orphan signature's message" =
+test "a misspelled binding is the orphan signature's help" =
   expectEqual
     [
-      "type signature for `total` has no binding in this module; did you mean `totl`?",
+      "type signature for `total` has no binding in this module\n  help: did you mean `totl`?",
     ]
     (orphanMessages "total : List Int -> Int\ntotl xs = 0\n")
 
@@ -3245,13 +3253,13 @@ bump r = Running { r | label = 1, ticks = 2 }
 test "a Haskell function the prelude names otherwise is answered with its name" =
   expectEqual
     [
-      "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
-      "unbound variable `mapM_`; did you mean `each`? (Haskell's `mapM_` is `each` in Medaka)",
-      "unbound variable `fromMaybe`; did you mean `optionOr`? (Haskell's `fromMaybe` is `optionOr` in Medaka)",
-      "unbound variable `isJust`; did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
+      "unbound variable `concatMap`\n  help: did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+      "unbound variable `mapM_`\n  help: did you mean `each`? (Haskell's `mapM_` is `each` in Medaka)",
+      "unbound variable `fromMaybe`\n  help: did you mean `optionOr`? (Haskell's `fromMaybe` is `optionOr` in Medaka)",
+      "unbound variable `isJust`\n  help: did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
     ]
     (map
-      ppResError
+      shown
       (resolveProgram
         []
         []
@@ -3266,18 +3274,18 @@ d o = isJust o
 test "an ordering constructor in Rust's spelling names the type it belongs to" =
   expectEqual
     [
-      "unbound variable `Equal`; did you mean `Eq`? (Rust's `Ordering::Equal` is the `Ordering` constructor `Eq` in Medaka)",
+      "unbound variable `Equal`\n  help: did you mean `Eq`? (Rust's `Ordering::Equal` is the `Ordering` constructor `Eq` in Medaka)",
     ]
-    (map ppResError (resolveProgram [] [] (parse "f = Equal\n")))
+    (map shown (resolveProgram [] [] (parse "f = Equal\n")))
 
 test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
   expectEqual
     [
-      "unbound variable `LT`; did you mean `Lt`? (Haskell's `LT` is `Lt` in Medaka)",
-      "unknown constructor `GT`; did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
+      "unbound variable `LT`\n  help: did you mean `Lt`? (Haskell's `LT` is `Lt` in Medaka)",
+      "unknown constructor `GT`\n  help: did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
     ]
     (map
-      ppResError
+      shown
       (resolveProgram
         []
         []

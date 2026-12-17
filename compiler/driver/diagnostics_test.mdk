@@ -28,13 +28,15 @@ import driver.diagnostics.{
   internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
   GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
   diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
-  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef
+  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef, resDiagText,
+  resErrorHelpFix
 }
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.resolve.{
-  ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
-  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules,
-  resolveGraph, resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
+  ResError(..), ResolvedModule, ResolveWalk(..), noClasses, assembleResolved,
+  ppResError, resolvedModuleErrors, resolveModuleIn, resolvedExports,
+  resolvedModules, resolveGraph, resolveLastAgain, resolvedErrorsByModule,
+  ResolvedProgram
 }
 import frontend.desugar.{desugar}
 import frontend.decl_heads.{declHeads}
@@ -2278,3 +2280,15 @@ test "a module is read for the values and the types it exports, not its construc
         ("broken", "export data = ="),
         ("other", "export\nfar : Int\nfar = 1\n"),
       ])
+
+test "a resolve error's suggestion is its help, written once" =
+  let typo = UnboundVariable "getArgs" None (Some "args")
+  expectAll [
+    expectEqual
+      "unbound variable `getArgs`\n  help: did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)"
+      (resDiagText typo),
+    expectEqual
+      (Some "did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)")
+      (fst (resErrorHelpFix typo)),
+    expectEqual "unknown module `m`" (resDiagText (UnknownModule "m" None)),
+  ]

@@ -16,6 +16,7 @@ A command-line argument parser.
 - [`valueList`](args.md#valuelist): `List String -> String -> String -> FlagSpec`
 - [`oneOf`](args.md#oneof): `List String -> List String -> String -> FlagSpec`
 - [`intValue`](args.md#intvalue): `List String -> String -> String -> FlagSpec`
+- [`floatValue`](args.md#floatvalue): `List String -> String -> String -> FlagSpec`
 - [`internal`](args.md#internal): `FlagSpec -> FlagSpec`
 - [`spec`](args.md#spec): `String -> List FlagSpec -> ArgSpec`
 - [`script`](args.md#script): `String -> List FlagSpec -> ArgSpec`

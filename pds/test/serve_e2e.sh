@@ -503,7 +503,8 @@ CORSTOKEN=${CORSLOGIN%% *}
 mkdir "$DATACORS/preferences.tmp"
 client put-preferences-cors "$PORTCORS" "$CORSTOKEN" 500 \
   || fail 'case 4f: a persist failure did not answer 500 with the allow-origin header'
-grep -F -q 'persist failed, state not advanced: EISDIR: Is a directory' "$WORK/servecors.err" \
+grep -F -q 'persist failed, state not advanced: EISDIR: ' "$WORK/servecors.err" \
+  && grep -F -q 'preferences.tmp: Is a directory' "$WORK/servecors.err" \
   || fail 'case 4f: the persist failure was not logged as expected'
 kill "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true

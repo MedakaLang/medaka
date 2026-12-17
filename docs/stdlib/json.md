@@ -120,7 +120,7 @@ from 1, the column in characters. A line ends at a `\n`.
 > parse "[1, 2, 3]"
 Ok [1,2,3]
 > parse "nope"
-Err "line 1, column 1: invalid literal, expected 'null'"
+Err "line 1, column 1: unexpected word 'nope'"
 > parse "[1,\n 2 3]"
 Err "line 2, column 4: expected ',' or ']' in array"
 ```

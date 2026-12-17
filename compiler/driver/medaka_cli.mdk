@@ -76,7 +76,7 @@ import support.util.{
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
-  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText, pathFailure
+  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostTextAt, pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
@@ -919,6 +919,7 @@ checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
           stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
+        putStrLn (checkOkLine target report)
         let entryWarns = match last front.foDiags
           Some (_, ds) => filter diagIsWarn ds
           None => []
@@ -1591,7 +1592,7 @@ fmtOneReport mode file = match readSourceE file
                 (True, False)
               None => match writeFile file formatted
                 Err msg =>
-                  ePutStrLn "\{file}: \{hostText msg}"
+                  ePutStrLn "\{file}: \{hostTextAt file msg}"
                   (True, False)
                 Ok _ => (False, True)
 
@@ -1658,7 +1659,7 @@ fmtOne mode file = match readSourceE file
             None => match formattedParseFault formatted
               Some fault => dieMsg (fmtFaultLine file fault)
               None => match writeFile file formatted
-                Err msg => dieMsg "\{file}: \{hostText msg}"
+                Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
                 Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
@@ -1844,7 +1845,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
               True
             None => match writeFile file out
               Err msg =>
-                ePutStrLn "\{file}: \{hostText msg}"
+                ePutStrLn "\{file}: \{hostTextAt file msg}"
                 True
               Ok _ => False
           _ =>
@@ -3345,7 +3346,8 @@ runLintWriteBaselineCmd idx internalFlag exempt disableNames onlyNames denyNames
   else
     let perFile = map (t => baselineFileCodes cwd t) triples
     match writeFile out (renderLintBaseline perFile)
-      Err msg => dieMsg "medaka lint: cannot write `\{out}`: \{hostText msg}"
+      Err msg =>
+        dieMsg "medaka lint: cannot write `\{out}`: \{hostTextAt out msg}"
       Ok _ =>
         ePutStrLn
           "medaka lint: wrote \{out} from \{intToString (listLen files)} file(s)"

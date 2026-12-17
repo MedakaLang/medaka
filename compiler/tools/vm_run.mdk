@@ -1,4 +1,4 @@
-import support.path.{hostText}
+import support.path.{hostText, hostTextAt}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCall}
 import map as M
@@ -1115,7 +1115,7 @@ writeLinkReportFile : String -> String -> <IO> Result String Unit
 writeLinkReportFile file line =
   mapErr
     (reason =>
-      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
+      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostTextAt file reason}")
     (writeFile file line)
 
 -- Writes the listing of the program a run prepared to the file
@@ -1133,7 +1133,7 @@ writeListing prepared = match getEnv "MEDAKA_VM_LISTING"
       (decodeObject prepared.bytes)
     mapErr
       (reason =>
-        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostText reason}")
+        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostTextAt file reason}")
       (writeFile file (renderListing object))
 
 -- The package interface linked into this binary, or None when it links none.

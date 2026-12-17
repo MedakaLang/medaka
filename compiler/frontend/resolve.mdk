@@ -489,6 +489,27 @@ resErrorDidYouMean (UnknownType n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (OrphanSignature n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean _ = None
 
+-- The help of an error that carries a suggestion: the did-you-mean, then the
+-- advice that rides with it (the other language's name for it, or the import
+-- that brings the suggested name into scope).  `ppResError` states only what
+-- is wrong, so the suggestion is written here once.  None for an error without
+-- a did-you-mean.
+export
+resErrorHelp : ResError -> Option String
+resErrorHelp e =
+  map
+    ((bad, sug) => "did you mean `\{sug}`?" ++ resSuggestionAdvice e bad sug)
+    (resErrorDidYouMean e)
+
+resSuggestionAdvice : ResError -> String -> String -> String
+resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
+  " add \{importChoices sug ms}"
+resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownConstructor _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice _ _ _ = ""
+
 -- True for a PrivateNameAccess, the one did-you-mean error whose location can
 -- be the whole import statement rather than the misspelled name.
 export
@@ -1936,7 +1957,7 @@ foreignCtorAliases = [("Less", "Lt"), ("Equal", "Eq"), ("Greater", "Gt")]
 
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by
--- `ppResError` to decide whether to append the "(… is Haskell …)" note.
+-- `resErrorHelp` to decide whether to append the "(… is Haskell …)" note.
 isHaskellAliasPair : String -> String -> Bool
 isHaskellAliasPair bad sug =
   optStrEq (lookupAssoc bad haskellTypeAliases) sug
@@ -3928,22 +3949,21 @@ withheldCtorRemedy DeclAlias t d =
   "`\{t}` is a `type` alias declared in `\{d}` and has no constructors"
 withheldCtorRemedy DeclData t d = "write `import \{d}.{\{t}(..)}`"
 
--- Human-readable message for a ResError.
+-- Human-readable message for a ResError.  A did-you-mean is not part of it: the
+-- suggestion is the help, `resErrorHelp`.
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
 export
 ppResError : ResError -> String
 ppResError (UnboundVariable "_" _ _) =
   "unbound variable `_`: \{placeholderNote}"
 ppResError (UnboundVariable n _ s) = match s
-  Some sug =>
-    "unbound variable `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
+  Some _ => "unbound variable `\{n}`"
   None => match lookupAssoc n foreignKeywordNotes
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
 ppResError (UnboundVariableExported n ms _) =
   "unbound variable `\{n}`; add \{importChoices n ms}\{preludeNameNote n}"
-ppResError (UnboundVariableRenamed n sug ms _) =
-  "unbound variable `\{n}`; did you mean `\{sug}`? add \{importChoices sug ms}"
+ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
 ppResError (UnboundVariableIsUnimportedModule n ms _) =
@@ -3953,20 +3973,12 @@ ppResError (UnboundVariableIsUnimportedModule n ms _) =
   "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
-ppResError (UnboundQualifiedMember n m b _ s) =
-  let missing = "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
-  match s
-    Some sug => "\{missing}; did you mean `\{sug}`?"
-    None => missing
-ppResError (UnknownConstructor n _ s) = match s
-  Some sug =>
-    "unknown constructor `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
-  None => "unknown constructor `\{n}`"
+ppResError (UnboundQualifiedMember n m b _ _) =
+  "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
+ppResError (UnknownConstructor n _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n ms _) =
   "unknown type `\{n}`; add \{importChoices n ms}"
-ppResError (UnknownType n _ s) = match s
-  Some sug => "unknown type `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
-  None => "unknown type `\{n}`"
+ppResError (UnknownType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
   if n == "Mut" || n == "Panic" then
     "unknown effect `\{n}`: the `Mut` and `Panic` purity labels were removed; delete the annotation"
@@ -3995,11 +4007,7 @@ ppResError (TypeAsInterface n _) =
 ppResError (MethodNotInInterface m i _) =
   "interface `\{i}` has no method `\{m}`"
 ppResError (ExternWithBody n _) = "extern `\{n}` must not have a body"
-ppResError (PrivateNameAccess n m _ s) = match s
-  Some sug =>
-    "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
-      ++ haskellNote n sug
-  None => "module `\{m}` has no export `\{n}`"
+ppResError (PrivateNameAccess n m _ _) = "module `\{m}` has no export `\{n}`"
 ppResError (PrivateNameElsewhere n m ms _) =
   "module `\{m}` has no export `\{n}`; it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
 ppResError (UnexportedName n m _) =
@@ -4054,8 +4062,8 @@ ppResError (DuplicateSignature n _ (Some (Loc _ l _ _ _))) =
   "duplicate definition of `\{n}`, first defined at line \{intToString l}; rename or remove this one"
 ppResError (DuplicateSignature n _ None) =
   "duplicate definition of `\{n}`, first defined earlier in this file; rename or remove this one"
-ppResError (OrphanSignature n _ (Some sug)) =
-  "type signature for `\{n}` has no binding in this module; did you mean `\{sug}`?"
+ppResError (OrphanSignature n _ (Some _)) =
+  "type signature for `\{n}` has no binding in this module"
 ppResError (OrphanSignature n _ None) =
   "type signature for `\{n}` has no binding in this module; define `\{n}` or remove the signature"
 ppResError (DuplicateBinder k n _) =

@@ -44,7 +44,7 @@
 import list.{insertAt, last, sortOn, take}
 import support.char.{isControlChar, isHexDigit, isSpace}
 import support.path.{
-  baseOf, cacheRootOf, canonicalOrSelf, dirOf, hostText, relativeBetween
+  baseOf, cacheRootOf, canonicalOrSelf, dirOf, hostTextAt, relativeBetween
 }
 import support.ordmap.{
   OrdMap,
@@ -1267,7 +1267,10 @@ readPackage isRoot dir =
     Err why => PackageRead {
       prSaid = [],
       prKeyFaults = [
-        ManifestUnread manifest None "cannot read the manifest: \{hostText why}",
+        ManifestUnread
+          manifest
+          None
+          "cannot read the manifest: \{hostTextAt manifest why}",
       ],
       prRootOnly = [],
       prHeld = True,

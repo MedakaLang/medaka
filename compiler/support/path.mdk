@@ -56,11 +56,24 @@ hostText e = match errCode e
   "" => e
   code => stringSlice (stringLength code + 2) (stringLength e) e
 
+-- `hostText` for a message the CLI prints after `path` itself: a host `Err`
+-- names the path it failed on (`ENOENT: <path>: <text>`), and the CLI's own
+-- `<path>: ` would otherwise say it twice.
+export
+hostTextAt : String -> String -> String
+hostTextAt path e =
+  let text = hostText e
+  let named = "\{path}: "
+  if stringStartsWith named text then
+    stringSlice (stringLength named) (stringLength text) text
+  else
+    text
+
 -- The CLI's one-line refusal for a path it cannot use: `label path: host text`,
--- the host text as `hostText` gives it.
+-- the host text as `hostTextAt` gives it.
 export
 pathFailure : String -> String -> String -> String
-pathFailure label path e = "\{label} \{path}: \{hostText e}"
+pathFailure label path e = "\{label} \{path}: \{hostTextAt path e}"
 
 -- The medaka cache directory, from the values of `MEDAKA_CACHE_DIR`,
 -- `XDG_CACHE_HOME` and `HOME` as `getEnv` gives them, a variable set to the

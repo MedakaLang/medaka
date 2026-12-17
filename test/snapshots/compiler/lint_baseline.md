@@ -1,5 +1,5 @@
 # META
-source_lines=412
+source_lines=413
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
@@ -30,7 +30,7 @@ stages=DESUGAR,MARK
 -- matching and the run fails closed with the key it looked for — the loud half
 -- of the invariant above, not a wrong answer.
 
-import support.path.{hostText}
+import support.path.{hostTextAt}
 import driver.diagnostics.{Diag(..), diagIdText, Severity(..)}
 import tools.lint.{Finding(..), applyFindingDeny}
 import support.util.{
@@ -69,7 +69,7 @@ public export data LintBaseline = LintBaseline (List BaselineRow)
 export
 readLintBaseline : String -> <IO> Result String LintBaseline
 readLintBaseline path = match readFile path
-  Err msg => Err (missingBaselineErr path (hostText msg))
+  Err msg => Err (missingBaselineErr path (hostTextAt path msg))
   Ok src => parseLintBaseline path src
 
 -- The message for an unreadable baseline file, pulled out of `readLintBaseline`
@@ -338,7 +338,8 @@ readLintExempt : List String ->
   String ->
   <IO> Result String LintExempt
 readLintExempt known cwd path = match readFile path
-  Err msg => Err "cannot read lint exemption table '\{path}': \{hostText msg}"
+  Err msg =>
+    Err "cannot read lint exemption table '\{path}': \{hostTextAt path msg}"
   Ok src => do
     rows <- parseLintExempt known path src
     match filter (r => not (fileExists "\{cwd}/\{r.exemptFile}")) rows
@@ -416,7 +417,7 @@ exemptRulesFor (LintExempt cwd rows) target =
     [] => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))
@@ -427,7 +428,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DData Public "BaselineRow" () ((variant "BaselineRow" (ConNamed (field "file" (TyCon "String")) (field "rule" (TyCon "String")) (field "count" (TyCon "Int"))))) ())
 (DData Public "LintBaseline" () ((variant "LintBaseline" (ConPos (TyApp (TyCon "List") (TyCon "BaselineRow"))))) ())
 (DTypeSig true "readLintBaseline" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintBaseline")))))
-(DFunDef false "readLintBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EApp (EApp (EVar "missingBaselineErr") (EVar "path")) (EApp (EVar "hostText") (EVar "msg"))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "parseLintBaseline") (EVar "path")) (EVar "src")))))
+(DFunDef false "readLintBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EApp (EApp (EVar "missingBaselineErr") (EVar "path")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg"))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "parseLintBaseline") (EVar "path")) (EVar "src")))))
 (DTypeSig false "missingBaselineErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingBaselineErr" ((PVar "path") (PVar "msg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint baseline '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig false "parseLintBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintBaseline")))))
@@ -493,7 +494,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "noExempt" (TyCon "LintExempt"))
 (DFunDef false "noExempt" () (EApp (EApp (EVar "LintExempt") (ELit (LString ""))) (EListLit)))
 (DTypeSig true "readLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintExempt")))))))
-(DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
+(DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
 (DTypeSig true "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exemptMissingFileErr" ((PVar "origin") (PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": row for '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' names a file that does not exist"))))
 (DTypeSig true "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))
@@ -508,7 +509,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "exemptRulesFor" ((PCon "LintExempt" (PVar "cwd") (PVar "rows")) (PVar "target")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "baselineKeyOf") (EVar "cwd")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "exemptFile") (EVar "key")))) (EVar "rows")) (arm (PCons (PVar "r") PWild) () (EFieldAccess (EVar "r") "exemptRules")) (arm (PList) () (EListLit))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))
@@ -519,7 +520,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DData Public "BaselineRow" () ((variant "BaselineRow" (ConNamed (field "file" (TyCon "String")) (field "rule" (TyCon "String")) (field "count" (TyCon "Int"))))) ())
 (DData Public "LintBaseline" () ((variant "LintBaseline" (ConPos (TyApp (TyCon "List") (TyCon "BaselineRow"))))) ())
 (DTypeSig true "readLintBaseline" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintBaseline")))))
-(DFunDef false "readLintBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EApp (EApp (EVar "missingBaselineErr") (EVar "path")) (EApp (EVar "hostText") (EVar "msg"))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "parseLintBaseline") (EVar "path")) (EVar "src")))))
+(DFunDef false "readLintBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EApp (EApp (EVar "missingBaselineErr") (EVar "path")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg"))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "parseLintBaseline") (EVar "path")) (EVar "src")))))
 (DTypeSig false "missingBaselineErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingBaselineErr" ((PVar "path") (PVar "msg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint baseline '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig false "parseLintBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintBaseline")))))
@@ -585,7 +586,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "noExempt" (TyCon "LintExempt"))
 (DFunDef false "noExempt" () (EApp (EApp (EVar "LintExempt") (ELit (LString ""))) (EListLit)))
 (DTypeSig true "readLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintExempt")))))))
-(DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
+(DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
 (DTypeSig true "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exemptMissingFileErr" ((PVar "origin") (PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": row for '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' names a file that does not exist"))))
 (DTypeSig true "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))

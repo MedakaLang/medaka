@@ -1,5 +1,5 @@
 # META
-source_lines=588
+source_lines=586
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
@@ -11,11 +11,9 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
 }
-import frontend.resolve.{
-  ResolveWalk(..), ResError, keyedWalk, ownClasses, ppResError
-}
+import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{preludeDriveInputs, tcDiagText}
+import driver.diagnostics.{preludeDriveInputs, resDiagText, tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{
   EntryTrust(..), loadProgramFilesLocatedCachedSourcesNotesE, loadErrorMessage,
@@ -148,7 +146,7 @@ reportLines report =
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a
-resolveLines result = mapErr (map ppResError) result
+resolveLines result = mapErr (map resDiagText) result
 
 oneLine : Result String a -> Result (List String) a
 oneLine result = mapErr (reason => [reason]) result
@@ -595,9 +593,9 @@ prompt host state pending =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false) (mem "ppResError" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false) (mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false) (mem "resDiagText" false) (mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
@@ -628,7 +626,7 @@ prompt host state pending =
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "nub") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
-(DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EVar "map") (EVar "ppResError"))) (EVar "result")))
+(DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EVar "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "oneLine" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "oneLine" ((PVar "result")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EListLit (EVar "reason")))) (EVar "result")))
 (DTypeSig false "compiled" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "ReplInput") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "TypedInput") (TyCon "SessionObject")))))))
@@ -723,9 +721,9 @@ prompt host state pending =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false) (mem "ppResError" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false) (mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false) (mem "resDiagText" false) (mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
@@ -756,7 +754,7 @@ prompt host state pending =
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "nub") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
-(DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EMethodRef "map") (EVar "ppResError"))) (EVar "result")))
+(DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EMethodRef "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "oneLine" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "oneLine" ((PVar "result")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EListLit (EVar "reason")))) (EVar "result")))
 (DTypeSig false "compiled" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "ReplInput") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "TypedInput") (TyCon "SessionObject")))))))

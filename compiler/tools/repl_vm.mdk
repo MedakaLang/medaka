@@ -7,11 +7,9 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
 }
-import frontend.resolve.{
-  ResolveWalk(..), ResError, keyedWalk, ownClasses, ppResError
-}
+import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{preludeDriveInputs, tcDiagText}
+import driver.diagnostics.{preludeDriveInputs, resDiagText, tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{
   EntryTrust(..), loadProgramFilesLocatedCachedSourcesNotesE, loadErrorMessage,
@@ -144,7 +142,7 @@ reportLines report =
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a
-resolveLines result = mapErr (map ppResError) result
+resolveLines result = mapErr (map resDiagText) result
 
 oneLine : Result String a -> Result (List String) a
 oneLine result = mapErr (reason => [reason]) result

@@ -20,8 +20,11 @@
    Every operation returns `Result String a`, with the host's error message
    in `Err`. A message may open with an error token, `E` and then upper-case
    letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-   reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
-   `walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
+   reads it. An operation on a path names it in its message, and the token
+   stays first: `"ENOENT: <path>: No such file or directory"`. That holds for
+   the primitives (`readFile`, `listDir`, `rename`, …) as for the operations
+   built on them. A failed `rename` names its first path, and a failed
+   `copyFile` the source until it has been read and the destination after.
 
    A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
    judged or any file is touched, and `fileExists` answers `False`.
@@ -303,7 +306,7 @@ copyEntry from to =
     let dir = optionOr to (stripSuffix "/" to)
     mapErr (namePath dir) (makeDir dir)
   else
-    mapErr (namePath from) (copyFile from to)
+    copyFile from to
 
 {- | The error token that opens `e`, or `""` when none does.
 
@@ -422,9 +425,27 @@ replaceDurablyBytes staged target content = do
 commitStaged : String -> String -> <FileRead, FileWrite> Result String Unit
 commitStaged staged target = do
   () <- mapErr (namePath staged) (fsync staged)
-  () <- mapErr (namePath "\{staged} -> \{target}") (rename staged target)
+  () <- mapErr (renameError staged target) (rename staged target)
   let dir = dirname target
   mapErr (namePath dir) (fsync dir)
+
+-- A failed `rename` of `staged` onto `target`: `rename` names `staged`, and
+-- the message names both, as `staged -> target`, behind the token.
+renameError : String -> String -> String -> String
+renameError staged target e = namePath "\{staged} -> \{target}" (unnamed e)
+
+-- `e` without the path it names: the text after its last `": "`, which the
+-- host's own message never holds, behind the token when it has one.
+unnamed : String -> String
+unnamed e =
+  let (code, rest) = splitCode e
+  let text = textAfterLastColon rest
+  if code == "" then text else "\{code}: \{text}"
+
+textAfterLastColon : String -> String
+textAfterLastColon rest = match lastIndexOf ": " rest
+  Some i => drop (i + 2) rest
+  None => rest
 
 -- The permission bits of `target`, or the owner-only mode for a new file.
 keptMode : String -> <FileRead> Int
@@ -442,9 +463,10 @@ keptMode target = match fileMode target
    `Err` names `path`, as `"<TOKEN>: <path>: <message>"`. -}
 export
 mkdirAll : String -> <FileRead, FileWrite> Result String Unit
-mkdirAll path = mapErr (namePath path) (makeDirs path)
+mkdirAll path = mapErr (e => namePath path (unnamed e)) (makeDirs path)
 
--- `mkdirAll` with the host's text unnamed, which the walk reads codes from.
+-- `mkdirAll` before its `Err` is renamed for `path`: a failure while making a
+-- parent names that parent, which the walk reads codes from.
 makeDirs : String -> <FileRead, FileWrite> Result String Unit
 makeDirs path =
   if path == "" || path == "." || path == "/" then
