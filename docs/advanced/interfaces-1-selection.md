@@ -384,7 +384,7 @@ The last case is the plain one. When no implementation matches, the error names
 the interface and the type, at the call that needed it:
 
 ```
-error: select.mdk:13:11: no impl of Label for Coin; write `impl Label Coin`
+error: select.mdk:13:11: no impl of Label for Coin
   |
 13 |   println (label Heads)
   |            ^

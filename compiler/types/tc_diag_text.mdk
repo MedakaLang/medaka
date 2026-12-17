@@ -1003,9 +1003,9 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`"
 
--- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
+-- Actionable-fix help for `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
 -- `length` of a string is not a walk over its characters: the `string` module
@@ -1039,7 +1039,7 @@ containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 export
 doBindArgMsg : String -> String
 doBindArgMsg argTy =
-  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`; \{doBindArgHint argTy}"
+  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`"
 
 export
 doBindArgHint : String -> String
@@ -1052,7 +1052,7 @@ doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 export
 thenableArgMsg : Option String -> String -> String
 thenableArgMsg fn argTy =
-  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`"
 
 export
 thenableArgHint : String -> String
@@ -1102,13 +1102,10 @@ nonExhaustiveMatchWarning =
 -- match to add an arm to, so the help sends the user to a construct that can handle the case.
 export
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
-binderNonExhaustiveMsg ty witness =
-  let hint =
-    "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly"
-  (
-    "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`; \{hint}",
-    hint,
-  )
+binderNonExhaustiveMsg ty witness = (
+  "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`",
+  "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly",
+)
 
 -- ── unreachable / redundant match-arm warning (W-UNREACHABLE-ARM) ──────────
 -- An arm is unreachable when an EARLIER *unguarded* arm already covers its pattern

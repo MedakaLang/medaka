@@ -178,7 +178,8 @@ test "a type, an interface and an impl serve the inputs after them, and a type d
     "data Color = Red | Green deriving (Debug, Eq)\ninterface Shout a where\n  shout : a -> String\n\nimpl Shout Color where\n  shout c = \"COLOR\"\n\nshout Red\nimpl Shout Int where\n  shout n = \"INT\"\n\nloud v = shout v ++ \"!\"\nloud 3\n[Red, Green]\nRed == Green\nc = Red\ndata Color = Blue | Red deriving (Debug)\nBlue\nc\nshout c\nshout Blue\n"
   let expected =
     "\{banner}> type Color\n>     val shout : Shout a => a -> String\ninterface Shout\n>     > \"COLOR\" : String\n>     > val loud : Shout a => a -> String\n> \"INT!\" : String\n> [Red, Green] : List Color\n> False : Bool\n> val c : Color\n> type Color\n> Blue : Color\n> Red : Color\n> \"COLOR\" : String\n> > "
-  let errors = "<repl>: no impl of Shout for Color; write `impl Shout Color`\n"
+  let errors =
+    "<repl>: no impl of Shout for Color\n  help: write `impl Shout Color`\n"
   expectEqual (Ok (0, expected, errors)) (prompt source)
 
 test "the tree evaluator's prompt is selected by name" =

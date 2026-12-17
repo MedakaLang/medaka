@@ -1,5 +1,5 @@
 # META
-source_lines=1851
+source_lines=1848
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1007,9 +1007,9 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`"
 
--- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
+-- Actionable-fix help for `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
 -- `length` of a string is not a walk over its characters: the `string` module
@@ -1043,7 +1043,7 @@ containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 export
 doBindArgMsg : String -> String
 doBindArgMsg argTy =
-  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`; \{doBindArgHint argTy}"
+  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`"
 
 export
 doBindArgHint : String -> String
@@ -1056,7 +1056,7 @@ doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 export
 thenableArgMsg : Option String -> String -> String
 thenableArgMsg fn argTy =
-  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`"
 
 export
 thenableArgHint : String -> String
@@ -1106,13 +1106,10 @@ nonExhaustiveMatchWarning =
 -- match to add an arm to, so the help sends the user to a construct that can handle the case.
 export
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
-binderNonExhaustiveMsg ty witness =
-  let hint =
-    "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly"
-  (
-    "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`; \{hint}",
-    hint,
-  )
+binderNonExhaustiveMsg ty witness = (
+  "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`",
+  "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly",
+)
 
 -- ── unreachable / redundant match-arm warning (W-UNREACHABLE-ARM) ──────────
 -- An arm is unreachable when an EARLIER *unguarded* arm already covers its pattern
@@ -2140,19 +2137,19 @@ helpText help = Some help
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgHint" ((PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "thenableArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig false "renderCallArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -2178,7 +2175,7 @@ helpText help = Some help
 (DTypeSig true "nonExhaustiveMatchWarning" (TyCon "String"))
 (DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: non-exhaustive match; not every case is covered")))
 (DTypeSig true "binderNonExhaustiveMsg" (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (EBlock (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))) (EVar "hint")))))
+(DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))))
 (DTypeSig true "unreachableArmWarning" (TyCon "String"))
 (DFunDef false "unreachableArmWarning" () (ELit (LString "Warning: unreachable match arm; an earlier arm already covers this pattern")))
 (DTypeSig true "unreachableAltWarning" (TyFun (TyCon "Int") (TyCon "String")))
@@ -2699,19 +2696,19 @@ helpText help = Some help
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgHint" ((PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "thenableArgHint") (EVar "argTy")))) (ELit (LString ""))))
+(DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "thenableArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "pass a `Thenable` value (for example `Some x` or `Ok x`) instead of the plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig false "renderCallArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -2737,7 +2734,7 @@ helpText help = Some help
 (DTypeSig true "nonExhaustiveMatchWarning" (TyCon "String"))
 (DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: non-exhaustive match; not every case is covered")))
 (DTypeSig true "binderNonExhaustiveMsg" (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (EBlock (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))) (EVar "hint")))))
+(DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))))
 (DTypeSig true "unreachableArmWarning" (TyCon "String"))
 (DFunDef false "unreachableArmWarning" () (ELit (LString "Warning: unreachable match arm; an earlier arm already covers this pattern")))
 (DTypeSig true "unreachableAltWarning" (TyFun (TyCon "Int") (TyCon "String")))

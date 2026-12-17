@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/wrong_arg_type_in_map.mdk:1:40: `map` expects a container such as `List` here but got `String`; to work over the string's characters, convert it with `string.toChars` first
+error: test/error_quality_fixtures/typecheck/wrong_arg_type_in_map.mdk:1:40: `map` expects a container such as `List` here but got `String`
   |
 1 | main = println (debug (map (x => x + 1) "hello"))
   |                                         ^

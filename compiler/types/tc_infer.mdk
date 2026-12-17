@@ -2758,9 +2758,9 @@ armIsUnguarded (_ :: _) = False
 -- head name.  Falls back to the generic wording if no witness is recoverable
 -- (keeps the warning firing whenever `useful` should, never naming a wrong
 -- constructor).  Actionable-fix hint (F dimension): when a witness IS
--- recoverable, append a concrete-edit suggestion using the witness string
--- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) and return it
--- as the `Some` help so `--json`'s `help` field carries it too.  #159: returns
+-- recoverable, return a concrete-edit suggestion using the witness string
+-- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) as the
+-- `Some` help, which the message does not repeat.  #159: returns
 -- `(message, Option help)` so the caller can stash both in the warning's TcDiag —
 -- no more message-keyed help side channel.
 nonExhaustiveMsg : ModuleCtx ->
@@ -2788,7 +2788,7 @@ nonExhaustiveMsg mctx _oracle scrutTy rows binder =
           else
             "add a `\{witnessStr} => ...` arm or a `_` wildcard"
         let msg =
-          "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`; \{hint}"
+          "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`"
         (msg, Some hint)
     _ => (nonExhaustiveMatchWarning, None)
 

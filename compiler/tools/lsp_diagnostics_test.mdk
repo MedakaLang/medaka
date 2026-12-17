@@ -254,3 +254,28 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
         (diagnostic (Some (Fix past "x"))),
     ),
   ]
+
+test "a diagnostic's help follows its message in the message editors show, and keeps its own key" =
+  let index = indexSource "ab\ncd\n"
+  let diagnostic help =
+    diagnosticJsonOr
+      index
+      (jRange 0 0 2 0)
+      (Diag SevError (LintRule "r") "m" None help None)
+  expectEach [
+    (
+      "help",
+      expectEqual
+        (Some (JString "m\nhelp: try this"), Some (JString "try this"))
+        (
+          get "message" (diagnostic (Some "try this")),
+          get "help" (diagnostic (Some "try this")),
+        ),
+    ),
+    (
+      "no help",
+      expectEqual
+        (Some (JString "m"), None)
+        (get "message" (diagnostic None), get "help" (diagnostic None)),
+    ),
+  ]

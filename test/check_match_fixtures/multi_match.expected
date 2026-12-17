@@ -1,2 +1,2 @@
-Warning: non-exhaustive match on `Color`: missing `Green`; add a `Green => ...` arm or a `_` wildcard
-Warning: non-exhaustive match on `Bool`: missing `True`; add a `True => ...` arm or a `_` wildcard
+Warning: non-exhaustive match on `Color`: missing `Green`
+Warning: non-exhaustive match on `Bool`: missing `True`

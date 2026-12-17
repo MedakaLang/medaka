@@ -3923,11 +3923,17 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
   diSibling = sibling,
 }
 
--- The message of every type error in [report], module by module.
+-- A type error as one text for a verb that prints no caret block: the message,
+-- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+tcDiagText : TcDiag -> String
+tcDiagText (TcDiag _ _ _ msg help _) = "\{msg}\{helpLine help}"
+
+-- The text of every type error in [report], module by module.
 export
 reportErrorMessages : TcReport -> List String
 reportErrorMessages report =
-  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
+  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
 
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names

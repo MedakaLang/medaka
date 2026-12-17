@@ -14,4 +14,4 @@ main = println (colorName Red)
 # TYPES_USER
 colorName : Color -> String
 main : <Stdout> Unit
-Warning: non-exhaustive match on `Color`: missing `Blue`; add a `Blue => ...` arm or a `_` wildcard
+Warning: non-exhaustive match on `Color`: missing `Blue`

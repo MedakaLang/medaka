@@ -3,7 +3,9 @@ boundaryOwnsOpen : ModuleCtx -> Map String Unit -> Int -> Bool
 erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
+helpedKey : String -> String -> String
 ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
+insertHelped : TcDiag -> Map String Unit -> Map String Unit
 noImplFoundMsgHinted : ModuleCtx -> IfaceRef -> String -> List Mono -> (String, Option String)
 noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
 noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
@@ -23,6 +25,7 @@ pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 recordTypeError : ModuleCtx -> TcDiag -> Unit
 recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
+seenWithHelp : ModuleCtx -> String -> Option String -> Bool
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool

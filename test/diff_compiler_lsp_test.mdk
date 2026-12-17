@@ -3986,7 +3986,9 @@ test "parse diagnostic carries typed code and UTF-16 edit" =
           (
             "message",
             expectEqual
-              (Some (JString "unexpected `!=`; did you mean `/=`?"))
+              (Some
+                (JString
+                  "unexpected `!=`; did you mean `/=`?\nhelp: replace `!=` with `/=`"))
               (get "message" d),
           ),
           (
