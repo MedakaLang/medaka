@@ -311,6 +311,7 @@ confine_case() {
   if [ -z "$detail" ]; then ok "confine_$1"; else bad "confine_$1" "$detail"; fi
 }
 outside='is outside the granted authority'
+unresolved='cannot be resolved to a real path, so the granted authority'
 # The token a host Err opens with is the same on every engine.
 confine_case error_codes . "missing: ENOENT
 directory: EISDIR
@@ -380,7 +381,7 @@ write new: Ok
 write inside: Ok
 write up: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
 write link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-write dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+write dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
 write dir: Err (host)
 move: Ok
 move back: Ok
@@ -406,7 +407,7 @@ new read: Ok +x
 sub: Ok
 up: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
 link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
 dir: Err (host)
 absent dir: Err (host)
 bound append: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -448,7 +449,7 @@ confine_case fsync . "flush file: Ok
 flush dir: Ok
 flush up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 flush link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-flush dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+flush dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
 flush absent: Err (host)
 flush through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 bound flush: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -459,7 +460,7 @@ mode dir: Ok in range
 mode inside link: Ok in range
 mode up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 mode link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-mode dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+mode dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
 mode absent: Err (host)
 mode through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 bound mode: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -471,7 +472,7 @@ overwrite mode: Ok 420
 inside sub: Ok
 up: Err ENOTCAPABLE: cfg/../new2.txt $outside [\"cfg/*\"]
 link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
 dir: Err (host)
 absent dir: Err (host)
 through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
@@ -511,8 +512,8 @@ new file: Ok
 new file read: Ok
 new dir: Ok
 new file out: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
-dotdot in absent tail: Err ENOTCAPABLE: cfg/nodir/../../x.txt $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+dotdot in absent tail: Err ENOTCAPABLE: cfg/nodir/../../x.txt $unresolved [\"cfg/*\"] cannot admit it
 remove outside link: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 remove inside link: Ok
 rename dst out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
@@ -521,7 +522,7 @@ rename inside: Ok
 absolute in: Ok
 absolute out: Err ENOTCAPABLE: /dev/../etc/passwd $outside [\"/dev/*\"]
 absent element in: Err (host)
-absent element out: Err ENOTCAPABLE: nowhere/../secret.txt $outside [\"nowhere/*\"]
+absent element out: Err ENOTCAPABLE: nowhere/../secret.txt $unresolved [\"nowhere/*\"] cannot admit it
 element symlink in: Ok
 element symlink out: Err ENOTCAPABLE: link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
@@ -702,8 +703,8 @@ deep_case() {
     bad "confine_deep_cwd" "expected [$1], run printed [$out_run], build printed [$out_build], wasm printed [$out_wasm]"
   fi
 }
-deep_case "Err (ENOTCAPABLE: cfg/a.txt $outside [\"cfg/*\"])
-Err (ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"])"
+deep_case "Err (ENOTCAPABLE: cfg/a.txt $unresolved [\"cfg/*\"] cannot admit it)
+Err (ENOTCAPABLE: cfg/../secret.txt $unresolved [\"cfg/*\"] cannot admit it)"
 
 # ── stdin ────────────────────────────────────────────────────────────────────
 # The four readers share one buffer on native and on wasmgc/node, so the same

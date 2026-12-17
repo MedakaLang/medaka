@@ -2999,14 +2999,14 @@ confineEnclosing write entry path modes0 = go modes0
 -- calls, and the two must stay in step.  Some message when the path is refused.
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confinePath entry elems path =
-  let admitted = match canonPath entry path
-    Some canon => anyAdmits entry canon elems
-    None => False
-  if admitted then
-    None
-  else
-    let quoted = map (s => "\"\{s}\"") elems
-    Some "\{path} is outside the granted authority [\{joinWith ", " quoted}]"
+  let quoted = map (s => "\"\{s}\"") elems
+  let grant = joinWith ", " quoted
+  match canonPath entry path
+    Some canon if anyAdmits entry canon elems => None
+    Some _ => Some "\{path} is outside the granted authority [\{grant}]"
+    None =>
+      Some
+        "\{path} cannot be resolved to a real path, so the granted authority [\{grant}] cannot admit it"
 
 anyAdmits : Bool -> String -> List String -> <FileRead | e> Bool
 anyAdmits entry canon elems = go elems

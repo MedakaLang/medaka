@@ -1,1 +1,1 @@
-Warning: non-exhaustive match on `Box`: missing `Box None_`; add a `Box None_ => ...` arm or a `_` wildcard
+Warning: non-exhaustive match on `Box`: missing `Box None_`

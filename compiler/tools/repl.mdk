@@ -37,10 +37,10 @@ import frontend.resolve.{
   resolvedErrors, ppResError
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
+import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{loadErrorText}
+import driver.diagnostics.{loadErrorText, tcDiagText}
 import driver.loader.{
   EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
 }
@@ -246,7 +246,7 @@ runPipeline combined =
       let diagsE = elab.erPerModule
       let tcErrs = flatMap (d => fst (snd d)) diagsE
       match tcErrs
-        e :: _ => (map tcMsg tcErrs, [], [])
+        e :: _ => (map tcDiagText tcErrs, [], [])
         [] =>
           let (coreM, modulesM) = mangleCtorCollisionsPair [] (coreE, modulesE)
           let facts = factsOfElab elab

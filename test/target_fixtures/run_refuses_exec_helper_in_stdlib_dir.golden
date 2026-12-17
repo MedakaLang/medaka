@@ -2,7 +2,7 @@ exit=1
 --- stdout
 --- stderr
 error: <fixtures>/user_stdlib_dir/stdlib/exec_helper.mdk:4:0: the built-in `runCommand` is reached via `main → listDir → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
-help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/user_stdlib_dir/stdlib/exec_helper.mdk`, or build it with `medaka build <fixtures>/user_stdlib_dir/stdlib/exec_helper.mdk -o <bin>`, then run `<bin>`
   |
 4 | listDir _ = match runCommand "ls" []
   | ^
+  help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/user_stdlib_dir/stdlib/exec_helper.mdk`, or build it with `medaka build <fixtures>/user_stdlib_dir/stdlib/exec_helper.mdk -o <bin>`, then run `<bin>`

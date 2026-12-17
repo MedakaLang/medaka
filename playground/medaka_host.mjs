@@ -791,7 +791,10 @@ export function confine(vfs, path, grant, entry) {
   if (grant.length === 0) return null;
   const canon = canonPath(vfs, byteString(enc(path)), entry);
   if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon, entry))) return null;
-  return `${path} is outside the granted authority [${grant.map((g) => `"${g}"`).join(', ')}]`;
+  const quoted = grant.map((g) => `"${g}"`).join(', ');
+  return canon === null
+    ? `${path} cannot be resolved to a real path, so the granted authority [${quoted}] cannot admit it`
+    : `${path} is outside the granted authority [${quoted}]`;
 }
 
 // An errno name for a failure's `code`, or null: Node's ERR_* codes are not errno names.

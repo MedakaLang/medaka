@@ -1,2 +1,2 @@
-TYPE ERROR: no field `aeg` in `Rec`; did you mean `age`?
-TYPE ERROR: no field `nmae` in `Rec`; did you mean `name`?
+TYPE ERROR: no field `aeg` in `Rec`
+TYPE ERROR: no field `nmae` in `Rec`

@@ -1617,7 +1617,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
       dyn.dcModule
       TTypeMismatch
       dyn.dcModule.mcLoc
-      "type mismatch: \{ppMono a} vs \{ppMono b}; \{elselessIfHelp}"
+      "type mismatch: \{ppMono a} vs \{ppMono b}"
       elselessIfHelp
       None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
@@ -1626,7 +1626,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+        "type mismatch: \{ppMono a} vs \{ppMono b}"
         help
         None
     _ => typeMismatchReportRest dyn a b
@@ -1674,7 +1674,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+        "type mismatch: \{ppMono a} vs \{ppMono b}"
         help
         fix
     None => match sameSpellingHint a b
@@ -1685,7 +1685,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
         pushTypeErrorHelp
           dyn.dcModule
           TTypeMismatch
-          "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+          "type mismatch: \{ppMono a} vs \{ppMono b}"
           help
       None => match (
         argumentNote dyn a b,
@@ -1701,7 +1701,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+            "type mismatch: \{ppMono a} vs \{ppMono b}"
             help
         (Some note, None) =>
           pushTypeError

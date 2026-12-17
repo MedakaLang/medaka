@@ -1033,12 +1033,18 @@ withPreludeOr unread k = match (
 withPrelude : (String -> String -> <IO> Expectation) -> <IO> Expectation
 withPrelude = withPreludeOr (fail "could not read the prelude pair")
 
--- The diagnostics of the single-file program [src] whose text contains [needle].
+-- The diagnostics of the single-file program [src] whose text, help included,
+-- contains [needle].
 diagsContaining : String -> String -> String -> String -> List String
 diagsContaining needle rsrc csrc src =
   analyzeFrom noStdlibExports "main" rsrc csrc (parseLocated src)
-    |> map diagText
+    |> map diagTextWithHelp
     |> filter (contains needle)
+
+diagTextWithHelp : Diag -> String
+diagTextWithHelp (d@(Diag _ _ _ _ (Some help) _)) =
+  "\{diagText d}\nhelp: \{help}"
+diagTextWithHelp d = diagText d
 
 -- [want] diagnostics of [src] contain [needle].
 expectDiags : String -> Int -> String -> <IO> Expectation

@@ -1,12 +1,12 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2:24: type mismatch: a Unit vs Unit; `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
+error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2:24: type mismatch: a Unit vs Unit
   |
 2 |   let r : Int = forEach (x => println x) [1]
   |                         ^
   help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
-error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2:16: type mismatch: a Unit vs Int; `a Unit` is a value whose type implements `Thenable`, and `Int` is not
+error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2:16: type mismatch: a Unit vs Int
   |
 2 |   let r : Int = forEach (x => println x) [1]
   |                 ^

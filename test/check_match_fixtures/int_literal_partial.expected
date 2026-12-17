@@ -1,1 +1,1 @@
-Warning: non-exhaustive match on `Int`: missing `_`; add a `_ => ...` arm
+Warning: non-exhaustive match on `Int`: missing `_`

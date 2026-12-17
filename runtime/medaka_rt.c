@@ -3910,15 +3910,19 @@ static long long mdk_confine(long long path, long long grant, int entry) {
     if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
       return 0;
   }
+  /* A path that does not canonicalise (a dangling link, such as /dev/stdin
+   * with fd 0 closed, or `..` past a missing directory) is refused too, and
+   * the message says so rather than calling it outside the grant. */
   long long msg = mdk_string_append(
-      path, mdk_str_cstr(" is outside the granted authority ["));
+      path, mdk_str_cstr(ok ? " is outside the granted authority ["
+                            : " cannot be resolved to a real path, so the granted authority ["));
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
     if (g != grant) msg = mdk_string_append(msg, mdk_str_cstr(", "));
     msg = mdk_string_append(msg, mdk_str_cstr("\""));
     msg = mdk_string_append(msg, ((const long long *)g)[1]);
     msg = mdk_string_append(msg, mdk_str_cstr("\""));
   }
-  return mdk_string_append(msg, mdk_str_cstr("]"));
+  return mdk_string_append(msg, mdk_str_cstr(ok ? "]" : "] cannot admit it"));
 }
 
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
@@ -5410,13 +5414,29 @@ long long mdk_stat_file(long long path, long long grant) {
 /* Set by every reader below; medaka_stdio.c refuses to open while it is set. */
 int mdk_stdin_legacy_read = 0;
 
+/* A reader that stopped on a read error, not at the end of input, reports it
+   and exits 1: standard input that is a directory or a closed descriptor is
+   not an empty stream.  A descriptor with nothing to read yet (EAGAIN on a
+   non-blocking standard input) or a read cut by a signal has not failed, and
+   the reader returns what it has, as it always did.  Called straight after
+   the read, before errno moves. */
+static void mdk_stdin_check(void) {
+  if (!ferror(stdin)) return;
+  int failure = errno ? errno : EIO;
+  if (failure == EAGAIN || failure == EWOULDBLOCK || failure == EINTR) return;
+  const char *why = strerror(failure);
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded(0, "E-STDIN-READ", "a read from standard input failed: ", why, strlen(why), NULL);
+  exit(1);
+}
+
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
-  if (n < 0) { free(line); return mdk_str_cstr(""); }
+  if (n < 0) { mdk_stdin_check(); free(line); return mdk_str_cstr(""); }
   if (n > 0 && line[n-1] == '\n') n--;
   long long r = mdk_str_lossy(line, (long long)n); free(line); return r;
 }
@@ -5427,7 +5447,7 @@ long long mdk_read_line_opt(long long u) {
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
-  if (n < 0) { free(line); return mdk_none(); }
+  if (n < 0) { mdk_stdin_check(); free(line); return mdk_none(); }
   if (n > 0 && line[n-1] == '\n') n--;
   long long r = mdk_some(mdk_str_lossy(line, (long long)n)); free(line); return r;
 }
@@ -5443,7 +5463,7 @@ long long mdk_read_exactly(long long n_tagged) {
   size_t total = 0;
   while (total < (size_t)n) {
     size_t got = fread(buf + total, 1, (size_t)n - total, stdin);
-    if (got == 0) break;
+    if (got == 0) { mdk_stdin_check(); break; }
     total += got;
   }
   if (total == 0) { free(buf); return mdk_none(); }
@@ -5467,7 +5487,7 @@ long long mdk_read_all(long long u) {
       buf = grown;
     }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
-    if (got == 0) break;
+    if (got == 0) { mdk_stdin_check(); break; }
   }
   long long r = mdk_str_lossy(buf, (long long)len); free(buf); return r;
 }
@@ -5490,7 +5510,7 @@ long long mdk_read_all_bytes(long long u) {
       buf = grown;
     }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
-    if (got == 0) break;
+    if (got == 0) { mdk_stdin_check(); break; }
   }
   long long *cell = (long long *)mdk_alloc(8 * ((long long)len + 1));
   cell[0] = (long long)len;

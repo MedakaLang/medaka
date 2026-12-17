@@ -1,1 +1,1 @@
-warning: non-exhaustive match: missing `(False, _)`; add a `(False, _) => ...` arm or a `_` wildcard
+warning: non-exhaustive match: missing `(False, _)`

@@ -30,7 +30,7 @@ import types.tc_mono_test.{
   genMTy,
   varsOf,
 }
-import types.tc_test_support.{codesOf, fresh, messagesOf}
+import types.tc_test_support.{codesOf, fresh, messagesOf, shownOf}
 import support.ordmap.{omEmpty, omInsert}
 import types.tc_types.{DynCtx(..), ModuleCtx(..), dynFor}
 import types.tc_unify.{
@@ -236,11 +236,11 @@ test "a clash at the application of a selectively imported stdlib name says whic
   unify m (tconBuiltin "Int") (tconBuiltin "Bool")
   expectEqual
     [
-      "type mismatch: Int vs Bool; `take` here is `string.take` (selectively imported from `string`); an unqualified `take` from any other module needs its own import",
+      "type mismatch: Int vs Bool\nhelp: `take` here is `string.take` (selectively imported from `string`); an unqualified `take` from any other module needs its own import",
       "type mismatch: Int vs Bool",
       "type mismatch: Int vs Bool",
     ]
-    (messagesOf m)
+    (shownOf m)
 
 test "a clash at a head imported from a user module carries no import note" =
   let m = importingTake False
@@ -258,7 +258,7 @@ test "a clash inside an argument names the argument's whole type and the slot's"
   let arrayOf = TApp (tconBuiltin "Array")
   let inSlot = slot arg => { dynFor m | dcArgument = Some (slot, arg) }
   let arrayListClash =
-    "type mismatch: List Int vs Array Int; one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
+    "type mismatch: List Int vs Array Int\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
   -- A part of each type clashes: the note carries both whole types.
   unifyIn
     (inSlot (listOf (listOf int)) (listOf (arrayOf int)))
@@ -292,14 +292,14 @@ test "a clash inside an argument names the argument's whole type and the slot's"
   expectAll [
     expectEqual
       [
-        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `List (List Int)` is expected",
+        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `List (List Int)` is expected\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array",
         "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
         "type mismatch: Int vs Bool",
         "type mismatch: Bool vs Int",
         arrayListClash,
         arrayListClash,
       ]
-      (messagesOf m),
+      (shownOf m),
     expectEqual
       [
         "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `take` takes `List (List Int)`",
@@ -321,12 +321,12 @@ test "applications headed by different constructors are one mismatch of the whol
   unify m (TApp (TRigid "f") int) (listOf string)
   expectEqual
     [
-      "type mismatch: Option (List Int) vs List Int; one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
+      "type mismatch: Option (List Int) vs List Int\nhelp: one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
       "type mismatch: Result String Int vs Option Int",
       "type mismatch: f Int vs g String",
       "type mismatch: f Int vs List String",
     ]
-    (messagesOf m)
+    (shownOf m)
 
 test "a clash of heads binds no variable in the arguments" =
   let m = fresh ()

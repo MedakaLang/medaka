@@ -492,19 +492,19 @@ entryDirectory : String -> Option String
 entryDirectory entry =
   if entry == textEntry then None else Some (parentDir entry)
 
--- The whole program text from standard input, or why there is none.  `readAll`
--- decodes lossily and cannot tell a read failure from an empty stream, so an
--- empty result is refused as unreadable, and a U+FFFD in the text is refused
--- the way a non-UTF-8 source file is (a program that spells U+FFFD itself is
--- refused too; write it as an escape).
+-- The whole program text from standard input, or why there is none.  A failed
+-- read stops the process (`E-STDIN-READ`) before this sees it, so an empty
+-- result is an empty stream.  `readAll` decodes lossily, so a U+FFFD in the
+-- text is refused the way a non-UTF-8 source file is (a program that spells
+-- U+FFFD itself is refused too; write it as an escape).
 export
 readStdinProgram : Unit -> <Stdin> Result String String
 readStdinProgram _ =
   let text = readAll ()
   if text == "" then
     Err
-      "\{stdinEntry}: no program text could be read from standard input (it is empty, closed or unreadable)"
-  else if Str.contains "�" text then
+      "\{stdinEntry}: standard input is empty, so there is no program text to run"
+  else if Str.contains "\u{fffd}" text then
     Err (sourceNotUtf8Message stdinEntry)
   else
     Ok text

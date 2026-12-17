@@ -613,8 +613,7 @@ test "prelude-free split graphs retain every builtin class identity" =
     "data Box = Box Int",
     "main = (Box 1) == (Box 2)",
   ]
-  let expected =
-    "TYPE ERROR: no impl of Eq for Box; add `deriving (Eq)` to `Box` or write `impl Eq Box`"
+  let expected = "TYPE ERROR: no impl of Eq for Box"
   expectEqual
     (expected, expected)
     (
@@ -656,12 +655,26 @@ test "no-impl hint is dropped for a stdlib-owned type" =
       mods
   let userReport =
     checkModulesEntryReport (driveInputsFor None False ["eq"]) [] [] mods
+  let helpsOf inputs =
+    map
+      (entry => diagHelp (snd entry))
+      (stickyTypeErrorDiags
+        (snd
+          (checkModulesEntryReportOut
+            inputs
+            (resolveGraph (openWalk [] []) mods))))
   expectEqual
     (
-      "TYPE ERROR: no impl of Eq for Box",
-      "TYPE ERROR: no impl of Eq for Box; add `deriving (Eq)` to `Box` or write `impl Eq Box`",
+      ("TYPE ERROR: no impl of Eq for Box", [None]),
+      (
+        "TYPE ERROR: no impl of Eq for Box",
+        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box`"],
+      ),
     )
-    (ownedReport, userReport)
+    (
+      (ownedReport, helpsOf (driveInputsFor None False ["eq", "boxes"])),
+      (userReport, helpsOf (driveInputsFor None False ["eq"])),
+    )
 
 test "finalized scheme queries drain numeric predicates on cold and keyed calls" =
   let source = numericValueSource True
@@ -2382,9 +2395,7 @@ test "attributed-direct Num declarations reject mismatches without cross-pairing
 test "an else-less if names its missing branch and a written else does not" =
   expectEqual
     (
-      [
-        "type mismatch: String vs Unit; an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit",
-      ],
+      ["type mismatch: String vs Unit"],
       ["type mismatch: String vs Bool"],
     )
     (
@@ -3378,8 +3389,25 @@ ioJoinErrors : List ModDiags -> List (String, Int, String, String)
 ioJoinErrors results = flatMap moduleIoJoinErrors results
 
 moduleIoJoinErrors : ModDiags -> List (String, Int, String, String)
-moduleIoJoinErrors (mid, (_, errors, _)) =
-  map (d => (mid, diagLine d, codeText (tcCode d), tcMsg d)) errors
+moduleIoJoinErrors = moduleIoJoinErrorsAs tcMsg
+
+moduleIoJoinErrorsAs : (TcDiag -> String) ->
+  ModDiags ->
+  List (String, Int, String, String)
+moduleIoJoinErrorsAs text (mid, (_, errors, _)) =
+  map (d => (mid, diagLine d, codeText (tcCode d), text d)) errors
+
+-- Each error as (module, line, code, shown), the message then its help.
+ioJoinErrorsShown : List ModDiags -> List (String, Int, String, String)
+ioJoinErrorsShown results = flatMap (moduleIoJoinErrorsAs shownDiag) results
+
+-- A diagnostic as a reader sees it: the message, then its help on a line of its own.
+shownDiag : TcDiag -> String
+shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _) = msg
+
+diagHelp : TcDiag -> Option String
+diagHelp (TcDiag _ _ _ _ help _) = help
 
 diagLine : TcDiag -> Int
 diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _) = line
@@ -3470,10 +3498,10 @@ main = add "a" NoDisp
         "entry",
         5,
         "T-NO-IMPL",
-        "no impl of Display for NoDisp; add `deriving (Display)` to `NoDisp` or write `impl Display NoDisp`",
+        "no impl of Display for NoDisp\nhelp: add `deriving (Display)` to `NoDisp` or write `impl Display NoDisp`",
       ),
     ]
-    (ioJoinErrors
+    (ioJoinErrorsShown
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
@@ -3496,7 +3524,7 @@ noImplMessages : DriveInputs -> String -> List String
 noImplMessages inputs entry =
   map
     ((_, _, _, msg) => msg)
-    (ioJoinErrors
+    (ioJoinErrorsShown
       (checkModulesDiagsChain
         inputs
         ""
@@ -3516,7 +3544,7 @@ test "a missing impl of the prelude's interface for a stdlib module's type offer
 
 test "a missing impl for a type of a module the stdlib does not own offers the impl" =
   expectEqual
-    ["no impl of Addable for LibT; write `impl Addable LibT`"]
+    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT`"]
     (noImplMessages (driveInputsFor None False []) libEntry)
 
 nodeJoinClause : String

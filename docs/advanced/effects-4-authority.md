@@ -274,8 +274,12 @@ main = println (readConfig "../secret.txt")
 ```
 
 ```medaka-expect
-Err (ENOTCAPABLE: cfg/../secret.txt is outside the granted authority ["cfg/*"])
+Err (ENOTCAPABLE: cfg/../secret.txt cannot be resolved to a real path, so the granted authority ["cfg/*"] cannot admit it)
 ```
+
+Here there is no `cfg/` directory, so the path resolves to nothing and is
+refused for that. Where `cfg/` exists, the refusal says the resolved file is
+outside the granted authority.
 
 The same holds for a symlink inside `cfg/` that points out of it, and for a file
 not created yet: a new file under `cfg/` resolves through the part of its path

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/no_impl_own_interface_prelude_type.mdk:4:16: no impl of Shown for Option Int; write `impl Shown (Option a)`
+error: test/error_quality_fixtures/typecheck/no_impl_own_interface_prelude_type.mdk:4:16: no impl of Shown for Option Int
   |
 4 | main = println (shown (Some 1))
   |                 ^

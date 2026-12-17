@@ -435,10 +435,17 @@ signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
   let declared = declaredEffects mctx.mcGraph (expandReturnSpine mctx written)
-  let extras =
+  -- The walk's finding, and what the body's row performs beyond the signature
+  -- now that the group's solver has run: a label a row variable carried in is
+  -- solved only after the walk saw the body.
+  let walked =
     match find (entry => entry.peMember == fn) ctx.gcPendingEscapes.value
       Some found => found.peExtras
       None => []
+  let solved = match lookupAssoc fn ctx.gcBodyRows.value
+    Some body => atomsEscape mctx.mcGraph (effrowLabels body) declared
+    None => []
+  let extras = walked ++ solved
   let unread = lessDeferred (deferredOf ctx fn) escaping
   if isEmptyL (atomsEscape mctx.mcGraph unread extras)
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
@@ -1631,18 +1638,24 @@ memberEffectRoots member roots =
 -- doesn't declare; effect *variables* (polymorphic `<e>`) carry no labels and so
 -- never escape (Phase 79e)
 export
-checkEffectEscape : DynCtx -> List (String, Ty) -> String -> List Atom -> Unit
-checkEffectEscape dyn sigs m effs = match dyn.dcGroup
+checkEffectEscape : DynCtx ->
+  List (String, Ty) ->
+  String ->
+  List Atom ->
+  EffRow ->
+  Unit
+checkEffectEscape dyn sigs m effs body = match dyn.dcGroup
   None => ()
-  Some group => checkEffectEscapeIn dyn.dcModule group sigs m effs
+  Some group => checkEffectEscapeIn dyn.dcModule group sigs m effs body
 
 checkEffectEscapeIn : ModuleCtx ->
   GroupCtx ->
   List (String, Ty) ->
   String ->
   List Atom ->
+  EffRow ->
   Unit
-checkEffectEscapeIn mctx group _sigs m effs =
+checkEffectEscapeIn mctx group _sigs m effs body =
   match omLookup m mctx.mcCells.sigTyMapRef.value
     None => ()
     -- #797: a genuinely open declared row (free return-position tail var, no
@@ -1655,6 +1668,7 @@ checkEffectEscapeIn mctx group _sigs m effs =
       if declaredEffectsOpen mctx ty then
         ()
       else
+        group.gcBodyRows := (m, body) :: group.gcBodyRows.value
         deferEscapes group m (filterList (atom => not (concreteAtom atom)) effs)
         match (atomsEscape
           mctx.mcGraph
@@ -1694,6 +1708,7 @@ flushPendingEscapes mctx (Some group) =
   let pending = reverseL group.gcPendingEscapes.value
   group.gcPendingEscapes := []
   group.gcDeferredEscapes := []
+  group.gcBodyRows := []
   each
     (entry =>
       if omHasKey entry.peMember mctx.mcCells.rowFailureReportedRef.value then

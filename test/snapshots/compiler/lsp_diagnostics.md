@@ -1,5 +1,5 @@
 # META
-source_lines=166
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{fixEditsJson}
@@ -17,10 +17,19 @@ import frontend.parse_diagnostic.{
   diagnosticLoc, diagnosticEdits
 }
 import json.{Json(..), jObject, jArray}
+import string.{contains}
 
 severityCode : Severity -> Int
 severityCode SevError = 1
 severityCode SevWarning = 2
+
+-- Editors show only `message`, so the help follows it on its own line, unless
+-- the message already says it.
+lspMessage : String -> Option String -> String
+lspMessage msg (Some h)
+  | contains h msg = msg
+  | otherwise = "\{msg}\nhelp: \{h}"
+lspMessage msg None = msg
 
 fields : Json -> Diag -> List (String, Json)
 fields range (Diag sev code msg _ help _) =
@@ -28,7 +37,7 @@ fields range (Diag sev code msg _ help _) =
       ("range", range),
       ("severity", JInt (severityCode sev)),
       ("source", JString "medaka"),
-      ("message", JString msg),
+      ("message", JString (lspMessage msg help)),
       ("code", JString (diagIdText code)),
     ]
     ++ (match help
@@ -169,6 +178,7 @@ parseDiagnosticActions snapshot diagnostics =
     (d => flatMap (actionForEdit snapshot) (diagnosticEdits d))
     diagnostics
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
@@ -179,11 +189,15 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
+(DTypeSig false "lspMessage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EIf (EApp (EApp (EVar "contains") (EVar "h")) (EVar "msg")) (EVar "msg") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "None")) (EVar "msg"))
 (DTypeSig false "fields" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
+(DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EApp (EVar "lspMessage") (EVar "msg")) (EVar "help")))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "diagnosticWithRange" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "diagnosticWithRange" ((PVar "range") (PVar "d")) (EApp (EVar "jObject") (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d"))))
 (DTypeSig false "fixLocs" (TyFun (TyCon "Fix") (TyApp (TyCon "List") (TyCon "Loc"))))
@@ -206,6 +220,7 @@ parseDiagnosticActions snapshot diagnostics =
 (DTypeSig true "parseDiagnosticActions" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "ParseDiagnostic")) (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
@@ -216,11 +231,15 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
+(DTypeSig false "lspMessage" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "Some" (PVar "h"))) (EIf (EApp (EApp (EVar "contains") (EVar "h")) (EVar "msg")) (EVar "msg") (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lspMessage" ((PVar "msg") (PCon "None")) (EVar "msg"))
 (DTypeSig false "fields" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
+(DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EApp (EVar "lspMessage") (EVar "msg")) (EVar "help")))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "diagnosticWithRange" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "diagnosticWithRange" ((PVar "range") (PVar "d")) (EApp (EVar "jObject") (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d"))))
 (DTypeSig false "fixLocs" (TyFun (TyCon "Fix") (TyApp (TyCon "List") (TyCon "Loc"))))

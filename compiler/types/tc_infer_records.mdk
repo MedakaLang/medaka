@@ -1178,7 +1178,7 @@ pushUnknownFieldMaybeSuggest mctx fname rname declared =
         mctx
         TUnknownField
         mctx.mcLoc
-        (unknownFieldMsg fname rname ++ "; did you mean `\{sug}`?")
+        (unknownFieldMsg fname rname)
         "did you mean `\{sug}`?"
         (fieldFixFrom mctx.mcLoc fname sug)
 

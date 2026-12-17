@@ -270,7 +270,9 @@ refuses a path unless some granted element admits the path's canonical form:
 - A path with no canonical form is refused. So is every path under the empty
   authority, which a call receives as the one empty element.
 
-The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`
+The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`,
+or, for a path with no canonical form,
+`Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing. `Net` has the same problem
 and not yet the answer: a host part such as `a.com/../x`, a percent-encoded

@@ -5,7 +5,7 @@ error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:23: miss
   |
 2 | main = println (debug (Person { name = "Alice" }))
   |                        ^
-error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:16: no impl of Debug for Person; add `deriving (Debug)` to `Person` or write `impl Debug Person`
+error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:16: no impl of Debug for Person
   |
 2 | main = println (debug (Person { name = "Alice" }))
   |                 ^
