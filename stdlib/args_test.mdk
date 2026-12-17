@@ -3,10 +3,11 @@
 -- list asks of a script.
 
 import args.{
-  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagValue,
-  flagValues, intValue, invalidValueMessage, lastValue, missingValueMessage,
-  oneOf, outcomeOf, parseArgs, script, spec, switch, unknownFlagMessage,
-  usageOf, value, withNoOperands, withOperands, withTrailing
+  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagFloat,
+  flagInt, flagValue, flagValues, floatValue, intValue, invalidValueMessage,
+  lastValue, missingValueMessage, oneOf, outcomeOf, parseArgs, script, spec,
+  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
+  withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual, fail, expectFalse}
@@ -118,6 +119,48 @@ test "help for a command with a raw trailing section stops at its first position
       (Some ["--help"])
       (restOf (outcomeOf runner ["--quiet", "prog", "--help"])),
   ]
+
+test "a flag's value does not end the help scan of a raw trailing section" =
+  let runner =
+    withTrailing
+      TrailingRaw
+      (script "runner" [value ["--db"] "FILE" "the file"])
+  expectAll [
+    expectEqual HelpAsked (outcomeOf runner ["--db", "x", "--help"]),
+    expectEqual HelpAsked (outcomeOf runner ["--db", "x", "-h", "prog"]),
+    expectEqual
+      (Some ["--help"])
+      (restOf (outcomeOf runner ["--db=x", "prog", "--help"])),
+    expectEqual
+      (Some ["--help"])
+      (restOf (outcomeOf runner ["--db", "x", "prog", "--help"])),
+  ]
+
+test "flagInt and flagFloat give the checked value as a number" =
+  let numbers = script "n" [
+    intValue ["--jobs", "-j"] "N" "how many",
+    floatValue ["--factor"] "F" "growth",
+  ]
+  match parseArgs numbers ["-j", "-3", "--factor=2.5"]
+    Ok a => expectAll [
+      expectEqual (Some (-3)) (flagInt "--jobs" a),
+      expectEqual (Some 2.5) (flagFloat "--factor" a),
+      expectEqual None (flagInt "--missing" a),
+    ]
+    Err e => fail e
+
+test "an integer too large for an Int is refused as out of range" = expectAll [
+  expectEqual
+    (Refused
+      "census: --jobs: integer out of range, got '-99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903")
+    (outcomeOf census ["--jobs", "-99999999999999999999"]),
+  expectEqual
+    (Refused "census: --jobs: expected an integer, got '-'")
+    (outcomeOf census ["--jobs=-"]),
+  expectEqual
+    (Refused "census: --jobs: expected an integer, got '1e3'")
+    (outcomeOf census ["--jobs", "1e3"]),
+]
 
 restOf : Outcome -> Option (List String)
 restOf (Parsed parsed) = Some parsed.rest

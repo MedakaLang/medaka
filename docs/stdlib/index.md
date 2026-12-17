@@ -44,6 +44,8 @@ A command-line argument parser.
 - [`flag`](args.md#flag): `String -> Args -> Bool`
 - [`flagValue`](args.md#flagvalue): `String -> Args -> Option String`
 - [`lastValue`](args.md#lastvalue): `String -> Args -> Option String`
+- [`flagInt`](args.md#flagint): `String -> Args -> Option Int`
+- [`flagFloat`](args.md#flagfloat): `String -> Args -> Option Float`
 - [`flagValues`](args.md#flagvalues): `String -> Args -> List String`
 
 ## [`array`](array.md)
@@ -1520,6 +1522,7 @@ Operations on `String` and `Char`.
 - [`splitAt`](string.md#splitat): `Int -> String -> (String, String)`
 - [`split`](string.md#split): `String -> String -> List String`
 - [`lines`](string.md#lines): `String -> List String`
+- [`splitLines`](string.md#splitlines): `String -> List String`
 - [`stripCR`](string.md#stripcr): `String -> String`
 - [`words`](string.md#words): `String -> List String`
 - [`unlines`](string.md#unlines): `List String -> String`

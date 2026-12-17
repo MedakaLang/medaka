@@ -2,9 +2,13 @@ NEWLINE
 IMPORT
 IDENT "string"
 DOT_LBRACE
+IDENT "chars"
+COMMA
 IDENT "startsWith"
 COMMA
 IDENT "indexOf"
+COMMA
+IDENT "isDigit"
 COMMA
 IDENT "join"
 COMMA
@@ -998,8 +1002,39 @@ LPAREN
 UPPER "IntValue"
 UNDERSCORE
 RPAREN
+INDENT
+PIPE
+IDENT "integerShaped"
+IDENT "v"
 EQUAL
 INDENT
+INTERP_OPEN ""
+IDENT "vb"
+INTERP_MID ": "
+IDENT "flg"
+INTERP_MID ": integer out of range, got '"
+IDENT "v"
+INTERP_MID "': an integer is from "
+IDENT "intToString"
+LPAREN
+IDENT "minBound"
+COLON
+UPPER "Int"
+RPAREN
+INTERP_MID " to "
+IDENT "intToString"
+LPAREN
+IDENT "maxBound"
+COLON
+UPPER "Int"
+RPAREN
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
 INTERP_OPEN ""
 IDENT "vb"
 INTERP_MID ": "
@@ -2620,6 +2655,57 @@ UPPER "Ok"
 LPAREN
 RPAREN
 NEWLINE
+IDENT "integerShaped"
+COLON
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "integerShaped"
+IDENT "text"
+EQUAL
+MATCH
+IDENT "chars"
+IDENT "text"
+INDENT
+LBRACKET
+RBRACKET
+FAT_ARROW
+UPPER "False"
+NEWLINE
+IDENT "sign"
+CONS
+IDENT "digits"
+IF
+IDENT "sign"
+EQ_EQ
+CHAR "-"
+OR
+IDENT "sign"
+EQ_EQ
+CHAR "+"
+FAT_ARROW
+INDENT
+IDENT "not"
+LPAREN
+IDENT "isEmpty"
+IDENT "digits"
+RPAREN
+AND
+IDENT "all"
+IDENT "isDigit"
+IDENT "digits"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "digits"
+FAT_ARROW
+IDENT "all"
+IDENT "isDigit"
+IDENT "digits"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "findFlag"
 COLON
 UPPER "String"
@@ -2900,6 +2986,17 @@ EQUAL
 UPPER "False"
 NEWLINE
 PIPE
+IDENT "takesNextValue"
+IDENT "sp"
+IDENT "tok"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "afterValue"
+IDENT "rest"
+RPAREN
+NEWLINE
+PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "go"
@@ -2907,7 +3004,57 @@ IDENT "rest"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "afterValue"
+LBRACKET
+RBRACKET
+EQUAL
+LBRACKET
+RBRACKET
+NEWLINE
+IDENT "afterValue"
+LPAREN
+UNDERSCORE
+CONS
+IDENT "more"
+RPAREN
+EQUAL
+IDENT "more"
+NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "takesNextValue"
+COLON
+UPPER "ArgSpec"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "takesNextValue"
+IDENT "sp"
+IDENT "tok"
+EQUAL
+MATCH
+IDENT "findFlag"
+IDENT "tok"
+IDENT "sp"
+DOT
+IDENT "flags"
+INDENT
+UPPER "Some"
+IDENT "f"
+FAT_ARROW
+IDENT "f"
+DOT
+IDENT "arity"
+NEQ
+UPPER "Switch"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
@@ -3313,6 +3460,52 @@ IDENT "rest"
 IDENT "acc"
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "flagInt"
+COLON
+UPPER "String"
+ARROW
+UPPER "Args"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "flagInt"
+IDENT "nm"
+IDENT "a"
+EQUAL
+IDENT "andThen"
+LPAREN
+IDENT "flagValue"
+IDENT "nm"
+IDENT "a"
+RPAREN
+IDENT "toInt"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "flagFloat"
+COLON
+UPPER "String"
+ARROW
+UPPER "Args"
+ARROW
+UPPER "Option"
+UPPER "Float"
+NEWLINE
+IDENT "flagFloat"
+IDENT "nm"
+IDENT "a"
+EQUAL
+IDENT "andThen"
+LPAREN
+IDENT "flagValue"
+IDENT "nm"
+IDENT "a"
+RPAREN
+IDENT "toFloat"
 NEWLINE
 EXPORT
 NEWLINE

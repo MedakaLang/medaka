@@ -1,5 +1,5 @@
 # META
-source_lines=174
+source_lines=217
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the script-facing part of `stdlib/args.mdk`: the name a
@@ -7,10 +7,11 @@ stages=DESUGAR,MARK
 -- list asks of a script.
 
 import args.{
-  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagValue,
-  flagValues, intValue, invalidValueMessage, lastValue, missingValueMessage,
-  oneOf, outcomeOf, parseArgs, script, spec, switch, unknownFlagMessage,
-  usageOf, value, withNoOperands, withOperands, withTrailing
+  ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagFloat,
+  flagInt, flagValue, flagValues, floatValue, intValue, invalidValueMessage,
+  lastValue, missingValueMessage, oneOf, outcomeOf, parseArgs, script, spec,
+  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
+  withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual, fail, expectFalse}
@@ -123,6 +124,48 @@ test "help for a command with a raw trailing section stops at its first position
       (restOf (outcomeOf runner ["--quiet", "prog", "--help"])),
   ]
 
+test "a flag's value does not end the help scan of a raw trailing section" =
+  let runner =
+    withTrailing
+      TrailingRaw
+      (script "runner" [value ["--db"] "FILE" "the file"])
+  expectAll [
+    expectEqual HelpAsked (outcomeOf runner ["--db", "x", "--help"]),
+    expectEqual HelpAsked (outcomeOf runner ["--db", "x", "-h", "prog"]),
+    expectEqual
+      (Some ["--help"])
+      (restOf (outcomeOf runner ["--db=x", "prog", "--help"])),
+    expectEqual
+      (Some ["--help"])
+      (restOf (outcomeOf runner ["--db", "x", "prog", "--help"])),
+  ]
+
+test "flagInt and flagFloat give the checked value as a number" =
+  let numbers = script "n" [
+    intValue ["--jobs", "-j"] "N" "how many",
+    floatValue ["--factor"] "F" "growth",
+  ]
+  match parseArgs numbers ["-j", "-3", "--factor=2.5"]
+    Ok a => expectAll [
+      expectEqual (Some (-3)) (flagInt "--jobs" a),
+      expectEqual (Some 2.5) (flagFloat "--factor" a),
+      expectEqual None (flagInt "--missing" a),
+    ]
+    Err e => fail e
+
+test "an integer too large for an Int is refused as out of range" = expectAll [
+  expectEqual
+    (Refused
+      "census: --jobs: integer out of range, got '-99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903")
+    (outcomeOf census ["--jobs", "-99999999999999999999"]),
+  expectEqual
+    (Refused "census: --jobs: expected an integer, got '-'")
+    (outcomeOf census ["--jobs=-"]),
+  expectEqual
+    (Refused "census: --jobs: expected an integer, got '1e3'")
+    (outcomeOf census ["--jobs", "1e3"]),
+]
+
 restOf : Outcome -> Option (List String)
 restOf (Parsed parsed) = Some parsed.rest
 restOf _ = None
@@ -177,7 +220,7 @@ test "naming the operands again makes the command take them" =
     })
     (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])
 # DESUGAR
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "lastValue" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "parseArgs" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "flag" false) (mem "flagFloat" false) (mem "flagInt" false) (mem "flagValue" false) (mem "flagValues" false) (mem "floatValue" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "lastValue" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "parseArgs" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "fail" false) (mem "expectFalse" false))))
 (DTypeSig false "census" (TyCon "ArgSpec"))
@@ -192,6 +235,9 @@ test "naming the operands again makes the command take them" =
 (DTest false "a --help after `--` is an argument, not a request" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: unrecognized flag '--' (known: --all, -a, --out, -o, --jobs, --format)")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--")) (ELit (LString "--help"))))))
 (DTest false "a specification that declares --help keeps it" (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "script") (ELit (LString "tool"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--help")))) (ELit (LString "print the long manual")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit (ETuple (ELit (LString "--help")) (EVar "None")))) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit))))) (EVar "HelpAsked"))) (EListLit (EApp (EApp (EVar "outcomeOf") (EVar "own")) (EListLit (ELit (LString "--help")))) (EApp (EApp (EVar "outcomeOf") (EVar "own")) (EListLit (ELit (LString "-h")))))))))
 (DTest false "help for a command with a raw trailing section stops at its first positional" (EBlock (DoLet false false (PVar "runner") (EApp (EApp (EVar "withTrailing") (EVar "TrailingRaw")) (EApp (EApp (EVar "script") (ELit (LString "runner"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--quiet")))) (ELit (LString "q"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--quiet")) (ELit (LString "--help")) (ELit (LString "prog"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--quiet")) (ELit (LString "prog")) (ELit (LString "--help")))))))))))
+(DTest false "a flag's value does not end the help scan of a raw trailing section" (EBlock (DoLet false false (PVar "runner") (EApp (EApp (EVar "withTrailing") (EVar "TrailingRaw")) (EApp (EApp (EVar "script") (ELit (LString "runner"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--db")))) (ELit (LString "FILE"))) (ELit (LString "the file"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "--help"))))) (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "-h")) (ELit (LString "prog"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db=x")) (ELit (LString "prog")) (ELit (LString "--help")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "prog")) (ELit (LString "--help")))))))))))
+(DTest false "flagInt and flagFloat give the checked value as a number" (EBlock (DoLet false false (PVar "numbers") (EApp (EApp (EVar "script") (ELit (LString "n"))) (EListLit (EApp (EApp (EApp (EVar "intValue") (EListLit (ELit (LString "--jobs")) (ELit (LString "-j")))) (ELit (LString "N"))) (ELit (LString "how many"))) (EApp (EApp (EApp (EVar "floatValue") (EListLit (ELit (LString "--factor")))) (ELit (LString "F"))) (ELit (LString "growth")))))) (DoExpr (EMatch (EApp (EApp (EVar "parseArgs") (EVar "numbers")) (EListLit (ELit (LString "-j")) (ELit (LString "-3")) (ELit (LString "--factor=2.5")))) (arm (PCon "Ok" (PVar "a")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 3))))) (EApp (EApp (EVar "flagInt") (ELit (LString "--jobs"))) (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LFloat 2.5)))) (EApp (EApp (EVar "flagFloat") (ELit (LString "--factor"))) (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "flagInt") (ELit (LString "--missing"))) (EVar "a")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e")))))))
+(DTest false "an integer too large for an Int is refused as out of range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: integer out of range, got '-99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs")) (ELit (LString "-99999999999999999999"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: expected an integer, got '-'")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs=-"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: expected an integer, got '1e3'")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs")) (ELit (LString "1e3"))))))))
 (DTypeSig false "restOf" (TyFun (TyCon "Outcome") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "restOf" ((PCon "Parsed" (PVar "parsed"))) (EApp (EVar "Some") (EFieldAccess (EVar "parsed") "rest")))
 (DFunDef false "restOf" (PWild) (EVar "None"))
@@ -202,7 +248,7 @@ test "naming the operands again makes the command take them" =
 (DTest false "an unknown flag is reported before an unexpected argument" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "tidy: unrecognized flag '--zzz' (known: --dry-run, -n)")))) (EApp (EApp (EVar "outcomeOf") (EVar "flagsOnly")) (EListLit (ELit (LString "src")) (ELit (LString "--zzz"))))))
 (DTest false "naming the operands again makes the command take them" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit (ELit (LString "src")))) (fa "rest" (EListLit)) (fa "aliases" (EListLit (ETuple (ELit (LString "-n")) (ELit (LString "--dry-run"))))))))) (EApp (EApp (EVar "outcomeOf") (EApp (EApp (EVar "withOperands") (ELit (LString "<directory>"))) (EVar "flagsOnly"))) (EListLit (ELit (LString "src"))))))
 # MARK
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "lastValue" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "parseArgs" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "Outcome" true) (mem "Trailing" true) (mem "commandOf" false) (mem "flag" false) (mem "flagFloat" false) (mem "flagInt" false) (mem "flagValue" false) (mem "flagValues" false) (mem "floatValue" false) (mem "intValue" false) (mem "invalidValueMessage" false) (mem "lastValue" false) (mem "missingValueMessage" false) (mem "oneOf" false) (mem "outcomeOf" false) (mem "parseArgs" false) (mem "script" false) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false) (mem "usageOf" false) (mem "value" false) (mem "withNoOperands" false) (mem "withOperands" false) (mem "withTrailing" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "fail" false) (mem "expectFalse" false))))
 (DTypeSig false "census" (TyCon "ArgSpec"))
@@ -217,6 +263,9 @@ test "naming the operands again makes the command take them" =
 (DTest false "a --help after `--` is an argument, not a request" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: unrecognized flag '--' (known: --all, -a, --out, -o, --jobs, --format)")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--")) (ELit (LString "--help"))))))
 (DTest false "a specification that declares --help keeps it" (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "script") (ELit (LString "tool"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--help")))) (ELit (LString "print the long manual")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Parsed") (ERecordCreate "Args" ((fa "given" (EListLit (ETuple (ELit (LString "--help")) (EVar "None")))) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit))))) (EVar "HelpAsked"))) (EListLit (EApp (EApp (EVar "outcomeOf") (EVar "own")) (EListLit (ELit (LString "--help")))) (EApp (EApp (EVar "outcomeOf") (EVar "own")) (EListLit (ELit (LString "-h")))))))))
 (DTest false "help for a command with a raw trailing section stops at its first positional" (EBlock (DoLet false false (PVar "runner") (EApp (EApp (EVar "withTrailing") (EVar "TrailingRaw")) (EApp (EApp (EVar "script") (ELit (LString "runner"))) (EListLit (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--quiet")))) (ELit (LString "q"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--quiet")) (ELit (LString "--help")) (ELit (LString "prog"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--quiet")) (ELit (LString "prog")) (ELit (LString "--help")))))))))))
+(DTest false "a flag's value does not end the help scan of a raw trailing section" (EBlock (DoLet false false (PVar "runner") (EApp (EApp (EVar "withTrailing") (EVar "TrailingRaw")) (EApp (EApp (EVar "script") (ELit (LString "runner"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--db")))) (ELit (LString "FILE"))) (ELit (LString "the file"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "--help"))))) (EApp (EApp (EVar "expectEqual") (EVar "HelpAsked")) (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "-h")) (ELit (LString "prog"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db=x")) (ELit (LString "prog")) (ELit (LString "--help")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LString "--help"))))) (EApp (EVar "restOf") (EApp (EApp (EVar "outcomeOf") (EVar "runner")) (EListLit (ELit (LString "--db")) (ELit (LString "x")) (ELit (LString "prog")) (ELit (LString "--help")))))))))))
+(DTest false "flagInt and flagFloat give the checked value as a number" (EBlock (DoLet false false (PVar "numbers") (EApp (EApp (EVar "script") (ELit (LString "n"))) (EListLit (EApp (EApp (EApp (EVar "intValue") (EListLit (ELit (LString "--jobs")) (ELit (LString "-j")))) (ELit (LString "N"))) (ELit (LString "how many"))) (EApp (EApp (EApp (EVar "floatValue") (EListLit (ELit (LString "--factor")))) (ELit (LString "F"))) (ELit (LString "growth")))))) (DoExpr (EMatch (EApp (EApp (EVar "parseArgs") (EVar "numbers")) (EListLit (ELit (LString "-j")) (ELit (LString "-3")) (ELit (LString "--factor=2.5")))) (arm (PCon "Ok" (PVar "a")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 3))))) (EApp (EApp (EVar "flagInt") (ELit (LString "--jobs"))) (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LFloat 2.5)))) (EApp (EApp (EVar "flagFloat") (ELit (LString "--factor"))) (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "flagInt") (ELit (LString "--missing"))) (EVar "a")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e")))))))
+(DTest false "an integer too large for an Int is refused as out of range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: integer out of range, got '-99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs")) (ELit (LString "-99999999999999999999"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: expected an integer, got '-'")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs=-"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Refused") (ELit (LString "census: --jobs: expected an integer, got '1e3'")))) (EApp (EApp (EVar "outcomeOf") (EVar "census")) (EListLit (ELit (LString "--jobs")) (ELit (LString "1e3"))))))))
 (DTypeSig false "restOf" (TyFun (TyCon "Outcome") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "restOf" ((PCon "Parsed" (PVar "parsed"))) (EApp (EVar "Some") (EFieldAccess (EVar "parsed") "rest")))
 (DFunDef false "restOf" (PWild) (EVar "None"))
