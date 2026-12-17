@@ -365,8 +365,7 @@ test "check over a directory checks every file under it and ends with one total"
     Err e => fail e
     Ok () => match boundedVerb (medakaBin ()) ["check", dir]
       Err e => fail e
-      Ok (code, out, err) => expectAll [
-        expectEqual 1 code,
+      Ok (1, out, err) => expectAll [
         expectTextContainsAll
           [
             "-- \{dir}/a.mdk: ok (",
@@ -375,7 +374,9 @@ test "check over a directory checks every file under it and ends with one total"
           ]
           out,
         expectTextContainsAll ["\{dir}/b.mdk:1:"] err,
-      ])
+      ]
+      Ok (code, out, err) =>
+        fail "expected exit 1, got \{intToString code}: \{out}\{err}")
 
 test "check with no target checks the project around the working directory" = withScratchDir
   (dir => match writeCheckProject dir
@@ -384,8 +385,9 @@ test "check with no target checks the project around the working directory" = wi
       let inSub = "cd \"$1/sub\" && exec \"$2\" check"
       match boundedVerb "sh" ["-c", inSub, "sh", dir, medakaBin ()]
         Err e => fail e
-        Ok (code, out, err) => expectAll [
-          expectEqual 1 code,
+        Ok (1, out, err) => expectAll [
           expectTextContainsAll ["-- checked 3 file(s): 1 with errors"] out,
           expectTextContainsAll ["checking the project at "] err,
-        ])
+        ]
+        Ok (code, out, err) =>
+          fail "expected exit 1, got \{intToString code}: \{out}\{err}")
