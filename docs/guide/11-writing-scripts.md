@@ -755,7 +755,8 @@ Most of what scripts need is not in the prelude. Where the common names live:
 The [library index](../stdlib/index.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
 (`zip`, `-> Array Char`) says where the function lives and how it is called. Search
-it before writing a helper.
+it before writing a helper. Every name the prelude gives with no import is on the
+[`core` page](../stdlib/core.md), and in the index under `core`.
 
 `string.chars` gives a string's characters as a `List Char`, for a function that
 walks them with pattern matching (`string.toChars` gives an `Array Char`). A question
