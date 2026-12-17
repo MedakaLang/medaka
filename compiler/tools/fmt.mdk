@@ -797,16 +797,17 @@ isTripleStringAt src pos = stringSlice pos (pos + 3) src == "\"\"\""
 isRawStringAt : String -> Int -> Bool
 isRawStringAt src pos = stringSlice pos (pos + 2) src == "r\""
 
--- Each string literal in source order as (start, end).  A plain literal is one
--- `TString` token.  An interpolated literal is the run from its `TInterpOpen`,
--- whose span starts at the opening quote, to the `TInterpEnd` that closes it,
--- nested interpolations included, and is followed by the literals inside its
--- holes (outer before inner, so spans can nest).
+-- Each string and char literal in source order as (start, end).  A plain
+-- literal is one `TString` or `TChar` token.  An interpolated literal is the
+-- run from its `TInterpOpen`, whose span starts at the opening quote, to the
+-- `TInterpEnd` that closes it, nested interpolations included, and is followed
+-- by the literals inside its holes (outer before inner, so spans can nest).
 stringLitSpans : List Token -> List (Int, Int) -> List (Int, Int)
 stringLitSpans [] _ = []
 stringLitSpans _ [] = []
 stringLitSpans ((TString _) :: ts) ((s, e) :: ps) =
   (s, e) :: stringLitSpans ts ps
+stringLitSpans ((TChar _) :: ts) ((s, e) :: ps) = (s, e) :: stringLitSpans ts ps
 stringLitSpans ((TInterpOpen _) :: ts) ((s, _) :: ps) =
   match interpLitBody ts ps
     None => []
@@ -825,6 +826,10 @@ interpLitBody ((TString _) :: ts) ((s, e) :: ps) =
   map
     ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
     (interpLitBody ts ps)
+interpLitBody ((TChar _) :: ts) ((s, e) :: ps) =
+  map
+    ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
+    (interpLitBody ts ps)
 interpLitBody ((TInterpOpen _) :: ts) ((s, _) :: ps) = do
   (nend, nested, ts2, ps2) <- interpLitBody ts ps
   map
@@ -834,10 +839,10 @@ interpLitBody (_ :: ts) (_ :: ps) = interpLitBody ts ps
 
 -- Whether each literal is kept as written, paired with its source text (empty
 -- for any other literal, which is never restored).  A triple-quoted or raw
--- literal is kept, and so is one that spells a character as `\u{...}` and
--- holds no character the printer escapes: the printer writes a literal from
--- its value, and a no-break space or a combining accent written raw reads as
--- a different string.
+-- literal is kept, and so is a string or char literal that spells a character
+-- as `\u{...}` and holds no character the printer escapes: the printer writes
+-- a literal from its value, and a no-break space or a combining accent written
+-- raw reads as a different string, or, alone between quotes, as nothing.
 verbatimLitInfo : String -> List (Int, Int) -> List (Bool, String)
 verbatimLitInfo _ [] = []
 verbatimLitInfo src ((s, e) :: ls) =

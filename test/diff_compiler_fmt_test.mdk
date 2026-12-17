@@ -156,7 +156,7 @@ rows = [
     goldenSuffix = ".fmt.golden",
     sorted = False,
     stripUnit = True,
-    fixtures = 114,
+    fixtures = 115,
   },
   Row {
     gate = "diff_compiler_lex_files",
