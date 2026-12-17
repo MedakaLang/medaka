@@ -981,7 +981,12 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # closure symbol, and `mdk_lib_field__carryOut__rw`, the one body that still
 # called it, lost that call (1 -> 0) and moved in no other column. No other
 # row moved.
-[ "$control_grade" = '3746891095 4557' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+# Re-derived for the simplifier's `otherwise` fold (a guard on the prelude's
+# `otherwise` is its arm, wherever no binder rebinds it), row by row against
+# the rows above. `mdk_mut_bytes__fillFrom` lost one branch (2 -> 1): its
+# second guard is `| otherwise`, which loaded core's `otherwise` and branched
+# on it. The branch tested a constant; no column grew and no other row moved.
+[ "$control_grade" = '2427555499 4557' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1307,9 +1312,12 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # Re-derived for the literal-forwarding unfolding: `mdk_u64__bitNot__rw` leaves
 # (113 -> 112, nothing enters) and carryOut__rw loses its call to it (1 -> 0),
 # the same two rows as the internal grade above; no public-only row moved.
+# Re-derived for the simplifier's `otherwise` fold: fillFrom loses its
+# `otherwise` branch (2 -> 1), the same row as the internal grade above; the
+# closure is unchanged and no public-only row moved.
 # The public union is the internal grade's closure and control rows under the
 # same unfolding rule, with no row beyond the public-only rows above.
-if [ "$public_closure_grade" != '3620102296 3284' ] || [ "$public_control_grade" != '4199337724 5109' ]; then
+if [ "$public_closure_grade" != '3620102296 3284' ] || [ "$public_control_grade" != '3047703808 5109' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
