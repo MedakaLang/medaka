@@ -85,6 +85,17 @@ GT
 UPPER "String"
 NEWLINE
 EXTERN
+IDENT "readAllBytes"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Stdin"
+GT
+UPPER "Array"
+UPPER "Int"
+NEWLINE
+EXTERN
 IDENT "readExactly"
 COLON
 UPPER "Int"

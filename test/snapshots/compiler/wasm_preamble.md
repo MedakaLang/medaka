@@ -1,5 +1,5 @@
 # META
-source_lines=4297
+source_lines=4319
 stages=DESUGAR,MARK
 # SOURCE
 import backend.runtime_layout.{
@@ -3228,6 +3228,26 @@ ioReadAllLines callW _tailW = [
   "    (\{callW "mdk_io_result_to_str" 0}))",
 ]
 
+-- readAllBytes : Unit -> Array Int.  The host's stdin buffer, left on the result
+-- channel as bytes, one array element per byte.
+ioReadAllBytesLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+ioReadAllBytesLines callW _tailW = [
+  "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.",
+  "  (func $mdk_read_all_bytes_io (result (ref eq))",
+  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (\{callW "mdk_read_all" 0})",
+  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
+  "    (local.set $i (i32.const 0))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
+  "    (local.get $out))",
+]
+
 ioReadExactlyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -4271,6 +4291,8 @@ plannedHelperBlock callW tailW _plan _files "ioReadLineLines" =
   ioReadLineLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadAllLines" =
   ioReadAllLines callW tailW
+plannedHelperBlock callW tailW _plan _files "ioReadAllBytesLines" =
+  ioReadAllBytesLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioReadExactlyLines" =
   ioReadExactlyLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioExecutablePathLines" =
@@ -4668,6 +4690,8 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DFunDef false "ioReadLineLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readLine : Unit -> String.  The host answers 1 with a line (its newline")) (ELit (LString "  ;; stripped) on the result channel, or 0 at end of input, where the channel is empty.")) (ELit (LString "  (func $mdk_read_line_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (drop (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_line"))) (ELit (LInt 0))))) (ELit (LString "))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString "))"))) (ELit (LString "  ;; readLineOpt : Unit -> Option String.  0 is None.")) (ELit (LString "  (func $mdk_read_line_opt_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (if (result (ref eq)) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_line"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "      (then (struct.new $C_Some (i32.const 0) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString ")))"))) (ELit (LString "      (else (ref.i31 (i32.const 1)))))"))))
 (DTypeSig false "ioReadAllLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ioReadAllLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readAll : Unit -> String.  The rest of the host's stdin buffer.")) (ELit (LString "  (func $mdk_read_all_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_all"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString "))")))))
+(DTypeSig false "ioReadAllBytesLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "ioReadAllBytesLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.")) (ELit (LString "  (func $mdk_read_all_bytes_io (result (ref eq))")) (ELit (LString "    (local $len i32) (local $i i32) (local $out (ref $arr))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_all"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (local.set $len (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_result_len"))) (ELit (LInt 0))))) (ELit (LString "))"))) (ELit (LString "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))")) (ELit (LString "    (local.set $i (i32.const 0))")) (ELit (LString "    (block $d (loop $l")) (ELit (LString "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))")) (EBinOp "++" (EBinOp "++" (ELit (LString "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_result_byte"))) (ELit (LInt 1))))) (ELit (LString " (local.get $i))))"))) (ELit (LString "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))")) (ELit (LString "    (local.get $out))"))))
 (DTypeSig false "ioReadExactlyLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ioReadExactlyLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readExactly : Int -> Option String.  1=Some the n bytes / 0=None (end of input")) (ELit (LString "  ;; or a short read, whose bytes the host has consumed).")) (ELit (LString "  (func $mdk_read_exactly_io (param $n i64) (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (if (result (ref eq)) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_exactly"))) (ELit (LInt 1))))) (ELit (LString " (local.get $n))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "      (then (struct.new $C_Some (i32.const 0) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString ")))"))) (ELit (LString "      (else (ref.i31 (i32.const 1)))))"))))
 (DTypeSig false "ioExecutablePathLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
@@ -4783,6 +4807,7 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioGetEnvLines"))) (EApp (EApp (EVar "ioGetEnvLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadLineLines"))) (EApp (EApp (EVar "ioReadLineLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadAllLines"))) (EApp (EApp (EVar "ioReadAllLines") (EVar "callW")) (EVar "tailW")))
+(DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadAllBytesLines"))) (EApp (EApp (EVar "ioReadAllBytesLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadExactlyLines"))) (EApp (EApp (EVar "ioReadExactlyLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioExecutablePathLines"))) (EApp (EApp (EVar "ioExecutablePathLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "jsffiArrayLines"))) (EApp (EApp (EVar "jsffiArrayLines") (EVar "callW")) (EVar "tailW")))
@@ -5166,6 +5191,8 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DFunDef false "ioReadLineLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readLine : Unit -> String.  The host answers 1 with a line (its newline")) (ELit (LString "  ;; stripped) on the result channel, or 0 at end of input, where the channel is empty.")) (ELit (LString "  (func $mdk_read_line_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (drop (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_line"))) (ELit (LInt 0))))) (ELit (LString "))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString "))"))) (ELit (LString "  ;; readLineOpt : Unit -> Option String.  0 is None.")) (ELit (LString "  (func $mdk_read_line_opt_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (if (result (ref eq)) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_line"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "      (then (struct.new $C_Some (i32.const 0) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString ")))"))) (ELit (LString "      (else (ref.i31 (i32.const 1)))))"))))
 (DTypeSig false "ioReadAllLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ioReadAllLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readAll : Unit -> String.  The rest of the host's stdin buffer.")) (ELit (LString "  (func $mdk_read_all_io (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_all"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString "))")))))
+(DTypeSig false "ioReadAllBytesLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "ioReadAllBytesLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.")) (ELit (LString "  (func $mdk_read_all_bytes_io (result (ref eq))")) (ELit (LString "    (local $len i32) (local $i i32) (local $out (ref $arr))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_all"))) (ELit (LInt 0))))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "    (local.set $len (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_result_len"))) (ELit (LInt 0))))) (ELit (LString "))"))) (ELit (LString "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))")) (ELit (LString "    (local.set $i (i32.const 0))")) (ELit (LString "    (block $d (loop $l")) (ELit (LString "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))")) (EBinOp "++" (EBinOp "++" (ELit (LString "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_result_byte"))) (ELit (LInt 1))))) (ELit (LString " (local.get $i))))"))) (ELit (LString "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))")) (ELit (LString "    (local.get $out))"))))
 (DTypeSig false "ioReadExactlyLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ioReadExactlyLines" ((PVar "callW") (PVar "_tailW")) (EListLit (ELit (LString "  ;; readExactly : Int -> Option String.  1=Some the n bytes / 0=None (end of input")) (ELit (LString "  ;; or a short read, whose bytes the host has consumed).")) (ELit (LString "  (func $mdk_read_exactly_io (param $n i64) (result (ref eq))")) (EBinOp "++" (EBinOp "++" (ELit (LString "    (if (result (ref eq)) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_read_exactly"))) (ELit (LInt 1))))) (ELit (LString " (local.get $n))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "      (then (struct.new $C_Some (i32.const 0) (")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_io_result_to_str"))) (ELit (LInt 0))))) (ELit (LString ")))"))) (ELit (LString "      (else (ref.i31 (i32.const 1)))))"))))
 (DTypeSig false "ioExecutablePathLines" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
@@ -5281,6 +5308,7 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioGetEnvLines"))) (EApp (EApp (EVar "ioGetEnvLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadLineLines"))) (EApp (EApp (EVar "ioReadLineLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadAllLines"))) (EApp (EApp (EVar "ioReadAllLines") (EVar "callW")) (EVar "tailW")))
+(DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadAllBytesLines"))) (EApp (EApp (EVar "ioReadAllBytesLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioReadExactlyLines"))) (EApp (EApp (EVar "ioReadExactlyLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "ioExecutablePathLines"))) (EApp (EApp (EVar "ioExecutablePathLines") (EVar "callW")) (EVar "tailW")))
 (DFunDef false "plannedHelperBlock" ((PVar "callW") (PVar "tailW") (PVar "_plan") (PVar "_files") (PLit (LString "jsffiArrayLines"))) (EApp (EApp (EVar "jsffiArrayLines") (EVar "callW")) (EVar "tailW")))

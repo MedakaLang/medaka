@@ -84,6 +84,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "readAllBytes",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Array",
+      canonicalSignature = "v1:Unit -> <Stdin> Array Int",
+    },
+  ),
+  (
     "readExactly",
     CallableShape {
       writtenValueArity = 1,

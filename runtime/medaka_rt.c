@@ -5472,6 +5472,33 @@ long long mdk_read_all(long long u) {
   long long r = mdk_str_lossy(buf, (long long)len); free(buf); return r;
 }
 
+/* readAllBytes : Unit -> <Stdin> Array Int — all of stdin, undecoded.
+ * Same stream and buffering as mdk_read_all; builds an Array cell
+ * [len, b0<<1|1, ...] of TAGGED byte values 0..255, as mdk_read_file_bytes does. */
+long long mdk_read_all_bytes(long long u) {
+  (void)u;
+  mdk_stdout_sync();
+  mdk_stdin_legacy_read = 1;
+  size_t cap = 4096, len = 0; unsigned char *buf = (unsigned char *)malloc(cap);
+  if (!buf) mdk_gc_oom(cap);
+  for (;;) {
+    if (len == cap) {
+      if (cap > SIZE_MAX / 2) mdk_gc_oom(SIZE_MAX);
+      cap *= 2;
+      unsigned char *grown = (unsigned char *)realloc(buf, cap);
+      if (!grown) mdk_gc_oom(cap);
+      buf = grown;
+    }
+    size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
+    if (got == 0) break;
+  }
+  long long *cell = (long long *)mdk_alloc(8 * ((long long)len + 1));
+  cell[0] = (long long)len;
+  for (size_t i = 0; i < len; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
+  free(buf);
+  return (long long)cell;
+}
+
 /* ── RNG — SplitMix64 (native extern catalog, Tier D) ─────────────────────────
  * The SAME algorithm runs in the evaluator and the wasm preamble, so for a given
  * seed random* output is byte-identical across engines (setSeed n, or

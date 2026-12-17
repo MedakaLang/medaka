@@ -5609,6 +5609,9 @@ pReadLineOpt _ = vOptionString (readLineOpt ())
 pReadAll : Value e -> <Stdin | e> Value e
 pReadAll _ = VString (readAll ())
 
+pReadAllBytes : Value e -> <Stdin | e> Value e
+pReadAllBytes _ = vIntArray (readAllBytes ())
+
 pReadExactly : Value e -> <Stdin | e> Value e
 pReadExactly (VInt n) = vOptionString (readExactly n)
 pReadExactly _ = panic "readExactly: expected Int"
@@ -5776,6 +5779,7 @@ ioHostExterns _ = [
   ("readLine", prim1M pReadLine),
   ("readLineOpt", prim1M pReadLineOpt),
   ("readAll", prim1M pReadAll),
+  ("readAllBytes", prim1M pReadAllBytes),
   ("readExactly", prim1 pReadExactly),
   -- Stdout
   ("byteBlockWriteStdout", prim1M pByteBlockWriteStdoutIO),

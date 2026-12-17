@@ -114,7 +114,7 @@ public export data WasmFamily =
 -- is one `WasmEmit.use*` flag of `wasm_emit.mdk`: the representation (`$str`,
 -- `$arr`, the cons list, `$u64`, `$i64`), runtime function group or host
 -- import block that an extern's lowering names, and so must be emitted.
--- `UseMath`, `UseClock`, `UseFloatStr` and `UseArgs` gate no flag: the host
+-- `UseMath`, `UseClock`, `UseFloatStr`, `UseArgs` and `UseStdinBytes` gate no flag: the host
 -- imports they stand for are the extern's own host keys, which the module
 -- declares and gates its runtime helpers on (`wasmHostKeys`).
 public export data WasmUse =
@@ -139,6 +139,7 @@ public export data WasmUse =
   | UseByteBlock
   | UseArgs
   | UseFileBytes
+  | UseStdinBytes
   | UseClock
   | UseStrToInt
   | UseStrReverse
@@ -385,6 +386,7 @@ wasmHelperKeyRows = [
   ("readLine", hostResultKeys "mdk_read_line"),
   ("readLineOpt", hostResultKeys "mdk_read_line"),
   ("readAll", hostResultKeys "mdk_read_all"),
+  ("readAllBytes", hostResultKeys "mdk_read_all"),
   ("readExactly", hostResultKeys "mdk_read_exactly"),
   ("osEntropyBytes", "mdk_os_entropy" :: refusedPanicKeys),
   ("executablePath", hostResultKeys "mdk_executable_path"),
@@ -492,6 +494,7 @@ wasmUseRows = [
   ("readLine", [UseStr]),
   ("readLineOpt", [UseStr]),
   ("readAll", [UseStr]),
+  ("readAllBytes", [UseStr, UseArray, UseStdinBytes]),
   ("readExactly", [UseStr]),
   ("osEntropyBytes", [UseStr, UseList, UseArray]),
   ("executablePath", [UseStr]),
@@ -713,6 +716,11 @@ catalogRows = [
   ExternRow
     "readAll"
     (CSymbol LlvmFile "mdk_read_all")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "readAllBytes"
+    (CSymbol LlvmFile "mdk_read_all_bytes")
     (Inline WasmLeaf)
     Interpreted,
   ExternRow

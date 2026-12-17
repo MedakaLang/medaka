@@ -431,6 +431,7 @@ pRandomFloat : (Unit -> <a> U64) -> Value a -> <a> Value a
 pRandomInt : (Unit -> <a> U64) -> Value a -> Value a -> <a> Value a
 pRandomState : Ref U64 -> Value a -> <a> Value a
 pReadAll : Value a -> <Stdin | a> Value a
+pReadAllBytes : Value a -> <Stdin | a> Value a
 pReadExactly : Value a -> <Stdin | a> Value a
 pReadFile : Value a -> <FileRead | a> Value a
 pReadFileBytes : Value a -> <FileRead | a> Value a

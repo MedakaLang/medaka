@@ -77,6 +77,7 @@ nativeCallSpecs =
       nativeSpec "readLine" [PassWord] ReturnWord,
       nativeSpec "readLineOpt" [PassWord] ReturnWord,
       nativeSpec "readAll" [PassWord] ReturnWord,
+      nativeSpec "readAllBytes" [PassWord] ReturnWord,
       nativeSpec "readExactly" [PassWord] ReturnWord,
       nativeSpec "flushStdout" [PassWord] ReturnUnit,
       nativeSpec "runCommand" [PassWord, PassWord] ReturnWord,

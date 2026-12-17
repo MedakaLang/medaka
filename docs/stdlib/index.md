@@ -1196,6 +1196,7 @@ The host primitives.
 - [`readLine`](runtime.md#readline): `Unit -> <Stdin> String`
 - [`readLineOpt`](runtime.md#readlineopt): `Unit -> <Stdin> Option String`
 - [`readAll`](runtime.md#readall): `Unit -> <Stdin> String`
+- [`readAllBytes`](runtime.md#readallbytes): `Unit -> <Stdin> Array Int`
 - [`readExactly`](runtime.md#readexactly): `Int -> <Stdin> Option String`
 - [`Ref`](runtime.md#ref): `a -> Ref a`
 - [`readFile`](runtime.md#readfile): `(path : String) -> <FileRead path> Result String String`
