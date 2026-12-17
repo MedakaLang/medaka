@@ -422,13 +422,15 @@ failureBound failure = match failure.esfAuthority
 -- read is not in that finding, and the walk's record that the body performs
 -- its label stands for it: the solver has since read the authority and is
 -- the one reporting.  A scope that closes inside the body is reported
--- before the walk has run, and names no signature.
+-- before the walk has run, and names no signature.  With the row comes the
+-- one row variable written on the signature's arguments, when its own row is
+-- closed: what an argument the body runs performs passes through that variable.
 signatureRow : ModuleCtx ->
   Option GroupCtx ->
   String ->
   List Atom ->
   List Atom ->
-  Option (List Atom)
+  Option (List Atom, Option String)
 signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
@@ -441,9 +443,19 @@ signatureRow mctx group fn escaping upper = do
   if isEmptyL (atomsEscape mctx.mcGraph unread extras)
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
     && isEmptyL (atomsEscape mctx.mcGraph declared upper) then
-    Some declared
+    Some (declared, passedRow mctx written)
   else
     None
+
+-- The one row variable a closed signature's arguments carry, if there is
+-- exactly one.
+passedRow : ModuleCtx -> Ty -> Option String
+passedRow mctx written = match (
+  declaredEffectTail written,
+  dedup (declaredArgEffNames mctx written),
+)
+  ([], [name]) => Some name
+  _ => None
 
 -- The atoms the walk set aside in [fn]'s body.
 deferredOf : GroupCtx -> String -> List Atom
@@ -470,12 +482,12 @@ reportRowLeak : ModuleCtx ->
   Unit
 reportRowLeak mctx group fn escaping upper =
   match signatureRow mctx group fn escaping upper
-    Some declared =>
+    Some (declared, passed) =>
       pushTypeErrorHelp
         mctx
         TEffectLeak
         (effectLeakMsg mctx.mcGraph upper escaping)
-        (signatureRowHelp fn declared escaping)
+        (signatureRowHelp fn declared escaping passed)
     None => effectLeakCheck mctx escaping upper
 
 reportRowFailure : ModuleCtx ->

@@ -1,5 +1,5 @@
 # META
-source_lines=1832
+source_lines=1835
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1493,12 +1493,15 @@ effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
 -- The `help:` line of an effect that a binding performs beyond the closed
--- row of its own signature.
+-- row of its own signature.  [passed] is the row variable its arguments
+-- carry, which the written row must keep open for an argument the body runs.
 export
-signatureRowHelp : String -> List Atom -> List Atom -> String
-signatureRowHelp name [] extras =
+signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
+signatureRowHelp name [] extras None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
-signatureRowHelp name declared _ =
+signatureRowHelp name [] extras (Some row) =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
+signatureRowHelp name declared _ _ =
   "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
 
 renderDeclaredRow : List Atom -> List String -> String
@@ -2270,9 +2273,10 @@ helpText help = Some help
 (DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))))
-(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
-(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
 (DTypeSig false "renderDeclaredRow" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
@@ -2822,9 +2826,10 @@ helpText help = Some help
 (DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))))
-(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
-(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "name") (PVar "declared") PWild PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))
 (DTypeSig false "renderDeclaredRow" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))

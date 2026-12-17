@@ -1,0 +1,8 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/effect/callback_helper_no_effects.mdk:3:10: performs <Stdout> where only <> is allowed
+  |
+3 |   println "start"
+  |           ^
+  help: `withLog`'s signature declares no effects; write `<Stdout | e>` before its result type, `| e` for what an argument it runs performs, or leave the signature off

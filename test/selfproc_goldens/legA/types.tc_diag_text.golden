@@ -192,7 +192,7 @@ sigOverExpansiveMsg : String -> Ty -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> IfaceRef -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
-signatureRowHelp : String -> List Atom -> List Atom -> String
+signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
 starSpelling : String -> Option String -> String
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String

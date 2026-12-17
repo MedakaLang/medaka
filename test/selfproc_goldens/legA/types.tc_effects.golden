@@ -65,6 +65,7 @@ notePerformSite : TcEnv -> EffRow -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
 pairRowCells : Mono -> Mono -> List (Int, Int)
 pairRows : EffRow -> EffRow -> List (Int, Int)
+passedRow : ModuleCtx -> Ty -> Option String
 performSiteIn : Option (Ref (List (Ref Effvar, Option Loc))) -> Mono -> Option Loc
 recordEffectBody : ModuleCtx -> EffRow -> EffRow -> Unit
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
@@ -77,6 +78,6 @@ reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure Obligation
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
-signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom)
+signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom, Option String)
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
