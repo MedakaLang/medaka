@@ -1104,6 +1104,21 @@ test "a two-argument counterexample is one line on every engine" =
       ["counterexample: a = 5, b = 0)"],
   ]
 
+-- Doctests that fail to build all carry the one build error, which the report
+-- prints under the first and names by its line under the rest.
+test "a doctest build error is printed once" =
+  let path = fixture "doctest_error_once.mdk"
+  evalWorkerRun
+    "doctest_error_once.mdk"
+    1
+    [path]
+    [
+      "ERROR \{path}:7: box 1",
+      "no impl of Debug for Box",
+      "ERROR \{path}:13: unbox (box 2)",
+      "the same error as \{path}:7, above",
+    ]
+
 -- The worker is the binary that was run, whatever MEDAKA names: a MEDAKA that
 -- is missing or cannot run a worker gives the verdicts of an unset one.
 test "eval worker: MEDAKA does not choose the worker, for test rows and property rows" =
