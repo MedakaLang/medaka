@@ -29,13 +29,15 @@ data Arity
   | ValueList String
   | OneOf (List String) String
   | IntValue String
+  | FloatValue String
 ```
 
 What a flag does with the token after it.
 
 `Switch` takes no value. The others take one, and carry the name shown
 for it in help, such as `PATH` or `N`. `OneOf` also carries the set the
-value must belong to; `IntValue` requires the value to be an integer;
+value must belong to; `IntValue` requires the value to be an integer and
+`FloatValue` a finite number;
 `ValueList` is a comma-separated list, shown in help as `--flag=<M>` and
 split by the caller.
 
@@ -223,6 +225,22 @@ A flag whose value must be an integer.
 ```medaka
 > flagLabel (intValue ["--jobs"] "N" "worker count")
 "--jobs <N>"
+```
+
+### `floatValue`
+
+```
+floatValue : List String -> String -> String -> FlagSpec
+floatValue ns m s
+```
+
+A flag whose value must be a finite number, such as `0.5` or `2`.
+
+The values "nan" and "inf", and a number too large for a `Float`, are refused.
+
+```medaka
+> flagLabel (floatValue ["--factor"] "F" "growth per attempt")
+"--factor <F>"
 ```
 
 ### `internal`
@@ -437,7 +455,7 @@ invalidValueMessage : ArgSpec -> String -> String -> String
 invalidValueMessage sp flg v
 ```
 
-The error for a value a `OneOf` or `IntValue` flag does not accept.
+The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept.
 
 ```medaka
 > invalidValueMessage (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) "--engine" "zzz"

@@ -26,6 +26,8 @@ IDENT "string"
 DOT_LBRACE
 IDENT "contains"
 COMMA
+IDENT "isAlphaAscii"
+COMMA
 IDENT "isDigit"
 COMMA
 IDENT "join"
@@ -4275,6 +4277,30 @@ PIPE
 IDENT "otherwise"
 EQUAL
 INDENT
+LET
+IDENT "w"
+EQUAL
+IDENT "wordAt"
+IDENT "arr"
+IDENT "j"
+NEWLINE
+IF
+IDENT "matchLit"
+IDENT "arr"
+IDENT "j"
+IDENT "litArr"
+INT 0
+LPAREN
+IDENT "arrayLength"
+IDENT "w"
+RPAREN
+AND
+IDENT "arrayLength"
+IDENT "w"
+LT
+IDENT "m"
+THEN
+INDENT
 UPPER "Err"
 LPAREN
 UPPER "Fault"
@@ -4290,6 +4316,163 @@ STRING "'"
 RBRACKET
 RPAREN
 RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "Err"
+LPAREN
+UPPER "Fault"
+IDENT "j"
+LPAREN
+IDENT "unexpectedText"
+IDENT "arr"
+IDENT "j"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "arr"
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "wordAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+NEWLINE
+IDENT "wordAt"
+IDENT "arr"
+IDENT "j"
+EQUAL
+IDENT "arrayFromList"
+LPAREN
+IDENT "go"
+IDENT "j"
+LBRACKET
+RBRACKET
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "k"
+IDENT "acc"
+INDENT
+PIPE
+IDENT "k"
+LT
+IDENT "arrayLength"
+IDENT "arr"
+AND
+IDENT "k"
+MINUS
+IDENT "j"
+LT
+IDENT "wordShown"
+AND
+IDENT "isAlphaAscii"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "k"
+IDENT "arr"
+RPAREN
+EQUAL
+INDENT
+IDENT "go"
+LPAREN
+IDENT "k"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "k"
+IDENT "arr"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "reverseWide"
+IDENT "acc"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "wordShown"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "wordShown"
+EQUAL
+INT 24
+NEWLINE
+IDENT "unexpectedText"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unexpectedText"
+IDENT "arr"
+IDENT "j"
+IDENT "c"
+EQUAL
+INDENT
+LET
+IDENT "w"
+EQUAL
+IDENT "wordAt"
+IDENT "arr"
+IDENT "j"
+NEWLINE
+IF
+IDENT "arrayLength"
+IDENT "w"
+GT
+INT 1
+THEN
+INDENT
+IDENT "stringConcat"
+LBRACKET
+STRING "unexpected word '"
+COMMA
+IDENT "stringFromChars"
+IDENT "w"
+COMMA
+STRING "'"
+RBRACKET
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "unexpectedChar"
+IDENT "j"
+IDENT "c"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5837,7 +6020,8 @@ LPAREN
 UPPER "Fault"
 IDENT "j"
 LPAREN
-IDENT "unexpectedChar"
+IDENT "unexpectedText"
+IDENT "arr"
 IDENT "j"
 IDENT "c"
 RPAREN

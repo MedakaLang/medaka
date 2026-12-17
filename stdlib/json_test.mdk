@@ -1023,7 +1023,10 @@ test "parse puts a wrong character at its own column" = expectAll [
     (parse "{\"a\":1 \"b\":2}"),
   expectEqual (faultAt 1 2 "expected string key in object") (parse "{1:2}"),
   expectEqual (faultAt 1 6 "expected ':' after object key") (parse "{\"a\" 1}"),
-  expectEqual (faultAt 1 1 "invalid literal, expected 'null'") (parse "nope"),
+  expectEqual (faultAt 1 1 "unexpected word 'nope'") (parse "nope"),
+  expectEqual (faultAt 1 1 "unexpected word 'this'") (parse "this is not json"),
+  expectEqual (faultAt 1 1 "unexpected word 'broken'") (parse "broken"),
+  expectEqual (faultAt 1 1 "invalid literal, expected 'null'") (parse "nul"),
   expectEqual (faultAt 1 2 "invalid literal, expected 'true'") (parse "[tru]"),
   expectEqual
     (faultAt 1 5 "invalid literal, expected 'false'")
