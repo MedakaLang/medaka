@@ -231,6 +231,8 @@ roster = [
   ("i32", Runs 32),
   ("i64", Runs 31),
   ("io", Refused 0 (externs ["runCommand"])),
+  ("io_error", Runs 11),
+  ("io_error_test", Runs 15),
   ("json", Runs 69),
   ("json_decode", Runs 1),
   ("json_decode_test", Runs 12),

@@ -779,6 +779,18 @@ Output to standard error, debug printing, and helpers for files and the environm
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
 - [`getEnvOr`](io.md#getenvor): `(name : String) -> String -> <Env name> String`
 
+## [`io_error`](io_error.md)
+
+The error a file or network operation fails with.
+
+- [`Kind`](io_error.md#kind): `data Kind`
+- [`IoError`](io_error.md#ioerror): `data IoError`
+- [`new`](io_error.md#new): `Kind -> String -> IoError`
+- [`newAt`](io_error.md#newat): `String -> Kind -> String -> IoError`
+- [`fromHostText`](io_error.md#fromhosttext): `String -> IoError`
+- [`fromHostTextAt`](io_error.md#fromhosttextat): `String -> String -> IoError`
+- [`kindOf`](io_error.md#kindof): `String -> Kind`
+
 ## [`json`](json.md)
 
 A JSON value type with a parser and a serializer.

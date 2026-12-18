@@ -1,0 +1,273 @@
+{- | The error a file or network operation fails with.
+
+   An `IoError` says what kind of failure it was, what the call was about and
+   what the host said. Branch on `kind`, which is the same on every platform,
+   and show the error with `display`:
+
+   ```medaka
+   import io_error.{IoError, Kind(..)}
+
+   report : IoError -> String
+   report e = match e.kind
+     NotFound => "nothing there yet"
+     PermissionDenied => "not allowed: \{display e}"
+     _ => display e
+   ```
+
+   `code` keeps the host's own name for the failure, such as `"ENOENT"`, for
+   a log or for a case `Kind` does not tell apart. -}
+
+import string.{
+  drop, indexOf, isDigit, isUpperAscii, lastIndexOf, startsWith, stripPrefix,
+  stripSuffix, take, toChars
+}
+
+-- # The error
+
+{- | The portable category of a failure.
+
+   `NotCapable` is a path or host outside the authority the program was
+   granted. `InvalidData` is content that could not be read as asked, such as
+   a file that is not UTF-8. `Closed` is a handle used after it was closed.
+   `Other` is every failure with no category of its own; its `code` still
+   names it. -}
+public export data Kind =
+  | NotFound
+  | PermissionDenied
+  | NotCapable
+  | AlreadyExists
+  | NotADirectory
+  | IsADirectory
+  | DirectoryNotEmpty
+  | InvalidInput
+  | InvalidData
+  | Closed
+  | TimedOut
+  | WouldBlock
+  | Interrupted
+  | ConnectionRefused
+  | ConnectionReset
+  | ConnectionAborted
+  | NotConnected
+  | BrokenPipe
+  | AddressInUse
+  | AddressNotAvailable
+  | HostNotFound
+  | HostUnreachable
+  | NetworkUnreachable
+  | StorageFull
+  | ReadOnlyFilesystem
+  | CrossesDevices
+  | ResourceBusy
+  | TooManyOpenFiles
+  | Unsupported
+  | Other
+  deriving (Eq, Debug)
+
+{- | A failed file or network operation.
+
+   `kind` is the portable category. `code` is the host's token for the
+   failure, such as `"ENOENT"`, or `"EUNKNOWN"` when the host named none.
+   `subject` is the path or `host:port` the failing call named, when it named
+   one. `message` is the host's text, without the token and without the
+   subject. -}
+public export data IoError = IoError {
+  kind : Kind,
+  code : String,
+  subject : Option String,
+  message : String,
+} deriving (Eq, Debug)
+
+{- | `display` renders the subject and the message, as `out/log.txt:
+   Permission denied`, and the message alone when there is no subject. -}
+export impl Display IoError where
+  display e = match e.subject
+    Some subject if not (startsWith subject e.message) =>
+      "\{subject}: \{e.message}"
+    _ => e.message
+
+-- > display (fromHostTextAt "out/log.txt" "EACCES: out/log.txt: Permission denied")
+-- "out/log.txt: Permission denied"
+-- > display (fromHostText "ECONNREFUSED: Connection refused")
+-- "Connection refused"
+
+-- # Building one
+
+{- | An error of `kind` that this program raises itself, with no subject.
+
+   `code` is the token a host uses for that kind.
+
+   > (new InvalidInput "a port is between 0 and 65535").code
+   "EINVAL" -}
+export
+new : Kind -> String -> IoError
+new kind message = IoError {
+  kind = kind,
+  code = tokenOf kind,
+  subject = None,
+  message = message,
+}
+
+{- | An error of `kind` about `subject` that this program raises itself.
+
+   > display (newAt "out" AlreadyExists "already exists")
+   "out: already exists" -}
+export
+newAt : String -> Kind -> String -> IoError
+newAt subject kind message = { new kind message | subject = Some subject }
+
+{- | The error that a `runtime` extern's `Err` text describes.
+
+   The text opens with the host's token, as in `"ENOENT: No such file or
+   directory"`. Text with no token gives `Other` and the code `"EUNKNOWN"`,
+   with the whole text as the message.
+
+   > (fromHostText "ENOENT: No such file or directory").kind
+   NotFound
+   > (fromHostText "ENOENT: No such file or directory").message
+   "No such file or directory" -}
+export
+fromHostText : String -> IoError
+fromHostText text = match splitToken text
+  (code, message) => IoError {
+    kind = kindOf code,
+    code = code,
+    subject = None,
+    message = message,
+  }
+
+{- | The error that a `runtime` extern's `Err` text describes, for a call
+   that named `subject`.
+
+   Where the host repeated the subject in its text, the message drops it.
+
+   > (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory").message
+   "No such file or directory" -}
+export
+fromHostTextAt : String -> String -> IoError
+fromHostTextAt subject text =
+  let e = fromHostText text
+  { e | subject = Some subject, message = withoutSubject subject e.message }
+
+-- > (fromHostTextAt "a.txt" "ENOENT: no such file or directory, open 'a.txt'").message
+-- "no such file or directory"
+-- > (fromHostTextAt "a.txt" "ENOTCAPABLE: a.txt is outside the granted authority []").message
+-- "a.txt is outside the granted authority []"
+
+{- | The category of a host token.
+
+   A token with no category of its own is `Other`.
+
+   > kindOf "EEXIST"
+   AlreadyExists
+   > kindOf "EAI_NONAME"
+   HostNotFound -}
+export
+kindOf : String -> Kind
+kindOf "ENOENT" = NotFound
+kindOf "EACCES" = PermissionDenied
+kindOf "EPERM" = PermissionDenied
+kindOf "ENOTCAPABLE" = NotCapable
+kindOf "EEXIST" = AlreadyExists
+kindOf "ENOTDIR" = NotADirectory
+kindOf "EISDIR" = IsADirectory
+kindOf "ENOTEMPTY" = DirectoryNotEmpty
+kindOf "EINVAL" = InvalidInput
+kindOf "ENAMETOOLONG" = InvalidInput
+kindOf "E2BIG" = InvalidInput
+kindOf "EOVERFLOW" = InvalidInput
+kindOf "EILSEQ" = InvalidData
+kindOf "EBADF" = Closed
+kindOf "ETIMEDOUT" = TimedOut
+kindOf "EAGAIN" = WouldBlock
+kindOf "EWOULDBLOCK" = WouldBlock
+kindOf "EINPROGRESS" = WouldBlock
+kindOf "EINTR" = Interrupted
+kindOf "ECONNREFUSED" = ConnectionRefused
+kindOf "ECONNRESET" = ConnectionReset
+kindOf "ECONNABORTED" = ConnectionAborted
+kindOf "ENOTCONN" = NotConnected
+kindOf "EPIPE" = BrokenPipe
+kindOf "EADDRINUSE" = AddressInUse
+kindOf "EADDRNOTAVAIL" = AddressNotAvailable
+kindOf "EAI_NONAME" = HostNotFound
+kindOf "EAI_NODATA" = HostNotFound
+kindOf "EHOSTUNREACH" = HostUnreachable
+kindOf "EHOSTDOWN" = HostUnreachable
+kindOf "ENETUNREACH" = NetworkUnreachable
+kindOf "ENETDOWN" = NetworkUnreachable
+kindOf "ENOSPC" = StorageFull
+kindOf "EDQUOT" = StorageFull
+kindOf "EROFS" = ReadOnlyFilesystem
+kindOf "EXDEV" = CrossesDevices
+kindOf "EBUSY" = ResourceBusy
+kindOf "EMFILE" = TooManyOpenFiles
+kindOf "ENFILE" = TooManyOpenFiles
+kindOf "ENOSYS" = Unsupported
+kindOf "ENOTSUP" = Unsupported
+kindOf "EOPNOTSUPP" = Unsupported
+kindOf _ = Other
+
+-- The token `new` records for an error of [kind]: the first token `kindOf`
+-- reads as that kind.
+tokenOf : Kind -> String
+tokenOf NotFound = "ENOENT"
+tokenOf PermissionDenied = "EACCES"
+tokenOf NotCapable = "ENOTCAPABLE"
+tokenOf AlreadyExists = "EEXIST"
+tokenOf NotADirectory = "ENOTDIR"
+tokenOf IsADirectory = "EISDIR"
+tokenOf DirectoryNotEmpty = "ENOTEMPTY"
+tokenOf InvalidInput = "EINVAL"
+tokenOf InvalidData = "EILSEQ"
+tokenOf Closed = "EBADF"
+tokenOf TimedOut = "ETIMEDOUT"
+tokenOf WouldBlock = "EAGAIN"
+tokenOf Interrupted = "EINTR"
+tokenOf ConnectionRefused = "ECONNREFUSED"
+tokenOf ConnectionReset = "ECONNRESET"
+tokenOf ConnectionAborted = "ECONNABORTED"
+tokenOf NotConnected = "ENOTCONN"
+tokenOf BrokenPipe = "EPIPE"
+tokenOf AddressInUse = "EADDRINUSE"
+tokenOf AddressNotAvailable = "EADDRNOTAVAIL"
+tokenOf HostNotFound = "EAI_NONAME"
+tokenOf HostUnreachable = "EHOSTUNREACH"
+tokenOf NetworkUnreachable = "ENETUNREACH"
+tokenOf StorageFull = "ENOSPC"
+tokenOf ReadOnlyFilesystem = "EROFS"
+tokenOf CrossesDevices = "EXDEV"
+tokenOf ResourceBusy = "EBUSY"
+tokenOf TooManyOpenFiles = "EMFILE"
+tokenOf Unsupported = "ENOSYS"
+tokenOf Other = "EUNKNOWN"
+
+-- # Reading the host's text
+
+-- [text] as its token and the message after the token's `": "`. A token is an
+-- `E` followed by one or more of `A-Z`, `0-9` and `_`; text that opens with no
+-- token is all message, under `EUNKNOWN`.
+splitToken : String -> (String, String)
+splitToken text = match indexOf ": " text
+  Some i if isToken (take i text) => (take i text, drop (i + 2) text)
+  _ => ("EUNKNOWN", text)
+
+isToken : String -> Bool
+isToken word = match stripPrefix "E" word
+  Some rest => rest /= "" && all isTokenChar (toChars rest)
+  None => False
+
+isTokenChar : Char -> Bool
+isTokenChar c = isUpperAscii c || isDigit c || c == '_'
+
+-- [message] without the [subject] the host wrote into it. A native host
+-- leads with it (`a.txt: No such file or directory`); a JavaScript host ends
+-- with the call and the quoted path (`no such file or directory, open
+-- 'a.txt'`). Any other wording is kept whole.
+withoutSubject : String -> String -> String
+withoutSubject subject message = match stripPrefix "\{subject}: " message
+  Some rest => rest
+  None => match stripSuffix "'\{subject}'" message
+    Some head =>
+      optionOr message (map (i => take i head) (lastIndexOf ", " head))
+    None => message

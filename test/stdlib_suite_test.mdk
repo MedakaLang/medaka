@@ -246,6 +246,8 @@ suites = [
   ("i32", (32, EvalAndNative)),
   ("i64", (31, EvalAndNative)),
   ("io", (5, NativeCapability)),
+  ("io_error", (11, EvalAndNative)),
+  ("io_error_test", (15, EvalAndNative)),
   ("json", (66, EvalAndNative)),
   ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
@@ -689,6 +691,12 @@ test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 test "stdlib/i64.mdk executed >= 31 assertions" = floorExpectation "i64"
 
 test "stdlib/io.mdk executed >= 5 assertions" = floorExpectation "io"
+
+test "stdlib/io_error.mdk executed >= 11 assertions" =
+  floorExpectation "io_error"
+
+test "stdlib/io_error_test.mdk executed >= 15 assertions" =
+  floorExpectation "io_error_test"
 
 test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 
