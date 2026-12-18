@@ -1,6 +1,7 @@
 # Standard library roadmap: what is left to build
 
-Status: working roadmap, revised 2026-11-29. Every new module or export still goes
+Status: working roadmap, revised 2026-11-29; the rulings of 2026-12-17 at the end of
+section 8 amend the text above them and none of them is built. Every new module or export still goes
 through the surface review (name, signature, rationale) before it is written. Section 0
 says what has been built, approved, declined and held since the first draft of
 2026-11-25. Sections 1 to 8 are the survey that work started from, annotated where the
@@ -54,6 +55,9 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Held for lack of a caller
 
+Ruled by Val on 2026-12-17: a function does not wait for a caller in the tree. The names
+below are no longer held; each still goes through the surface review before it is written.
+
 Considered in the container-fill review and not proposed, because nothing in the tree
 would call them: `map.alter`, `update`, `mapKeys`, `partition`, `fromListWith`, `split`;
 `set.partition`, `isDisjoint`, `unions`, an element map; `nonempty.cons`, `reverse`,
@@ -64,7 +68,8 @@ add when a caller appears.
 
 ### Decided, not yet built
 
-- The `IoError` type (`MedakaLang/medaka#3756`): after 0.1.0, by Val's ruling.
+- The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
+  2026-12-17 that it need not wait for the release.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -430,7 +435,7 @@ Adopted under decision triage. Each can be overturned in one line.
 | Z | The standard library carries UTC and fixed offsets; named time zones are a package | Elixir ships exactly this split and does not regret it; Rust ships less |
 | N | Arbitrary-precision integers are not planned for ring 1 | Rust and OCaml leave them to a package without regret; no consumer in the tree |
 | M | `Reader`, `Writer` and `State` monads are declined | One mechanism: the effect system |
-| E | New I/O surface waits for `IoError` | One error type across engines; a string error added now is a migration later |
+| E | New I/O surface waits for `IoError` (amended 2026-12-17: `IoError` no longer waits for 0.1.0, so the wait is for the type, not for the release) | One error type across engines; a string error added now is a migration later |
 | O | The `MedakaLang/medaka#429` code-token step comes before `IoError` | Val's ruling of 2026-10-03 on that issue, which this document first missed; and the token is `IoError`'s transport, so nothing is built twice |
 | F | `IoError` is one flat kind type, in its own module, applied in one sweep at the library layer; `ProcessError` stays and carries it | Rust `io::ErrorKind`, OCaml `Unix.error` and Haskell `IOErrorType` are flat and not regretted; stdlib convention 4 keeps the extern primitive and types the library form. Names and signatures still go to Val as a surface table |
 | H | On a hash container a bare name never mutates: a two-container operation returns a fresh container | Stdlib convention 10 puts every mutation behind an `InPlace` name |
@@ -453,6 +458,36 @@ Ruled by Val since, each through the surface review:
 | 2026-11-28 | `string.asciiLowerCode`; `core.derivedDebugWrap` | `MedakaLang/medaka#5452`, `MedakaLang/medaka#5434` |
 | 2026-11-29 | The `randomInt` builtin is fixed and its seeded stream may change, before 0.1.0 | `MedakaLang/medaka#5441` |
 | 2026-11-28 and 29 | The three container-fill tables: `map.unions`, `set.filter`; `nonempty.last`, `tail`, `reduce`; `array.partitionPoint`, `list.unsnoc`, `isSortedBy`, `isSorted` | `MedakaLang/medaka#5464` |
+| 2026-12-17 | `IoError` need not wait for 0.1.0, and the file, environment and network surface may be built on it. Amends decisions E and O and step 2 of section 7 | the standard library audit of that date; no tracking issue yet |
+| 2026-12-17 | A function does not wait for a caller in the tree. The held list of section 0 is released | the same audit |
+| 2026-12-17 | A name never repeats its module: `base32.encode`, `path.join`, `args.parse`. The prelude and the `runtime` externs, which are written unqualified, are outside the rule, and a type keeps a distinctive name (`regex.RegexError`) | the same audit |
+| 2026-12-17 | An import binds the module's own name, capitalized, as its qualifier: `import hash_map` gives `HashMap.get`, and `import m as A` is for a clash. A language change, which amends the rule that a bare import binds no name | the same audit |
+| 2026-12-17 | A type with its own operations gets its own nested module, named so that its qualifier is the type's name: `time.duration` gives `Duration.add`, `http.request` gives `Request.method` | the same audit |
+| 2026-12-17 | The unmarked name is the left-to-right form and `Right` is the only direction suffix: `scan` and `scanRight`, `mapAccum` and `mapAccumRight`, `foldWithKey` and `foldRightWithKey`. Amends the `scanLeft` of B8 | the same audit |
+| 2026-12-17 | In a name, `By` takes a binary function (a comparator or a relation) and `On` takes a key: `map.countBy` and `groupByKey` become `countOn` and `groupOn` | the same audit |
+| 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
+| 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
+
+Adopted under decision triage in the audit of 2026-12-17, none built, each still owed a
+surface review and overturnable in one line:
+
+- `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
+  array or a vector keeps `set`.
+- `string` and `regex` have `replaceFirst` and `replaceAll` and no bare `replace`, which in
+  `string` replaced the first occurrence only.
+- `each` takes any `Foldable`, and an effectful loop is named `each` (`bytes.forEach` and
+  `array.forEachWithIndex` become `each` and `eachWithIndex`); `forEach` stays the
+  `Thenable` walk.
+- A callback is effect-polymorphic unless the structure is lazy, as `seq` is.
+- `Map`, `Set`, `HashMap`, `HashSet`, `Vector`, `Duration` and `DateTime` become abstract.
+  `map` needs an exported empty map first: 46 files import the constructors of `Map` or
+  `Set`.
+- Module names join their words with an underscore, so that the qualifier is the type's
+  name: `non_empty`, `byte_builder`, `byte_parser`. `int`, `float` and `char` modules give
+  the `runtime` primitives of those types a library name.
+- No visibility level between private and exported is added. Of 56 names that read as
+  internal, 5 are used nowhere outside their module, 3 only by other library modules, and
+  the rest by another package (the PDS, the compiler's generated code, the test suites).
 
 Adopted under decision triage while building, and still overturnable: `medaka test
 --engines wasm` as an opt-in engine, which amends the deferral in
