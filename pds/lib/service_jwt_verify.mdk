@@ -43,7 +43,7 @@
      (`pds/test/service_jwt_verify_test.mdk`). -}
 
 import bytes.{encodeUtf8}
-import crypto.sha256
+import crypto.sha256.{digest}
 import json.{Json(..)}
 import lib.jws.{b64uDecode, compactSegments, decodeSegmentJson}
 import lib.sign.{PublicKey, signatureFromCompact, verifyDigest}
@@ -201,10 +201,7 @@ admitSignature key signingInput sigSeg = match b64uDecode sigSeg
   Ok compact => match signatureFromCompact compact
     Err _ => Err ServiceJwtBadSignature
     Ok signature =>
-      if verifyDigest
-        key
-        (Sha256.digest (encodeUtf8 signingInput))
-        signature then
+      if verifyDigest key (digest (encodeUtf8 signingInput)) signature then
         Ok ()
       else
         Err ServiceJwtBadSignature
