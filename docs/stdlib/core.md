@@ -685,14 +685,16 @@ Some ()
 ### `each`
 
 ```
-each : (a -> <e> Unit) -> List a -> <e> Unit
-each f _
+each : Foldable t => (a -> <e> Unit) -> t a -> <e> Unit
+each f t
 ```
 
 Calls a function on each element in order, for its effect.
 
 ```medaka
 > each (x => ()) [1, 2, 3]
+()
+> each (x => ()) [|1, 2, 3|]
 ()
 ```
 

@@ -1383,13 +1383,12 @@ forEach f (x :: xs) = andThen (f x) (_ => forEach f xs)
 {- | Calls a function on each element in order, for its effect.
 
    > each (x => ()) [1, 2, 3]
+   ()
+   > each (x => ()) [|1, 2, 3|]
    () -}
 export
-each : (a -> <e> Unit) -> List a -> <e> Unit
-each _ [] = ()
-each f (x :: xs) =
-  f x
-  each f xs
+each : Foldable t => (a -> <e> Unit) -> t a -> <e> Unit
+each f t = fold (_ x => f x) () t
 
 {- | Runs each action in the list in order, discarding the results.
 
