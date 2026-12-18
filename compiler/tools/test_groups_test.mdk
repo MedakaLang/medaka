@@ -1,0 +1,59 @@
+-- Unit tests for test_groups.mdk: which files of a walk are planned into one
+-- group.  Nothing here reads a file or builds a probe.
+
+import test.{expectEqual}
+import tools.test_groups.{Candidate(..), evenParts, groupedMembers}
+
+candidate : String -> String -> Candidate
+candidate home name = Candidate home "\{home}/\{name}" "\{home}/\{name}" "" []
+
+names : List (List Candidate) -> List (List String)
+names groups = map (group => map (c => c.cdTarget) group) groups
+
+test "files of one home directory make one group, in the walk's order" =
+  expectEqual
+    [["/t/a", "/t/b", "/t/c"]]
+    (names
+      (groupedMembers 16 [
+        candidate "/t" "a",
+        candidate "/t" "b",
+        candidate "/t" "c",
+      ]))
+
+test "each home directory has its own group and a lone file has none" =
+  expectEqual
+    [["/t/a", "/t/c"], ["/u/x", "/u/y"]]
+    (names
+      (groupedMembers 16 [
+        candidate "/t" "a",
+        candidate "/u" "x",
+        candidate "/v" "alone",
+        candidate "/t" "c",
+        candidate "/u" "y",
+      ]))
+
+test "a file listed twice is one member" =
+  expectEqual
+    [["/t/a", "/t/b"]]
+    (names
+      (groupedMembers 16 [
+        candidate "/t" "a",
+        candidate "/t" "b",
+        candidate "/t" "a",
+      ]))
+
+test "a home with more files than a group holds is split evenly" =
+  expectEqual [[1, 2, 3], [4, 5], [6, 7]] (evenParts 3 [1, 2, 3, 4, 5, 6, 7])
+
+test "five files in groups of four are three and two, not four and one" =
+  expectEqual [[1, 2, 3], [4, 5]] (evenParts 4 [1, 2, 3, 4, 5])
+
+test "a part of one file is left to build alone" =
+  expectEqual
+    [["/t/a", "/t/b"]]
+    (names
+      (groupedMembers 2 [
+        candidate "/t" "a",
+        candidate "/t" "b",
+        candidate "/t" "c",
+      ]))
