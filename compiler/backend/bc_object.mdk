@@ -1,6 +1,6 @@
 import bytes as B
-import bytebuilder as BB
-import byteparser as BP
+import byte_builder as BB
+import byte_parser as BP
 import list.{reverse}
 
 -- Numeric payloads are source-value bits, never tagged runtime words. Float

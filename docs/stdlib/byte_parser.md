@@ -1,4 +1,4 @@
-# byteparser
+# byte_parser
 
 Parser combinators over `Bytes`.
 
@@ -20,7 +20,7 @@ signed one. An `Int` reader fails rather than wrap when the value does not
 fit `Int`, which only an eight-byte value can do. `beU16`, `beU32`,
 `beU64`, `leU16`, `leU32` and `leU64` read a fixed-width unsigned value as
 its own type, `U64` included, and `uvarint` reads a variable-width one.
-`bytebuilder`'s emit functions write the same
+`byte_builder`'s emit functions write the same
 encodings.
 
 ## Results and parsers
@@ -450,7 +450,7 @@ beU16 : ByteParser U16
 ```
 
 A `U16` from two bytes, most significant byte first. The inverse of
-`bytebuilder.emitU16BE`.
+`byte_builder.emitU16BE`.
 
 ```medaka
 > run beU16 (fromU8Array [|1, 2|])
@@ -464,7 +464,7 @@ beU32 : ByteParser U32
 ```
 
 A `U32` from four bytes, most significant byte first. The inverse of
-`bytebuilder.emitU32BE`.
+`byte_builder.emitU32BE`.
 
 ```medaka
 > run beU32 (fromU8Array [|255, 255, 255, 255|])
@@ -478,7 +478,7 @@ beU64 : ByteParser U64
 ```
 
 A `U64` from eight bytes, most significant byte first. The inverse of
-`bytebuilder.emitU64BE`. Every eight-byte value fits, so this never
+`byte_builder.emitU64BE`. Every eight-byte value fits, so this never
 fails for want of range.
 
 ```medaka
@@ -494,7 +494,7 @@ uvarint : ByteParser U64
 
 A `U64` written as an unsigned LEB128 varint: seven bits per byte, least
 significant group first, with the high bit set on every byte but the last.
-The inverse of `bytebuilder.emitUvarint`.
+The inverse of `byte_builder.emitUvarint`.
 
 Only the shortest encoding of a value in `0` to `2^64 - 1` is accepted, so
 a value has one reading. Three refusals, each with its own message:
@@ -527,7 +527,7 @@ leU16 : ByteParser U16
 ```
 
 A `U16` from two bytes, least significant byte first. The inverse of
-`bytebuilder.emitU16LE`.
+`byte_builder.emitU16LE`.
 
 ```medaka
 > run leU16 (fromU8Array [|2, 1|])
@@ -541,7 +541,7 @@ leU32 : ByteParser U32
 ```
 
 A `U32` from four bytes, least significant byte first. The inverse of
-`bytebuilder.emitU32LE`.
+`byte_builder.emitU32LE`.
 
 ```medaka
 > run leU32 (fromU8Array [|4, 3, 2, 1|])
@@ -555,7 +555,7 @@ leU64 : ByteParser U64
 ```
 
 A `U64` from eight bytes, least significant byte first. The inverse of
-`bytebuilder.emitU64LE`.
+`byte_builder.emitU64LE`.
 
 ```medaka
 > run leU64 (fromU8Array [|21, 124, 74, 127, 185, 121, 55, 158|])

@@ -15,7 +15,7 @@
    a matching `check*` predicate, so a caller can test a limit without
    building a request that reaches it. -}
 
-import bytebuilder.{Builder, emitBytes, buildBytes, new}
+import byte_builder.{Builder, emitBytes, buildBytes, new}
 import bytes as B
 import bytes.{
   Bytes,
@@ -1440,7 +1440,7 @@ scanVerdict avail start _ (ScanSuspend _ phase) = (
    state was produced.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.partsUnsafe` hands out, and it is read in place: nothing the
+   `byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
    scan keeps refers to it. -}
 export
 scanRequestBoundaryWithin : MutBytes -> Int -> Int -> Scan -> (Frame, Scan)
@@ -1970,7 +1970,7 @@ responseScanEnd input avail = do
    answers `None`.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.partsUnsafe` hands out, and it is read in place, so a
+   `byte_builder.partsUnsafe` hands out, and it is read in place, so a
    response whose header declares its length costs the header, not the body.
 
    > responseBoundaryWithin (MB.thaw (encodeUtf8 "HTTP/1.1 204 No Content\r\n\r\nX")) 27

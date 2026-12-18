@@ -198,7 +198,7 @@ thaw b =
 -- `bytes`' `adoptByteBlockUnsafe` and `lendByteBlockUnsafe`. Both alias: the
 -- `MutBytes` and the block share storage, so a write through either reaches
 -- the other, which is what the `Unsafe` suffix names. Call them only from a
--- module that already holds a `ByteBlock` of its own -- `bytebuilder.mdk`
+-- module that already holds a `ByteBlock` of its own -- `byte_builder.mdk`
 -- handing out its live buffer, `http.mdk` reading one in place -- never to
 -- route around this module's own operations.
 

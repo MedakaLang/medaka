@@ -366,7 +366,7 @@ if [ -n "$FROZEN_TAG" ]; then
         "$ROOT"/stdlib/json.mdk "$ROOT"/stdlib/toml.mdk \
         "$ROOT"/stdlib/list.mdk "$ROOT"/stdlib/set.mdk \
         "$ROOT"/stdlib/string.mdk "$ROOT"/stdlib/async.mdk \
-        "$ROOT"/stdlib/byteparser.mdk "$ROOT"/stdlib/bytebuilder.mdk \
+        "$ROOT"/stdlib/byte_parser.mdk "$ROOT"/stdlib/byte_builder.mdk \
         "$ROOT"/stdlib/hash_map.mdk "$ROOT"/stdlib/hash_set.mdk \
         "$ROOT"/stdlib/array.mdk "$ROOT"/stdlib/vector.mdk \
         "$ROOT"/stdlib/map.mdk \

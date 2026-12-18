@@ -1601,7 +1601,7 @@ test "a captured parser alternative tail-calls its bytecode fallback" = withScra
   (dir =>
     let source =
       """
-import byteparser as B
+import byte_parser as B
 import bytes.{fromU8Array}
 import array as A
 

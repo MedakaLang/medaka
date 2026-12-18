@@ -2,7 +2,7 @@
 --
 -- The byte-aligned wrapper around the DEFLATE payload (see
 -- `docs/design/GZIP-DESIGN.md`, "The format §1: gzip member header"). Built
--- on the GENERIC `stdlib/byteparser.mdk` / `stdlib/bytebuilder.mdk`
+-- on the GENERIC `stdlib/byte_parser.mdk` / `stdlib/byte_builder.mdk`
 -- primitives — gzip is LITTLE-ENDIAN (`leUint`/`emitU32LE`), the opposite of
 -- the sqlite package's big-endian on-disk format.
 --
@@ -32,7 +32,7 @@
 -- "emitGzipHeader/parseGzipHeader round-trips (numeric fields)"` below
 -- pins that as the intended contract, not an oversight.
 
-import byteparser.{
+import byte_parser.{
   ByteParser,
   BResult(..),
   runFrom,
@@ -45,7 +45,7 @@ import byteparser.{
   many,
   failWith,
 }
-import bytebuilder.{
+import byte_builder.{
   Builder,
   new,
   emitU8,

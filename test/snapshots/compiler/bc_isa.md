@@ -4,8 +4,8 @@ stages=DESUGAR,MARK
 # SOURCE
 import array as A
 import bytes as B
-import bytebuilder as BB
-import byteparser as BP
+import byte_builder as BB
+import byte_parser as BP
 import map as M
 import set as S
 import list.{reverse, zip, lookup}
@@ -551,8 +551,8 @@ renderShape row =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseAlias ("bytebuilder") "BB"))
-(DUse false (UseAlias ("byteparser") "BP"))
+(DUse false (UseAlias ("byte_builder") "BB"))
+(DUse false (UseAlias ("byte_parser") "BP"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false) (mem "lookup" false))))
@@ -645,8 +645,8 @@ renderShape row =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseAlias ("bytebuilder") "BB"))
-(DUse false (UseAlias ("byteparser") "BP"))
+(DUse false (UseAlias ("byte_builder") "BB"))
+(DUse false (UseAlias ("byte_parser") "BP"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false) (mem "lookup" false))))

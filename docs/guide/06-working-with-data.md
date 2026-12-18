@@ -336,7 +336,7 @@ statement throw away a non-`Unit` value silently.
 | count occurrences | `list.tally` |
 
 The [stdlib reference](../stdlib/index.md) lists every module and function. Before
-you hand-roll a parser, look at `json`, `byteparser`, and `bytebuilder` there.
+you hand-roll a parser, look at `json`, `byte_parser`, and `byte_builder` there.
 
 ---
 

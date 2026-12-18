@@ -7,7 +7,7 @@
    unrelated blocks are accepted, while every block crosses the verified
    blockstore trust boundary. -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, new}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes.{Bytes, length as bytesLength, sliceClamped}
 import list.{reverse}
 import lib.blockstore.{BlockStore, blockStoreFromBlocks, blockStoreHas}

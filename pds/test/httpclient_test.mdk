@@ -2,7 +2,7 @@
    show on its own.
 
    COST-INDEPENDENCE of the chunked-body accumulation path (#2912): a response
-   framed as N chunks is decoded through a `bytebuilder.Builder` rather than
+   framed as N chunks is decoded through a `byte_builder.Builder` rather than
    repeated `Array` concatenation, so the marginal allocation cost of parsing
    should grow with N, not with N^2 — the same shape of assertion
    `pds/test/ratelimit_test.mdk` makes for a decision's cost against the number

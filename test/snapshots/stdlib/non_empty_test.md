@@ -2,10 +2,10 @@
 source_lines=79
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `last`, `tail` and `reduce` in `stdlib/nonempty.mdk`.
+-- Tests for `last`, `tail` and `reduce` in `stdlib/non_empty.mdk`.
 
-import nonempty as N
-import nonempty.{NonEmpty(..)}
+import non_empty as N
+import non_empty.{NonEmpty(..)}
 import list as L
 import test.{Expectation, expectAll, expectEqual}
 
@@ -82,8 +82,8 @@ test "tail over 100000 elements keeps its head and its last element" =
   let rest = N.tail (NonEmpty 1 [2..=big])
   expectEqual (Some 2, big) (L.head rest, N.last (NonEmpty 0 rest))
 # DESUGAR
-(DUse false (UseAlias ("nonempty") "N"))
-(DUse false (UseGroup ("nonempty") ((mem "NonEmpty" true))))
+(DUse false (UseAlias ("non_empty") "N"))
+(DUse false (UseGroup ("non_empty") ((mem "NonEmpty" true))))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false))))
 (DProp false "last agrees with list.last" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "N.last") (EVar "ne"))) (EApp (EVar "L.last") (EApp (EVar "toList") (EVar "ne")))))))
@@ -101,8 +101,8 @@ test "tail over 100000 elements keeps its head and its last element" =
 (DTest false "last and reduce over 100000 elements" (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2))) (EBinOp "-" (ELit (LInt 2)) (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2)))))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
 (DTest false "tail over 100000 elements keeps its head and its last element" (EBlock (DoLet false false (PVar "rest") (EApp (EVar "N.tail") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (EVar "big"))) (ETuple (EApp (EVar "L.head") (EVar "rest")) (EApp (EVar "N.last") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 0))) (EVar "rest"))))))))
 # MARK
-(DUse false (UseAlias ("nonempty") "N"))
-(DUse false (UseGroup ("nonempty") ((mem "NonEmpty" true))))
+(DUse false (UseAlias ("non_empty") "N"))
+(DUse false (UseGroup ("non_empty") ((mem "NonEmpty" true))))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false))))
 (DProp false "last agrees with list.last" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "N.last") (EVar "ne"))) (EApp (EVar "L.last") (EApp (EMethodRef "toList") (EVar "ne")))))))

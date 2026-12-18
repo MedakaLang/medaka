@@ -16,7 +16,7 @@
 -- the page size AND the *usable* size (`pageSize - reservedPerPage`), which
 -- `usableOf` derives from the parsed file header.
 
-import byteparser.{run}
+import byte_parser.{run}
 import bytes.{Bytes, fromArray}
 import lib.header.{
   DbHeader,

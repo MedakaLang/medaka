@@ -3,8 +3,8 @@ source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
-import bytebuilder as BB
-import byteparser as BP
+import byte_builder as BB
+import byte_parser as BP
 import list.{reverse}
 
 -- Numeric payloads are source-value bits, never tagged runtime words. Float
@@ -565,8 +565,8 @@ encodeObject object = do
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseAlias ("bytebuilder") "BB"))
-(DUse false (UseAlias ("byteparser") "BP"))
+(DUse false (UseAlias ("byte_builder") "BB"))
+(DUse false (UseAlias ("byte_parser") "BP"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "NumberKind" () ((variant "IntBits" (ConPos)) (variant "FloatBits" (ConPos)) (variant "U8Bits" (ConPos)) (variant "U16Bits" (ConPos)) (variant "U32Bits" (ConPos)) (variant "U64Bits" (ConPos)) (variant "I32Bits" (ConPos)) (variant "I64Bits" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NumberKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "IntBits") (PCon "IntBits")) () (EVar "True")) (arm (PTuple (PCon "FloatBits") (PCon "FloatBits")) () (EVar "True")) (arm (PTuple (PCon "U8Bits") (PCon "U8Bits")) () (EVar "True")) (arm (PTuple (PCon "U16Bits") (PCon "U16Bits")) () (EVar "True")) (arm (PTuple (PCon "U32Bits") (PCon "U32Bits")) () (EVar "True")) (arm (PTuple (PCon "U64Bits") (PCon "U64Bits")) () (EVar "True")) (arm (PTuple (PCon "I32Bits") (PCon "I32Bits")) () (EVar "True")) (arm (PTuple (PCon "I64Bits") (PCon "I64Bits")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -702,8 +702,8 @@ encodeObject object = do
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseAlias ("bytebuilder") "BB"))
-(DUse false (UseAlias ("byteparser") "BP"))
+(DUse false (UseAlias ("byte_builder") "BB"))
+(DUse false (UseAlias ("byte_parser") "BP"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "NumberKind" () ((variant "IntBits" (ConPos)) (variant "FloatBits" (ConPos)) (variant "U8Bits" (ConPos)) (variant "U16Bits" (ConPos)) (variant "U32Bits" (ConPos)) (variant "U64Bits" (ConPos)) (variant "I32Bits" (ConPos)) (variant "I64Bits" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NumberKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "IntBits") (PCon "IntBits")) () (EVar "True")) (arm (PTuple (PCon "FloatBits") (PCon "FloatBits")) () (EVar "True")) (arm (PTuple (PCon "U8Bits") (PCon "U8Bits")) () (EVar "True")) (arm (PTuple (PCon "U16Bits") (PCon "U16Bits")) () (EVar "True")) (arm (PTuple (PCon "U32Bits") (PCon "U32Bits")) () (EVar "True")) (arm (PTuple (PCon "U64Bits") (PCon "U64Bits")) () (EVar "True")) (arm (PTuple (PCon "I32Bits") (PCon "I32Bits")) () (EVar "True")) (arm (PTuple (PCon "I64Bits") (PCon "I64Bits")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))

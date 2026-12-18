@@ -359,7 +359,7 @@ input. `sumExpr` then reads as three steps and a result.
 
 The same three laws apply to `deferThen` and `deferPure`.
 
-The standard library's [`byteparser`](../stdlib/byteparser.md) is this design
+The standard library's [`byte_parser`](../stdlib/byte_parser.md) is this design
 over bytes, and [`async`](../stdlib/async.md) uses the same family for tasks.
 Reach for the deferred family whenever the type you want to sequence wraps a
 function, and for plain `Thenable` when it wraps a value.
