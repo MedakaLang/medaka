@@ -61,7 +61,17 @@ import driver.build_cmd.{
   cleanupTempDir,
   probeBuildPaths,
   BuildOptions(..),
+  BuildPaths(..),
   probeBuildOptions,
+}
+import tools.probe_group.{
+  GroupOffer(..),
+  groupArgumentsName,
+  groupArgumentsPrefix,
+  groupEntryName,
+  groupEntryPrefix,
+  memberOffer,
+  offerHolds,
 }
 import driver.loader.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
@@ -164,7 +174,77 @@ nativeRendered : ProbeBackend ->
   String ->
   List (String, Int, Expr) ->
   <IO> Result String (List ExResult)
-nativeRendered backend target tsrc tests = match makeTempDir ()
+nativeRendered backend target tsrc tests =
+  match heldOffer backend target tsrc tests
+    Some offer => match runInGroup backend target tsrc tests offer
+      Ok results if allPassed results => Ok results
+      _ => renderedAlone backend target tsrc tests
+    None => renderedAlone backend target tsrc tests
+
+-- A group's run stands only when every test passed in it.  The members of a
+-- group start in one process, so what one member's top-level bindings do to
+-- the process (a counter drawn from, a panic) reaches the others' tests; a
+-- test that did not pass there is therefore run again in the file's own probe,
+-- and what a file reports of a failure is always what its own probe did.
+allPassed : List ExResult -> Bool
+allPassed [] = True
+allPassed ((Pass _ _) :: rest) = allPassed rest
+allPassed _ = False
+
+-- The group probe that holds [tests] of [target] compiled, when the walk this
+-- process is a child of offers one: the member the group built is, byte for
+-- byte, the member these tests make.  A file that changed after the group was
+-- planned, a selection of its tests, or another backend has no offer and
+-- builds its own probe.
+heldOffer : ProbeBackend ->
+  String ->
+  String ->
+  List (String, Int, Expr) ->
+  <IO> Option GroupOffer
+heldOffer backend target tsrc tests = do
+  offer <- memberOffer (probeLabel backend) target
+  let member = groupMemberSource offer.goNonce offer.goMember tsrc tests
+  if offerHolds offer member then Some offer else None
+
+-- Whether a group probe holds every `test "…"` of [target] compiled.  The
+-- group's build is strict, so a held member typechecks as the target's own
+-- probe would.
+export
+testsHeldByGroup : ProbeBackend ->
+  String ->
+  String ->
+  List (String, Int, Expr) ->
+  <IO> Bool
+testsHeldByGroup backend target tsrc tests =
+  isSome (heldOffer backend target tsrc tests)
+
+-- [tests] run as the member of the group probe [offer] names: the run a probe
+-- built alone gets, with the member's number ahead of the program arguments.
+runInGroup : ProbeBackend ->
+  String ->
+  String ->
+  List (String, Int, Expr) ->
+  GroupOffer ->
+  <IO> Result String (List ExResult)
+runInGroup backend target tsrc tests offer =
+  let nonce = offer.goNonce
+  let section = testSection nonce 0 tests
+  let splice = spliceAfter section.secImports tsrc
+  runBuilt
+    backend
+    (withRegions splice (testRegions nonce 0 tests (declsStart splice)))
+    target
+    (probeBuildPaths offer.goSource offer.goBinary)
+    [intToString offer.goMember]
+    tests
+    nonce
+
+renderedAlone : ProbeBackend ->
+  String ->
+  String ->
+  List (String, Int, Expr) ->
+  <IO> Result String (List ExResult)
+renderedAlone backend target tsrc tests = match makeTempDir ()
   Err e =>
     Err
       "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
@@ -259,17 +339,30 @@ buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
     Err rep =>
       Err
         "\{probeLabel backend} test runner: \{probeBuildFailure backend paths splice target rep}"
-    Ok _ =>
-      let run arguments =
-        map
-          ((code, out, errOut) =>
-            (code, out, probeNamed entryPath splice target errOut))
-          (runProbeWith backend paths [] arguments)
-      match run []
-        Err e =>
-          Err
-            "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
-        Ok first => resumeAfter backend nonce 0 tests first run
+    Ok _ => runBuilt backend splice target paths [] tests nonce
+
+-- The results of [tests] from the probe built at `paths.bpOut` from the source
+-- at `paths.bpInput`, run with [selector] ahead of the arguments each run
+-- names its first test by.
+runBuilt : ProbeBackend ->
+  Splice ->
+  String ->
+  BuildPaths ->
+  List String ->
+  List (String, Int, Expr) ->
+  String ->
+  <IO> Result String (List ExResult)
+runBuilt backend splice target paths selector tests nonce =
+  let run arguments =
+    map
+      ((code, out, errOut) =>
+        (code, out, probeNamed paths.bpInput splice target errOut))
+      (runProbeWith backend paths [] (selector ++ arguments))
+  match run []
+    Err e =>
+      Err
+        "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
+    Ok first => resumeAfter backend nonce 0 tests first run
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
 -- per test, with the index of the test the run ended in when one had started
@@ -402,6 +495,8 @@ testProbePrefixes = [
   "__tse_",
   "__tsv_",
   "__tsr_",
+  groupEntryPrefix,
+  groupArgumentsPrefix,
   "NpTest_",
   "NpRuntime_",
   runtimeDependencyPrefix,
@@ -414,6 +509,31 @@ probeSource tsrc section =
       ++ section.secDecls
       ++ ["main ="]
       ++ section.secEntry
+      ++ [""])
+
+-- The probe of [tests] as member [member] of a group probe
+-- (`tools/probe_group.mdk`): `probeSource` with the entry exported as a
+-- function of the program arguments in place of `main`, which the group's
+-- dispatcher owns.  The lines above the entry are `probeSource`'s, so a
+-- position in the member is the position it has in the probe built alone.
+export
+groupMemberSource : String ->
+  Int ->
+  String ->
+  List (String, Int, Expr) ->
+  String
+groupMemberSource nonce member tsrc tests =
+  let section = testSection nonce 0 tests
+  let arguments = groupArgumentsName nonce
+  joinNl
+    (withTarget section.secImports tsrc
+      ++ section.secDecls
+      ++ [
+        "export",
+        "\{groupEntryName nonce member} \{arguments} =",
+        "  match \{arguments}",
+      ]
+      ++ entryArms nonce 0 (listLen tests)
       ++ [""])
 
 -- This engine's part of a probe, as `tools/native_probe.mdk` merges it with
@@ -565,8 +685,12 @@ runnerDecl nonce i = [
 -- ones.
 entryLines : String -> Int -> Int -> List String
 entryLines nonce first count =
-  ["  match \{runtimeAlias nonce}.args ()"]
-    ++ map
+  ["  match \{runtimeAlias nonce}.args ()"] ++ entryArms nonce first count
+
+-- The arms of the entry's match on the program arguments.
+entryArms : String -> Int -> Int -> List String
+entryArms nonce first count =
+  map
       (i => "    [\"\{intToString i}\"] => \{runnerName nonce i} ()")
       [first + 1..first + count]
     ++ ["    _ => \{runnerName nonce first} ()"]

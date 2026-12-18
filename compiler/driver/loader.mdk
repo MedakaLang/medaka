@@ -2325,6 +2325,26 @@ scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
       if standsForStdlib then (True, entryId :: owned) else (flat, owned)
     None => (flat, owned)
 
+-- The ownership of a graph that holds scratch copies besides its entry: each of
+-- [copies] (a module id, the file it stands for) is the stdlib's exactly when
+-- that file is, as `scratchOwnership` says of an entry.
+export
+standInOwnership : String ->
+  List (String, String) ->
+  (Bool, List String) ->
+  <IO> (Bool, List String)
+standInOwnership _ [] ownership = ownership
+standInOwnership stdlibRoot copies (flat, owned) =
+  let below = canonicalOrSelf stdlibRoot ++ "/"
+  (
+    flat,
+    filterMap
+        ((mid, real) =>
+          if startsWith below (canonicalOrSelf real) then Some mid else None)
+        copies
+      ++ owned,
+  )
+
 entryModIdOf : List (String, List Decl) -> String
 entryModIdOf [] = ""
 entryModIdOf [(m, _)] = m

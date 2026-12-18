@@ -176,7 +176,8 @@ import tools.doctest.{
   exResultJsonFields,
 }
 import tools.native_doctest.{runNativeDoctests}
-import tools.native_test_decls.{runNativeTests}
+import tools.native_test_decls.{runNativeTests, testsHeldByGroup}
+import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
 import tools.native_props.{propLines, runNativePlannedPropRequests}
 import tools.native_probe.{
   NativeArmResults(..),
@@ -1294,6 +1295,8 @@ data MultiRequest = MultiRequest {
   mrInjectDoctests : Bool,
   mrExamples : List Example,
   mrSynthResults : List (Result String (List Decl)),
+  -- a group probe already compiled the target (`heldByGroup`)
+  mrHeld : Bool,
 }
 
 -- A request for [target] that reads its trees and injects nothing, with no
@@ -1318,7 +1321,22 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
   mrInjectDoctests = False,
   mrExamples = [],
   mrSynthResults = [],
+  mrHeld = False,
 }
+
+-- Whether the walk this process is a child of already compiled [target] with
+-- every one of its tests, in a group probe (`tools/probe_group.mdk`).  That
+-- build is the emitter's strict one over this exact source, so the
+-- typechecker's verdict on the file is in and the gate need not elaborate it
+-- again.  A project profile judges more than the probe's build does, so a
+-- target under one is always elaborated.
+heldByGroup : List Engine -> Option String -> String -> String -> <IO> Bool
+heldByGroup [engine] None target tsrc = match probeBackendOf engine
+  Some backend =>
+    isNone !selectedProfile
+      && testsHeldByGroup backend target tsrc (nativeRawTests tsrc)
+  None => False
+heldByGroup _ _ _ _ = False
 
 -- Load + elaborate, once, for an import-bearing target: the gate text (None when
 -- the module type-checks, or is exempt) beside the trees the three phases share.
@@ -1392,7 +1410,9 @@ prepareMultiParts request =
           stdlibDir
           request.mrExamples
           request.mrSynthResults
-      if exempt && request.mrTreesUnread && not injectDoctests then
+      if (exempt || request.mrHeld)
+        && request.mrTreesUnread
+        && not injectDoctests then
         (
           exemptResolveGate stdlibDir sources mods written,
           preparedPair unreadTrees,
@@ -1836,6 +1856,7 @@ driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt 
       mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
       mrExamples = examples,
       mrSynthResults = buildSynthResults userDecls examples,
+      mrHeld = heldByGroup engines filterOpt target tsrc,
     }
   match gated
     (Some refusal, _, _) =>
@@ -6252,14 +6273,17 @@ testFilesGo : List Engine ->
   (Bool, Bool) ->
   <IO> (Bool, Bool)
 testFilesGo _ _ _ _ _ _ _ _ [] acc = acc
-testFilesGo engines report _ _ _ cases filterOpt seedOpt files acc =
+testFilesGo engines report _ _ stdlibDir cases filterOpt seedOpt files acc =
   let medaka = executablePath ()
   let childArgvs =
     map (testChildArgs engines report cases filterOpt seedOpt) files
   let jobs = testJobs ()
+  let groups = perfRow "test-group" "build" (_ =>
+    openGroupWalk medaka engines filterOpt stdlibDir jobs files)
   let prefix =
     childJobsPrefix (min jobs (length files)) jobs
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
+      ++ groupWalkEnv groups
   let argvs =
     zipWith
       (f argv =>
@@ -6279,6 +6303,7 @@ testFilesGo engines report _ _ _ cases filterOpt seedOpt files acc =
         files
         (runCommandBatch "env" jobs argvs)
         (WalkOutcome failedSoFar seenSoFar False)
+  closeGroupWalk groups
   -- With `--filter`, a directory run fails when no file matched anything: a
   -- file whose tests all miss the filter is not a failure, but a filter that
   -- misses every file is as much an error as it is for a single file.
