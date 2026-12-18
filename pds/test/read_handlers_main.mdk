@@ -36,7 +36,7 @@
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
 import crypto.sha256.{sha256}
-import json.{Json(..), get, parse, stringify}
+import json.{Json(..), get, parse, render}
 import hex.{decode, encode}
 import io.{readLines}
 import string.{join, split, stripPrefix}
@@ -369,7 +369,7 @@ wellKnownCells did keyServer store =
         && fieldText "type" method == "Multikey"
         && fieldText "controller" method == didWebAccountDid
         && fieldText "publicKeyMultibase" method == didKeyMultibaseOf did)
-      "id=\{fieldText "id" served} alsoKnownAs=\{alsoKnownAs} method=\{stringify method}"
+      "id=\{fieldText "id" served} alsoKnownAs=\{alsoKnownAs} method=\{render method}"
   let fallbackBytes = wellKnownDidJsonBytes keyServer store
   let fallback = responseJson fallbackBytes
   let cellFallback =
@@ -379,7 +379,7 @@ wellKnownCells did keyServer store =
         && fieldText "id" fallback == didWebAccountDid
         && not (hasField "verificationMethod" fallback)
         && not (hasField "alsoKnownAs" fallback))
-      "status=\{responseStatus fallbackBytes} body=\{stringify fallback}"
+      "status=\{responseStatus fallbackBytes} body=\{render fallback}"
   let bareBytes = wellKnownDidJsonBytes webServer storeEmpty
   let bare = responseJson bareBytes
   let cellUnconfigured =
@@ -388,7 +388,7 @@ wellKnownCells did keyServer store =
       (responseStatus bareBytes == "200"
         && fieldText "id" bare == didWebAccountDid
         && not (hasField "verificationMethod" bare))
-      "status=\{responseStatus bareBytes} body=\{stringify bare}"
+      "status=\{responseStatus bareBytes} body=\{render bare}"
   cellAccount + cellFallback + cellUnconfigured
 
 -- ── a stored path the listing cannot answer with ────────────────────────────
@@ -485,7 +485,7 @@ unrepresentablePathCell did secretHex server =
   let describe =
     readJson server store "com.atproto.repo.describeRepo?repo=\{did}"
   let collections = match get "collections" describe
-    Some value => stringify value
+    Some value => render value
     None => "<missing:collections>"
   check
     "listRecords-unrepresentable-path-refused"
@@ -534,7 +534,7 @@ runReads did server mid final recordBCid commitCid commitRev carHex =
     check "listRecords-final" (finalUris == uriB) "uris=\{finalUris}"
   let describe =
     readJson server final "com.atproto.repo.describeRepo?repo=\{did}"
-  let describeBody = stringify describe
+  let describeBody = render describe
   -- The served `publicKeyMultibase` is spelled from the CORPUS's own DID, not
   -- from the handler's output: the corpus DID is the `did:key` of the secret
   -- key its transcript signs with, so this equality is the one that says the

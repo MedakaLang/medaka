@@ -1,4 +1,4 @@
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 
 public export data TraceSettings = TraceSettings {
   tracePath : String,
@@ -71,7 +71,7 @@ emit context entry = match context.traceSettings
   None => ()
   Some settings =>
     let line =
-      stringify
+      render
           (jObject [
             ("schema_version", JInt 1),
             ("session_id", JString settings.traceSession),

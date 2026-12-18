@@ -531,7 +531,8 @@ registerMethodBodyGrants gctx iface mname heads inst (ScopeId sid) =
       let ids =
         map (k => optionOr (0 - 1) (get k own)) (range 0 (listLen mg.mgNames))
       let st = gctx.graphRun.grants
-      st.gsBodies := IdMap.set sid (BodyGrantBinder mname ids) st.gsBodies.value
+      st.gsBodies :=
+        IdMap.insert sid (BodyGrantBinder mname ids) st.gsBodies.value
 
 -- The D3 channel rule is an identity intersection, not whole-type reachability:
 -- only roots constrained by this boundary's own Num obligations can survive, and

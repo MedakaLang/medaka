@@ -358,7 +358,7 @@ uniqueIndex reason pairs = go empty pairs
       if M.has key index then
         Err (NativeCallFault key reason)
       else
-        go (M.set key value index) rest
+        go (M.insert key value index) rest
 
 export
 buildNativeCalls : List NativeCallSpec ->
@@ -447,7 +447,7 @@ checkSpecs rows abi source specs = go empty specs
         shape = shape,
         argumentHeads = heads,
       }
-      map (call :: _) (go (M.set spec.key () seen) rest)
+      map (call :: _) (go (M.insert spec.key () seen) rest)
 
 export
 nativeCalls : Result NativeCallFault (List NativeCall)

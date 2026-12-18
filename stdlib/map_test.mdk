@@ -87,7 +87,7 @@ ascending n = M.fromList (map (k => (k, k)) [1..=n])
 -- pre-order differs from `ascending 13`'s, which `fromList` builds balanced.
 insertedOneByOne : Int -> M.Map Int Int
 insertedOneByOne n =
-  fold (m k => M.set k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
+  fold (m k => M.insert k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
 
 type Walker = Ref (List Int) -> M.Map Int Int -> M.Map Int Int
 
@@ -373,7 +373,7 @@ test "map Eq and Ord agree with the entry lists when equal, a prefix or a proper
         expectAll [
           sameVerdicts a (M.fromList (reverse (entries a))),
           sameVerdicts a (M.fromList (take (n / 2) (entries a))),
-          sameVerdicts a (M.set (2 * n) 0 a),
+          sameVerdicts a (M.insert (2 * n) 0 a),
           sameVerdicts a (M.fromList (take (n - 1) (entries a))),
         ])
       lockstepSizes)
@@ -384,11 +384,11 @@ test "map Eq and Ord agree with the entry lists when one value or the first key 
       (n =>
         let a = evenMap n
         expectAll [
-          sameVerdicts a (M.set (2 * (n - 1)) (-1) a),
-          sameVerdicts a (M.set (2 * (n - 1)) 1000000 a),
-          sameVerdicts a (M.set 0 (-1) a),
-          sameVerdicts a (M.set (-2) 0 (M.delete 0 a)),
-          sameVerdicts a (M.set 1 0 (M.delete 0 a)),
+          sameVerdicts a (M.insert (2 * (n - 1)) (-1) a),
+          sameVerdicts a (M.insert (2 * (n - 1)) 1000000 a),
+          sameVerdicts a (M.insert 0 (-1) a),
+          sameVerdicts a (M.insert (-2) 0 (M.delete 0 a)),
+          sameVerdicts a (M.insert 1 0 (M.delete 0 a)),
         ])
       lockstepSizes)
 
@@ -403,7 +403,7 @@ test "map Eq and Ord of empty maps" =
   ]
 
 test "map Eq and Ord of two maps of 100000 entries" =
-  let a = Q.fold (acc i => M.set i i acc) (M.fromList []) (Q.range 0 big)
+  let a = Q.fold (acc i => M.insert i i acc) (M.fromList []) (Q.range 0 big)
   let b = M.unions (tabulate big (i => M.singleton i i))
   expectAll [expectEqual a b, expectEqual Eq (compare a b)]
 
@@ -423,9 +423,9 @@ agreesAfter a b =
     && compare a b == compare (entries a) (entries b)
     && compare b a == compare (entries b) (entries a)
 
-prop "map Eq and Ord agree with the entry lists after one set" (xs : List (Int, Int)) (k : Int) (v : Int) =
+prop "map Eq and Ord agree with the entry lists after one insert" (xs : List (Int, Int)) (k : Int) (v : Int) =
   let a = M.fromList xs
-  agreesAfter a (M.set k v a)
+  agreesAfter a (M.insert k v a)
 
 prop "map Eq and Ord agree with the entry lists on a prefix" (xs : List (Int, Int)) (n : Int) =
   let a = M.fromList xs

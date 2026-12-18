@@ -17,7 +17,7 @@
 import bytes.{Bytes, decodeUtf8}
 import hex.{encode}
 import list.{reverse, sortBy}
-import map.{Map(..), has, set}
+import map.{Map(..), has, insert}
 import lib.blockstore.{BlockStore, blockStoreGet}
 import lib.car.{carEncode}
 import lib.cid.{Cid, cidToString}
@@ -91,7 +91,7 @@ dedupe ((cid, bytes) :: rest) seen acc =
   if has key seen then
     dedupe rest seen acc
   else
-    dedupe rest (set key True seen) ((cid, bytes) :: acc)
+    dedupe rest (insert key True seen) ((cid, bytes) :: acc)
 
 {- | Sorted by CID, ascending.
 

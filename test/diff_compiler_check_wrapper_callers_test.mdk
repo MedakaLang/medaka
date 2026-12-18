@@ -34,7 +34,7 @@ import string.{
   lines, split, trim, contains, startsWith, endsWith, replaceAll, unlines
 }
 import list.{nub, sort, lookup, filter}
-import regex.{Regex, Match, mustCompile, isMatch, findAll}
+import regex.{Regex, Match, compileOrPanic, isMatch, findAll}
 
 -- The live wrapper-family names. The keyed sibling `checkOneSchemeFullK`
 -- came with PR #2494 (`checkCoreMemoized` prelude key);
@@ -52,10 +52,10 @@ wrapNames = [
 ]
 
 importRe : Regex
-importRe = mustCompile "import\\s+types\\.typecheck\\."
+importRe = compileOrPanic "import\\s+types\\.typecheck\\."
 
 tokenRe : Regex
-tokenRe = mustCompile "[A-Za-z0-9_]+"
+tokenRe = compileOrPanic "[A-Za-z0-9_]+"
 
 homeRel : String
 homeRel = "compiler/types/typecheck.mdk"

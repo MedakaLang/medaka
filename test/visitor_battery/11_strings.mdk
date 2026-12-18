@@ -1,11 +1,11 @@
-import string.{toUpper, reverse, contains, replace, split, join, trim, toChars}
+import string.{toUpper, reverse, contains, replaceFirst, split, join, trim, toChars}
 
 main =
   let s = "Hello, Medaka"
   println (toUpper s)
   println (reverse s)
   println (contains "Med" s)
-  println (replace "Medaka" "World" s)
+  println (replaceFirst "Medaka" "World" s)
   println (split ", " s)
   println (join "-" ["a", "b", "c"])
   println (trim "  padded  ")

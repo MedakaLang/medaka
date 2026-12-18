@@ -1562,7 +1562,7 @@ orderOver compOf nodes g =
     M.foldRightWithKey
       (s ds acc =>
         M.foldRightWithKey
-          (d _ acc2 => M.set d (s :: optionOr [] (M.get d acc2)) acc2)
+          (d _ acc2 => M.insert d (s :: optionOr [] (M.get d acc2)) acc2)
           acc
           ds)
       empty
@@ -1571,7 +1571,7 @@ orderOver compOf nodes g =
     M.foldRightWithKey
       (s ms acc =>
         if optionOr 0 (M.get s indegree) == 0 then
-          M.set (firstOrder ms) s acc
+          M.insert (firstOrder ms) s acc
         else
           acc)
       empty
@@ -1626,7 +1626,7 @@ componentMembers : OrdMap Int ->
 componentMembers _ [] acc = acc
 componentMembers compOf (n :: rest) acc =
   let c = optionOr 0 (omLookup n.inodeName compOf)
-  componentMembers compOf rest (M.set c (n :: optionOr [] (M.get c acc)) acc)
+  componentMembers compOf rest (M.insert c (n :: optionOr [] (M.get c acc)) acc)
 
 -- Each component's set of other components it reaches.
 componentDeps : OrdMap Int ->
@@ -1639,11 +1639,11 @@ componentDeps compOf (n :: rest) acc =
   let mine =
     fold
       (s m => match omLookup m.mentionTarget compOf
-        Some d => if d == c then s else M.set d () s
+        Some d => if d == c then s else M.insert d () s
         None => s)
       (optionOr empty (M.get c acc))
       n.inodeMentions
-  componentDeps compOf rest (M.set c mine acc)
+  componentDeps compOf rest (M.insert c mine acc)
 
 firstOrder : List InitNode -> Int
 firstOrder [] = 0
@@ -1677,9 +1677,12 @@ kahn g members dependents indegree ready out = match M.minView ready
         (st d => match st
           (deg, rdy) =>
             let left = optionOr 0 (M.get d deg) - 1
-            let deg2 = M.set d left deg
+            let deg2 = M.insert d left deg
             if left == 0 then
-              (deg2, M.set (firstOrder (optionOr [] (M.get d members))) d rdy)
+              (
+                deg2,
+                M.insert (firstOrder (optionOr [] (M.get d members))) d rdy,
+              )
             else
               (deg2, rdy))
         (indegree, rest)

@@ -1,14 +1,14 @@
 running doctests in stdlib/json.mdk
-  ok   stdlib/json.mdk:51: stringify (jArray [JInt 1, JInt 2, JInt 3])
-  ok   stdlib/json.mdk:57: stringify (jArray [])
-  ok   stdlib/json.mdk:63: stringify (jObject [("a", JInt 1), ("b", JBool True)])
-  ok   stdlib/json.mdk:69: stringify (jObject [])
-  ok   stdlib/json.mdk:324: stringify (jObject [("a", JInt 1), ("b", JString "hi")])
-  ok   stdlib/json.mdk:326: stringify (JFloat 1000.0)
-  ok   stdlib/json.mdk:328: stringify (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
-  ok   stdlib/json.mdk:330: stringify (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
-  ok   stdlib/json.mdk:336: stringify JNull
-  ok   stdlib/json.mdk:338: stringify (JArray (arrayFromList [JInt 1, JBool True]))
+  ok   stdlib/json.mdk:51: render (jArray [JInt 1, JInt 2, JInt 3])
+  ok   stdlib/json.mdk:57: render (jArray [])
+  ok   stdlib/json.mdk:63: render (jObject [("a", JInt 1), ("b", JBool True)])
+  ok   stdlib/json.mdk:69: render (jObject [])
+  ok   stdlib/json.mdk:324: render (jObject [("a", JInt 1), ("b", JString "hi")])
+  ok   stdlib/json.mdk:326: render (JFloat 1000.0)
+  ok   stdlib/json.mdk:328: render (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
+  ok   stdlib/json.mdk:330: render (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
+  ok   stdlib/json.mdk:336: render JNull
+  ok   stdlib/json.mdk:338: render (JArray (arrayFromList [JInt 1, JBool True]))
   ok   stdlib/json.mdk:984: parse "[1, 2, 3]"
   ok   stdlib/json.mdk:986: parse "nope"
   ok   stdlib/json.mdk:988: parse "[1,\n 2 3]"
@@ -20,7 +20,7 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:1006: parse "\"\\uDC00\""
   ok   stdlib/json.mdk:1008: parse "1e+5"
   ok   stdlib/json.mdk:1010: parse "6.022e+23"
-  ok   stdlib/json.mdk:1012: parse (stringify (JFloat 1000000000000.0))
+  ok   stdlib/json.mdk:1012: parse (render (JFloat 1000000000000.0))
   ok   stdlib/json.mdk:1014: parse "1e+"
   ok   stdlib/json.mdk:1016: parse "1e"
   ok   stdlib/json.mdk:1066: get "b" (jObject [("a", JInt 1), ("b", JInt 2)])
@@ -53,15 +53,15 @@ running doctests in stdlib/json.mdk
   ok   stdlib/json.mdk:1287: atPath ["", "c"] (jObject [("", jObject [])])
   ok   stdlib/json.mdk:1426: pretty 2 (jObject [("a", jArray [JInt 1, JInt 2]), ("b", jObject [])])
   ok   stdlib/json.mdk:1488: parseLines "{\"a\": 1}\n\n[2,\n"
-  ok   stdlib/json.mdk:1500: stringifyLines [JInt 1, jArray [JNull]]
+  ok   stdlib/json.mdk:1500: renderLines [JInt 1, jArray [JNull]]
   ok   stdlib/json.mdk:1610: eq (parse "[1, 2]") (Ok (jArray [JInt 1, JInt 2]))
 
 stdlib/json.mdk: 56/56 passed
-Testing "parse-then-stringify round-trips a JInt" [eval] ... OK (100 tests passed)
-Testing "parse-then-stringify round-trips a JString (exercises escaping)" [eval] ... OK (100 tests passed)
-Testing "parse-then-stringify round-trips a JBool" [eval] ... OK (100 tests passed)
-Testing "parse-then-stringify round-trips an int JArray" [eval] ... OK (100 tests passed)
-Testing "parse-then-stringify round-trips a JObject" [eval] ... OK (100 tests passed)
+Testing "parse-then-render round-trips a JInt" [eval] ... OK (100 tests passed)
+Testing "parse-then-render round-trips a JString (exercises escaping)" [eval] ... OK (100 tests passed)
+Testing "parse-then-render round-trips a JBool" [eval] ... OK (100 tests passed)
+Testing "parse-then-render round-trips an int JArray" [eval] ... OK (100 tests passed)
+Testing "parse-then-render round-trips a JObject" [eval] ... OK (100 tests passed)
 Testing "asInt (JInt n) == Some n" [eval] ... OK (100 tests passed)
 Testing "asString (JString s) == Some s" [eval] ... OK (100 tests passed)
 Testing "asBool (JBool b) == Some b" [eval] ... OK (100 tests passed)

@@ -582,7 +582,7 @@ closeExistentialScope mctx (ExistentialScope opened level) t loc =
     (cell =>
       if IdMap.has (authvarId cell) inValue || authvarLevel cell < level then
         mctx.mcCells.escapedExistentialsRef :=
-          IdMap.set
+          IdMap.insert
             (authvarId cell)
             ()
             mctx.mcCells.escapedExistentialsRef.value

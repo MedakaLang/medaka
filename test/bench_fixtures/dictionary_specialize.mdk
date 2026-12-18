@@ -1,6 +1,6 @@
 -- A reachable Int lookup keeps map.get shared across two dictionary arguments.
 -- The String arms compare stdlib lookup with direct String tree descent.
-import map.{Map(..), get, has, set}
+import map.{Map(..), get, has, insert}
 
 manualGet : String -> Map String Int -> Option Int
 manualGet _ Tip = None
@@ -13,7 +13,7 @@ manualHas k (Bin _ k2 _ l r) =
   if k < k2 then manualHas k l else if k > k2 then manualHas k r else True
 
 makeMap : Int -> Map String Int -> Map String Int
-makeMap n m = if n == 0 then m else makeMap (n - 1) (set (intToString n) n m)
+makeMap n m = if n == 0 then m else makeMap (n - 1) (insert (intToString n) n m)
 
 chooseKey : Int -> String -> String -> String -> String
 chooseKey n a b c = match n % 5
@@ -94,7 +94,7 @@ loopManualHas n m a b c acc =
       (acc + boolInt (manualHas (chooseKey n a b c) m))
 
 makeIntMap : Int -> Map Int Int -> Map Int Int
-makeIntMap n m = if n == 0 then m else makeIntMap (n - 1) (set n n m)
+makeIntMap n m = if n == 0 then m else makeIntMap (n - 1) (insert n n m)
 
 loopIntGet : Int -> Map Int Int -> Int -> Int
 loopIntGet n m acc =

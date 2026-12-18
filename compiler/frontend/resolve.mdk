@@ -2117,14 +2117,13 @@ nearestAmong names n =
 -- What other languages call a container's operations, beside what this
 -- library calls them.  A row answers only for a module that exports its
 -- right-hand name, so one foreign name can have a row per spelling the
--- library uses: `add` is `insert` where a module has `insert`, and `set`
--- where it has that.
+-- library uses: `len` is `size` where a module has `size`, and `length` where
+-- it has that.
 memberAliases : List (String, String)
 memberAliases = [
-  ("insert", "set"),
-  ("put", "set"),
+  ("put", "insert"),
   ("add", "insert"),
-  ("add", "set"),
+  ("set", "insert"),
   ("lookup", "get"),
   ("find", "get"),
   ("findWithDefault", "getOr"),
@@ -2157,9 +2156,10 @@ memberAliases = [
   ("loads", "parse"),
   ("fromString", "parse"),
   ("decode", "parse"),
-  ("dumps", "stringify"),
-  ("toString", "stringify"),
-  ("encode", "stringify"),
+  ("dumps", "render"),
+  ("stringify", "render"),
+  ("toString", "render"),
+  ("encode", "render"),
   ("prettyPrint", "pretty"),
   ("field", "get"),
   ("mkdir", "mkdirAll"),
@@ -2184,6 +2184,8 @@ memberAliases = [
   ("isabs", "isAbsolute"),
   ("parent", "dirname"),
   ("name", "basename"),
+  ("replace", "replaceFirst"),
+  ("mustCompile", "compileOrPanic"),
 ]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias

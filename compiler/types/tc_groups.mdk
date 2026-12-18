@@ -187,7 +187,7 @@ import map as IdMap
 
 idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 idSetInsertAll [] m = m
-idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.set i () m)
+idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 
 -- ── value restriction (T1) ────────────────────────────────────────────────
 -- A binding RHS is *non-expansive* (a syntactic value) iff it cannot allocate a

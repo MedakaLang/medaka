@@ -31,10 +31,10 @@
    `desugar`, `parse.prescan` and `exhaust.oracle` are pinned values, not a
    claim that they are the minimum. The lint probe builds a cold stdlib index
    and indexes its isolated project; its counts move with the stdlib module set. -}
-import json.{Json(..), jArray, jObject, stringify}
+import json.{Json(..), jArray, jObject, render}
 import list.{filterMap, nub, sort}
 import string.{
-  byteLength, contains, lines, replace, split, startsWith, toInt, trim, unlines,
+  byteLength, contains, lines, replaceFirst, split, startsWith, toInt, trim, unlines,
   words
 }
 import test.{
@@ -132,7 +132,7 @@ probeRowsExitEnv name want setting args =
 -- One Content-Length-framed JSON-RPC message.
 frame : Json -> String
 frame j =
-  let body = stringify j
+  let body = render j
   "Content-Length: \{byteLength body}\r\n\r\n\{body}"
 
 rpc : String -> List (String, Json) -> Json
@@ -282,7 +282,7 @@ lspProbes dir =
           initializedMsg,
           didOpenMsg entryUri entryText,
           didOpenMsg leafUri leafText,
-          didChangeMsg leafUri (replace "= 1" "= 2" leafText),
+          didChangeMsg leafUri (replaceFirst "= 1" "= 2" leafText),
           posRequest 2 "textDocument/hover" entryUri 3 14,
         ]
         ++ tail),
@@ -710,7 +710,7 @@ test "stage_counts: project type fixes do not reparse an open import" = withScra
         dir
         "type_fixed"
         "publishDiagnostics"
-        (transcript (replace ".widht" ".width" lib))
+        (transcript (replaceFirst ".widht" ".width" lib))
     expectAll [
       badOk,
       goodOk,

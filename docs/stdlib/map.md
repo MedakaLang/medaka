@@ -146,17 +146,17 @@ The value at `k`, or `d` when the key is absent.
 
 ## Insertion
 
-### `set`
+### `insert`
 
 ```
-set : Ord k => k -> v -> Map k v -> Map k v
-set k v _
+insert : Ord k => k -> v -> Map k v -> Map k v
+insert k v _
 ```
 
 The map with `v` stored at `k`, replacing any existing value.
 
 ```medaka
-> getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+> getOr 0 2 (insert 2 99 (fromList [(1, 10), (2, 20)]))
 99
 ```
 

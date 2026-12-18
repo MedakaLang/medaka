@@ -179,7 +179,7 @@ grantOccOf gctx ev = IdMap.get (evOrdinal ev) gctx.graphRun.grants.gsOccs.value
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 setGrantOcc gctx ev occ =
   let st = gctx.graphRun.grants
-  st.gsOccs := IdMap.set (evOrdinal ev) occ st.gsOccs.value
+  st.gsOccs := IdMap.insert (evOrdinal ev) occ st.gsOccs.value
 
 -- The binding id resolve's stamp would have given this use: its top-level
 -- binder's, or 0 for an imported name.
@@ -284,7 +284,7 @@ export
 markSourceless : GraphCtx -> List Int -> Unit
 markSourceless gctx ids =
   let st = gctx.graphRun.grants
-  st.gsSourceless := fold (m i => IdMap.set i () m) st.gsSourceless.value ids
+  st.gsSourceless := fold (m i => IdMap.insert i () m) st.gsSourceless.value ids
 
 -- The binders around [sid] whose authority parameters a grant may forward,
 -- innermost first.

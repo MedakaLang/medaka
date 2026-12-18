@@ -70,7 +70,7 @@ prebuild dir = match boundedVerbSeconds 300 "sh" [
 
 -- Matches the hand-written "<target>: P/T passed" summary line for one module.
 countRe : String -> R.Regex
-countRe target = R.mustCompile "\{R.escape target}: ([0-9]+)/([0-9]+) passed"
+countRe target = R.compileOrPanic "\{R.escape target}: ([0-9]+)/([0-9]+) passed"
 
 hitCheck : String -> String -> String -> R.Match -> Expectation
 hitCheck mod eng expected m = match m.groups
@@ -209,7 +209,7 @@ ledgerPath () = underRoot "test/NATIVE-DOCTEST-EXCEPTIONS.txt"
 -- A row header is exactly two leading spaces then an uppercase/hyphen tag; the
 -- prose continuation lines are indented six spaces and never match.
 headerRe : R.Regex
-headerRe = R.mustCompile "^  [A-Z][A-Z-]*  "
+headerRe = R.compileOrPanic "^  [A-Z][A-Z-]*  "
 
 headerRows : String -> List String
 headerRows text = filter (l => R.isMatch headerRe l) (lines text)

@@ -154,7 +154,7 @@ import json.{
   Json(..),
   jObject,
   jArray,
-  stringify,
+  render,
   parse as parseJson,
   asString,
 }
@@ -1358,7 +1358,7 @@ withPreludeFields : List (String, String) -> String -> String
 withPreludeFields [] envelope = envelope
 withPreludeFields notices envelope = match parseJson envelope
   Ok (JObject pairs) =>
-    stringify
+    render
       (jObject
         (toList pairs ++ map ((field, msg) => (field, JString msg)) notices))
   _ => envelope
@@ -1392,7 +1392,7 @@ cjUnlocatedJson target code msg =
   ]
   let filesJson =
     jObject [("file", JString target), ("diagnostics", jArray [diagJson])]
-  stringify (jObject [("files", jArray [filesJson])])
+  render (jObject [("files", jArray [filesJson])])
 
 -- Drop the loc-free "Warning: …" lines the scheme dump carries, so
 -- the located re-render (emitLocatedWarnings) is the single warning surface —
@@ -2521,7 +2521,7 @@ runTestJsonCmd engines cases filterOpt target =
           props
           tests
           typecheckSkipped
-      putStrLn (stringify (cliSeedOnFailure typeError ok report))
+      putStrLn (render (cliSeedOnFailure typeError ok report))
       Ok ok
   match r
     Err e => testDie e
@@ -2727,10 +2727,7 @@ writeLibraryOutputs outDir mds =
   checkDistinctModuleNames mds
   writeLibraryPages outDir mds
   writeLibraryFile outDir "index.md" (renderIndex mds)
-  writeLibraryFile
-    outDir
-    "inventory.json"
-    (stringify (libraryInventoryJson mds))
+  writeLibraryFile outDir "inventory.json" (render (libraryInventoryJson mds))
 
 writeLibraryPages : String -> List ModuleDoc -> <IO> Unit
 writeLibraryPages _ [] = ()

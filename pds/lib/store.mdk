@@ -73,7 +73,7 @@ import bytes.{Bytes, encodeUtf8}
 import crypto.hmac.{ctEq}
 import crypto.sha256.{sha256}
 import json.{Json}
-import map.{Map(..), get, keys, set, entries, entriesFrom}
+import map.{Map(..), get, keys, insert, entries, entriesFrom}
 
 {- | One open session: the fingerprints of the access and refresh tokens it
    issued, the instant it stops verifying (seconds since the Unix epoch), past
@@ -151,7 +151,7 @@ emptyAuth = Auth None None (Sessions [] [] [])
    blob and a store of ten thousand.
 
    The version counts the successful inserts this half has taken, and exists
-   so a caller can tell two blob halves apart without walking either: `set` in
+   so a caller can tell two blob halves apart without walking either: `insert` in
    `blobHalfPut` is unconditional, so every insert that admits a blob at all
    advances the counter, and two halves sharing a counter value are two names
    for one insert sequence. It may separate halves the index cannot — the same
@@ -188,7 +188,7 @@ blobHalfPut cid declared bytes (BlobHalf blocks index total version) = do
   Ok
     (BlobHalf
       next
-      (set (cidToString cid) (cid, declared) index)
+      (insert (cidToString cid) (cid, declared) index)
       stored
       (version + 1))
 

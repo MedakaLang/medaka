@@ -87,7 +87,7 @@ finishRetained : SummarySolver c -> List EffRow -> List (SummaryFailure c)
 finishRetained solver rows =
   let retained =
     fold
-      (roots row => fold (acc id => M.set id () acc) roots (tailIds row))
+      (roots row => fold (acc id => M.insert id () acc) roots (tailIds row))
       Tip
       rows
   (closeSummaryScope
@@ -107,7 +107,7 @@ finishMonomorphic : SummarySolver c -> List EffRow -> List (SummaryFailure c)
 finishMonomorphic solver rows =
   let retained =
     fold
-      (roots row => fold (acc id => M.set id () acc) roots (tailIds row))
+      (roots row => fold (acc id => M.insert id () acc) roots (tailIds row))
       Tip
       rows
   let roles = { noScopeRoles | rlOutwardRows = retained }
@@ -127,7 +127,7 @@ finishBorrowed : SummarySolver c -> List EffRow -> List (SummaryFailure c)
 finishBorrowed solver rows =
   let cells =
     fold
-      (acc row => M.set (effvarId (tailCell row)) (tailCell row) acc)
+      (acc row => M.insert (effvarId (tailCell row)) (tailCell row) acc)
       Tip
       rows
   let retained = M.mapWithKey (_ _ => ()) cells
@@ -235,7 +235,7 @@ test "an inner scope transfers a relation over an outer signature root to its ow
   let solver = newSolver ()
   openSummaryScope solver 10 1
   let root = openTail 11
-  let protected = M.set 11 () Tip
+  let protected = M.insert 11 () Tip
   openSummaryScope solver 20 2
   recordRelation solver False "closed-slot" root pureRow
   let inner = finish solver protected
@@ -513,10 +513,10 @@ test "protected callback rows remain distinct external payload" =
   let callback = openTail 3001
   let unrelated = openTail 3002
   let protected =
-    M.set
+    M.insert
       (effvarId (tailCell callback))
       ()
-      (M.set (effvarId (tailCell unrelated)) () Tip)
+      (M.insert (effvarId (tailCell unrelated)) () Tip)
   recordBodyLower solver summary (withAudit callback)
   let failures = finish solver protected
   expectAll [
@@ -577,7 +577,7 @@ test "an inner protected callback remains external after its relation transfers 
   let outer = newSummary solver 451
   openSummaryScope solver 500 2
   let callback = openTail 5001
-  let innerProtected = M.set (effvarId (tailCell callback)) () Tip
+  let innerProtected = M.insert (effvarId (tailCell callback)) () Tip
   recordRelation solver False "inner-callback" outer (withAudit callback)
   let innerFailures = finish solver innerProtected
   recordBodyLower solver outer auditRow
@@ -603,7 +603,7 @@ test "transferred constraints retain flexible endpoints at the parent level" =
   openSummaryScope solver 700 2
   let cell = Ref (EUnbound 701 2)
   let local = EffRow [] (Some cell)
-  let protected = M.set 701 () Tip
+  let protected = M.insert 701 () Tip
   recordRelation solver False "retained" local outer
   let innerFailures = finish solver protected
   let level = match !cell
@@ -711,7 +711,7 @@ measureFanIn count owner firstId =
   (failures, length (tailIds sink), operations, allocation)
 
 -- The operation counter observes `rowFlat` visits, not balanced-map work:
--- `Map.foldWithKey`, `Map.set`, `Map.has` and `Map.size` do not call `opBump`.
+-- `Map.foldWithKey`, `Map.insert`, `Map.has` and `Map.size` do not call `opBump`.
 -- The operation assertion below therefore pins the visible graph traversal but
 -- cannot detect a propagation loop that repeatedly scans an accumulated leaf map.
 -- Allocation is the fail-capable metric for that mutation: rebuilding a persistent

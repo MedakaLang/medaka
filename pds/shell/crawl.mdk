@@ -19,7 +19,7 @@
    this call reaches asks for. -}
 
 import bytes.{Bytes, encodeUtf8}
-import json.{jObject, Json(..), stringify}
+import json.{jObject, Json(..), render}
 import lib.httpclient.{makeRequestHeader, serializeRequest}
 import shell.egress.{egressAddress, egressConnect}
 import shell.rows.{Wire}
@@ -38,7 +38,7 @@ relayPort (RelayTarget port) = port
 -- body shape (`pds/test/vectors/pds_service_auth_shape_corpus.txt`).
 requestCrawlBody : String -> Bytes
 requestCrawlBody hostname =
-  encodeUtf8 (stringify (jObject [("hostname", JString hostname)]))
+  encodeUtf8 (render (jObject [("hostname", JString hostname)]))
 
 requestCrawlBytes : RelayTarget -> String -> Result String Bytes
 requestCrawlBytes target hostname = do

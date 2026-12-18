@@ -143,7 +143,7 @@ resolveBinding state binding =
           let index = !state.captureCount
           state.captureCount := index + 1
           state.captureIndex :=
-            M.set (binding.owner, binding.slot) index !state.captureIndex
+            M.insert (binding.owner, binding.slot) index !state.captureIndex
           state.captures :=
             Capture {
                 name = binding.name,
@@ -198,7 +198,7 @@ patternNames pat = map ((name, id) => (name, binderId id)) (patBinderIds pat)
 
 extend : Scope -> List SlotBinding -> Scope
 extend =
-  fold (scope binding => M.set (binding : SlotBinding).name binding scope)
+  fold (scope binding => M.insert (binding : SlotBinding).name binding scope)
 
 bindNames : FrameState ->
   Scope ->
@@ -506,7 +506,7 @@ planGuards state scope arm start reuse guards = go scope start guards
         out,
         (GuardSite arm i, bindings) :: moreBindings,
         (ArmGuard arm i, value) :: children,
-        M.set i (bindingMap bindings) maps,
+        M.insert i (bindingMap bindings) maps,
       )
 
 planMatch : FrameState -> Scope -> CExpr -> CExpr -> List CArm -> FramedNode
@@ -556,7 +556,7 @@ planArms state scope owners start arms = go owners start arms
       let owners2 = match body
         None => owners
         Some _ =>
-          M.set
+          M.insert
             i
             ArmSlots { pattern = bindingMap bindings, guards = guardMaps }
             owners

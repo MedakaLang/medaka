@@ -571,7 +571,7 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `toLower : String -> String` — full Unicode 17.0 lowercase mapping, with the Greek final-sigma rule, so it does not distribute over `++`; ASCII input takes the primitive `stringToLower`
 - ✅ `toLowerAscii : String -> String` — the ASCII-letters-only lowercasing under its exact name; a non-ASCII codepoint passes through unchanged
 - ✅ `capitalize : String -> String` — titlecases the first character by Unicode 17.0, leaves the rest alone
-- ✅ `replace : String -> String -> String -> String` — `replace old new s` — replace the first occurrence
+- ✅ `replaceFirst : String -> String -> String -> String` — `replaceFirst old new s` — replace the first occurrence
 - ✅ `replaceAll : String -> String -> String -> String` — replace every non-overlapping occurrence
 
 ### Slicing and splitting
@@ -765,7 +765,7 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
   `Foldable (Map k)` (folds over values in ascending key order; `foldRight`
   combines from the largest key down)
-- **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
+- **Insertion:** `insert`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Folds / traversal (ascending key order):** `foldRightWithKey`, `foldWithKey`,
@@ -997,7 +997,7 @@ parser) is local.
   stays **pure** while the stored value is contiguous. Handles
   strings + escapes (`\" \\ \/ \n \t \r \b \f \uXXXX`), int/float numbers with
   exponents, nested arrays/objects, and reports a message on malformed input.
-- ✅ `stringify : Json -> String` — compact serialization. Escapes control chars,
+- ✅ `render : Json -> String` — compact serialization. Escapes control chars,
   and normalizes `floatToString`'s trailing-dot form (`1000.` → `1000.0`) so
   output is always valid JSON.
 - ✅ `jArray`/`jObject` — build from a `List` (stored as `Array`).
@@ -1394,7 +1394,7 @@ an effect label).
 | 6 hash_set | `hash_set.mdk` | M | Same as hash_map |
 | 7 io | `io.mdk` | H (`<IO>`) | Entirely host-capability; not available without the `<IO>` grant |
 | 8 vector | `vector.mdk` | M | `push`/`pop`/`set`/`swap`/`clear`/`mapInPlace` mutate in place, untracked; capacity/length queries pure |
-| 9 json | `json.mdk` | P | `parse`/`stringify` are fully pure; transiently allocates arrays but the mutation never escapes |
+| 9 json | `json.mdk` | P | `parse`/`render` are fully pure; transiently allocates arrays but the mutation never escapes |
 | 25 args | `args.mdk` | P | Fully pure; a CLI spec is data, parsing is a fold over it |
 | 10 test | `test.mdk` | P + H | `Expectation` ADT + assertion helpers are P; `run` → `<IO>` (prints results to stdout) |
 

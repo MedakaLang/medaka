@@ -149,7 +149,7 @@ notProvenLine _ _ = []
 variablesInto : FrozenAuthority ->
   Map Int FrozenVariable ->
   Map Int FrozenVariable
-variablesInto (FrozenVar v) vars = M.set v.localId v vars
+variablesInto (FrozenVar v) vars = M.insert v.localId v vars
 variablesInto (FrozenJoin members) vars =
   fold (acc m => variablesInto m acc) vars members
 variablesInto (FrozenProduct axes) vars =
@@ -226,7 +226,7 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "notProvenLine" ((PVar "policy") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "Tip")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
 (DFunDef false "notProvenLine" (PWild PWild) (EListLit))
 (DTypeSig false "variablesInto" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
-(DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
+(DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
 (DFunDef false "variablesInto" ((PCon "FrozenJoin" (PVar "members")) (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EApp (EApp (EVar "variablesInto") (EVar "m")) (EVar "acc")))) (EVar "vars")) (EVar "members")))
 (DFunDef false "variablesInto" ((PCon "FrozenProduct" (PVar "axes")) (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "variablesInto") (EApp (EVar "snd") (EVar "a"))) (EVar "acc")))) (EVar "vars")) (EVar "axes")))
 (DFunDef false "variablesInto" ((PCon "FrozenConst" PWild) (PVar "vars")) (EVar "vars"))
@@ -291,7 +291,7 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "notProvenLine" ((PVar "policy") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "Tip")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
 (DFunDef false "notProvenLine" (PWild PWild) (EListLit))
 (DTypeSig false "variablesInto" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
-(DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
+(DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
 (DFunDef false "variablesInto" ((PCon "FrozenJoin" (PVar "members")) (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EApp (EApp (EVar "variablesInto") (EVar "m")) (EVar "acc")))) (EVar "vars")) (EVar "members")))
 (DFunDef false "variablesInto" ((PCon "FrozenProduct" (PVar "axes")) (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "variablesInto") (EApp (EVar "snd") (EVar "a"))) (EVar "acc")))) (EVar "vars")) (EVar "axes")))
 (DFunDef false "variablesInto" ((PCon "FrozenConst" PWild) (PVar "vars")) (EVar "vars"))

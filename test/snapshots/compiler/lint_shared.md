@@ -24,7 +24,7 @@ import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
-import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
+import regex.{Regex, compileOrPanic, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
 import tools.lint_core.{
   Applicability(..), CommentBlock(..), Ctx(..), DirScope(..), Directive(..),
@@ -416,7 +416,7 @@ lintDisableFileRe = keywordRe "lint-disable-file"
 -- `lint-disable-lineXYZ` does NOT match `lint-disable-line`), with the
 -- remainder captured in group 1.
 keywordRe : String -> Regex
-keywordRe kw = mustCompile ("^" ++ escape kw ++ "($|[ \\t].*)$")
+keywordRe kw = compileOrPanic ("^" ++ escape kw ++ "($|[ \\t].*)$")
 
 parseDirectiveBody : Int -> String -> Option Directive
 parseDirectiveBody line s =
@@ -592,7 +592,7 @@ replaceAt n x (y :: rest) = y :: replaceAt (n - 1) x rest
 -- existence check even though the class is consuming.
 export
 wholeWordIn : String -> String -> Bool
-wholeWordIn name s = isMatch (mustCompile (wholeWordPattern name)) s
+wholeWordIn name s = isMatch (compileOrPanic (wholeWordPattern name)) s
 
 wholeWordPattern : String -> String
 wholeWordPattern name =
@@ -1388,7 +1388,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "CommentBlock" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "ProseComments" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "Binding" true) (mem "parenIfNeeded" false))))
@@ -1537,7 +1537,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "lintDisableFileRe" (TyCon "Regex"))
 (DFunDef false "lintDisableFileRe" () (EApp (EVar "keywordRe") (ELit (LString "lint-disable-file"))))
 (DTypeSig false "keywordRe" (TyFun (TyCon "String") (TyCon "Regex")))
-(DFunDef false "keywordRe" ((PVar "kw")) (EApp (EVar "mustCompile") (EBinOp "++" (EBinOp "++" (ELit (LString "^")) (EApp (EVar "escape") (EVar "kw"))) (ELit (LString "($|[ \\t].*)$")))))
+(DFunDef false "keywordRe" ((PVar "kw")) (EApp (EVar "compileOrPanic") (EBinOp "++" (EBinOp "++" (ELit (LString "^")) (EApp (EVar "escape") (EVar "kw"))) (ELit (LString "($|[ \\t].*)$")))))
 (DTypeSig false "parseDirectiveBody" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
 (DFunDef false "parseDirectiveBody" ((PVar "line") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "lint-"))) (EVar "s")) (EApp (EApp (EVar "parseDirectiveKeyword") (EVar "line")) (EVar "s")) (EVar "None")))
 (DTypeSig false "parseDirectiveKeyword" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
@@ -1592,7 +1592,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "replaceAt" ((PLit (LInt 0)) (PVar "x") (PCons PWild (PVar "rest"))) (EBinOp "::" (EVar "x") (EVar "rest")))
 (DFunDef false "replaceAt" ((PVar "n") (PVar "x") (PCons (PVar "y") (PVar "rest"))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "replaceAt") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "x")) (EVar "rest"))))
 (DTypeSig true "wholeWordIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "wholeWordIn" ((PVar "name") (PVar "s")) (EApp (EApp (EVar "isMatch") (EApp (EVar "mustCompile") (EApp (EVar "wholeWordPattern") (EVar "name")))) (EVar "s")))
+(DFunDef false "wholeWordIn" ((PVar "name") (PVar "s")) (EApp (EApp (EVar "isMatch") (EApp (EVar "compileOrPanic") (EApp (EVar "wholeWordPattern") (EVar "name")))) (EVar "s")))
 (DTypeSig false "wholeWordPattern" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wholeWordPattern" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "name"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))
 (DTypeSig true "ctorIsSingle" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -1830,7 +1830,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "CommentBlock" true) (mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "ProseComments" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Memo" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "stdlibKnowsModule" false) (mem "stdlibSigIn" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "Binding" true) (mem "parenIfNeeded" false))))
@@ -1979,7 +1979,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "lintDisableFileRe" (TyCon "Regex"))
 (DFunDef false "lintDisableFileRe" () (EApp (EVar "keywordRe") (ELit (LString "lint-disable-file"))))
 (DTypeSig false "keywordRe" (TyFun (TyCon "String") (TyCon "Regex")))
-(DFunDef false "keywordRe" ((PVar "kw")) (EApp (EVar "mustCompile") (EBinOp "++" (EBinOp "++" (ELit (LString "^")) (EApp (EVar "escape") (EVar "kw"))) (ELit (LString "($|[ \\t].*)$")))))
+(DFunDef false "keywordRe" ((PVar "kw")) (EApp (EVar "compileOrPanic") (EBinOp "++" (EBinOp "++" (ELit (LString "^")) (EApp (EVar "escape") (EVar "kw"))) (ELit (LString "($|[ \\t].*)$")))))
 (DTypeSig false "parseDirectiveBody" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
 (DFunDef false "parseDirectiveBody" ((PVar "line") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "lint-"))) (EVar "s")) (EApp (EApp (EVar "parseDirectiveKeyword") (EVar "line")) (EVar "s")) (EVar "None")))
 (DTypeSig false "parseDirectiveKeyword" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
@@ -2034,7 +2034,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "replaceAt" ((PLit (LInt 0)) (PVar "x") (PCons PWild (PVar "rest"))) (EBinOp "::" (EVar "x") (EVar "rest")))
 (DFunDef false "replaceAt" ((PVar "n") (PVar "x") (PCons (PVar "y") (PVar "rest"))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "replaceAt") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "x")) (EVar "rest"))))
 (DTypeSig true "wholeWordIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "wholeWordIn" ((PVar "name") (PVar "s")) (EApp (EApp (EVar "isMatch") (EApp (EVar "mustCompile") (EApp (EVar "wholeWordPattern") (EVar "name")))) (EVar "s")))
+(DFunDef false "wholeWordIn" ((PVar "name") (PVar "s")) (EApp (EApp (EVar "isMatch") (EApp (EVar "compileOrPanic") (EApp (EVar "wholeWordPattern") (EVar "name")))) (EVar "s")))
 (DTypeSig false "wholeWordPattern" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wholeWordPattern" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "name"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))
 (DTypeSig true "ctorIsSingle" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Bool"))))

@@ -19,7 +19,7 @@ import bytes as B
 import bytes.{Bytes}
 import hex.{encode}
 import list.{reverse, sortBy}
-import map.{Map(..), get, has, set, size}
+import map.{Map(..), get, has, insert, size}
 import set.{Set}
 import set as Set
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidToBytes}
@@ -787,7 +787,7 @@ validateBlockRows ((cid, bytes) :: rest) index =
   else if not (cidEqual cid (cidForDagCbor bytes)) then
     Err "mst: node block CID does not match bytes"
   else
-    validateBlockRows rest (set key bytes index)
+    validateBlockRows rest (insert key bytes index)
 
 nodeDepth : DecodedNode -> Int
 nodeDepth (DecodedNode _ []) = 0

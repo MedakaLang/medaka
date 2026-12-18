@@ -29,11 +29,11 @@ indexInline rows = go rows empty
         if M.has name index then
           Err (DuplicateInline name)
         else
-          go rest (M.set name row.ordinal index)
+          go rest (M.insert name row.ordinal index)
 
 aliasEntry : M.Map String Int -> (String, String) -> M.Map String Int
 aliasEntry index (alias, owner) = match M.get owner index
-  Some ordinal => M.set alias ordinal index
+  Some ordinal => M.insert alias ordinal index
   None => index
 
 checkOrdinals : List OpcodeRow -> Result VmExternFault Unit
@@ -46,7 +46,7 @@ checkOrdinals rows = go rows empty
       else if M.has row.ordinal seen then
         Err (DuplicateOpcode row.ordinal)
       else
-        go rest (M.set row.ordinal () seen)
+        go rest (M.insert row.ordinal () seen)
 
 lowering : M.Map String Int -> ExternRow -> Result VmExternFault VmLowering
 lowering opcodes row = match rowLlvm row
@@ -73,7 +73,7 @@ indexRows opcodes rows = go rows empty
         Err (DuplicateExtern name)
       else do
         selected <- lowering opcodes row
-        go rest (M.set name selected index)
+        go rest (M.insert name selected index)
 
 checkInlineOwners : M.Map String VmLowering ->
   List String ->

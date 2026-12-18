@@ -1367,7 +1367,7 @@ memberOfIds mctx members =
     (fold
       ((owners, k) m => (
         fold
-          (acc i => if IdMap.has i acc then acc else IdMap.set i k acc)
+          (acc i => if IdMap.has i acc then acc else IdMap.insert i k acc)
           owners
           (liveVarIdsOf mctx m),
         k + 1,
@@ -1687,7 +1687,7 @@ processSCC outer sigs grouped0 members =
     fold
       (roots member =>
         IdMap.foldWithKey
-          (acc id _ => IdMap.set id () acc)
+          (acc id _ => IdMap.insert id () acc)
           roots
           member.smDeclaredRoots.value)
       savedRigidEffects
@@ -1696,7 +1696,7 @@ processSCC outer sigs grouped0 members =
     fold
       (roots member =>
         IdMap.foldWithKey
-          (acc id _ => IdMap.set id () acc)
+          (acc id _ => IdMap.insert id () acc)
           roots
           member.smDeclaredAuths.value)
       savedRigidAuths

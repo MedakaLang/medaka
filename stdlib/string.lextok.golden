@@ -2324,7 +2324,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "replace"
+IDENT "replaceFirst"
 COLON
 UPPER "String"
 ARROW
@@ -2334,38 +2334,22 @@ UPPER "String"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "replace"
+IDENT "replaceFirst"
 IDENT "old"
 IDENT "new"
 IDENT "s"
 EQUAL
+INDENT
 IF
 IDENT "old"
 EQ_EQ
 STRING ""
 THEN
+INDENT
 IDENT "s"
+NEWLINE
+DEDENT
 ELSE
-IDENT "replaceFirst"
-IDENT "old"
-IDENT "new"
-IDENT "s"
-NEWLINE
-IDENT "replaceFirst"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "replaceFirst"
-IDENT "old"
-IDENT "new"
-IDENT "s"
-EQUAL
 MATCH
 IDENT "indexOf"
 IDENT "old"
@@ -2386,6 +2370,8 @@ IDENT "old"
 RPAREN
 IDENT "new"
 IDENT "s"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

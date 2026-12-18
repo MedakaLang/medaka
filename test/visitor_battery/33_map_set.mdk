@@ -1,10 +1,10 @@
-import map.{Map, get, set, keys, size}
+import map.{Map, get, insert, keys, size}
 import set.{Set, has}
 import set as S
 
 main =
   let m = Map { "a" => 1, "b" => 2 }
-  let m2 = set "c" 3 m
+  let m2 = insert "c" 3 m
   println (get "c" m2)
   println (get "z" m2)
   println (keys m2)

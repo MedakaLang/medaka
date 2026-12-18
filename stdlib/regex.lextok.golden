@@ -8453,13 +8453,13 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 COLON
 UPPER "String"
 ARROW
 UPPER "Regex"
 NEWLINE
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 IDENT "pattern"
 EQUAL
 MATCH
@@ -9782,7 +9782,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "replace"
+IDENT "replaceFirst"
 COLON
 UPPER "Regex"
 ARROW
@@ -9792,7 +9792,7 @@ UPPER "String"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "replace"
+IDENT "replaceFirst"
 IDENT "re"
 IDENT "repl"
 IDENT "s"
@@ -10423,7 +10423,7 @@ EQUAL
 INDENT
 IDENT "isFullMatch"
 LPAREN
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 LPAREN
 IDENT "escape"
 IDENT "s"
@@ -10462,7 +10462,7 @@ UPPER "Regex"
 NEWLINE
 IDENT "commaRe"
 EQUAL
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 STRING ","
 NEWLINE
 IDENT "intersperseComma"
@@ -10519,7 +10519,7 @@ IDENT "spansOrdered"
 LPAREN
 IDENT "findAll"
 LPAREN
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 STRING "[a-z]+|."
 RPAREN
 IDENT "s"

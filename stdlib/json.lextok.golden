@@ -989,7 +989,7 @@ UPPER "List"
 UPPER "String"
 RPAREN
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 COLON
 UPPER "Json"
 ARROW
@@ -999,7 +999,7 @@ ARROW
 UPPER "List"
 UPPER "String"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 UPPER "JNull"
 IDENT "acc"
 EQUAL
@@ -1007,7 +1007,7 @@ STRING "null"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JBool"
 UPPER "True"
@@ -1018,7 +1018,7 @@ STRING "true"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JBool"
 UPPER "False"
@@ -1029,7 +1029,7 @@ STRING "false"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JInt"
 IDENT "n"
@@ -1041,7 +1041,7 @@ IDENT "n"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JFloat"
 IDENT "f"
@@ -1053,7 +1053,7 @@ IDENT "f"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JString"
 IDENT "s"
@@ -1065,7 +1065,7 @@ IDENT "s"
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JArray"
 IDENT "arr"
@@ -1106,7 +1106,7 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 UPPER "JObject"
 IDENT "pairs"
@@ -1403,7 +1403,7 @@ PLUS
 INT 1
 RPAREN
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -1563,7 +1563,7 @@ PLUS
 INT 1
 RPAREN
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 IDENT "snd"
 IDENT "p"
@@ -1645,7 +1645,7 @@ IDENT "k"
 EQUAL
 IDENT "writeResume"
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 IDENT "j"
 IDENT "acc"
 RPAREN
@@ -1675,20 +1675,20 @@ IDENT "acc"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "stringify"
+IDENT "render"
 COLON
 UPPER "Json"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 EQUAL
 IDENT "stringConcat"
 LPAREN
 IDENT "reverseWide"
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 IDENT "j"
 LBRACKET
 RBRACKET
@@ -6212,7 +6212,7 @@ UPPER "String"
 UPPER "Json"
 NEWLINE
 IDENT "parseTop"
-IDENT "render"
+IDENT "showFault"
 IDENT "arr"
 EQUAL
 MATCH
@@ -6229,7 +6229,7 @@ IDENT "fault"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "render"
+IDENT "showFault"
 IDENT "fault"
 RPAREN
 NEWLINE
@@ -6241,7 +6241,7 @@ IDENT "j"
 RPAREN
 FAT_ARROW
 IDENT "ensureEnd"
-IDENT "render"
+IDENT "showFault"
 IDENT "arr"
 LPAREN
 IDENT "skipWs"
@@ -6272,7 +6272,7 @@ UPPER "String"
 UPPER "Json"
 NEWLINE
 IDENT "ensureEnd"
-IDENT "render"
+IDENT "showFault"
 IDENT "arr"
 IDENT "j"
 IDENT "v"
@@ -6291,7 +6291,7 @@ IDENT "otherwise"
 EQUAL
 UPPER "Err"
 LPAREN
-IDENT "render"
+IDENT "showFault"
 LPAREN
 UPPER "Fault"
 IDENT "j"
@@ -7453,7 +7453,7 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "stringifyInto"
+IDENT "renderInto"
 IDENT "j"
 IDENT "acc"
 NEWLINE
@@ -7680,7 +7680,7 @@ MINUS
 INT 1
 RPAREN
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 IDENT "j"
 IDENT "acc"
 RPAREN
@@ -7836,7 +7836,7 @@ INDENT
 LET
 IDENT "next"
 EQUAL
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -8082,7 +8082,7 @@ PLUS
 INT 1
 RPAREN
 LPAREN
-IDENT "stringifyInto"
+IDENT "renderInto"
 LPAREN
 IDENT "snd"
 IDENT "p"
@@ -8553,25 +8553,25 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "stringifyLines"
+IDENT "renderLines"
 COLON
 UPPER "List"
 UPPER "Json"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "stringifyLines"
+IDENT "renderLines"
 IDENT "js"
 EQUAL
 INDENT
-IDENT "stringifyLinesGo"
+IDENT "renderLinesGo"
 IDENT "js"
 LBRACKET
 RBRACKET
 IDENT "itemChunk"
 PIPE_RIGHT
 IDENT "wideFinish"
-IDENT "stringifyLinesStep"
+IDENT "renderLinesStep"
 PIPE_RIGHT
 IDENT "reverseWide"
 PIPE_RIGHT
@@ -8579,7 +8579,7 @@ IDENT "stringConcat"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stringifyLinesStep"
+IDENT "renderLinesStep"
 COLON
 LPAREN
 UPPER "List"
@@ -8605,19 +8605,19 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stringifyLinesStep"
+IDENT "renderLinesStep"
 LPAREN
 IDENT "js"
 COMMA
 IDENT "acc"
 RPAREN
 EQUAL
-IDENT "stringifyLinesGo"
+IDENT "renderLinesGo"
 IDENT "js"
 IDENT "acc"
 IDENT "itemChunk"
 NEWLINE
-IDENT "stringifyLinesGo"
+IDENT "renderLinesGo"
 COLON
 UPPER "List"
 UPPER "Json"
@@ -8645,7 +8645,7 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stringifyLinesGo"
+IDENT "renderLinesGo"
 IDENT "js"
 IDENT "acc"
 IDENT "k"
@@ -8678,12 +8678,12 @@ IDENT "j"
 CONS
 IDENT "rest"
 FAT_ARROW
-IDENT "stringifyLinesGo"
+IDENT "renderLinesGo"
 IDENT "rest"
 LPAREN
 STRING "\n"
 CONS
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 CONS
 IDENT "acc"
@@ -9407,7 +9407,7 @@ INDENT
 IDENT "debug"
 IDENT "j"
 EQUAL
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 NEWLINE
 DEDENT
@@ -9421,13 +9421,13 @@ INDENT
 IDENT "display"
 IDENT "j"
 EQUAL
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "parse-then-stringify round-trips a JInt"
+STRING "parse-then-render round-trips a JInt"
 LPAREN
 IDENT "n"
 COLON
@@ -9437,7 +9437,7 @@ EQUAL
 INDENT
 IDENT "parse"
 LPAREN
-IDENT "stringify"
+IDENT "render"
 LPAREN
 UPPER "JInt"
 IDENT "n"
@@ -9453,7 +9453,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "parse-then-stringify round-trips a JString (exercises escaping)"
+STRING "parse-then-render round-trips a JString (exercises escaping)"
 LPAREN
 IDENT "s"
 COLON
@@ -9463,7 +9463,7 @@ EQUAL
 INDENT
 IDENT "parse"
 LPAREN
-IDENT "stringify"
+IDENT "render"
 LPAREN
 UPPER "JString"
 IDENT "s"
@@ -9479,7 +9479,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "parse-then-stringify round-trips a JBool"
+STRING "parse-then-render round-trips a JBool"
 LPAREN
 IDENT "b"
 COLON
@@ -9489,7 +9489,7 @@ EQUAL
 INDENT
 IDENT "parse"
 LPAREN
-IDENT "stringify"
+IDENT "render"
 LPAREN
 UPPER "JBool"
 IDENT "b"
@@ -9505,7 +9505,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "parse-then-stringify round-trips an int JArray"
+STRING "parse-then-render round-trips an int JArray"
 LPAREN
 IDENT "xs"
 COLON
@@ -9526,7 +9526,7 @@ RPAREN
 NEWLINE
 IDENT "parse"
 LPAREN
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 RPAREN
 EQ_EQ
@@ -9536,7 +9536,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "parse-then-stringify round-trips a JObject"
+STRING "parse-then-render round-trips a JObject"
 LPAREN
 IDENT "xs"
 COLON
@@ -9567,7 +9567,7 @@ RPAREN
 NEWLINE
 IDENT "parse"
 LPAREN
-IDENT "stringify"
+IDENT "render"
 IDENT "j"
 RPAREN
 EQ_EQ

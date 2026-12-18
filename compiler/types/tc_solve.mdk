@@ -1614,7 +1614,7 @@ fileDeterminedRow mctx row (first :: rest) = match normalize first
     let filed = optionOr [] (IdMap.get (tyvarId cell) table)
     let entry = (row, map normalize (first :: rest))
     mctx.mcCells.determinedRowsRef :=
-      IdMap.set (tyvarId cell) (entry :: filed) table
+      IdMap.insert (tyvarId cell) (entry :: filed) table
   _ => ()
 
 -- Files every commit again under the variable now heading its goal.  A later group
@@ -1661,7 +1661,7 @@ goalWindowOf gctx obls =
   let goals = indexed obls
   GoalWindow {
     gwGoals = goals,
-    gwByIndex = fold (m (i, o) => IdMap.set i o m) Tip goals,
+    gwByIndex = fold (m (i, o) => IdMap.insert i o m) Tip goals,
     gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Tip goals),
   }
 
@@ -1672,7 +1672,7 @@ fileGoal : GraphCtx ->
   Map Int (List Int)
 fileGoal gctx i o byVar =
   fold
-    (m id => IdMap.set id (i :: optionOr [] (IdMap.get id m)) m)
+    (m id => IdMap.insert id (i :: optionOr [] (IdMap.get id m)) m)
     byVar
     (dedupI (flatMap monoUnboundIds (uOblArgs gctx o)))
 

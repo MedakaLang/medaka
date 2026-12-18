@@ -39,7 +39,7 @@ import test.{
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
-import string.{words, toInt, join, contains, replace, lines, endsWith}
+import string.{words, toInt, join, contains, replaceFirst, lines, endsWith}
 import list.{drop, elemIndex, findIndex}
 
 runtimeTypeDecl : Decl -> Bool
@@ -1449,7 +1449,7 @@ nativeCallbacks : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 nativeCallbacks opt dir =
   let ir =
-    replace
+    replaceFirst
         "@mdk_program_main("
         "@unused_program_main("
         (llOf callbackNativeSource)
@@ -1554,7 +1554,7 @@ prepareLibraryNative dir = do
         ((name, target) =>
           callbackWrapper name (mangledName "callback_native" target) 1)
         entries)
-  let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
+  let renamed = replaceFirst "@mdk_program_main(" "@unused_program_main(" ir
   _ <- writeFile (dir ++ "/native.ll") "\{renamed}\n\{wrappers}"
   Ok ()
 
@@ -1831,7 +1831,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
           cp
           (buildEmitPlan VmBackend PreludeFreeRuntime cp))
       entry <- writeProbeObject dir object
-      let renamed = replace "@mdk_program_main(" "@unused_program_main(" ir
+      let renamed = replaceFirst "@mdk_program_main(" "@unused_program_main(" ir
       let wrappers = join "\n" [
         bridgeWrapper "raw_step" (mangledName "sample" "nativeStep"),
         bridgeWrapper "raw_wide" (mangledName "sample" "nativeWide"),
@@ -1923,7 +1923,7 @@ nativeStaticCallbacks opt dir =
     else
       Err "native tuple was not emitted as static data"
     let ir =
-      replace "@mdk_program_main(" "@unused_program_main(" text
+      replaceFirst "@mdk_program_main(" "@unused_program_main(" text
         ++ callbackWrapper "native_tuple" (mangledName "sample" "nativeTuple") 1
         ++ callbackWrapper
           "native_control"
@@ -2034,7 +2034,7 @@ buildNativeHalf opt dir driver cp = do
     cp
   _ <- writeFile
     (dir ++ "/native.ll")
-    (replace "@mdk_program_main(" "@unused_program_main(" text)
+    (replaceFirst "@mdk_program_main(" "@unused_program_main(" text)
   buildProbeSources dir opt "\{medakaRoot ()}/test/vm/\{driver}" [
     "-Wno-override-module",
     dir ++ "/native.ll",

@@ -20,7 +20,7 @@ import map as M
 import set as S
 import string.{
   capitalize, countOccurrences, endsWith, fromChars, split, toChars,
-  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replace, startsWith,
+  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replaceFirst, startsWith,
   stripPrefix, stripSuffix, trim, trimLeft, unlines, words, indexOf, isDigit,
   toInt
 }
@@ -83,7 +83,7 @@ modId root path =
   let rel = match stripPrefix "\{root}/" path
     Some r => r
     None => path
-  replace "/" "." (replace ".mdk" "" rel)
+  replaceFirst "/" "." (replaceFirst ".mdk" "" rel)
 
 -- A column-0 line that is neither blank, indented, nor a `--` comment.
 isColZero : String -> Bool
@@ -796,7 +796,7 @@ hasContextToken ts = any (t => elem t contextTypes) ts
 -- [sig] with every allowed `Ref` spelling removed, then any `Ref` left over.
 hasDisallowedRef : String -> Bool
 hasDisallowedRef sig =
-  allowedRefs |> fold (acc r => replace r "" acc) sig |> sigTokens |> elem "Ref"
+  allowedRefs |> fold (acc r => replaceFirst r "" acc) sig |> sigTokens |> elem "Ref"
 
 diagTextSigs : Unit -> <IO> List (String, String)
 diagTextSigs () = topSigs (linesFor "types.tc_diag_text" (loadModules ()))
@@ -1232,8 +1232,8 @@ moduleBodies ls =
     (acc (n, d, rev) =>
       let b = segBody rev
       match M.get n acc
-        None => M.set n (b, d || fileExempt) acc
-        Some (ob, od) => M.set n ("\{ob}\n\{b}", od || d || fileExempt) acc)
+        None => M.insert n (b, d || fileExempt) acc
+        Some (ob, od) => M.insert n ("\{ob}\n\{b}", od || d || fileExempt) acc)
     (M.fromList [])
     (segmentLines ls)
 
@@ -1281,8 +1281,8 @@ definitionIndex mods =
             || startsWith "type " n then
             a
           else match M.get n a
-            None => M.set n [(m, b, d)] a
-            Some rows => M.set n ((m, b, d) :: rows) a)
+            None => M.insert n [(m, b, d)] a
+            Some rows => M.insert n ((m, b, d) :: rows) a)
         acc
         (M.entries (moduleBodies ls)))
     (M.fromList [])
@@ -1311,7 +1311,7 @@ rowBody (_, b, _) = b
 topCount : List String -> Int
 topCount bodies =
   let counts =
-    fold (acc b => M.set b (M.getOr 0 b acc + 1) acc) (M.fromList []) bodies
+    fold (acc b => M.insert b (M.getOr 0 b acc + 1) acc) (M.fromList []) bodies
   fold max 0 (M.values counts)
 
 test "arch_boundaries: llvm/wasm twins match twins.golden" =
@@ -1868,7 +1868,7 @@ layerRowId : String -> Option String
 layerRowId l = match split " | " l
   first :: cell :: _ if startsWith "| " first
     && startsWith "`types/" cell => match split "`" cell
-    _ :: path :: _ => Some (replace "/" "." (replace ".mdk" "" path))
+    _ :: path :: _ => Some (replaceFirst "/" "." (replaceFirst ".mdk" "" path))
     _ => None
   _ => None
 

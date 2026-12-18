@@ -16,4 +16,4 @@ main =
   println (lookupIn 1 mine)
   println (display (sizeOf mine))
   println (lookupIn 3 built)
-  println (display (sizeOf (M.set 99 "x" built)))
+  println (display (sizeOf (M.insert 99 "x" built)))

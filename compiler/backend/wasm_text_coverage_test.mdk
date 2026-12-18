@@ -9,7 +9,7 @@ import backend.wasm_symbols.{
 }
 import support.diag_codes.{codeText}
 import support.symbol_origin.{SymbolOrigin(..)}
-import string.{replace, repeat}
+import string.{replaceFirst, repeat}
 import test.{
   Expectation, expectAll, expectEqual, expectEach, expectErrContains,
   expectOkThen, expectLessThan, expectGreaterThan, fail
@@ -147,9 +147,9 @@ test "Wasm forged, malformed, nested and edited receipts refuse" = withCall
                 (moduleText changed))),
         ))
         [
-          ("changed name", replace "$f" "$g" fragment),
-          ("forged id", replace "W0:" "W99:" fragment),
-          ("nested", replace "call" fragment fragment),
+          ("changed name", replaceFirst "$f" "$g" fragment),
+          ("forged id", replaceFirst "W0:" "W99:" fragment),
+          ("nested", replaceFirst "call" fragment fragment),
           ("truncated", stringSlice 0 (stringLength fragment - 1) fragment),
           ("wrong form", "return_" ++ fragment),
           ("token continuation", fragment ++ "suffix"),
@@ -227,7 +227,7 @@ test "Wasm actual type, global, data and element inventory closes named uses" =
                   ClosedOutput
                   reg
                   emptyCoverage
-                  (replace needle "" dependencyText))),
+                  (replaceFirst needle "" dependencyText))),
           ))
           [
             ("dropped type", "(type $T (struct))"),
@@ -241,7 +241,7 @@ test "Wasm actual type, global, data and element inventory closes named uses" =
             ClosedOutput
             reg
             emptyCoverage
-            (replace "(elem declare func $f)" "" dependencyText))),
+            (replaceFirst "(elem declare func $f)" "" dependencyText))),
       expectErrContains
         "E-PHYS-UNDEFINED"
         (codes
@@ -249,7 +249,10 @@ test "Wasm actual type, global, data and element inventory closes named uses" =
             ClosedOutput
             reg
             emptyCoverage
-            (replace "global.get $g" "global.get $unknown" dependencyText))),
+            (replaceFirst
+              "global.get $g"
+              "global.get $unknown"
+              dependencyText))),
     ])
     dependencyRegistry
 
@@ -395,7 +398,7 @@ test "Wasm receipted host call refuses a substituted local body" =
               "E-PHYS-SHAPE"
               (codes (finishCheckedText ClosedOutput next coverage local)),
             expectEqual
-              (Ok (replace fragment "call $host" imported))
+              (Ok (replaceFirst fragment "call $host" imported))
               (codes (finishCheckedText ClosedOutput next coverage imported)),
           ])
         (checkedCall reg False "host" 0 at emptyCoverage))

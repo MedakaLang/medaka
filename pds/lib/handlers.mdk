@@ -131,9 +131,9 @@ import http.{
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex as Hex
-import json.{Json(..), jArray, jObject, get, stringify}
+import json.{Json(..), jArray, jObject, get, render}
 import list.{last, take}
-import regex.{Regex, isMatch, mustCompile}
+import regex.{Regex, isMatch, compileOrPanic}
 import string.{
   endsWith,
   equalsIgnoreCaseAscii,
@@ -437,7 +437,7 @@ blobOkResponse contentType body =
 export
 jsonOkResponse : Json -> Response
 jsonOkResponse value =
-  bytesOkResponse "application/json" (encodeUtf8 (stringify value))
+  bytesOkResponse "application/json" (encodeUtf8 (render value))
 
 -- ── request-field admission ─────────────────────────────────────────────────
 
@@ -1968,13 +1968,13 @@ disallowedHandleTlds = [
    is lost. `\b` is ASCII in both dialects. -}
 explicitSlurPatterns : List Regex
 explicitSlurPatterns = [
-  mustCompile "\\bch[il1]nks?\\b",
-  mustCompile "\\bc[o0]{2}ns?\\b",
-  mustCompile "\\bf[a4]g{1,2}([eilo013]t{1,2}(ry|r[il1][e3])?)?s?\\b",
-  mustCompile "\\bk[ily1]k[e3](ry|r[il1][e3])?s*\\b",
-  mustCompile "\\bn[ailo14][gq]{2}(l[e3]t|[ae3]r?|n[o0][gq]|[a4]?)?s?\\b",
-  mustCompile "n[ailo14][gq]{2}(l[e3]t|[e3]r)s?",
-  mustCompile "\\btr[a4]+n{1,2}([il1][e3]|y|[e3]r)s?\\b",
+  compileOrPanic "\\bch[il1]nks?\\b",
+  compileOrPanic "\\bc[o0]{2}ns?\\b",
+  compileOrPanic "\\bf[a4]g{1,2}([eilo013]t{1,2}(ry|r[il1][e3])?)?s?\\b",
+  compileOrPanic "\\bk[ily1]k[e3](ry|r[il1][e3])?s*\\b",
+  compileOrPanic "\\bn[ailo14][gq]{2}(l[e3]t|[ae3]r?|n[o0][gq]|[a4]?)?s?\\b",
+  compileOrPanic "n[ailo14][gq]{2}(l[e3]t|[e3]r)s?",
+  compileOrPanic "\\btr[a4]+n{1,2}([il1][e3]|y|[e3]r)s?\\b",
 ]
 
 {- | The reference's test: any pattern matches the handle, or the handle with

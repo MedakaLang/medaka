@@ -56,7 +56,7 @@ import frontend.parser.{parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, last, sort}
 import path.{dirname, stem}
-import json.{Json(..), stringify, get as jsonGet}
+import json.{Json(..), render, get as jsonGet}
 import string.{contains, endsWith, indexOf, lines, split, trim, unlines}
 import test.{
   Expectation, expectOk, expectAll, expectEach, expectEqual, expectFalse,
@@ -1612,15 +1612,13 @@ test "a file's JSON diagnostics render as each diagnostic rendered alone" =
   expectAll [
     expectEqual
       (Some
-        (stringify (JArray (arrayFromList (map (cjDiagnostic "m" src) diags)))))
-      (map stringify (jsonGet "diagnostics" (cjFileEntry "m" src diags))),
+        (render (JArray (arrayFromList (map (cjDiagnostic "m" src) diags)))))
+      (map render (jsonGet "diagnostics" (cjFileEntry "m" src diags))),
     expectEqual
       (Some
-        (stringify
+        (render
           (JArray (arrayFromList (map (cjDiagnostic "m" src) (drop 3 diags))))))
-      (map
-        stringify
-        (jsonGet "diagnostics" (cjFileEntry "m" src (drop 3 diags)))),
+      (map render (jsonGet "diagnostics" (cjFileEntry "m" src (drop 3 diags)))),
   ]
 
 -- ── a guard `otherwise` is the prelude's unless the module binds the name ──

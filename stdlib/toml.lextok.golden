@@ -25,7 +25,7 @@ IDENT "has"
 COMMA
 IDENT "insertWith"
 COMMA
-IDENT "set"
+IDENT "insert"
 RBRACE
 NEWLINE
 IMPORT
@@ -5609,7 +5609,7 @@ EQUAL
 IDENT "keyLines"
 IDENT "rest"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "name"
 IDENT "ln"
 IDENT "seen"
@@ -5847,7 +5847,7 @@ FAT_ARROW
 IDENT "firstRepeat"
 IDENT "rest"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "name"
 IDENT "ln"
 IDENT "seen"
@@ -5957,7 +5957,7 @@ FAT_ARROW
 IDENT "repeatedTable"
 IDENT "rest"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "name"
 IDENT "ln"
 IDENT "tables"
@@ -6011,7 +6011,7 @@ IDENT "arrays"
 THEN
 IDENT "arrays"
 ELSE
-IDENT "set"
+IDENT "insert"
 IDENT "name"
 IDENT "ln"
 IDENT "arrays"

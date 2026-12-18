@@ -892,11 +892,11 @@ one character can become several, as `ß` does.
 "ǅungla"
 ```
 
-### `replace`
+### `replaceFirst`
 
 ```
-replace : String -> String -> String -> String
-replace old new s
+replaceFirst : String -> String -> String -> String
+replaceFirst old new s
 ```
 
 The string with the first occurrence of `old` replaced by `new`.
@@ -904,7 +904,7 @@ The string with the first occurrence of `old` replaced by `new`.
 Unchanged when `old` is absent or empty.
 
 ```medaka
-> replace "l" "L" "hello"
+> replaceFirst "l" "L" "hello"
 "heLlo"
 ```
 

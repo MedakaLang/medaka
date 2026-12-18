@@ -202,7 +202,8 @@ collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
   ALink _ _ target => collect (target :: rest) (Parts consts tuples vars)
-  AUnbound id _ _ _ _ => collect rest (Parts consts tuples (M.set id cell vars))
+  AUnbound id _ _ _ _ =>
+    collect rest (Parts consts tuples (M.insert id cell vars))
 collect ((AJoin ms) :: rest) parts = collect (ms ++ rest) parts
 collect ((AProduct axes) :: rest) (Parts consts tuples vars) =
   match productTerm axes

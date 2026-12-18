@@ -18,7 +18,7 @@ import test.{Expectation, expectAll, expectEqualText, fail, pass}
 import fs.{mkdirAll}
 import io.{runVerb}
 import string.{
-  startsWith, contains, lines, stripPrefix, split, join, drop, replace
+  startsWith, contains, lines, stripPrefix, split, join, drop, replaceFirst
 }
 
 apiWitnessSource : String
@@ -67,13 +67,13 @@ typedApiCheck () = withScratchDir (dir => match runVerb "sh" [
       writeFile (dir ++ "/witness.mdk") apiWitnessSource,
       writeFile
         (dir ++ "/bad_argument.mdk")
-        (replace
+        (replaceFirst
           "normalApiWitness input plan core"
           "normalApiWitness 42 plan core"
           apiWitnessSource),
       writeFile
         (dir ++ "/bad_payload.mdk")
-        (replace
+        (replaceFirst
           "Result (List SymbolDefect) (List String)"
           "Result (List SymbolDefect) Int"
           apiWitnessSource),

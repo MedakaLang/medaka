@@ -49,7 +49,7 @@ layout items = go 0 items empty empty
       else if M.has label labels then
         Err (DuplicateLabel label)
       else
-        go at rest (M.set label at labels) starts
+        go at rest (M.insert label at labels) starts
     go at ((Emit opcode operands) :: rest) labels starts = match opcodeAt opcode
       None => Err (InvalidOpcode at opcode)
       Some row =>
@@ -61,7 +61,7 @@ layout items = go 0 items empty empty
         else if next > 4294967295 then
           Err CodeTooLarge
         else
-          go next rest labels (M.set at () starts)
+          go next rest labels (M.insert at () starts)
 
 labelOffset : Layout -> Int -> Result AssemblyFault Int
 labelOffset positions label =

@@ -276,7 +276,7 @@ foreignMemberGraph = [
     "kv",
     desugar
       (parse
-        "export\nset : Int -> Int\nset n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
+        "export\ninsert : Int -> Int\ninsert n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
   ),
   (
     "bag",
@@ -286,7 +286,7 @@ foreignMemberGraph = [
     "entry",
     desugar
       (parse
-        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.insert (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
+        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.put (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
   ),
 ]
 
@@ -295,10 +295,10 @@ test "a module member named as another language names it is answered with this l
     [
       "module `kv` has no export `lookup`\n  help: did you mean `get`?",
       "unbound variable `B.add`: module `bag` has no export `add`\n  help: did you mean `B.insert`?",
-      "unbound variable `K.add`: module `kv` has no export `add`\n  help: did you mean `K.set`?",
+      "unbound variable `K.add`: module `kv` has no export `add`\n  help: did you mean `K.insert`?",
       "unbound variable `K.frobnicate`: module `kv` has no export `frobnicate`",
-      "unbound variable `K.insert`: module `kv` has no export `insert`\n  help: did you mean `K.set`?",
       "unbound variable `K.member`: module `kv` has no export `member`\n  help: did you mean `K.has`?",
+      "unbound variable `K.put`: module `kv` has no export `put`\n  help: did you mean `K.insert`?",
       "unbound variable `K.remove`: module `kv` has no export `remove`\n  help: did you mean `K.delete`?",
       "unbound variable `K.toList`: module `kv` has no export `toList`\n  help: did you mean `K.entries`?",
     ]

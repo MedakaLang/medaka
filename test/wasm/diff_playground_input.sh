@@ -404,13 +404,13 @@ EOF2
 printf '%s\n' 'Some 5' 'None' 'Ok 21' 'Err (not a number: forty)' '0' > "$WORK/expected"
 check_imports_program option-result
 cat > "$WORK/input.mdk" <<'EOF2'
-import json.{parse, stringify, get, asInt, asString}
+import json.{parse, render, get, asInt, asString}
 
 main =
   match parse "{\"name\": \"medaka\", \"stars\": 3, \"tags\": [\"fp\", \"effects\"]}"
     Err e => println "parse error: \{e}"
     Ok j =>
-      println (stringify j)
+      println (render j)
       println (get "name" j |> flatMap asString)
       println (get "stars" j |> flatMap asInt)
 EOF2

@@ -130,8 +130,9 @@ reserveCtorSet whole state mid facts plan identities = go empty rows
             (ConstructorReference typeRef constructorName ordinal arity)
         let constant = constructorConstant state ctorRef
         let _ =
-          state.constructors := M.set name (constant, arity) !state.constructors
-        go (M.set typeName (owner, typeRef) types) rest
+          state.constructors :=
+            M.insert name (constant, arity) !state.constructors
+        go (M.insert typeName (owner, typeRef) types) rest
 
 -- Declared constructor ownership wins over the runtime-name fallback.
 -- Bool and List retain their dedicated value and instruction representations.
@@ -153,7 +154,7 @@ constructorInfo state name = match M.get name !state.constructors
         (ConstructorReference typeRef name fact.ordinal fact.arity)
     let constant = constructorConstant state ctorRef
     let info = (constant, fact.arity)
-    let _ = state.constructors := M.set name info !state.constructors
+    let _ = state.constructors := M.insert name info !state.constructors
     Some info
 
 -- A constructor used as a value has an ordinary bytecode function entry. The
@@ -192,7 +193,7 @@ constructorWrapper state name arity body = match M.get name !state.globals
         arity
         0
         assembled.code
-    let _ = state.functions := M.set index code !state.functions
+    let _ = state.functions := M.insert index code !state.functions
     let refIndex = reference state (BytecodeFunction index)
-    let _ = state.globals := M.set name (refIndex, arity) !state.globals
+    let _ = state.globals := M.insert name (refIndex, arity) !state.globals
     Ok refIndex

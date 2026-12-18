@@ -13,7 +13,7 @@ import types.effect_authority.{
   authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
-import map.{Map(..), has, set}
+import map.{Map(..), has, insert}
 
 -- A label is its spelling together with the identity of the declaration it
 -- names: `OriginBuiltin` for the language's own labels, the declaring module
@@ -305,12 +305,12 @@ hasSummaryRows ((EffRow _ (Some cell)) :: rest) seen = match !cell
     if has id seen then
       hasSummaryRows rest seen
     else
-      hasSummaryRows (row :: rest) (set id () seen)
+      hasSummaryRows (row :: rest) (insert id () seen)
   EJoin id _ members =>
     if has id seen then
       hasSummaryRows rest seen
     else
-      hasSummaryRows (pushMembers members rest) (set id () seen)
+      hasSummaryRows (pushMembers members rest) (insert id () seen)
 
 export
 isJoinCell : Ref Effvar -> Bool
@@ -343,10 +343,10 @@ seenJoin : Int -> Seen -> Bool
 seenJoin id (Seen _ joins) = has id joins
 
 markUnbound : Int -> Seen -> Seen
-markUnbound id (Seen unbounds joins) = Seen (set id () unbounds) joins
+markUnbound id (Seen unbounds joins) = Seen (insert id () unbounds) joins
 
 markJoin : Int -> Seen -> Seen
-markJoin id (Seen unbounds joins) = Seen unbounds (set id () joins)
+markJoin id (Seen unbounds joins) = Seen unbounds (insert id () joins)
 
 -- `pending` is a stack.  Reverse first so a join's members still visit left to
 -- right, which retains the old first-occurrence order for its live tail cells.

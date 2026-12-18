@@ -7,7 +7,7 @@ import support.util.{listLen, anyList, splitNl, joinWith, startsWith}
 import list.{last}
 import support.char.{isAlnum}
 import regex.{
-  Regex, Match, mustCompile, isMatch, find as reFind, findAll as reFindAll,
+  Regex, Match, compileOrPanic, isMatch, find as reFind, findAll as reFindAll,
   replaceAll, escape
 }
 import tools.lint_core.{
@@ -122,14 +122,14 @@ promissoryLine (l :: rest) i
   | otherwise = promissoryLine rest (i + 1)
 
 nothingReadsRe : Regex
-nothingReadsRe = mustCompile (escape "nothing reads")
+nothingReadsRe = compileOrPanic (escape "nothing reads")
 
 yetRe : Regex
-yetRe = mustCompile (escape "yet")
+yetRe = compileOrPanic (escape "yet")
 
 promissoryPhraseRe : Regex
 promissoryPhraseRe =
-  mustCompile
+  compileOrPanic
     (joinWith
       "|"
       (map escape [
@@ -146,10 +146,10 @@ isPromissoryText t =
   isMatch nothingReadsRe t && isMatch yetRe t || isMatch promissoryPhraseRe t
 
 quoteCharRe : Regex
-quoteCharRe = mustCompile "\""
+quoteCharRe = compileOrPanic "\""
 
 pairedQuoteRe : Regex
-pairedQuoteRe = mustCompile "\"[^\"]*\""
+pairedQuoteRe = compileOrPanic "\"[^\"]*\""
 
 -- Drop every double-quoted span (an unterminated quote runs to end of line).
 -- Pairing is sequential from the start (1st+2nd quote, 3rd+4th, …), so an odd
@@ -222,7 +222,7 @@ dropPrefixWord w s
   | otherwise = s
 
 leadingIdentRe : Regex
-leadingIdentRe = mustCompile "^[A-Za-z0-9_']+"
+leadingIdentRe = compileOrPanic "^[A-Za-z0-9_']+"
 
 leadingIdent : String -> String
 leadingIdent s = match reFind leadingIdentRe s
@@ -326,7 +326,7 @@ wordReadIn : String -> String -> Bool
 wordReadIn w line =
   let cs = stringToChars line
   let n = arrayLength cs
-  anyList (m => wordReadOk cs n m) (reFindAll (mustCompile (escape w)) line)
+  anyList (m => wordReadOk cs n m) (reFindAll (compileOrPanic (escape w)) line)
 
 wordReadOk : Array Char -> Int -> Match -> Bool
 wordReadOk cs n m =

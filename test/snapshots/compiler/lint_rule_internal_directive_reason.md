@@ -15,7 +15,7 @@ import frontend.parser.{
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
 import string.{toLowerAscii, words}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
   Category(..),
@@ -233,13 +233,13 @@ isNonReasonToken raw =
 -- literal, which would falsely register this heuristic as an unenrolled
 -- rule name under `diff_compiler_lint_baseline.sh`'s assertion 1b.
 ruleNameTokenRe : Regex
-ruleNameTokenRe = mustCompile "^rule-"
+ruleNameTokenRe = compileOrPanic "^rule-"
 
 isRuleNameToken : String -> Bool
 isRuleNameToken low = isMatch ruleNameTokenRe low
 
 issueRefTokenRe : Regex
-issueRefTokenRe = mustCompile "^#[0-9]+$"
+issueRefTokenRe = compileOrPanic "^#[0-9]+$"
 
 isIssueRefToken : String -> Bool
 isIssueRefToken low = isMatch issueRefTokenRe low
@@ -259,7 +259,7 @@ isTrailingPunctChar ch =
   ch == ':' || ch == '.' || ch == ',' || ch == ';' || ch == '!' || ch == '?'
 
 substantiveWordRe : Regex
-substantiveWordRe = mustCompile "[A-Za-z]{4}"
+substantiveWordRe = compileOrPanic "[A-Za-z]{4}"
 
 hasSubstantiveWord : String -> Bool
 hasSubstantiveWord s = isMatch substantiveWordRe s
@@ -280,7 +280,7 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false) (mem "zipDeclPos" false))))
@@ -320,11 +320,11 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isNonReasonToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLowerAscii") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
 (DTypeSig false "ruleNameTokenRe" (TyCon "Regex"))
-(DFunDef false "ruleNameTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^rule-"))))
+(DFunDef false "ruleNameTokenRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^rule-"))))
 (DTypeSig false "isRuleNameToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRuleNameToken" ((PVar "low")) (EApp (EApp (EVar "isMatch") (EVar "ruleNameTokenRe")) (EVar "low")))
 (DTypeSig false "issueRefTokenRe" (TyCon "Regex"))
-(DFunDef false "issueRefTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^#[0-9]+$"))))
+(DFunDef false "issueRefTokenRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^#[0-9]+$"))))
 (DTypeSig false "isIssueRefToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIssueRefToken" ((PVar "low")) (EApp (EApp (EVar "isMatch") (EVar "issueRefTokenRe")) (EVar "low")))
 (DTypeSig false "stripTrailingPunct" (TyFun (TyCon "String") (TyCon "String")))
@@ -332,7 +332,7 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isTrailingPunctChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isTrailingPunctChar" ((PVar "ch")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ch") (ELit (LChar ":"))) (EBinOp "==" (EVar "ch") (ELit (LChar ".")))) (EBinOp "==" (EVar "ch") (ELit (LChar ",")))) (EBinOp "==" (EVar "ch") (ELit (LChar ";")))) (EBinOp "==" (EVar "ch") (ELit (LChar "!")))) (EBinOp "==" (EVar "ch") (ELit (LChar "?")))))
 (DTypeSig false "substantiveWordRe" (TyCon "Regex"))
-(DFunDef false "substantiveWordRe" () (EApp (EVar "mustCompile") (ELit (LString "[A-Za-z]{4}"))))
+(DFunDef false "substantiveWordRe" () (EApp (EVar "compileOrPanic") (ELit (LString "[A-Za-z]{4}"))))
 (DTypeSig false "hasSubstantiveWord" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSubstantiveWord" ((PVar "s")) (EApp (EApp (EVar "isMatch") (EVar "substantiveWordRe")) (EVar "s")))
 (DTypeSig false "directiveReasonFinding" (TyFun (TyCon "Comment") (TyCon "Finding")))
@@ -344,7 +344,7 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false) (mem "zipDeclPos" false))))
@@ -384,11 +384,11 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isNonReasonToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLowerAscii") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
 (DTypeSig false "ruleNameTokenRe" (TyCon "Regex"))
-(DFunDef false "ruleNameTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^rule-"))))
+(DFunDef false "ruleNameTokenRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^rule-"))))
 (DTypeSig false "isRuleNameToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRuleNameToken" ((PVar "low")) (EApp (EApp (EVar "isMatch") (EVar "ruleNameTokenRe")) (EVar "low")))
 (DTypeSig false "issueRefTokenRe" (TyCon "Regex"))
-(DFunDef false "issueRefTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^#[0-9]+$"))))
+(DFunDef false "issueRefTokenRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^#[0-9]+$"))))
 (DTypeSig false "isIssueRefToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIssueRefToken" ((PVar "low")) (EApp (EApp (EVar "isMatch") (EVar "issueRefTokenRe")) (EVar "low")))
 (DTypeSig false "stripTrailingPunct" (TyFun (TyCon "String") (TyCon "String")))
@@ -396,7 +396,7 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isTrailingPunctChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isTrailingPunctChar" ((PVar "ch")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ch") (ELit (LChar ":"))) (EBinOp "==" (EVar "ch") (ELit (LChar ".")))) (EBinOp "==" (EVar "ch") (ELit (LChar ",")))) (EBinOp "==" (EVar "ch") (ELit (LChar ";")))) (EBinOp "==" (EVar "ch") (ELit (LChar "!")))) (EBinOp "==" (EVar "ch") (ELit (LChar "?")))))
 (DTypeSig false "substantiveWordRe" (TyCon "Regex"))
-(DFunDef false "substantiveWordRe" () (EApp (EVar "mustCompile") (ELit (LString "[A-Za-z]{4}"))))
+(DFunDef false "substantiveWordRe" () (EApp (EVar "compileOrPanic") (ELit (LString "[A-Za-z]{4}"))))
 (DTypeSig false "hasSubstantiveWord" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSubstantiveWord" ((PVar "s")) (EApp (EApp (EVar "isMatch") (EVar "substantiveWordRe")) (EVar "s")))
 (DTypeSig false "directiveReasonFinding" (TyFun (TyCon "Comment") (TyCon "Finding")))

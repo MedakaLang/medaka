@@ -26,7 +26,7 @@
 -- child per request. An abort before the marker gives every request the abort
 -- detail and re-runs nothing.
 
-import json.{Json(..), jObject, parse, stringify, get, asInt, asString}
+import json.{Json(..), jObject, parse, render, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
 import tools.doctest.{ExResult(..), exResultJsonFields}
 import tools.probe_transcript.{
@@ -127,7 +127,7 @@ emitRowJson : String -> Int -> Json -> <IO> Unit
 emitRowJson nonce i json = do
   let prefix = noncedPrefix sentinelBase nonce
   let _ = putStrLn (sentinelLine prefix (rowTag i))
-  let _ = putStrLn (stringify json)
+  let _ = putStrLn (render json)
   let _ = putStrLn (sentinelLine prefix rowEndTag)
   flushStdout ()
 

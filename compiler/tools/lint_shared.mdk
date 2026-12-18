@@ -20,7 +20,7 @@ import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
-import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
+import regex.{Regex, compileOrPanic, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
 import tools.lint_core.{
   Applicability(..), CommentBlock(..), Ctx(..), DirScope(..), Directive(..),
@@ -412,7 +412,7 @@ lintDisableFileRe = keywordRe "lint-disable-file"
 -- `lint-disable-lineXYZ` does NOT match `lint-disable-line`), with the
 -- remainder captured in group 1.
 keywordRe : String -> Regex
-keywordRe kw = mustCompile ("^" ++ escape kw ++ "($|[ \\t].*)$")
+keywordRe kw = compileOrPanic ("^" ++ escape kw ++ "($|[ \\t].*)$")
 
 parseDirectiveBody : Int -> String -> Option Directive
 parseDirectiveBody line s =
@@ -588,7 +588,7 @@ replaceAt n x (y :: rest) = y :: replaceAt (n - 1) x rest
 -- existence check even though the class is consuming.
 export
 wholeWordIn : String -> String -> Bool
-wholeWordIn name s = isMatch (mustCompile (wholeWordPattern name)) s
+wholeWordIn name s = isMatch (compileOrPanic (wholeWordPattern name)) s
 
 wholeWordPattern : String -> String
 wholeWordPattern name =

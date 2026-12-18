@@ -48,7 +48,7 @@ import string.{
   indexOf,
   join,
   lines,
-  replace,
+  replaceFirst,
   take,
   toInt,
   trim,
@@ -889,7 +889,7 @@ mutantText t m = match readFile "\{medakaRoot ()}/\{m.file}"
         "\{labelOf t m}: the anchor occurs \{intToString anchors} times in \{m.file}, expected once: \{debug m.anchor}",
       ]
     else
-      Ok (replace m.anchor m.mutant original)
+      Ok (replaceFirst m.anchor m.mutant original)
 
 -- The arguments to `sh` that make the directory `$1` holding a copy of `$2`
 -- as its `pds/`.

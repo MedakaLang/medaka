@@ -81,7 +81,7 @@ import http.{
   scanRequestBoundary,
   serializeResponse,
 }
-import json.{Json(..), get, jObject, parse, stringify}
+import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
 import net.{
   Connection,
@@ -192,7 +192,7 @@ answerBytes : Int -> String -> String -> Bytes
 answerBytes status aud lxm =
   let body =
     encodeUtf8
-      (stringify
+      (render
         (jObject [
           ("appview", JString "stub"),
           ("aud", JString aud),

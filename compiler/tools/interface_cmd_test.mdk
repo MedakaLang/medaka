@@ -262,18 +262,18 @@ staleFiles fresh = do
     StaleFile
       "version"
       "format"
-      (S.replace
+      (S.replaceFirst
         "(medaka-interface \{interfaceFormatVersion} "
         "(medaka-interface 99 "
         fresh),
     StaleFile
       "previous format"
       "format"
-      (S.replace
+      (S.replaceFirst
         "(medaka-interface \{interfaceFormatVersion} "
         "(medaka-interface \{interfaceFormatVersion - 1} "
         fresh),
-    StaleFile "digest" "file" (S.replace "(digest " "(digest 0" fresh),
+    StaleFile "digest" "file" (S.replaceFirst "(digest " "(digest 0" fresh),
   ]
 
 -- One case: its label, its `env` arguments, and what the run must give.
@@ -528,10 +528,11 @@ counterEdited fresh change redigest = match (
   (Ok (_, pe), Some i) =>
     let covered = S.drop (i + 1) fresh
     let k = pe.peEvCounter
-    let edited = S.replace "(counters \{k} " "(counters \{change k} " covered
+    let edited =
+      S.replaceFirst "(counters \{k} " "(counters \{change k} " covered
     let header = S.take i fresh
     Ok (if redigest then
-      "\{S.replace (sha256Hex covered) (sha256Hex edited) header}\n\{edited}"
+      "\{S.replaceFirst (sha256Hex covered) (sha256Hex edited) header}\n\{edited}"
     else
       "\{header}\n\{edited}")
   _ => Err "the fresh file did not read"
@@ -551,7 +552,7 @@ test "verify names the component of a header edit, a truncation and an empty ela
       Err e => fail e
       Ok fresh =>
         let header =
-          verdictOfText dir (S.replace "(compiler " "(compiler 0" fresh)
+          verdictOfText dir (S.replaceFirst "(compiler " "(compiler 0" fresh)
         let truncated = verdictOfText dir (S.take (S.length fresh / 2) fresh)
         let empty = verdictOfText dir ""
         let counters = verdictOfCounter dir fresh False
@@ -644,13 +645,13 @@ test "a missing or stale declarations file makes verify name it" = withStagedStd
           "test setup: writeFile /core.mdkd (foreign compiler)"
           (writeFile
             "\{dir}/core.mdkd"
-            (S.replace "(compiler " "(compiler 0" fresh))
+            (S.replaceFirst "(compiler " "(compiler 0" fresh))
         let foreign = verifyOut dir
         resultOrPanic
           "test setup: writeFile /core.mdkd (another format)"
           (writeFile
             "\{dir}/core.mdkd"
-            (S.replace "(medaka-decls 7 " "(medaka-decls 99 " fresh))
+            (S.replaceFirst "(medaka-decls 7 " "(medaka-decls 99 " fresh))
         let version = verifyOut dir
         resultOrPanic
           "test setup: removeFile /core.mdkd"
@@ -679,7 +680,7 @@ redigested fresh edit = match S.indexOf "\n" fresh
     let covered = S.drop (i + 1) fresh
     let edited = edit covered
     let header = S.take i fresh
-    "\{S.replace (sha256Hex covered) (sha256Hex edited) header}\n\{edited}"
+    "\{S.replaceFirst (sha256Hex covered) (sha256Hex edited) header}\n\{edited}"
 
 -- What `verify` prints once core.mdkd is [text].
 verifyDecls : String ->
@@ -739,9 +740,9 @@ test "verify names the key component before it refuses a bad declarations body" 
         let lying = redigested fresh (c =>
           "(counters 0 0 0 0)" ++ S.drop (optionOr 0 (S.indexOf "\n" c)) c)
         let junk = redigested fresh (_ => "(counters 0 0 0 0)\n(junk)\n")
-        let otherCompiler = S.replace "(compiler " "(compiler 0"
-        let otherSources = S.replace "(core.mdk " "(core.mdk 0"
-        let versioned = S.replace "(medaka-decls 7 " "(medaka-decls 99 "
+        let otherCompiler = S.replaceFirst "(compiler " "(compiler 0"
+        let otherSources = S.replaceFirst "(core.mdk " "(core.mdk 0"
+        let versioned = S.replaceFirst "(medaka-decls 7 " "(medaka-decls 99 "
         let declared = c => "stale: declarations (.mdkd) \{c}"
         expectAll [
           labelFail

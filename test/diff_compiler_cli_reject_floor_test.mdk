@@ -35,13 +35,13 @@ exempt = ["help"]
 
 -- The source-derivation patterns, in the same shape the script's sed used.
 specRe : R.Regex
-specRe = R.mustCompile ".*requireArgs ([a-zA-Z][a-zA-Z0-9_]*ArgSpec).*"
+specRe = R.compileOrPanic ".*requireArgs ([a-zA-Z][a-zA-Z0-9_]*ArgSpec).*"
 
 verbRe : R.Regex
-verbRe = R.mustCompile ".*\"([a-z][a-z0-9-]*)\".*"
+verbRe = R.compileOrPanic ".*\"([a-z][a-z0-9-]*)\".*"
 
 usageRe : R.Regex
-usageRe = R.mustCompile "^  medaka ([a-z][a-z-]*).*"
+usageRe = R.compileOrPanic "^  medaka ([a-z][a-z-]*).*"
 
 -- ── spawning ─────────────────────────────────────────────────────────────────
 
@@ -85,7 +85,7 @@ uniq xs = fold (acc x => if elem x acc then acc else acc ++ [x]) [] xs
 -- The first capture group of `re` on `line`, or "" when it does not match.
 -- sed's `s/PAT/\1/p` in one call: the `p` is the isMatch test.
 capture : R.Regex -> String -> String
-capture re line = if R.isMatch re line then R.replace re "$1" line else ""
+capture re line = if R.isMatch re line then R.replaceFirst re "$1" line else ""
 
 -- The first line of a message, cut to 90 columns (`head -n 1 | cut -c1-90`).
 firstLine90 : String -> String
@@ -103,7 +103,7 @@ rejectAlternation f =
   "(?i)(unknown flag: \{f}|unrecognized flag '\{f}'|unknown option '\{f}'|unknown argument '\{f}'|unknown codemod [`']\{f}[`']|unknown subcommand [`']\{f}[`'])"
 
 rejects : String -> String -> Bool
-rejects msg flag = R.isMatch (R.mustCompile (rejectPattern flag)) msg
+rejects msg flag = R.isMatch (R.compileOrPanic (rejectPattern flag)) msg
 
 verdictFor : Int -> String -> String
 verdictFor code full =
@@ -216,7 +216,7 @@ coveredSpecs files = uniq (fold (acc ls => acc ++ specsIn ls) [] files)
 -- four after it, because the formatter may break the spec across lines. The
 -- start line is `S = spec`/`S = withStrictDash (spec`, or `S =` alone.
 specStartRe : String -> R.Regex
-specStartRe s = R.mustCompile "^\{s} = (withStrictDash \\()?spec|^\{s} =( *)$"
+specStartRe s = R.compileOrPanic "^\{s} = (withStrictDash \\()?spec|^\{s} =( *)$"
 
 windowsOf : R.Regex -> List String -> List (List String)
 windowsOf _ [] = []
@@ -436,14 +436,14 @@ test "cli reject floor S: every covered verb appears in the usage block" = withW
 
 -- A flag literal consed in front of a rest pattern.
 flagArmRe : R.Regex
-flagArmRe = R.mustCompile "\"-{1,2}[a-zA-Z][a-zA-Z0-9_-]*\" ?::"
+flagArmRe = R.compileOrPanic "\"-{1,2}[a-zA-Z][a-zA-Z0-9_-]*\" ?::"
 
 -- The leading identifier of a source line (the script's sed), or "" if none.
 leadIdentRe : R.Regex
-leadIdentRe = R.mustCompile "^\\s*([A-Za-z_][A-Za-z0-9_]*).*"
+leadIdentRe = R.compileOrPanic "^\\s*([A-Za-z_][A-Za-z0-9_]*).*"
 
 commentLineRe : R.Regex
-commentLineRe = R.mustCompile "^\\s*--"
+commentLineRe = R.compileOrPanic "^\\s*--"
 
 -- Function-clause sites exempt from U, as `<path>:<function>`. Reasons:
 --   dispatchSub    the shared --help/-h interceptor; not a rejection arm.

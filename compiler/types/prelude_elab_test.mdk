@@ -151,7 +151,8 @@ test "every refusal is an Err of the right class" = match coreElab ()
         "a digest that is not the body's"
         (expectEqual
           "malformed header/digest"
-          (verdict (readElabFile (S.replace "(digest " "(digest 0" text)))),
+          (verdict
+            (readElabFile (S.replaceFirst "(digest " "(digest 0" text)))),
       labelFail
         "a body byte flipped"
         (expectEqual
@@ -177,7 +178,7 @@ test "every refusal is an Err of the right class" = match coreElab ()
           "format 99"
           (verdict
             (readElabFile
-              (S.replace
+              (S.replaceFirst
                 "(medaka-elab \{formatVersion} "
                 "(medaka-elab 99 "
                 text)))),
@@ -187,7 +188,7 @@ test "every refusal is an Err of the right class" = match coreElab ()
           "format 10"
           (verdict
             (readElabFile
-              (S.replace
+              (S.replaceFirst
                 "(medaka-elab \{formatVersion} "
                 "(medaka-elab 10 "
                 text)))),
@@ -299,7 +300,7 @@ test "counters that do not describe the rows are refused, each naming its class"
               "header/digest: the body does not match the digest"
               (why
                 (readElabFile
-                  (S.replace
+                  (S.replaceFirst
                     "(counters \{pe.peEvCounter} "
                     "(counters \{pe.peEvCounter - 1} "
                     text)))),
@@ -316,7 +317,7 @@ test "a counter lowered under a recomputed digest passes the header read and fai
         None => text
         Some i =>
           let body =
-            S.replace
+            S.replaceFirst
               "(counters \{pe.peEvCounter} "
               "(counters \{topRow pe.peEvidence} "
               (S.drop (i + 1) text)

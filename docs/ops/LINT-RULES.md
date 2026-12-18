@@ -570,15 +570,15 @@ After:
 
 ## rule-regex-literal
 
-a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern
+a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern
 
-A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.
+A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.
 
 ```
 Before:
-  mustCompile "(unclosed"
+  compileOrPanic "(unclosed"
 After:
-  mustCompile "(closed)"
+  compileOrPanic "(closed)"
 ```
 
 ## rule-test-bool-literal-equal

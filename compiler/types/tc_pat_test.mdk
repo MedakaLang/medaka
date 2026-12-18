@@ -85,7 +85,7 @@ packedScheme =
 setup : Unit -> (ModuleCtx, TcEnv)
 setup _ =
   let m = fresh ()
-  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.set 5 () IdMap.Tip
+  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.insert 5 () IdMap.Tip
   let base = envFor m
   (
     m,

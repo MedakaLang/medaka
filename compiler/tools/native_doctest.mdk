@@ -440,7 +440,7 @@ bindingLines nonce count lines =
     go names n owner (line :: rest) out =
       let now = lineOwner names owner line
       let marked = match now
-        Some i => M.set n i out
+        Some i => M.insert n i out
         None => out
       go names (n + 1) now rest marked
 
@@ -473,7 +473,7 @@ exampleBlames owners entry report = match errorBlocks (splitNl report)
       let text = match M.get example out
         Some before => "\{before}\n\{joinNl block}"
         None => joinNl block
-      go rest (M.set example text out)
+      go rest (M.insert example text out)
 
 blockLine : String -> List String -> Option Int
 blockLine _ [] = None

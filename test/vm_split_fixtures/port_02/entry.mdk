@@ -22,8 +22,8 @@ main =
   match a
     [root, codes] =>
       let doc = resultOrPanic "read doc" (readFile (root ++ "/compiler/DIAGNOSTIC-CODES-DESIGN.md"))
-      let tickRe = R.mustCompile "`([A-Z]+-[A-Z0-9-]+)`"
-      let anyRe = R.mustCompile "\\b([LPRTWE]-[A-Z][A-Z0-9-]*[A-Z0-9])\\b"
+      let tickRe = R.compileOrPanic "`([A-Z]+-[A-Z0-9-]+)`"
+      let anyRe = R.compileOrPanic "\\b([LPRTWE]-[A-Z][A-Z0-9-]*[A-Z0-9])\\b"
       let tick = S.fromList (group1 tickRe doc)
       let anyw = S.fromList (group1 anyRe doc)
       let prod = S.fromList (filter (l => l /= "") (map trim (lines (resultOrPanic "read codes" (readFile codes)))))
@@ -35,10 +35,10 @@ main =
         let np = count (c => startsWith (p ++ "-") c) (toList prod)
         let nd = count (c => startsWith (p ++ "-") c) (toList tick)
         println (p ++ " prod " ++ display np ++ " doc " ++ display nd)) ["L", "P", "R", "T", "W", "E"]
-      let rowRe = R.mustCompile "`[LPRTWE]-[A-Z0-9-]+`"
+      let rowRe = R.compileOrPanic "`[LPRTWE]-[A-Z0-9-]+`"
       let rows = filter (l => startsWith "|" l && R.isMatch rowRe l) (lines doc)
       println ("table rows with a code " ++ display (length rows))
-      let tabcodes = S.fromList (flatMap (group1 (R.mustCompile "`([LPRTWE]-[A-Z0-9-]+)`")) rows)
+      let tabcodes = S.fromList (flatMap (group1 (R.compileOrPanic "`([LPRTWE]-[A-Z0-9-]+)`")) rows)
       println ("codes in table rows " ++ display (S.size tabcodes))
       println ("prod not in any table row: " ++ pyList (toList (S.difference prod tabcodes)))
     _ => println "usage: root codes"

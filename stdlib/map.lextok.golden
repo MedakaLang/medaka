@@ -1591,7 +1591,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "set"
+IDENT "insert"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -1608,7 +1608,7 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 NEWLINE
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 UPPER "Tip"
@@ -1617,7 +1617,7 @@ IDENT "singleton"
 IDENT "k"
 IDENT "v"
 NEWLINE
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -1640,7 +1640,7 @@ IDENT "balanceL"
 IDENT "k2"
 IDENT "v2"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "l"
@@ -1654,7 +1654,7 @@ IDENT "k2"
 IDENT "v2"
 IDENT "l"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "r"
@@ -4052,7 +4052,7 @@ IDENT "acc"
 IDENT "k"
 IDENT "v"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -6374,7 +6374,7 @@ LPAREN
 IDENT "get"
 IDENT "k"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -6416,7 +6416,7 @@ EQUAL
 INDENT
 IDENT "wellFormed"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -6529,7 +6529,7 @@ INDENT
 LET
 IDENT "l"
 EQUAL
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 INT 1
 LPAREN
@@ -6540,7 +6540,7 @@ NEWLINE
 LET
 IDENT "r"
 EQUAL
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 INT 2
 LPAREN
@@ -6592,7 +6592,7 @@ IDENT "k"
 IDENT "v"
 IDENT "acc"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -6774,7 +6774,7 @@ NEWLINE
 UPPER "Some"
 IDENT "w"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 LPAREN
 IDENT "f"
@@ -6854,7 +6854,7 @@ IDENT "p"
 IDENT "k"
 IDENT "v"
 THEN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -7915,7 +7915,7 @@ IDENT "fstKeys"
 IDENT "rest"
 NEWLINE
 PROP
-STRING "set builds the same tree shape as the balance-only body"
+STRING "insert builds the same tree shape as the balance-only body"
 LPAREN
 IDENT "xs"
 COLON
@@ -7932,7 +7932,7 @@ LET
 IDENT "got"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -7951,7 +7951,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "set on duplicate keys builds the same tree shape as the balance-only body"
+STRING "insert on duplicate keys builds the same tree shape as the balance-only body"
 LPAREN
 IDENT "xs"
 COLON
@@ -7974,7 +7974,7 @@ LET
 IDENT "got"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "ys"
 UPPER "Tip"
 NEWLINE
@@ -8174,7 +8174,7 @@ LET
 IDENT "base"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "ys"
 UPPER "Tip"
 NEWLINE
@@ -8499,7 +8499,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8527,7 +8527,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8555,7 +8555,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8604,7 +8604,7 @@ INDENT
 IDENT "glueAgrees"
 LPAREN
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 RPAREN
@@ -8634,7 +8634,7 @@ INDENT
 IDENT "glueAgrees"
 LPAREN
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 LPAREN
 IDENT "modKeys"
 IDENT "xs"
@@ -8672,7 +8672,7 @@ COMMA
 IDENT "v"
 RPAREN
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "m"

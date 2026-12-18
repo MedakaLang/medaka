@@ -12,7 +12,7 @@ import backend.runtime_layout.{
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
-import map.{Map, entries, fromList, get, set, size}
+import map.{Map, entries, fromList, get, insert, size}
 import list.{sortOn}
 
 public export data PackageIdentity = PackageIdentity {
@@ -429,7 +429,7 @@ packageRangeToken sites start (Loc _ sl sc el ec) =
       Some n => n
       None =>
         let n = size table
-        sites := set key n table
+        sites := insert key n table
         n
     shiftLeft 1 (siteFileShift + siteFileBits) + index
 

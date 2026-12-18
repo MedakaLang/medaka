@@ -22,9 +22,9 @@ import lib.credential.{
   saltBytes,
 }
 import crypto.sha256.{sha256}
-import json.{Json(..), get, jArray, jObject, parse, stringify}
+import json.{Json(..), get, jArray, jObject, parse, render}
 import net.{Connection, close, connect, recv, sendAll, setTimeout}
-import regex.{Regex, find, mustCompile}
+import regex.{Regex, find, compileOrPanic}
 import string.{
   contains,
   fromIntRadix,
@@ -72,10 +72,10 @@ statusOf statusLine = match split " " statusLine
 -- carries an unreadable value is still THIS field's line, and must report its
 -- own error rather than fall through to the next line.
 contentLengthRe : Regex
-contentLengthRe = mustCompile "^content-length:(.*)$"
+contentLengthRe = compileOrPanic "^content-length:(.*)$"
 
 contentTypeRe : Regex
-contentTypeRe = mustCompile "^content-type:(.*)$"
+contentTypeRe = compileOrPanic "^content-type:(.*)$"
 
 contentLengthOf : List String -> Result String Int
 contentLengthOf [] = Err "serve_client: response has no content-length header"
@@ -301,7 +301,7 @@ chunkedPostRequest token path bodyJson =
    cases grade is the server around the write, not the lexicon. -}
 createRecordJson : String -> String -> String -> String -> String
 createRecordJson did collection rkey text =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),
@@ -329,7 +329,7 @@ nestedJson n =
    it draws is the depth bound's and not the lexicon's. -}
 deepRecordJson : String -> String -> String -> Int -> String
 deepRecordJson did collection rkey depth =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),
@@ -346,7 +346,7 @@ deepRecordJson did collection rkey depth =
 
 createSessionJson : String -> String -> String
 createSessionJson identifier password =
-  stringify
+  render
     (jObject [
       ("identifier", JString identifier),
       ("password", JString password),
@@ -362,7 +362,7 @@ updateHandlePath : String
 updateHandlePath = xrpcPath "com.atproto.identity.updateHandle"
 
 updateHandleJson : String -> String
-updateHandleJson handle = stringify (jObject [("handle", JString handle)])
+updateHandleJson handle = render (jObject [("handle", JString handle)])
 
 getRecordPath : String -> String -> String -> String
 getRecordPath did collection rkey =
@@ -965,18 +965,18 @@ preferencesItem = jObject [
 
 preferencesBodyJson : String
 preferencesBodyJson =
-  stringify (jObject [("preferences", jArray [preferencesItem])])
+  render (jObject [("preferences", jArray [preferencesItem])])
 
 missingTypePreferencesJson : String
 missingTypePreferencesJson =
-  stringify
+  render
     (jObject [
       ("preferences", jArray [jObject [("birthDate", JString "2000-01-01")]]),
     ])
 
 wrongNamespacePreferencesJson : String
 wrongNamespacePreferencesJson =
-  stringify
+  render
     (jObject [
       (
         "preferences",
@@ -1040,7 +1040,7 @@ runGetPreferences port token expectFixture =
     if expectFixture then
       preferencesBodyJson
     else
-      stringify (jObject [("preferences", jArray [])])
+      render (jObject [("preferences", jArray [])])
   let () = match result
     Ok (_, body, _) =>
       if textOrHex body == wanted then

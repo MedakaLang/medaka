@@ -126,7 +126,7 @@ receiver state info contexts supers slots = start ()
       Some (PVar name _ _) =>
         Ok
           (state.receivers :=
-            M.set info.owner (name, supers, slots) !state.receivers)
+            M.insert info.owner (name, supers, slots) !state.receivers)
       _ => fault info.owner "default receiver is not a dictionary parameter"
     getAt _ [] = None
     getAt 0 (x :: _) = Some x
@@ -182,7 +182,7 @@ slotFrame state key iface supers requirements slots slot callee info =
     else
       Ok
         (state.staticMethods :=
-          M.set
+          M.insert
             (key, slot.method)
             (StaticMethod
               iface
@@ -212,7 +212,7 @@ slotFrame state key iface supers requirements slots slot callee info =
     let _ = state.nextFunction := index + 1
     let _ =
       state.functions :=
-        M.set
+        M.insert
           index
           (FunctionCode
             ("<slot:" ++ encodePair key slot.method ++ ">")
@@ -236,7 +236,7 @@ reserveSlots state iface supers slots = go 0 slots
         fault iface "negative method context count"
       else
         state.methods :=
-          M.set
+          M.insert
             (iface, slot.method)
             (MethodLayout (supers + index) slot.contextDicts)
             !state.methods
@@ -311,16 +311,19 @@ reserveDictionaryTables state imported facts plan groups = start ()
                 row.liRequires
                 row.liSlots)
           state.dictionaries :=
-            M.set
+            M.insert
               row.liKey
               (DictionaryLayout index row.liSupers row.liRequires True)
               !state.dictionaries
           linkedInstances rest
     superCounts =
-      fold (table (key, count) => M.set key count table) empty facts.factSupers
+      fold
+        (table (key, count) => M.insert key count table)
+        empty
+        facts.factSupers
     requireCounts =
       fold
-        (table (key, count) => M.set key count table)
+        (table (key, count) => M.insert key count table)
         empty
         facts.factRequires
     count table key = optionOr 0 (M.get key table)
@@ -360,7 +363,7 @@ reserveDictionaryTables state imported facts plan groups = start ()
             (DictionaryTemplate iface key filled supers requirements))
       let _ =
         state.dictionaries :=
-          M.set
+          M.insert
             key
             (DictionaryLayout index supers requirements (omHasKey key imported))
             !state.dictionaries

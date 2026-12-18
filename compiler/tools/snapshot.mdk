@@ -221,7 +221,7 @@ import support.util.{
 }
 import driver.profile_select.{carryManifestProfile}
 import driver.loader.{loadErrorMessage}
-import regex.{Regex, mustCompile, isFullMatch}
+import regex.{Regex, compileOrPanic, isFullMatch}
 import string.{
   split,
   replaceAll,
@@ -438,7 +438,7 @@ durWord : String -> String
 durWord w = if isDuration w then "<T>" else w
 
 durationRe : Regex
-durationRe = mustCompile "^[0-9]+(\\.[0-9]+)?(ms|s)$"
+durationRe = compileOrPanic "^[0-9]+(\\.[0-9]+)?(ms|s)$"
 
 isDuration : String -> Bool
 isDuration w = isFullMatch durationRe w

@@ -328,7 +328,7 @@ updateAuth binder assigned =
   let m = scoped ()
   let cell = Ref (AUnbound 5 0 PUnit False None)
   if binder == Existential then
-    m.mcGraph.graphRun.ctorExistentialsRef := IdMap.set 5 () IdMap.Tip
+    m.mcGraph.graphRun.ctorExistentialsRef := IdMap.insert 5 () IdMap.Tip
   let sr = instantiateRecordUpdate m "S" (authRecord cell) assigned
   (codesOf m, isFresh (fst sr))
 
@@ -352,7 +352,7 @@ test "an authority that is not an existential is freshened whatever is assigned"
 test "the shared instantiation keeps an existential authority opaque and freshens any other" =
   let m = scoped ()
   let cell = Ref (AUnbound 5 0 PUnit False None)
-  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.set 5 () IdMap.Tip
+  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.insert 5 () IdMap.Tip
   let opaque = instantiateRecordShared m (authRecord cell)
   m.mcGraph.graphRun.ctorExistentialsRef := IdMap.Tip
   let fresh = instantiateRecordShared m (authRecord cell)
@@ -465,7 +465,7 @@ test "an owner with no recorded declaring module stays reachable" =
 test "an update that assigns only some fields under an existential authority names the fields that must change together" =
   let m = scoped ()
   let cell = Ref (AUnbound 5 0 PUnit False None)
-  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.set 5 () IdMap.Tip
+  m.mcGraph.graphRun.ctorExistentialsRef := IdMap.insert 5 () IdMap.Tip
   let _ = instantiateRecordUpdate m "S" (authRecord cell) ["f"]
   expectEqual
     [

@@ -38,7 +38,7 @@ IDENT "get"
 COMMA
 IDENT "getOr"
 COMMA
-IDENT "set"
+IDENT "insert"
 COMMA
 IDENT "size"
 RBRACE
@@ -3010,7 +3010,7 @@ FAT_ARROW
 IDENT "numbering"
 IDENT "rest"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "line"
 LPAREN
 IDENT "size"

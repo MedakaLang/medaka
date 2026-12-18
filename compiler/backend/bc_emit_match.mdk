@@ -195,8 +195,8 @@ emitBranches emitValue env input rest = go
 indexBindings : FramedNode -> M.Map (Int, Int) (List SlotBinding)
 indexBindings node = fold add empty node.bindings
   where
-    add out (ArmPattern arm, bindings) = M.set (arm, -1) bindings out
-    add out (GuardSite arm guard, bindings) = M.set (arm, guard) bindings out
+    add out (ArmPattern arm, bindings) = M.insert (arm, -1) bindings out
+    add out (GuardSite arm guard, bindings) = M.insert (arm, guard) bindings out
     add out _ = out
 
 indexChildren : FunctionEmit ->
@@ -205,16 +205,16 @@ indexChildren : FunctionEmit ->
 indexChildren output node = fold add (empty, empty) node.children
   where
     add (guards, bodies) (ArmGuard arm guard, node) =
-      (M.set (arm, guard) node guards, bodies)
+      (M.insert (arm, guard) node guards, bodies)
     add (guards, bodies) (ArmBody arm, node) =
-      (guards, M.set arm (freshLabel output, node) bodies)
+      (guards, M.insert arm (freshLabel output, node) bodies)
     add out _ = out
 
 indexArms : List CArm -> M.Map Int CArm
 indexArms arms = go 0 empty arms
   where
     go _ out [] = out
-    go index out (arm :: rest) = go (index + 1) (M.set index arm out) rest
+    go index out (arm :: rest) = go (index + 1) (M.insert index arm out) rest
 
 emitBodies : (FramedNode -> Result EmitFault Unit) ->
   MatchEmit ->

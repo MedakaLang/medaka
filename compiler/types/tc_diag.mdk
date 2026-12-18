@@ -302,7 +302,7 @@ pushBoundaryAmbiguity mctx rigidIds args loc iface =
   if anyList (i => IdMap.has i reported.value) ids then
     noteTypeErrorDetected mctx ()
   else
-    reported := fold (m i => IdMap.set i () m) reported.value ids
+    reported := fold (m i => IdMap.insert i () m) reported.value ids
     pushAmbiguityAt mctx False loc (boundaryAmbiguityMsg iface args ids)
 
 seenWithHelp : ModuleCtx -> String -> Option String -> Bool

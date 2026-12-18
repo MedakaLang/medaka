@@ -57,7 +57,7 @@ import json.{
   Json(..),
   jObject,
   jArray,
-  stringify,
+  render,
   parse,
   get,
   asString,
@@ -134,7 +134,7 @@ import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, allList}
 import string.{stripCR, toInt, indexOf}
-import regex.{Regex, Match, mustCompile, escape, findAll, find}
+import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..)}
 import types.publish.{
@@ -429,7 +429,7 @@ occurrences src name =
   else
     let arr = stringToChars src
     let len = arrayLength arr
-    filterMap (occStart arr len) (findAll (mustCompile (escape name)) src)
+    filterMap (occStart arr len) (findAll (compileOrPanic (escape name)) src)
 
 occStart : Array Char -> Int -> Match -> Option Int
 occStart arr len m =
@@ -1364,7 +1364,7 @@ logLine s =
 -- then flush (the buffered stdout would otherwise strand the response).
 writeMessage : Json -> <IO> Unit
 writeMessage j =
-  let body = stringify j
+  let body = render j
   let n = utf8Len body
   let header = stringConcat ["Content-Length: ", intToString n, "\r\n\r\n"]
   putStr header
@@ -1432,7 +1432,7 @@ readHeaders lenAcc = match readLineOpt ()
 -- (there never is any, in practice) is tolerated rather than rejected —
 -- preserved here by `find` rather than `isFullMatch`.
 contentLengthRe : Regex
-contentLengthRe = mustCompile "^Content-Length: *([0-9]+)"
+contentLengthRe = compileOrPanic "^Content-Length: *([0-9]+)"
 
 parseContentLength : String -> Option Int
 parseContentLength line = do

@@ -13,7 +13,7 @@ import http.{
   Request,
   serializeResponse,
 }
-import json.{stringify}
+import json.{render}
 import test.{
   Expectation,
   expectAll,
@@ -393,7 +393,7 @@ test "JSON procedure produces a typed parsed call" =
       ),
       (
         "the JSON body parses back to what was sent",
-        expectEqual "{\"ok\":true}" (stringify value),
+        expectEqual "{\"ok\":true}" (render value),
       ),
     ]
     _ => fail "expected a RouteCall to a ProcedureJsonCall"

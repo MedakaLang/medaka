@@ -6,7 +6,7 @@ import support.util.{anyList, filterList, splitNl}
 import support.char.{isUpper}
 import array.{get}
 import string.{contains}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
   Category(..),
@@ -163,7 +163,8 @@ anyInfix needles s = anyList (n => contains n s) needles
 
 historyWordRe : Regex
 historyWordRe =
-  mustCompile "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"
+  compileOrPanic
+    "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"
 
 hasHistoryPhrase : String -> Bool
 hasHistoryPhrase l =
@@ -209,7 +210,7 @@ isEmojiLine l =
 -- docs/design/STYLE-RULINGS.md) are not plan ids.
 provenanceIdRe : Regex
 provenanceIdRe =
-  mustCompile
+  compileOrPanic
     "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"
 
 isProvenanceIdLine : String -> Bool
@@ -222,7 +223,7 @@ isDeicticLine : String -> Bool
 isDeicticLine = contains "this PR"
 
 deadPathRe : Regex
-deadPathRe = mustCompile "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"
+deadPathRe = compileOrPanic "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"
 
 isDeadPathLine : String -> Bool
 isDeadPathLine l = contains "lib/" l && isMatch deadPathRe l

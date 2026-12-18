@@ -158,7 +158,7 @@ import support.ordmap.{
 }
 import support.util.{lenKey, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
-import map.{Map(..), entries, get, set, has, delete, size, mapWithKey}
+import map.{Map(..), entries, get, insert, has, delete, size, mapWithKey}
 
 -- ── identKey ─────────────────────────────────────────────────────────────
 
@@ -392,14 +392,14 @@ regLookup ident r = regLookupK (regKeyOf ident) r
 
 export
 regInsertCheckedK : RegKey -> v -> Registry v -> (Registry v, Bool)
-regInsertCheckedK k v (Registry m) = (Registry (set k (k, v) m), has k m)
+regInsertCheckedK k v (Registry m) = (Registry (insert k (k, v) m), has k m)
 
 -- NOT `fst (regInsertCheckedK …)`: that form did the `has` tree walk
 -- and threw the answer away. The overwrite signal costs a lookup, so the
 -- caller who does not want it does not pay for it.
 export
 regInsertK : RegKey -> v -> Registry v -> Registry v
-regInsertK k v (Registry m) = Registry (set k (k, v) m)
+regInsertK k v (Registry m) = Registry (insert k (k, v) m)
 
 regInsert : Ident -> v -> Registry v -> Registry v
 regInsert ident v r = regInsertK (regKeyOf ident) v r
@@ -464,8 +464,8 @@ mregEmpty = MultiRegistry Tip
 export
 mregAddK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
 mregAddK k v (MultiRegistry m) = match get k m
-  Some (_, vs) => MultiRegistry (set k (k, v :: vs) m)
-  None => MultiRegistry (set k (k, [v]) m)
+  Some (_, vs) => MultiRegistry (insert k (k, v :: vs) m)
+  None => MultiRegistry (insert k (k, [v]) m)
 
 mregAdd : Ident -> v -> MultiRegistry v -> MultiRegistry v
 mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
@@ -510,8 +510,8 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 export
 mregAppendK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
 mregAppendK k v (MultiRegistry m) = match get k m
-  Some (_, vs) => MultiRegistry (set k (k, vs ++ [v]) m)
-  None => MultiRegistry (set k (k, [v]) m)
+  Some (_, vs) => MultiRegistry (insert k (k, vs ++ [v]) m)
+  None => MultiRegistry (insert k (k, [v]) m)
 
 export
 mregLookupK : RegKey -> MultiRegistry v -> List v
@@ -555,7 +555,7 @@ sregEmpty : SetRegistry
 sregEmpty = SetRegistry Tip
 
 sregAddK : RegKey -> SetRegistry -> SetRegistry
-sregAddK k (SetRegistry m) = SetRegistry (set k k m)
+sregAddK k (SetRegistry m) = SetRegistry (insert k k m)
 
 sregAdd : Ident -> SetRegistry -> SetRegistry
 sregAdd ident s = sregAddK (regKeyOf ident) s

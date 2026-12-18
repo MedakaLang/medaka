@@ -30,7 +30,7 @@
 
 import math.{floorDiv, floorMod}
 import string.{padLeft, sliceClamped, toInt}
-import regex.{Group, Regex, mustCompile, find as reFind}
+import regex.{Group, Regex, compileOrPanic, find as reFind}
 
 -- # Durations
 
@@ -402,7 +402,7 @@ isoFields _ _ _ _ _ _ _ = None
 
 isoRe : Regex
 isoRe =
-  mustCompile
+  compileOrPanic
     "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
 
 {- | The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
@@ -462,7 +462,7 @@ parseIso s = do
 
 rfc3339Re : Regex
 rfc3339Re =
-  mustCompile
+  compileOrPanic
     "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"
 
 -- Minutes east of UTC from the sign, hour and minute groups of the offset;

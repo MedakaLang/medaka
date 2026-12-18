@@ -41,7 +41,7 @@ import string.{
   contains,
   countOccurrences,
   lines,
-  replace,
+  replaceFirst,
   replaceAll,
   startsWith,
   stripPrefix,
@@ -441,7 +441,7 @@ appending line ls = ls ++ [line]
 -- | Every line, with the first occurrence of `old` in each replaced by
 -- `new` — the retired script's `sed s#old#new#`.
 substituting : String -> String -> List String -> List String
-substituting old new ls = map (replace old new) ls
+substituting old new ls = map (replaceFirst old new) ls
 
 {- | Every line, with EVERY occurrence of `old` replaced by `new` — the
    retired script's `sed s/old/new/g`.

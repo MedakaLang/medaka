@@ -103,7 +103,7 @@ verbatim.
 - Introduce: running a script (`#!/usr/bin/env -S medaka run`, `medaka run -`,
   `MEDAKA_SEED`); one worked example per task class (file edit, repo census,
   run-and-compare, JSON report); the first-round-trip facts (plain block, `Result`
-  statements, effect rows, imports, floats, regex, `replace`, `lines`); what
+  statements, effect rows, imports, floats, regex, `replaceFirst`, `lines`); what
   `medaka run` cannot do (no tail calls, no `runCommand`); a Python/shell → Medaka
   cheat sheet of the thirty most frequent idioms.
 - Defer: the exec policy for `run`, and the standard library reference (link).

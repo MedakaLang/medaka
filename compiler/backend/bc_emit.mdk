@@ -832,7 +832,7 @@ emitUnit state candidates unit =
         !output.nextSlot
         (length unit.frame.captures)
         assembled.code
-    Ok (state.functions := M.set unit.index code !state.functions)
+    Ok (state.functions := M.insert unit.index code !state.functions)
 
 reserveTop : Bool ->
   EmitState ->
@@ -856,8 +856,8 @@ reserveTop whole state moduleName facts = go
         index <- reserveFrame state name frame
         let _ =
           state.globals :=
-            M.set name (index, frame.argumentCount) !state.globals
-        let _ = state.globalBinders := M.set name binder !state.globalBinders
+            M.insert name (index, frame.argumentCount) !state.globals
+        let _ = state.globalBinders := M.insert name binder !state.globalBinders
         go rest
 
 emitUnits : EmitState ->
@@ -1022,7 +1022,7 @@ emitObjectWith whole sites selectNatives importedKeys requirement moduleName (cp
             state.nativeSites :=
               fold
                 (table native =>
-                  M.set (native : NativeSelection).name encode table)
+                  M.insert (native : NativeSelection).name encode table)
                 empty
                 natives
           let constructors =

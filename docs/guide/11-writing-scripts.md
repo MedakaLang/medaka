@@ -611,7 +611,7 @@ path,count,mean_ms
 ```
 
 To read a whole JSON document, use `json.parse` in place of `parseLines`. To write
-JSON Lines, `json.stringifyLines` is the other half of `parseLines`.
+JSON Lines, `json.renderLines` is the other half of `parseLines`.
 
 A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
 elements as a list: `names (JArray items) = map name (toList items)`. An array
@@ -736,15 +736,15 @@ either gives `` unbound variable `walkDir` `` with the help line `` add `import 
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
+  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
   which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countOn`, `groupOn`, `entries`, and for one key `get`, `getOr`, `has`,
-  `set` and `delete`, where Haskell and Python have `lookup`, `member`, `insert`
-  and `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
+  `insert` and `delete`, where Haskell and Python have `lookup`, `member` and
+  `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
   `empty`, from the prelude.
 - The prelude, with no import: `map`, `filter`, `filterMap`, `flatMap`, `fold`,
   `each`, `forEach`, `length`, `isEmpty`, `toList`, `any`, `all`, `find`, `count`,
@@ -873,7 +873,7 @@ A signature or an annotation such as `(m : R.Match).text` settles it.
 import regex as R
 
 main =
-  let re = R.mustCompile r"(\w+)@(\w+)"
+  let re = R.compileOrPanic r"(\w+)@(\w+)"
   println (R.replaceAll re "$2/$1" "user@host, ann@site")
   println (R.replaceAll re r"\2/\1" "user@host")
   println (debug (map (m => m.text) (R.findAll re "user@host, ann@site")))
@@ -887,16 +887,16 @@ host/user, site/ann
 
 ### Replacing text
 
-`string.replace old new s` replaces only the first occurrence. Python's
+`string.replaceFirst old new s` replaces only the first occurrence. Python's
 `s.replace(old, new)` replaces every one. For every occurrence use `replaceAll`; for
 an edit that must hit exactly one place, use `replaceOnce`, which is an `Err` when
 the text occurs no times or more than once:
 
 ```medaka
-import string.{replace, replaceAll, replaceOnce}
+import string.{replaceFirst, replaceAll, replaceOnce}
 
 main =
-  println (replace "a" "o" "banana")
+  println (replaceFirst "a" "o" "banana")
   println (replaceAll "a" "o" "banana")
   println (debug (replaceOnce "ban" "pan" "banana"))
   println (debug (replaceOnce "n" "m" "banana"))
@@ -1379,7 +1379,7 @@ $ N=25000 medaka run --engine=eval limit_csv.mdk
 
 ### Floats in JSON
 
-`json.pretty` and `json.stringify` write a float with `floatToString`, which
+`json.pretty` and `json.render` write a float with `floatToString`, which
 switches to an exponent from 1e12, while Python's `json.dumps` writes digits until
 1e16. A script that writes large floats into JSON for another program to read should
 check that the program accepts both spellings.
@@ -1489,7 +1489,7 @@ matchText : R.Match -> String
 matchText m = m.text
 
 main =
-  let digits = R.mustCompile r"\d+"
+  let digits = R.compileOrPanic r"\d+"
   let doc = resultOrPanic "json" (parse "{\"a\": {\"b\": 1}}")
   let text = "alpha beta\nbeta gamma\ngamma\n"
   let s = "  banana split  "
@@ -1531,7 +1531,7 @@ main =
 | `head -n 2 file` | 1,807 | `println (debug (take 2 (lines text)))` |
 | `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (mkdirAll "a/b/c")` |
 | `sys.argv[1:]`, `"$@"` | 1,328 | `println (debug (args ()))` |
-| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.mustCompile r"b+") "B" "abba")` |
+| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")` |
 | `[x * x for x in xs if x % 2 == 0]` | 1,253 | `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))` |
 | `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile "out.txt")` |
 | `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits "a1b22")))` |
