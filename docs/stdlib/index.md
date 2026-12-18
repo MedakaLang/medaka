@@ -378,8 +378,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`optionOrElse`](core.md#optionorelse): `(Unit -> <e> a) -> Option a -> <e> a`
 - [`optionOrPanic`](core.md#optionorpanic): `String -> Option a -> a`
 - [`option`](core.md#option-1): `b -> (a -> <e> b) -> Option a -> <e> b`
-- [`toResult`](core.md#toresult): `e -> Option a -> Result e a`
-- [`fromResult`](core.md#fromresult): `Result e a -> Option a`
+- [`okOr`](core.md#okor): `e -> Option a -> Result e a`
+- [`toOption`](core.md#tooption): `Result e a -> Option a`
 - [`isOk`](core.md#isok): `Result e a -> Bool`
 - [`isErr`](core.md#iserr): `Result e a -> Bool`
 - [`resultOr`](core.md#resultor): `a -> Result e a -> a`
@@ -1185,10 +1185,10 @@ Regular expressions, matched in linear time.
 - [`findFrom`](regex.md#findfrom): `Int -> Regex -> String -> Option Match`
 - [`fullMatch`](regex.md#fullmatch): `Regex -> String -> Option Match`
 - [`findAll`](regex.md#findall): `Regex -> String -> List Match`
-- [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Regex -> Bytes -> Int -> Int -> Bool`
-- [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
-- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Regex -> Bytes -> Int -> Int -> Option Match`
-- [`findAllBytes`](regex.md#findallbytes): `Regex -> Bytes -> Int -> Int -> List Match`
+- [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Int -> Int -> Regex -> Bytes -> Bool`
+- [`findBytes`](regex.md#findbytes): `Int -> Int -> Regex -> Bytes -> Option Match`
+- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Int -> Int -> Regex -> Bytes -> Option Match`
+- [`findAllBytes`](regex.md#findallbytes): `Int -> Int -> Regex -> Bytes -> List Match`
 - [`replaceFirst`](regex.md#replacefirst): `Regex -> String -> String -> String`
 - [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`

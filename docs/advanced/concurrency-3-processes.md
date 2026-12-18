@@ -30,9 +30,9 @@ import process.{
 
 quiet : SpawnOptions
 quiet = SpawnOptions {
-  argv = [],
-  cwd = "/",
-  env = [],
+  arguments = [],
+  workDir = "/",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -68,9 +68,9 @@ built on: **a child inherits nothing.**
 
 - The program is an absolute path. There is no search of `PATH` and no shell, so
   the second call above is refused before anything is started.
-- `argv` is the arguments after the program name.
-- `cwd` is the child's working directory, also an absolute path.
-- `env` is the child's entire environment. The empty list means no variables at
+- `arguments` is the arguments after the program name.
+- `workDir` is the child's working directory, also an absolute path.
+- `environment` is the child's entire environment. The empty list means no variables at
   all, not a copy of this program's.
 - `stdin`, `stdout` and `stderr` are each `Piped`, a pipe this program reads or
   writes, or `Null`. The child never shares this program's terminal.
@@ -106,9 +106,9 @@ say s = liftIO (_ => putStrLn s)
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = ["a-z", "A-Z"],
-  cwd = "/",
-  env = [],
+  arguments = ["a-z", "A-Z"],
+  workDir = "/",
+  environment = [],
   stdin = Piped,
   stdout = Piped,
   stderr = Null,
@@ -220,9 +220,9 @@ say s = liftIO (_ => putStrLn s)
 
 sleeper : SpawnOptions
 sleeper = SpawnOptions {
-  argv = ["60"],
-  cwd = "/",
-  env = [],
+  arguments = ["60"],
+  workDir = "/",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -307,9 +307,9 @@ import time.{seconds}
 
 shell : String -> SpawnOptions
 shell script = SpawnOptions {
-  argv = ["-c", script],
-  cwd = "/",
-  env = [],
+  arguments = ["-c", script],
+  workDir = "/",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,

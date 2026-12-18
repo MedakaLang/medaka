@@ -3061,7 +3061,7 @@ appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 -- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
 -- no canonical form.
 resolvePath : String -> <FileRead | e> Option String
-resolvePath p = if fileExists p then fromResult (canonicalizePath p) else None
+resolvePath p = if fileExists p then toOption (canonicalizePath p) else None
 
 -- The path the operating system sees: a C string ends at its first NUL, so the
 -- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
@@ -6932,7 +6932,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig false "resolvePath" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
+(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -8843,7 +8843,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig false "resolvePath" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
+(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))

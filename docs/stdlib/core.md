@@ -1219,34 +1219,34 @@ Applies `f` to the value inside a `Some`, or returns the default for
 0
 ```
 
-### `toResult`
+### `okOr`
 
 ```
-toResult : e -> Option a -> Result e a
-toResult e _
+okOr : e -> Option a -> Result e a
+okOr e _
 ```
 
 The option as a result, with `e` as the error for `None`.
 
 ```medaka
-> toResult "missing" (Some 1)
+> okOr "missing" (Some 1)
 Ok 1
-> toResult "missing" (None : Option Int)
+> okOr "missing" (None : Option Int)
 Err "missing"
 ```
 
-### `fromResult`
+### `toOption`
 
 ```
-fromResult : Result e a -> Option a
+toOption : Result e a -> Option a
 ```
 
 The result as an option, discarding the error.
 
 ```medaka
-> fromResult (Ok 1)
+> toOption (Ok 1)
 Some 1
-> fromResult (Err "boom" : Result String Int)
+> toOption (Err "boom" : Result String Int)
 None
 ```
 

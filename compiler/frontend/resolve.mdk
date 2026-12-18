@@ -1851,7 +1851,8 @@ haskellValueAliases = [
 ]
 
 -- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
--- it.  The answer is the bare did-you-mean: no one language owns these names.
+-- it, or as `validation` spells the pair it shares with the prelude.  The
+-- answer is the bare did-you-mean: no one language owns these names.
 foreignValueAliases : List (String, String)
 foreignValueAliases = [
   ("len", "length"),
@@ -1870,6 +1871,8 @@ foreignValueAliases = [
   ("unwrap_or", "optionOr"),
   ("getOrElse", "optionOr"),
   ("withDefault", "optionOr"),
+  ("toResult", "okOr"),
+  ("fromResult", "toOption"),
   ("true", "True"),
   ("false", "False"),
 ]

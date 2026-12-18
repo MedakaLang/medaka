@@ -19,9 +19,9 @@ import io.{runVerb}
 
 spawnSh script argv group =
   let opts = SpawnOptions {
-    argv = ["-c", script, "sh"] ++ argv,
-    cwd = "/tmp",
-    env = [],
+    arguments = ["-c", script, "sh"] ++ argv,
+    workDir = "/tmp",
+    environment = [],
     stdin = Piped,
     stdout = Piped,
     stderr = Null,

@@ -1001,7 +1001,7 @@ export type PreludeAnswer = Ns -> String -> Option NameRef
 export
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
 scopeAnswersIn =
-  toResult
+  okOr
     "drive entered with no scope answers (no `withRejected` filled its inputs)"
 
 -- The drive's scope answers; a drive that never filled them is refused, since

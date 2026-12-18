@@ -1005,7 +1005,7 @@ export type PreludeAnswer = Ns -> String -> Option NameRef
 export
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
 scopeAnswersIn =
-  toResult
+  okOr
     "drive entered with no scope answers (no `withRejected` filled its inputs)"
 
 -- The drive's scope answers; a drive that never filled them is refused, since
@@ -4026,7 +4026,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "saPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
 (DTypeAlias true "PreludeAnswer" () (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
 (DTypeSig true "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
-(DFunDef false "scopeAnswersIn" () (EApp (EVar "toResult") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DFunDef false "scopeAnswersIn" () (EApp (EVar "okOr") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
 (DTypeSig true "driveScopeAnswers" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "ScopeAnswers")))
 (DFunDef false "driveScopeAnswers" ((PVar "answers")) (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap")))))
 (DTypeSig true "drivePrelude" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))))
@@ -4335,7 +4335,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "saPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
 (DTypeAlias true "PreludeAnswer" () (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
 (DTypeSig true "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
-(DFunDef false "scopeAnswersIn" () (EApp (EVar "toResult") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DFunDef false "scopeAnswersIn" () (EApp (EVar "okOr") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
 (DTypeSig true "driveScopeAnswers" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "ScopeAnswers")))
 (DFunDef false "driveScopeAnswers" ((PVar "answers")) (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap")))))
 (DTypeSig true "drivePrelude" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))))

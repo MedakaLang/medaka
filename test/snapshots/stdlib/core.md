@@ -2098,25 +2098,25 @@ option dflt _ None = dflt
 
 {- | The option as a result, with `e` as the error for `None`.
 
-   > toResult "missing" (Some 1)
+   > okOr "missing" (Some 1)
    Ok 1
-   > toResult "missing" (None : Option Int)
+   > okOr "missing" (None : Option Int)
    Err "missing" -}
 export
-toResult : e -> Option a -> Result e a
-toResult _ (Some a) = Ok a
-toResult e None = Err e
+okOr : e -> Option a -> Result e a
+okOr _ (Some a) = Ok a
+okOr e None = Err e
 
 {- | The result as an option, discarding the error.
 
-   > fromResult (Ok 1)
+   > toOption (Ok 1)
    Some 1
-   > fromResult (Err "boom" : Result String Int)
+   > toOption (Err "boom" : Result String Int)
    None -}
 export
-fromResult : Result e a -> Option a
-fromResult (Ok a) = Some a
-fromResult (Err _) = None
+toOption : Result e a -> Option a
+toOption (Ok a) = Some a
+toOption (Err _) = None
 
 -- # Results
 
@@ -2512,8 +2512,8 @@ prop "any/all duality" (xs : List Int) = any (> 0) xs == not (all (<= 0) xs)
 
 prop "optionOr d (Some x) == x" (x : Int) (d : Int) = optionOr d (Some x) == x
 
-prop "toResult/fromResult round-trip on Some" (x : Int) =
-  eq (fromResult (toResult "missing" (Some x))) (Some x)
+prop "okOr/toOption round-trip on Some" (x : Int) =
+  eq (toOption (okOr "missing" (Some x))) (Some x)
 
 prop "option dflt f (Some x) == f x" (x : Int) (d : Int) =
   option d (* 2) (Some x) == x * 2
@@ -3086,12 +3086,12 @@ export extern data VmValue
 (DTypeSig true "option" (TyFun (TyVar "b") (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "option" (PWild (PVar "f") (PCon "Some" (PVar "x"))) (EApp (EVar "f") (EVar "x")))
 (DFunDef false "option" ((PVar "dflt") PWild (PCon "None")) (EVar "dflt"))
-(DTypeSig true "toResult" (TyFun (TyVar "e") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "toResult" (PWild (PCon "Some" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
-(DFunDef false "toResult" ((PVar "e") (PCon "None")) (EApp (EVar "Err") (EVar "e")))
-(DTypeSig true "fromResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "fromResult" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "fromResult" ((PCon "Err" PWild)) (EVar "None"))
+(DTypeSig true "okOr" (TyFun (TyVar "e") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
+(DFunDef false "okOr" (PWild (PCon "Some" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
+(DFunDef false "okOr" ((PVar "e") (PCon "None")) (EApp (EVar "Err") (EVar "e")))
+(DTypeSig true "toOption" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "toOption" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "toOption" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig true "isOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isOk" ((PCon "Ok" PWild)) (EVar "True"))
 (DFunDef false "isOk" ((PCon "Err" PWild)) (EVar "False"))
@@ -3177,7 +3177,7 @@ export extern data VmValue
 (DProp false "length matches a counting fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "length") (EVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") PWild) (EBinOp "+" (EVar "acc") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "xs"))))
 (DProp false "any/all duality" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs")) (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs")))))
 (DProp false "optionOr d (Some x) == x" ((pp "x" (TyCon "Int")) (pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "d")) (EApp (EVar "Some") (EVar "x"))) (EVar "x")))
-(DProp false "toResult/fromResult round-trip on Some" ((pp "x" (TyCon "Int"))) (EApp (EApp (EVar "eq") (EApp (EVar "fromResult") (EApp (EApp (EVar "toResult") (ELit (LString "missing"))) (EApp (EVar "Some") (EVar "x"))))) (EApp (EVar "Some") (EVar "x"))))
+(DProp false "okOr/toOption round-trip on Some" ((pp "x" (TyCon "Int"))) (EApp (EApp (EVar "eq") (EApp (EVar "toOption") (EApp (EApp (EVar "okOr") (ELit (LString "missing"))) (EApp (EVar "Some") (EVar "x"))))) (EApp (EVar "Some") (EVar "x"))))
 (DProp false "option dflt f (Some x) == f x" ((pp "x" (TyCon "Int")) (pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "option") (EVar "d")) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "Some") (EVar "x"))) (EBinOp "*" (EVar "x") (ELit (LInt 2)))))
 (DProp false "option dflt f None == dflt" ((pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "option") (EVar "d")) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))) (EVar "d")))
 (DProp false "result onErr onOk (Ok x) == onOk x" ((pp "x" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "result") (ELam ((PVar "e")) (ELit (LInt 0)))) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "Ok") (EVar "x"))) (EBinOp "*" (EVar "x") (ELit (LInt 2)))))
@@ -3574,12 +3574,12 @@ export extern data VmValue
 (DTypeSig true "option" (TyFun (TyVar "b") (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "option" (PWild (PVar "f") (PCon "Some" (PVar "x"))) (EApp (EVar "f") (EVar "x")))
 (DFunDef false "option" ((PVar "dflt") PWild (PCon "None")) (EVar "dflt"))
-(DTypeSig true "toResult" (TyFun (TyVar "e") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "toResult" (PWild (PCon "Some" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
-(DFunDef false "toResult" ((PVar "e") (PCon "None")) (EApp (EVar "Err") (EVar "e")))
-(DTypeSig true "fromResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "fromResult" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "fromResult" ((PCon "Err" PWild)) (EVar "None"))
+(DTypeSig true "okOr" (TyFun (TyVar "e") (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
+(DFunDef false "okOr" (PWild (PCon "Some" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
+(DFunDef false "okOr" ((PVar "e") (PCon "None")) (EApp (EVar "Err") (EVar "e")))
+(DTypeSig true "toOption" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "toOption" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "toOption" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig true "isOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isOk" ((PCon "Ok" PWild)) (EVar "True"))
 (DFunDef false "isOk" ((PCon "Err" PWild)) (EVar "False"))
@@ -3665,7 +3665,7 @@ export extern data VmValue
 (DProp false "length matches a counting fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") PWild) (EBinOp "+" (EVar "acc") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "xs"))))
 (DProp false "any/all duality" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs")) (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs")))))
 (DProp false "optionOr d (Some x) == x" ((pp "x" (TyCon "Int")) (pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "d")) (EApp (EVar "Some") (EVar "x"))) (EVar "x")))
-(DProp false "toResult/fromResult round-trip on Some" ((pp "x" (TyCon "Int"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "fromResult") (EApp (EApp (EVar "toResult") (ELit (LString "missing"))) (EApp (EVar "Some") (EVar "x"))))) (EApp (EVar "Some") (EVar "x"))))
+(DProp false "okOr/toOption round-trip on Some" ((pp "x" (TyCon "Int"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "toOption") (EApp (EApp (EVar "okOr") (ELit (LString "missing"))) (EApp (EVar "Some") (EVar "x"))))) (EApp (EVar "Some") (EVar "x"))))
 (DProp false "option dflt f (Some x) == f x" ((pp "x" (TyCon "Int")) (pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "option") (EVar "d")) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "Some") (EVar "x"))) (EBinOp "*" (EVar "x") (ELit (LInt 2)))))
 (DProp false "option dflt f None == dflt" ((pp "d" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "option") (EVar "d")) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))) (EVar "d")))
 (DProp false "result onErr onOk (Ok x) == onOk x" ((pp "x" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EApp (EVar "result") (ELam ((PVar "e")) (ELit (LInt 0)))) (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "Ok") (EVar "x"))) (EBinOp "*" (EVar "x") (ELit (LInt 2)))))
