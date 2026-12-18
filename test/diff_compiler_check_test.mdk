@@ -93,7 +93,7 @@ import compiler_cli_test_support.{
   sweepUnits,
   writeTree,
 }
-import fs.{fixtureDirs, fixtureFiles, mkdirAll}
+import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{dropWhile, reverse, somes, sort, takeWhile}
 import path.{basename, dirname, stem}
@@ -623,7 +623,7 @@ writeAll dir ((name, src) :: rest) = match writeFile "\{dir}/\{name}" src
 
    `scratchDir ()` makes one root per call; the once-cell below makes it
    once per process. Nothing in this module removes the root;
-   `mkdirAll` keeps each test independent of it. -}
+   `makeDirAll` keeps each test independent of it. -}
 cycleScratchCell : Ref (Option (Result String String))
 cycleScratchCell = Ref None
 
@@ -635,7 +635,7 @@ cycleScratch () = match !cycleScratchCell
       Err e => Err e
       Ok root =>
         let dir = "\{root}/cycle"
-        map (() => dir) (mapErr display (mkdirAll dir))
+        map (() => dir) (mapErr display (makeDirAll dir))
     cycleScratchCell := Some v
     v
 
@@ -681,7 +681,7 @@ cycleSiteScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
     let dir = "\{root}/cycle_site"
-    map (() => dir) (mapErr display (mkdirAll dir))
+    map (() => dir) (mapErr display (makeDirAll dir))
 
 cycleSiteRun : Unit -> <Exec, FileWrite, IO> Expectation
 cycleSiteRun () = match cycleSiteScratch ()
@@ -931,7 +931,7 @@ validModulesScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
     let dir = "\{root}/resolve_modules_valid"
-    map (() => dir) (mapErr display (mkdirAll dir))
+    map (() => dir) (mapErr display (makeDirAll dir))
 
 validModulesVerdict : String -> <Exec, IO> Option String
 validModulesVerdict dir =
@@ -990,7 +990,7 @@ selfNamedScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
     let dir = "\{root}/newtype_self_named_ctor"
-    map (() => dir) (mapErr display (mkdirAll dir))
+    map (() => dir) (mapErr display (makeDirAll dir))
 
 selfNamedRun : Unit -> <Exec, FileWrite, IO> Expectation
 selfNamedRun () = match selfNamedScratch ()
@@ -1253,7 +1253,7 @@ parseResultValidProgramScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
     let dir = "\{root}/parse_result_valid"
-    map (() => dir) (mapErr display (mkdirAll dir))
+    map (() => dir) (mapErr display (makeDirAll dir))
 
 parseResultValidProgramRun : Unit -> <Exec, FileWrite, IO> Expectation
 parseResultValidProgramRun () = match parseResultValidProgramScratch ()
@@ -1294,7 +1294,7 @@ runScratch name files = match scratchDir ()
 populate : String ->
   List (String, String) ->
   <FileRead, FileWrite> Result String String
-populate dir files = match mapErr display (mkdirAll dir)
+populate dir files = match mapErr display (makeDirAll dir)
   Err e => Err e
   Ok () => map (() => dir) (writeAll dir files)
 

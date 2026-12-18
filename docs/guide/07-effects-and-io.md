@@ -205,7 +205,7 @@ The ledger has been a literal list so far. Real ledgers live on disk. File acces
 `<IO>` like everything else, and the read returns a `Result` because it can fail.
 
 ```medaka
-import io.{readLines}
+import fs.{readLines}
 
 logPath : String
 logPath = "expenses.log"

@@ -2,7 +2,7 @@
 
 import test.{Expectation(..), expectEach, expectEqual}
 import test_process.{makeSymlink, withScratchDir}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import driver.package_graph.{
   PackageError(..), PackageGraph, packageCacheRoot, packageGraphOf
 }
@@ -199,7 +199,7 @@ writeTree : String -> List (String, String) -> <IO> Result String Unit
 writeTree _ [] = Ok ()
 writeTree dir ((rel, text) :: rest) = do
   let path = "\{dir}/\{rel}"
-  _ <- mapErr display (mkdirAll (dirOf path))
+  _ <- mapErr display (makeDirAll (dirOf path))
   _ <- writeFile path text
   writeTree dir rest
 
@@ -642,7 +642,7 @@ test "a package inside the package cache has a cache remedy, and no other direct
 test "a remedy whose directory holds a control character is no remedy, as the reader refuses the line it would print" = withScratchDir
   (dir =>
     let real = "\{dir}/re\nal"
-    match (mkdirAll "\{real}/vendor", makeSymlink real "\{dir}/dep")
+    match (makeDirAll "\{real}/vendor", makeSymlink real "\{dir}/dep")
       (Ok _, Ok _) => expectEach [
         (
           "a relative directory reached through a link to a directory with a newline",

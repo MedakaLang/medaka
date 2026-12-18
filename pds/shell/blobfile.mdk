@@ -103,8 +103,7 @@ import bytes as B
 import bytes.{Bytes}
 import hex.{decode, encode}
 import string.{endsWith, stripSuffix}
-import fs.{isDir}
-import io.{writeFilePrivate}
+import fs.{isDir, writeFilePrivate}
 import lib.cid.{Cid, cidFromBytes, cidToBytes}
 import lib.resource_limits.{checkBlobBytes}
 -- The shard layout is `shell.blockfile`'s, so the two predicates that decide

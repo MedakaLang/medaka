@@ -781,7 +781,7 @@ cheatRowsText =
   `grep beta file` ==> `each println (filter (contains "beta") (lines text))`
   `tail -n 1 file` ==> `println (debug (map last (readLines "notes.txt")))`
   `head -n 2 file` ==> `println (debug (take 2 (lines text)))`
-  `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` ==> `resultOrPanic "mkdir" (mkdirAll "a/b/c")`
+  `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` ==> `resultOrPanic "mkdir" (makeDirAll "a/b/c")`
   `sys.argv[1:]`, `"$@"` ==> `println (debug (args ()))`
   `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")`
   `[x * x for x in xs if x % 2 == 0]` ==> `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))`

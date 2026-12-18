@@ -6,7 +6,7 @@ import test_process.{
   medakaBin, medakaRoot, underRoot, withScratchDir, boundedVerbSeconds,
   expectSpawnOk, expectSpawnOkLine, expectSpawnFailsAll
 }
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import io.{runVerb}
 import string.{
   contains, startsWith, endsWith, lines, join, stripPrefix, split, replaceOnce
@@ -724,7 +724,7 @@ main =
 test "current entry routes preserve values, physical ABIs, first traps and named baseline refusals" =
   match getEnv "MEDAKA_CUTOVER_ARTIFACT_DIR"
     None => withScratchDir runJudges
-    Some dir => match mapErr display (mkdirAll dir)
+    Some dir => match mapErr display (makeDirAll dir)
       Err e => fail e
       Ok _ => runJudges dir
 

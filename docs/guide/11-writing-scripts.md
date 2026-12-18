@@ -181,8 +181,7 @@ number of places (`toSignificant` a given number of significant digits, as `'%.6
 does), and `groupThousands` puts commas in an integer:
 
 ```medaka
-import fs.{glob, mkdirAll, walkFiles}
-import io.{readLines}
+import fs.{glob, makeDirAll, readLines, walkFiles}
 import list.{Down(..), sortOn}
 import map.{countOn, entries}
 import path.{extname}
@@ -191,8 +190,8 @@ import string.{groupThousands, padLeft, padRight, repeat, toFixed}
 put path n = resultOrPanic path (writeFile path (repeat n "x = 1\n"))
 
 makeTree _ =
-  resultOrPanic "mkdir" (mkdirAll "tree/src/sub")
-  resultOrPanic "mkdir" (mkdirAll "tree/docs")
+  resultOrPanic "mkdir" (makeDirAll "tree/src/sub")
+  resultOrPanic "mkdir" (makeDirAll "tree/docs")
   put "tree/src/a.mdk" 1200
   put "tree/src/b.mdk" 30
   put "tree/src/sub/c.mdk" 4
@@ -241,7 +240,7 @@ runs `body` with a new private directory under `TMPDIR` (or `/tmp`) and removes 
 and everything in it afterwards; `removeTree path` removes a path of your own the
 same way and never follows a link.
 
-`io.readLines` is used to count lines rather than `string.lines`: see
+`fs.readLines` is used to count lines rather than `string.lines`: see
 [Line counts](#line-counts) below.
 
 ### Run a command and compare outputs
@@ -915,14 +914,14 @@ Err "expected 1 occurrence of `n`, found 2"
 ### Line counts
 
 `string.lines` splits on every `\n`, so a text that ends in a newline ends in an
-empty line. `io.readLines` does not produce that last empty line. The file
+empty line. `fs.readLines` does not produce that last empty line. The file
 `wc -l` counts as two lines is two lines with `readLines`. Both remove a `\r`
 before the `\n`, so a file with CRLF line ends gives the same lines as one
 without; where the `\r` matters, as it does to `sed` and `grep`, write
 `split "\n" text`:
 
 ```medaka
-import io.{readLines}
+import fs.{readLines}
 import string.{lines}
 
 main =
@@ -1479,8 +1478,8 @@ FileWrite = true
 
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
 import diff.{unified}
-import fs.{copyFile, mkdirAll}
-import io.{getEnvOr, readLines}
+import fs.{copyFile, makeDirAll, readLines}
+import io.{getEnvOr}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
@@ -1501,14 +1500,14 @@ main =
 ```
 
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{trim}
 
 main =
   let sh script = runCommand "sh" ["-c", script]
   let stdout (_, out, _) = out
   let merged (_, out, err) = out ++ err
-  resultOrPanic "setup" (mkdirAll "src")
+  resultOrPanic "setup" (makeDirAll "src")
   resultOrPanic "setup" (writeFile "src/a.mdk" "")
   resultOrPanic "setup" (writeFile "src/b.mdk" "")
   -- cells
@@ -1532,7 +1531,7 @@ main =
 | `grep beta file` | 2,651 | `each println (filter (contains "beta") (lines text))` |
 | `tail -n 1 file` | 2,179 | `println (debug (map last (readLines "notes.txt")))` |
 | `head -n 2 file` | 1,807 | `println (debug (take 2 (lines text)))` |
-| `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (mkdirAll "a/b/c")` |
+| `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (makeDirAll "a/b/c")` |
 | `sys.argv[1:]`, `"$@"` | 1,328 | `println (debug (args ()))` |
 | `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")` |
 | `[x * x for x in xs if x % 2 == 0]` | 1,253 | `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))` |
@@ -1551,4 +1550,4 @@ main =
 | `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
-A cell that prints nothing, such as the `mkdirAll` one, is a statement whose effect is the point.
+A cell that prints nothing, such as the `makeDirAll` one, is a statement whose effect is the point.

@@ -11,7 +11,7 @@
    the DIST_TARBALL arm does that); anything about platforms other than the host. -}
 
 import io.{getEnvOr}
-import fs.{isDir, isFile, mkdirAll}
+import fs.{isDir, isFile, makeDirAll}
 import string.{trimRight}
 import test_process.{underRoot, boundedVerb, withScratchDir}
 import test.{Expectation, fail, pass}
@@ -116,10 +116,10 @@ expectOut want got =
 pipeline : String ->
   <Exec, IO, FileRead, FileWrite, Env "DIST_TARBALL"> Result String Unit
 pipeline scratch = do
-  _ <- mapErr display (mkdirAll (scratch ++ "/dist"))
-  _ <- mapErr display (mkdirAll (scratch ++ "/install"))
+  _ <- mapErr display (makeDirAll (scratch ++ "/dist"))
+  _ <- mapErr display (makeDirAll (scratch ++ "/install"))
   probe <- Ok (scratch ++ "/probe")
-  _ <- mapErr display (mkdirAll probe)
+  _ <- mapErr display (makeDirAll probe)
   tarball <- resolveTarball (scratch ++ "/dist")
   (tarCode, _, _) <- boundedVerb "tar" [
     "-C",

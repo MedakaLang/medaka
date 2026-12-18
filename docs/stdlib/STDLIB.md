@@ -900,14 +900,11 @@ returns `Option`. No IO monad — an action runs when evaluated, so you can
 
 - `eprint` / `eprintln : Display a => a -> <IO> Unit` — stderr analogs of the
   prelude's `print`/`println` (render via `Display`).
-- `readLines : String -> <IO> (Result IoError (List String))` — read a file split
-  into lines (drops a trailing `\r` and the final empty line).
 - `getEnvOr : String -> String -> <IO> String` — env var or a fallback.
 
-**Note:** `readLines` splits lines via the global `string*` kernel externs rather
-than `import string.{lines}`. `stdlib/string.mdk` is importable as of Phase 117,
-but `string.lines` keeps the final empty line a trailing newline produces while
-`readLines` drops it, so the local splitter stays.
+**Note:** `fs.readLines` (read a file split into lines, dropping a trailing `\r`
+and the final empty line) lives in `fs.mdk`. It keeps its own splitter because
+`string.lines` keeps the final empty line a trailing newline produces.
 - 23 doctests + 8 props.
 
 ### Buffered file records
@@ -1173,7 +1170,7 @@ file externs are emitter-only; `medaka_rt.c` C shims + `llvm_preamble.mdk`
 declares + the `LlvmFile` family's `emitFileExtern` arms in `llvm_emit.mdk`.
 
 **Module API:** `FileStat { size, isDir, isFile, mtime }` record + `stat`;
-`copyFile` (read+write bytes), `mkdirAll` (`mkdir -p` via `path.dirname`
+`copyFile` (read+write bytes), `makeDirAll` (`mkdir -p` via `path.dirname`
 recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `isDir`/`isFile`/`fileSize`. Gated by 6 `test/llvm_fixtures/s13_*` build fixtures
 (effectful → no doctests).
@@ -1184,7 +1181,7 @@ recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 portable `kind` to branch on, the host's `code`, the `subject` the call named
 and the host's `message`. `io_error.fromHostText` reads one from a `runtime`
 extern's `Err` text and `io_error.toHostText` spells it back. The functions of
-`fs` and `temp`, and `io.readLines` and `io.writeFilePrivate`, return it; the
+`fs` and `temp`, and `fs.readLines` and `fs.writeFilePrivate`, return it; the
 `runtime` primitives (`readFile`, `writeFile`, …) still return the text.
 [I/O error reference](io_error.md)
 

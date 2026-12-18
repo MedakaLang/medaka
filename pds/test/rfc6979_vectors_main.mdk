@@ -10,7 +10,7 @@ import lib.secp256k1.{
 import array as A
 import bytes.{Bytes, fromU8Array}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split, trim}
 
 zero32 : Bytes

@@ -18,7 +18,7 @@ import test.{
   pass,
 }
 import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import list.{get, last, lookup, uniqueBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
@@ -408,12 +408,12 @@ onTree : PackageNaming ->
 onTree naming files decls manifestDirs links check =
   let result = withScratchDir (dir =>
     let made =
-      map (r => mapErr display (mkdirAll r)) (mintRoots dir)
+      map (r => mapErr display (makeDirAll r)) (mintRoots dir)
         ++ map
-          (p => mapErr display (mkdirAll "\{dir}/\{p}"))
+          (p => mapErr display (makeDirAll "\{dir}/\{p}"))
           (mintPackages ++ manifestDirs)
-        ++ map (f => mapErr display (mkdirAll (dirOf "\{dir}/\{f}"))) files
-        ++ map ((_, to) => mapErr display (mkdirAll "\{dir}/\{to}")) links
+        ++ map (f => mapErr display (makeDirAll (dirOf "\{dir}/\{f}"))) files
+        ++ map ((_, to) => mapErr display (makeDirAll "\{dir}/\{to}")) links
     let written =
       map (f => writeFile "\{dir}/\{f}" "") files
         ++ map
@@ -966,7 +966,7 @@ test "a replaced line offers the package's own name as the key, or a rename" = e
 -- import segment that shadows no module or directory of `app` or of the
 -- stdlib.
 test "a package's name is offered as a key only when a manifest takes it" = withScratchDir
-  (dir => match mapErr display (mkdirAll "\{dir}/inner")
+  (dir => match mapErr display (makeDirAll "\{dir}/inner")
     Err e => Fail e "a made directory" "none"
     Ok _ =>
       let accepts name = keyAccepted (Some "stdlib") dir "" "\{dir}/inner" name
@@ -999,7 +999,7 @@ test "a name that shadows a top-level entry of the root package is no key" = wit
 writeTree : String -> List (String, String) -> <IO> Result String Unit
 writeTree dir files =
   let made =
-    map (f => mapErr display (mkdirAll (dirOf "\{dir}/\{fst f}"))) files
+    map (f => mapErr display (makeDirAll (dirOf "\{dir}/\{fst f}"))) files
   let written = map (f => writeFile "\{dir}/\{fst f}" (snd f)) files
   match find isErr (made ++ written)
     Some (Err e) => Err e
@@ -1878,7 +1878,7 @@ main = 1
     let written =
       forEach
         ((path, text) => do
-          _ <- mapErr display (mkdirAll (dirOf "\{dir}/\{path}"))
+          _ <- mapErr display (makeDirAll (dirOf "\{dir}/\{path}"))
           writeFile "\{dir}/\{path}" text)
         files
     match written
@@ -2145,7 +2145,7 @@ checkBesideNested : String ->
   String ->
   <Exec, IO, FileWrite> Result String String
 checkBesideNested dir entry = do
-  _ <- mapErr display (mkdirAll "\{dir}/shapes")
+  _ <- mapErr display (makeDirAll "\{dir}/shapes")
   _ <- writeFile "\{dir}/shapes/area.mdk" "export square n = n * n\n"
   _ <- writeFile "\{dir}/main.mdk" entry
   (_, out, err) <- boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
@@ -2185,7 +2185,7 @@ runProject : String ->
   String ->
   <Exec, IO, FileWrite> Result String (Int, String)
 runProject dir files entry = do
-  _ <- mapErr display (mkdirAll "\{dir}/shapes")
+  _ <- mapErr display (makeDirAll "\{dir}/shapes")
   _ <- traverse ((path, text) => writeFile "\{dir}/\{path}" text) files
   _ <- writeFile "\{dir}/main.mdk" entry
   (code, out, err) <- boundedVerb (medakaBin ()) ["run", "\{dir}/main.mdk"]

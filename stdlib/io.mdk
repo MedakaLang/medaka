@@ -1,24 +1,26 @@
-{- | Output to standard error, debug printing, and helpers for files and
-   the environment.
+{- | Output to standard error, debug printing, running programs, and the
+   environment.
 
    The primitive operations are in scope without an import: `readFile`,
    `writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
    `getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
    `ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
-   This module adds the convenience layer on top of them.
+   This module adds the convenience layer on top of them: `eprint`,
+   `eprintln`, `inspect`, `runCommandOk`, `runVerb`, and `getEnvOr`, and it
+   re-exports `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file
+   operations with a typed error, `fs.readLines` and `fs.writeFilePrivate`
+   among them, are in `fs`.
 
-   File operations return `Result String a`, with the host's error message
-   in `Err`. An action runs where it is written, so `match readFile path`
-   works directly. -}
+   The file primitives return `Result String a`, with the host's error
+   message in `Err`. An action runs where it is written, so `match readFile
+   path` works directly. -}
 
 import core.{Debug, Display, Result, optionOr}
-import io_error.{IoError, fromHostTextAt}
-import string.{lines}
 
 -- # File permissions
 
 -- | See [file modes and private writes](file_mode.md).
-export import file_mode.{ownerOnlyMode, isPrivateMode, writeFilePrivate}
+export import file_mode.{ownerOnlyMode, isPrivateMode}
 
 -- # Standard error
 
@@ -54,30 +56,6 @@ eprintln x = ePutStrLn (display x)
 export
 inspect : Debug a => a -> <Stdout> Unit
 inspect x = putStrLn (debug x)
-
--- # Files
-
--- `string.lines` keeps the empty line a final newline produces and reads an
--- empty text as one empty line; `readLines` gives neither, so one final `\n`
--- is removed before the split.
-splitLines : String -> List String
--- lint-disable-next-line rule-stdlib-reimpl
-splitLines s =
-  let n = stringByteLength s
-  if n == 0 then
-    []
-  else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
-  else
-    lines s
-
-{- | The lines of a file, or `Err` when the file cannot be read.
-
-   Lines are split on `\n`, with a `\r` before it removed. A trailing
-   newline does not produce a final empty line. -}
-export
-readLines : (path : String) -> <FileRead path> Result IoError (List String)
-readLines path = map splitLines (mapErr (fromHostTextAt path) (readFile path))
 
 -- # Commands
 

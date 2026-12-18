@@ -101,7 +101,7 @@ search for.
   `medaka build --target wasm`, and the host checks each path, compared as
   bytes, against the grant the call writes and against each declared bound it
   runs under. The whole domain and exact paths build, and so does a wrapper such
-  as `io.readLines` or `fs.*`, which only passes on the grant its caller writes.
+  as `fs.readLines` or `fs.isFile`, which only passes on the grant its caller writes.
   The differences: the browser's in-memory file system has no symbolic links;
   the host measures paths against Linux's 4096-byte `PATH_MAX`, where a native
   build on macOS has 1024; and a path holding a NUL byte is an `Err` on wasm,

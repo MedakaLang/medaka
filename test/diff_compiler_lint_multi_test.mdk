@@ -19,7 +19,7 @@
 
 import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
 import regex.{compileOrPanic, isMatch}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{contains, lines, replaceAll, startsWith, unwords}
 import io.{getEnvOr}
 import test_process.{medakaBin, medakaRoot, underRoot}
@@ -141,7 +141,8 @@ denyEqualsStillWorks () =
           expectFalse (contains "require a value" both),
           expectFalse
             (any
-              (l => isMatch (compileOrPanic "rule-match-on-param.*diagnostics") l)
+              (l =>
+                isMatch (compileOrPanic "rule-match-on-param.*diagnostics") l)
               (lines both)),
         ]
 
@@ -232,7 +233,7 @@ test "repl survives malformed input with session state intact" =
     Ok (code, _, err) => fail "repl exited \{intToString code}: \{err}"
 
 malformedStdlibIn : String -> <Exec, IO, FileRead, FileWrite> Expectation
-malformedStdlibIn dir = match mkdirAll "\{dir}/stdlib"
+malformedStdlibIn dir = match makeDirAll "\{dir}/stdlib"
   Err e => fail "could not create stdlib: \{e}"
   Ok () => match writeFile "\{dir}/stdlib/bad.mdk" "f x = = 1\n"
     Err e => fail "could not write malformed stdlib: \{e}"
@@ -303,7 +304,7 @@ pinnedFixIn withList dir =
       [("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n")]
     else
       []
-  match mkdirAll "\{dir}/test"
+  match makeDirAll "\{dir}/test"
     Err e => fail "mkdir: \{e}"
     Ok () =>
       match (writeEach

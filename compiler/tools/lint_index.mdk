@@ -81,7 +81,7 @@ import string.{trimAscii, split}
 import hash_map.{HashMap, new, insertInPlace, has, getOr, entries}
 import list.{sortBy, reverse, unique, lookup}
 import path.{basename}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import io.{runVerb}
 import frontend.parser.{Positions, ParseError}
 
@@ -627,9 +627,9 @@ atPath path r = match r.ixrLoc
   None => r
 
 -- The cache is best-effort: a shard that cannot be written is a miss on the
--- next run, so a failed `mkdirAll` or `makeStagingDir` is skipped silently.
+-- next run, so a failed `makeDirAll` or `makeStagingDir` is skipped silently.
 writeShard : String -> String -> String -> <IO> Unit
-writeShard dir sp text = match mkdirAll dir
+writeShard dir sp text = match makeDirAll dir
   Err _ => ()
   Ok _ => match makeStagingDir dir
     Err _ => ()

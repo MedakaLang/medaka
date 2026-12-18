@@ -9,7 +9,7 @@
 
 import bytes as B
 import bytes.{encodeUtf8}
-import io.{readLines}
+import fs.{readLines}
 import string.{startsWith}
 import lib.atsyntax.{
   validateAtIdentifier,

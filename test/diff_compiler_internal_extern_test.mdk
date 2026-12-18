@@ -10,7 +10,7 @@
    Runs under `medaka test --native`: it spawns the `medaka` binary (check, run,
    build) and writes scratch .mdk fixtures, neither of which the interpreter binds. -}
 
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import test_process.{medakaBin, medakaRoot, withScratchDir, boundedVerb}
 import test.{
   Expectation, expectEach, expectEqual, expectTextContainsAll, fail, pass
@@ -270,7 +270,7 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
 setupProject : String -> <FileRead, FileWrite> Result String Unit
 setupProject tmp = do
-  mapErr display (mkdirAll "\{tmp}/proj")
+  mapErr display (makeDirAll "\{tmp}/proj")
   writeFile
     "\{tmp}/proj/helper.mdk"
     "import array.*\n\nexport\npeek : String -> String\npeek s = charToStr (arrayGetUnsafe 0 (stringToChars s))\n"
@@ -534,7 +534,7 @@ linkRoot root nr = match runWith "sh" [
 
 setupNested : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 setupNested tmp = do
-  mapErr display (mkdirAll "\{tmp}/nested-root/stdlib/nest")
+  mapErr display (makeDirAll "\{tmp}/nested-root/stdlib/nest")
   linkRoot (medakaRoot ()) "\{tmp}/nested-root"
   writeFile
     "\{tmp}/nested-root/stdlib/nest/probe.mdk"
@@ -861,10 +861,10 @@ unsafeMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
 
 setupRemedies : String -> <FileRead, FileWrite> Result String Unit
 setupRemedies tmp = do
-  mapErr display (mkdirAll "\{tmp}/own")
-  mapErr display (mkdirAll "\{tmp}/loose")
-  mapErr display (mkdirAll "\{tmp}/app")
-  mapErr display (mkdirAll "\{tmp}/dep")
+  mapErr display (makeDirAll "\{tmp}/own")
+  mapErr display (makeDirAll "\{tmp}/loose")
+  mapErr display (makeDirAll "\{tmp}/app")
+  mapErr display (makeDirAll "\{tmp}/dep")
   writeFile "\{tmp}/own/medaka.toml" noGrant
   writeFile "\{tmp}/own/main.mdk" unsafeMain
   writeFile "\{tmp}/loose/main.mdk" unsafeMain

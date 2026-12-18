@@ -17,7 +17,7 @@ import driver.profile_select.{
   carryManifestProfileIn, carryProjectProfile, manifestProfileOf,
   selectProjectProfile
 }
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{contains, endsWith, replaceAll}
 import support.path.{canonicalOrSelf}
 import test.{Expectation, expectAll, expectEqual, fail}
@@ -104,7 +104,7 @@ selectionIn manifestText = do
 selectionUnreadable : Unit -> <IO> Result String String
 selectionUnreadable () = do
   dir <- makeTempDir ()
-  let made = mapErr display (mkdirAll (dir ++ "/medaka.toml"))
+  let made = mapErr display (makeDirAll (dir ++ "/medaka.toml"))
   selectedIn dir (andThen made (_ => Ok (dir ++ "/main.mdk")))
 
 -- The selection for [entry] in the scratch project [dir], which is removed.

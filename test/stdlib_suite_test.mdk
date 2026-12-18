@@ -53,7 +53,7 @@ import compiler_cli_test_support.{
   underSelection,
   unknownStems,
 }
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
 import test_process.{

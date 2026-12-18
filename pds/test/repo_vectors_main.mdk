@@ -5,7 +5,7 @@ import bytes.{Bytes, encodeUtf8, fromU8Array}
 import mut_bytes as MB
 import u8 as U8
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import string.{contains, join, repeat, split, toInt}
 import lib.blockstore.{BlockStore, blockStoreEmpty, blockStorePut}
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidFromString, cidToString}

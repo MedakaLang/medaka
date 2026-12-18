@@ -36,7 +36,7 @@ import crypto.sha256.{sha256}
 import hex.{decode, encode}
 import list.{replicate, reverse}
 import string.{contains, toInt, toLowerAscii, trim}
-import io.{readLines}
+import fs.{readLines}
 
 -- ── Record parsing ───────────────────────────────────────────────────
 

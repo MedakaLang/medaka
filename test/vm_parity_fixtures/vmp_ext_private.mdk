@@ -1,4 +1,5 @@
-import io.{writeFilePrivate, getEnvOr}
+import io.{getEnvOr}
+import fs.{writeFilePrivate}
 
 main = do
   let path = "\{getEnvOr "VMP_SCRATCH" "/vmp-scratch-unset"}/private.txt"

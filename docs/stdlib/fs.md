@@ -14,12 +14,15 @@ module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
 `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
 what an entry is, and the composed operations `copyFile`, `editFile`,
 `replaceDurably`,
-`replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
+`replaceDurablyBytes`, `makeDirAll`, `makeDirAllDurably`, `walkDir`,
 `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
 `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
 `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+
+`readLines` reads a file as a list of lines, and `writeFilePrivate` writes
+a file that only its owner may read or write.
 
 `listDir` returns a directory's names in no particular order. `walkFiles`,
 `glob` and `fixtureFilesIn` list theirs in plain string order.
@@ -79,6 +82,31 @@ The contents of a file as bytes, or `Err` when it cannot be read.
 > mapErr (e => e.kind) (readFileBytes "stdlib/no-such-entry-doctest")
 Err NotFound
 ```
+
+### `readLines`
+
+```
+readLines : (path : String) -> <FileRead path> Result IoError (List String)
+readLines path
+```
+
+The lines of a file, or `Err` when the file cannot be read.
+
+Lines are split on `\n`, with a `\r` before it removed. A trailing
+newline does not produce a final empty line.
+
+```medaka
+> mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
+Err NotFound
+```
+
+### `writeFilePrivate`
+
+```
+writeFilePrivate : (path : String) -> String -> <FileWrite path> Result IoError Unit
+```
+
+See [file modes and private writes](file_mode.md).
 
 ### `writeFile`
 
@@ -142,7 +170,7 @@ makeDir path
 Makes a directory.
 
 The parent must exist, and a path that exists already is an `Err` of kind
-`io_error.AlreadyExists`. `mkdirAll` makes the parents too and accepts a
+`io_error.AlreadyExists`. `makeDirAll` makes the parents too and accepts a
 directory that is already there.
 
 ### `removeFile`
@@ -450,7 +478,7 @@ written. `dst` must not exist, of any kind, a dangling symbolic link
 included: if it does the result is an `io_error.AlreadyExists` error about
 `dst` and nothing is written. A `src` that is a file is a
 `io_error.NotADirectory` error about `src`. The missing parents of `dst` are
-created, as by `mkdirAll`. All of `src` is listed before the first write, so
+created, as by `makeDirAll`. All of `src` is listed before the first write, so
 a `src` that cannot be walked writes nothing, and a `dst` inside `src`
 copies `src` as it was. Each file is copied by `copyFile`. The first step
 that fails stops the copy, returns its error, whose subject is the path it
@@ -510,7 +538,7 @@ neither the umask nor a leftover `staged` at a wider mode can widen it.
 rename leaves `staged` behind, so a caller that stages into a directory
 it later lists must remove that residue itself. The directory holding
 `staged` is not flushed, and neither is the entry of `target`'s
-directory in its own parent; `mkdirAllDurably` covers that.
+directory in its own parent; `makeDirAllDurably` covers that.
 
 When `target` is a symbolic link, the rename replaces the link with a
 regular file and the file it named is left as it was. To rewrite that
@@ -540,11 +568,11 @@ through.
 Err NotFound
 ```
 
-### `mkdirAll`
+### `makeDirAll`
 
 ```
-mkdirAll : String -> <FileRead, FileWrite> Result IoError Unit
-mkdirAll path
+makeDirAll : String -> <FileRead, FileWrite> Result IoError Unit
+makeDirAll path
 ```
 
 Creates a directory and every missing parent, like `mkdir -p`.
@@ -556,19 +584,19 @@ a regular file is a `io_error.NotADirectory` error. A path below a dangling
 link is a `io_error.NotFound` error, not the link's
 `io_error.AlreadyExists`. The error's subject is `path`.
 
-### `mkdirAllDurably`
+### `makeDirAllDurably`
 
 ```
-mkdirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
-mkdirAllDurably path
+makeDirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
+makeDirAllDurably path
 ```
 
-Creates a directory and every missing parent, like `mkdirAll`, and
+Creates a directory and every missing parent, like `makeDirAll`, and
 makes each directory it creates durable by flushing that directory's
 parent right after creating it.
 
 An existing directory is left alone and nothing is flushed. Anything else
-at the path is answered as `mkdirAll` answers it.
+at the path is answered as `makeDirAll` answers it.
 
 Known limit: a directory that already exists is taken to be durable.
 That is false for a directory whose creator stopped between creating it
@@ -576,9 +604,9 @@ and flushing its parent. A later call finds it present and skips the
 flush, so a crash after that can still lose it.
 
 ```medaka
-> mapErr (e => e.kind) (mkdirAllDurably "/dev/null")
+> mapErr (e => e.kind) (makeDirAllDurably "/dev/null")
 Err AlreadyExists
-> mapErr (e => e.kind) (mkdirAllDurably "/dev/null/sub")
+> mapErr (e => e.kind) (makeDirAllDurably "/dev/null/sub")
 Err NotADirectory
 ```
 

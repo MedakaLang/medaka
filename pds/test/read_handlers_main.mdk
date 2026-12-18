@@ -38,7 +38,7 @@ import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
 import crypto.sha256.{sha256}
 import json.{Json(..), get, parse, render}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import string.{join, split, stripPrefix}
 import lib.cid.{cidForDagCbor}
 import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}

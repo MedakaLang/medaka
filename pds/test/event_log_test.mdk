@@ -27,7 +27,7 @@
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import hex.{decode, encode}
 import list.{lookup, take}
 import test.{
@@ -310,7 +310,7 @@ scratch () = match !scratchCell
 caseDir : String -> <Exec, FileRead, FileWrite, IO> DataDir *
 caseDir name =
   let path = "\{scratch ()}/\{name}"
-  match mkdirAll path
+  match makeDirAll path
     Err message => panic "event_log_test: cannot create \{path}: \{message}"
     Ok () => dataDirAt path
 

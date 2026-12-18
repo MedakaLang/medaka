@@ -27,7 +27,7 @@ import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import json.{Json(..), jArray, jObject, get, parse, render}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split}
 import lib.cid.{cidToString}
 import lib.dagcbor.{dagCborDecode}

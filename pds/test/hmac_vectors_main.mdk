@@ -24,7 +24,7 @@ import bytes as B
 import bytes.{Bytes}
 import hex.{decode}
 import string.{toInt, trim, words}
-import io.{readLines}
+import fs.{readLines}
 
 data Row = Row {
   tcId : Int,

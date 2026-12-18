@@ -6,7 +6,8 @@
 -- a link are in `stdlib/fs_links_test.mdk`.
 
 import fs.{
-  errCode, isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
+  errCode, isDir, makeDirAll, removeTree, walkFiles, walkFilesLenient,
+  withTempDir
 }
 import io_error.{IoError, Kind(..), toHostText}
 import path.{basename, join}
@@ -44,8 +45,8 @@ aboutEach errors = map (e => (e.kind, e.subject)) errors
 -- `a.txt`, `sub/b.txt` and `locked/c.txt`, with `locked` at mode 0.
 buildMessyTree : String -> <FileRead, FileWrite> Result String Unit
 buildMessyTree root = do
-  () <- mapErr display (mkdirAll (join root "sub"))
-  () <- mapErr display (mkdirAll (join root "locked"))
+  () <- mapErr display (makeDirAll (join root "sub"))
+  () <- mapErr display (makeDirAll (join root "locked"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "sub/b.txt") "b"
   () <- writeFile (join root "locked/c.txt") "c"
@@ -79,7 +80,7 @@ test "walkFilesLenient lists files in walkFiles order and reports a directory it
       ])
 
 test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" = withScratchDir
-  (dir => match mkdirAll (join dir "sub/deep")
+  (dir => match makeDirAll (join dir "sub/deep")
     Err e => fail "setup failed: \{e}"
     Ok _ => match writeFile (join dir "sub/deep/c.txt") "c"
       Err e => fail "setup failed: \{e}"
@@ -114,7 +115,7 @@ test "walkFilesLenient of an empty directory finds nothing" =
 test "removeTree removes a tree that holds a directory at mode 0 and is Ok for a path already gone" = withScratchDir
   (dir =>
     let tree = join dir "tree"
-    match mkdirAll tree
+    match makeDirAll tree
       Err e => fail "setup failed: \{e}"
       Ok _ => match buildMessyTree tree
         Err e => fail "setup failed: \{e}"

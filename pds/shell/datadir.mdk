@@ -19,7 +19,7 @@
    returned by another function is used as it is and never extended: its
    authority would be the whole domain.
 
-   The two durable helpers are `stdlib/fs`'s `mkdirAllDurably` and
+   The two durable helpers are `stdlib/fs`'s `makeDirAllDurably` and
    `replaceDurably` with the directory to barrier passed in rather than
    computed by `dirname`, which is what lets their rows name the paths they
    touch instead of the bare labels. -}
@@ -47,11 +47,11 @@ dataDirAt path = DataDir "\{path}/"
    `parent`, the directory that holds it, which must already exist.
 
    A directory that already exists, or a link to one, is left alone and
-   nothing is flushed, the same trade `mkdirAllDurably` makes: only a
+   nothing is flushed, the same trade `makeDirAllDurably` makes: only a
    creation wrote a dentry. A creation that loses a race to another creator
    of a directory is not an error. A path that holds anything else (a
    regular file, a dangling link, a link to a file) is an `Err` carrying the
-   host's `EEXIST` text, the rule `mkdirAll` applies. -}
+   host's `EEXIST` text, the rule `makeDirAll` applies. -}
 export
 ensureDirIn : (parent : String) ->
   (path : String) ->

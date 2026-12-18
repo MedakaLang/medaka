@@ -1,7 +1,7 @@
 -- Formatting a byte-pinned file answers a JSON-RPC error instead of edits; a
 -- document that needs no edit, and an unlisted file, are answered as before.
 test "formatting a byte-pinned file answers an error, not edits" = withScratchDir
-  (dir => match mapErr display (mkdirAll (dir ++ "/test"))
+  (dir => match mapErr display (makeDirAll (dir ++ "/test"))
     Err e => fail e
     Ok _ => match (
       writeFile (dir ++ "/test/pinned_paths.txt") "pinned.mdk\nclean.mdk\n",
@@ -150,7 +150,7 @@ import compiler_cli_test_support.{
   diagsOf,
   uriOf,
 }
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import json.{
   Json(..),
   get,
@@ -1057,8 +1057,7 @@ advertised caps (key, want) = match get key caps
   None => Some "the capabilities do not advertise \{key}"
   Some got => match want
     None => None
-    Some v =>
-      unless (got == v) "\{key} is \{render got}, expected \{render v}"
+    Some v => unless (got == v) "\{key} is \{render got}, expected \{render v}"
 
 gradeClean : Seen -> List String
 gradeClean s = match publishes s.objs
@@ -1582,7 +1581,7 @@ coordLocation uri line start end = jObject [
 ]
 
 test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
-  (dir => match mapErr display (mkdirAll (dir ++ "/medaka.toml"))
+  (dir => match mapErr display (makeDirAll (dir ++ "/medaka.toml"))
     Err e => fail e
     Ok _ =>
       let uri = "file://" ++ dir ++ "/main.mdk"
@@ -2109,7 +2108,7 @@ test "an import fault in another module of the entry's own package is published 
 
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
-packageFaultProject dir = match mapErr display (mkdirAll (dir ++ "/app"))
+packageFaultProject dir = match mapErr display (makeDirAll (dir ++ "/app"))
   Err e => Err e
   Ok _ => layOut dir [
     (
@@ -2477,7 +2476,7 @@ test "a fault in the root manifest and one in a dependency's are each published 
     ])
 
 test "a manifest that cannot be read is published at the start of the manifest" = withScratchDir
-  (dir => match mapErr display (mkdirAll (dir ++ "/app/medaka.toml"))
+  (dir => match mapErr display (makeDirAll (dir ++ "/app/medaka.toml"))
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
@@ -2512,7 +2511,7 @@ test "a [target] fault and an unreadable manifest are each published once per fi
     (
       "unreadable manifest",
       faultLinesRow
-        (d => mapErr display (mkdirAll "\{d}/app/medaka.toml"))
+        (d => mapErr display (makeDirAll "\{d}/app/medaka.toml"))
         soloMain
         [("app/medaka.toml", [1])]
         "\{dir}/unread",
@@ -3685,9 +3684,7 @@ test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = 
                 ("server", expectEqual [] errors),
                 (
                   "on disk",
-                  expectTextContainsAll
-                    ["editorValue"]
-                    (render (jArray before)),
+                  expectTextContainsAll ["editorValue"] (render (jArray before)),
                 ),
                 (
                   "unsaved, at the open of the stdlib buffer",
@@ -3838,7 +3835,7 @@ gradeProbe scratch p =
    later row opened a buffer beside it. -}
 layOut : String -> List (String, String) -> <FileWrite, IO> Result String Unit
 layOut _ [] = Ok ()
-layOut dir files = match mkdirAll dir
+layOut dir files = match makeDirAll dir
   Err e => Err "could not make \{dir}: \{e}"
   Ok _ => writeAll dir files
 
@@ -4875,7 +4872,7 @@ zz = 3
     ("y.mdk", crossLinkedFault),
     ("z.mdk", crossLinkedUse),
   ]
-  _ <- mapErr display (mkdirAll "\{dir}/a/src")
+  _ <- mapErr display (makeDirAll "\{dir}/a/src")
   _ <- makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
   makeSymlink "../../b/lib/z.mdk" "\{dir}/a/src/lz.mdk"
 

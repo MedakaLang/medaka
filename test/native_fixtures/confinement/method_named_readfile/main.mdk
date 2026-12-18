@@ -1,6 +1,6 @@
 -- An interface method named `readFile` elsewhere in the graph leaves the catalog
 -- extern the stdlib's `readLines` calls a file extern, granted and confined.
-import io.{readLines}
+import fs.{readLines}
 import other.{size}
 import io_error.{toHostText}
 

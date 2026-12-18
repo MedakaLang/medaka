@@ -11,7 +11,7 @@
 
    Runs under `medaka test --native`: the spawns are subprocesses. -}
 
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, zipWith3}
 import test.inlang_roster_support.{interpreterSuites}
 import test.{Expectation(..)}

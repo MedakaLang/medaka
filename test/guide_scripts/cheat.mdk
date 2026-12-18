@@ -1,6 +1,6 @@
 import diff.{unified}
-import fs.{copyFile, mkdirAll}
-import io.{getEnvOr, readLines}
+import fs.{copyFile, makeDirAll, readLines}
+import io.{getEnvOr}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
@@ -30,7 +30,7 @@ main =
   each println (filter (contains "beta") (lines text))
   println (debug (map last (readLines "notes.txt")))
   println (debug (take 2 (lines text)))
-  resultOrPanic "mkdir" (mkdirAll "a/b/c")
+  resultOrPanic "mkdir" (makeDirAll "a/b/c")
   println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")
   resultOrPanic "rm" (removeFile "out.txt")
   println (debug (args ()))

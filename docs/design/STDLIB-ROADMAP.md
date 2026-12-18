@@ -31,7 +31,7 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
 | Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`; the `base64` encoders and `base32Encode` build their text without a list and return at 100,000 bytes under `medaka run` (`MedakaLang/medaka#5440`); `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
-| Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
+| Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.makeDirAll` (now `<FileRead, FileWrite>`) and `makeDirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap`, `HashSet` and `Deque`, and every `Deque` operation returns at 100,000 elements under `medaka run` (`MedakaLang/medaka#5533`); `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
 | Instances | `Traversable Array`; `Semigroup` and `Monoid (Option a)`; `Arbitrary` for `Result`, tuples of arity 2 to 5 and `Array`; `Ord` and `Hashable (Vector a)`. The instance matrix of `MedakaLang/medaka#425` is closed |
@@ -70,7 +70,7 @@ add when a caller appears.
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
-  module, and `fs`, `temp`, `io.readLines` and `io.writeFilePrivate` return it. Each file
+  module, and `fs`, `temp`, `fs.readLines` and `fs.writeFilePrivate` return it. Each file
   primitive has a typed form of its own name in `fs` (`Fs.readFile`); the primitive keeps
   its `Result String`. `net`, `file` and `process` do not return it yet.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
@@ -107,7 +107,7 @@ add when a caller appears.
 - `import set.*` followed by `filter` on a `List` is a type error, because `set.filter`
   shadows the prelude's. `import nonempty.*` beside `import list.*` makes a bare `last`,
   `tail` or `reduce` ambiguous.
-- `fs.mkdirAll` needs `FileRead` in its caller's effect row.
+- `fs.makeDirAll` needs `FileRead` in its caller's effect row.
 - `findWithDefault` is `getOr` in `map` and `hash_map`.
 - A seed from before this change gives different `randomInt` and `randomChar` draws for a
   span that is not a power of two; a power-of-two span draws as before.
@@ -457,7 +457,7 @@ Ruled by Val since, each through the surface review:
 |---|---|---|
 | 2026-11-25 | `DateTime` gains a `millisecond` field; the shift function is named `shiftDateTime`; byte streams are two types, one blocking and one async | this effort's first review; the byte-streams note |
 | 2026-11-27 | The `random` module's first version, the `heap` module, and the hash-container parity table, each row as built | `MedakaLang/medaka#5436` |
-| 2026-11-28 | `fs.mkdirAll` gains `FileRead` | `MedakaLang/medaka#5392` |
+| 2026-11-28 | `fs.makeDirAll` gains `FileRead` | `MedakaLang/medaka#5392` |
 | 2026-11-28 | `Ord (Vector a)` and `Hashable (Vector a)` are added; `Hashable` on `HashMap` and `HashSet` is declined | `MedakaLang/medaka#425` |
 | 2026-11-28 | No `Foldable` method for `any` and `elem`; the cost is the optimizer's | `MedakaLang/medaka#5451`, `MedakaLang/medaka#4546` |
 | 2026-11-28 | `string.asciiLowerCode`; `core.derivedDebugWrap` | `MedakaLang/medaka#5452`, `MedakaLang/medaka#5434` |

@@ -617,7 +617,7 @@ The credential record is persisted for the older and simpler reason: a server th
 forgot the account password on restart could not accept a login at all.
 
 **Secrets at rest are owner-only, and a wider one is refused rather than warned
-about.** The generated session secret is written through `io.writeFilePrivate` and
+about.** The generated session secret is written through `fs.writeFilePrivate` and
 the stored credential record through `fs.replaceDurably`, both over the same
 `writeFileMode` primitive, which sets the mode on the open descriptor before the
 first byte is written — so the contents never exist at a wider mode, and neither the

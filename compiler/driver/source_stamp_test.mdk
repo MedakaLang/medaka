@@ -8,7 +8,7 @@
 
 import test.{expectEqual, expectAll}
 import test_process.{withScratchDir}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import path.{dirname}
 import driver.source_stamp.{sourceFingerprintAt}
 
@@ -17,7 +17,7 @@ put : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
 put path text =
   resultOrPanic
     "test setup: \{path}"
-    (andThen (mapErr display (mkdirAll (dirname path))) (_ =>
+    (andThen (mapErr display (makeDirAll (dirname path))) (_ =>
       writeFile path text))
 
 setup : String -> <IO, FileRead, FileWrite, Exec> Unit

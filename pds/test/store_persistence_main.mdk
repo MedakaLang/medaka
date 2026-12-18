@@ -53,7 +53,7 @@
 import bytes as B
 import u8 as U8
 import bytes.{Bytes, encodeUtf8, fromU8Array}
-import fs.{mkdirAll, mkdirAllDurably}
+import fs.{makeDirAll, makeDirAllDurably}
 import hex.{decode, encode}
 import json.{Json(..), jObject}
 import string.{repeat}
@@ -1027,15 +1027,15 @@ plantAndSweep dir =
       Ok () => match writeFile eventResidue "residue"
         Err message =>
           panic "store_persistence: planting event residue failed: \{message}"
-        Ok () => match mkdirAll strayBlockDir
+        Ok () => match makeDirAll strayBlockDir
           Err message =>
             panic
               "store_persistence: planting stray block dir failed: \{message}"
-          Ok () => match mkdirAll strayBlobDir
+          Ok () => match makeDirAll strayBlobDir
             Err message =>
               panic
                 "store_persistence: planting stray blob dir failed: \{message}"
-            Ok () => match mkdirAll strayEventDir
+            Ok () => match makeDirAll strayEventDir
               Err message =>
                 panic
                   "store_persistence: planting stray event dir failed: \{message}"
@@ -1072,7 +1072,7 @@ persistFixtureTree : String ->
 persistFixtureTree dir =
   let repo = fixtureRepo ()
   do
-    () <- mapErr display (mkdirAllDurably dir)
+    () <- mapErr display (makeDirAllDurably dir)
     () <- persistSave
       (dataDirAt dir)
       (repoCommitCid (repoLatestCommit repo))
@@ -1113,7 +1113,7 @@ plantFile path = map (_ => path) (writeFile path strayText)
 
 plantDir : String -> <FileRead, FileWrite> Result String String
 plantDir path = do
-  () <- mapErr display (mkdirAll path)
+  () <- mapErr display (makeDirAll path)
   _ <- plantFile "\{path}/inner"
   Ok path
 
@@ -1360,7 +1360,7 @@ runGenesisInit dir =
    creates. -}
 main : <Env, FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 main = match args ()
-  [mode, dir] => match mkdirAllDurably dir
+  [mode, dir] => match makeDirAllDurably dir
     Err message =>
       panic "store_persistence: cannot create data directory \{dir}: \{message}"
     Ok () => runMode mode dir

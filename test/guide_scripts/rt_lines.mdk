@@ -1,4 +1,4 @@
-import io.{readLines}
+import fs.{readLines}
 import string.{lines}
 
 main =

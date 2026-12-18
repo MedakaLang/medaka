@@ -16,7 +16,7 @@ import test.{
   expectTrue,
 }
 import test_process.{withScratchDir}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{contains}
 import tools.add_cmd.{
   cannotAdd,
@@ -298,9 +298,9 @@ test "a branch and a tag of one name at two commits are both named" =
 -- exits with, and the manifest after it.
 editOf : String -> String -> <IO> Result String (Int, String)
 editOf dir text = do
-  _ <- mapErr display (mkdirAll "\{dir}/json5")
-  _ <- mapErr display (mkdirAll "\{dir}/evil")
-  _ <- mapErr display (mkdirAll "\{dir}/app")
+  _ <- mapErr display (makeDirAll "\{dir}/json5")
+  _ <- mapErr display (makeDirAll "\{dir}/evil")
+  _ <- mapErr display (makeDirAll "\{dir}/app")
   let file = "\{dir}/app/medaka.toml"
   _ <- writeFile file text
   let code = edited "stdlib" "\{dir}/app" file "json5" "../json5"
@@ -330,7 +330,7 @@ test "a line of the key that opens a multi-line string is not replaced" = expect
 -- What `add` says of the package at [dir]/pkg whose manifest is [text].
 unnamedOf : String -> String -> <IO> Result String String
 unnamedOf dir text = do
-  _ <- mapErr display (mkdirAll "\{dir}/pkg")
+  _ <- mapErr display (makeDirAll "\{dir}/pkg")
   _ <- writeFile "\{dir}/pkg/medaka.toml" text
   Ok (unnamed "\{dir}/pkg" "file:///r/pkg")
 

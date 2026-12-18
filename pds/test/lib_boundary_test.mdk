@@ -58,7 +58,7 @@
    files, and the interpreter binds no subprocess extern. -}
 
 import array.{get}
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, makeDirAll}
 import list.{dropWhile, reverse, span}
 import path.{basename}
 import string.{
@@ -1013,7 +1013,7 @@ nestedTree () = match scratchDir ()
   Err e => Err "could not make a scratch directory: \{e}"
   Ok dir =>
     let root = "\{dir}/lib"
-    match mkdirAll "\{root}/nested"
+    match makeDirAll "\{root}/nested"
       Err e => Err "could not create \{root}/nested: \{e}"
       Ok _ => match writeFile "\{root}/top.mdk" (unlines cleanProbe)
         Err e => Err "could not write \{root}/top.mdk: \{e}"

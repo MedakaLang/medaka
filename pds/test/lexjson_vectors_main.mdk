@@ -16,7 +16,7 @@
 
 import bytes.{Bytes}
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import json.{Json(..), jObject, parse, render}
 import string.{split, startsWith}
 import lib.dagcbor.{dagCborDecode, dagCborEncode}

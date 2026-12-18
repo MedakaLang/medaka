@@ -12,7 +12,7 @@ import test.{
   fail
 }
 import test_process.{makeSymlink, withScratchDir}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import support.manifest.{
   ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey, manifestThere,
   readManifestText, targetProfile, tryReadManifestAt
@@ -580,7 +580,7 @@ test "a directory holds a manifest when its listing names medaka.toml, whatever 
     (
       "a directory",
       manifestFormRow
-        (dir => mapErr display (mkdirAll "\{dir}/medaka.toml"))
+        (dir => mapErr display (makeDirAll "\{dir}/medaka.toml"))
         (True, "unreadable"),
     ),
     (

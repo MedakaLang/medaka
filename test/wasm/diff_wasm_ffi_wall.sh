@@ -170,7 +170,7 @@ main = println (readCfg "../secret.txt")' \
   run-refused
 
 check_grant "file_grant_wrapper_narrow_caller_refused" \
-'import io.{readLines}
+'import fs.{readLines}
 import io_error.{IoError}
 
 cfgLines : String -> <FileRead "cfg/*"> Result IoError (List String)
@@ -180,7 +180,7 @@ main = println (cfgLines "../data.txt")' \
   run-refused
 
 check_grant "file_grant_wrapper_whole_domain_built" \
-'import io.{readLines}
+'import fs.{readLines}
 import io_error.{IoError}
 
 linesOf : String -> <FileRead> Result IoError (List String)
@@ -190,7 +190,7 @@ main = println (linesOf "data.txt")' \
   ""
 
 check_grant "file_grant_wrapper_literal_built" \
-'import io.{readLines}
+'import fs.{readLines}
 
 main = println (readLines "cfg/a.txt")' \
   ""

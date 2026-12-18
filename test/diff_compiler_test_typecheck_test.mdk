@@ -17,7 +17,7 @@ import test_process.{medakaBin, boundedVerb, underRoot, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectTextContainsAll, fail, pass
 }
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import path.{dirname}
 import string.{contains, lines, startsWith}
 import list.{filter}
@@ -285,7 +285,7 @@ writeFixtures : String ->
   <Exec, IO, FileWrite> Result String Unit
 writeFixtures _ [] = Ok ()
 writeFixtures dir ((name, text) :: rest) =
-  match mapErr display (mkdirAll (dirname "\{dir}/\{name}"))
+  match mapErr display (makeDirAll (dirname "\{dir}/\{name}"))
     Err e => Err e
     Ok _ => match writeFile "\{dir}/\{name}" text
       Err e => Err e

@@ -17,7 +17,7 @@
    gate rather than going uncounted (the sqlite script never had this last
    check; see the roster test below). -}
 
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
 import test_process.{
