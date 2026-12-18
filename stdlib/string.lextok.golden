@@ -3206,6 +3206,23 @@ NEWLINE
 IDENT "lines"
 IDENT "s"
 EQUAL
+IDENT "linesEnding"
+UPPER "False"
+IDENT "s"
+NEWLINE
+IDENT "linesEnding"
+COLON
+UPPER "Bool"
+ARROW
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+NEWLINE
+IDENT "linesEnding"
+IDENT "ended"
+IDENT "s"
+EQUAL
 MATCH
 IDENT "stringIndexOf"
 STRING "\n"
@@ -3214,7 +3231,8 @@ INDENT
 UPPER "None"
 FAT_ARROW
 LBRACKET
-IDENT "stripCR"
+IDENT "lastLine"
+IDENT "ended"
 IDENT "s"
 RBRACKET
 NEWLINE
@@ -3222,6 +3240,7 @@ UPPER "Some"
 UNDERSCORE
 FAT_ARROW
 IDENT "linesFrom"
+IDENT "ended"
 IDENT "s"
 LPAREN
 IDENT "stringByteLength"
@@ -3230,6 +3249,26 @@ RPAREN
 INT 0
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "lastLine"
+COLON
+UPPER "Bool"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "lastLine"
+IDENT "ended"
+IDENT "line"
+EQUAL
+IF
+IDENT "ended"
+THEN
+IDENT "stripCR"
+IDENT "line"
+ELSE
+IDENT "line"
 NEWLINE
 EXPORT
 NEWLINE
@@ -3267,7 +3306,8 @@ STRING "\n"
 IDENT "s"
 THEN
 INDENT
-IDENT "lines"
+IDENT "linesEnding"
+UPPER "True"
 LPAREN
 IDENT "stringSliceBytes"
 INT 0
@@ -3282,7 +3322,8 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "lines"
+IDENT "linesEnding"
+UPPER "False"
 IDENT "s"
 NEWLINE
 DEDENT
@@ -3291,6 +3332,8 @@ DEDENT
 NEWLINE
 IDENT "linesFrom"
 COLON
+UPPER "Bool"
+ARROW
 UPPER "String"
 ARROW
 UPPER "Int"
@@ -3301,6 +3344,7 @@ UPPER "List"
 UPPER "String"
 NEWLINE
 IDENT "linesFrom"
+IDENT "ended"
 IDENT "s"
 IDENT "n"
 IDENT "start"
@@ -3321,7 +3365,8 @@ IDENT "n"
 THEN
 INDENT
 LBRACKET
-IDENT "stripCR"
+IDENT "lastLine"
+IDENT "ended"
 LPAREN
 IDENT "stringSliceBytes"
 IDENT "start"
@@ -3342,6 +3387,7 @@ IDENT "s"
 RPAREN
 CONS
 IDENT "linesFrom"
+IDENT "ended"
 IDENT "s"
 IDENT "n"
 LPAREN

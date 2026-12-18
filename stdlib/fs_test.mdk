@@ -61,7 +61,7 @@ test "readLines drops one final newline and the carriage return of each line" = 
       expectEqual (Ok ["a", "b"]) (linesOf "a\nb\n"),
       expectEqual (Ok ["a", "b"]) (linesOf "a\r\nb\r\n"),
       expectEqual (Ok ["a", "", "b", ""]) (linesOf "a\n\nb\n\n"),
-      expectEqual (Ok ["a", ""]) (linesOf "a\n\r"),
+      expectEqual (Ok ["a", "\r"]) (linesOf "a\n\r"),
     ])
 
 -- The token a host `Err` opens with, `"Ok"` for a success.

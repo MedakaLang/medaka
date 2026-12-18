@@ -1,5 +1,5 @@
 # META
-source_lines=2068
+source_lines=2082
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -1206,7 +1206,8 @@ subChars a lo hi =
 
 {- | The lines of `s`, split on `\n`.
 
-   A `\r` before the `\n` is removed, so Windows line endings work too.
+   A `\r` before the `\n` is removed, so Windows line endings work too. A
+   `\r` with no `\n` after it is ordinary content, as it is to `readLine`.
    Unlike `io.readLines`, this keeps the final empty line when `s` ends in
    a newline; `splitLines` drops it.
 
@@ -1214,22 +1215,35 @@ subChars a lo hi =
    ["a", "b", "c"]
    > lines "a\n"
    ["a", ""]
+   > lines "a\r\nb\r"
+   ["a", "b\r"]
    > lines ""
    [""] -}
 export
 lines : String -> List String
-lines s = match stringIndexOf "\n" s
-  None => [stripCR s]
-  Some _ => linesFrom s (stringByteLength s) 0
+lines s = linesEnding False s
+
+-- The lines of `s`, the last of which was followed by a `\n` that is no
+-- longer in `s` when `ended`, so a `\r` closing it is removed.
+linesEnding : Bool -> String -> List String
+linesEnding ended s = match stringIndexOf "\n" s
+  None => [lastLine ended s]
+  Some _ => linesFrom ended s (stringByteLength s) 0
+
+lastLine : Bool -> String -> String
+lastLine ended line = if ended then stripCR line else line
 
 {- | The lines of `s`, as a file's lines are read.
 
    Lines are split on `\n`, with a `\r` before it removed. A final `\n`
    ends the last line rather than starting an empty one, and the empty
-   string has no lines. `lines` keeps that final empty line.
+   string has no lines. `lines` keeps that final empty line. A `\r` with
+   no `\n` after it stays, as `readLine` keeps it.
 
    > splitLines "a\r\nb\n"
    ["a", "b"]
+   > splitLines "a\r\nb\r"
+   ["a", "b\r"]
    > splitLines "a\n\n"
    ["a", ""]
    > splitLines ""
@@ -1241,22 +1255,22 @@ splitLines s =
   if n == 0 then
     []
   else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
+    linesEnding True (stringSliceBytes 0 (n - 1) s)
   else
-    lines s
+    linesEnding False s
 
 -- The lines from byte `start`.  The scan for each line end returns before the
 -- next line starts, so the call depth under `medaka run` is the line count,
 -- not the byte count.
-linesFrom : String -> Int -> Int -> List String
+linesFrom : Bool -> String -> Int -> Int -> List String
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-linesFrom s n start =
+linesFrom ended s n start =
   let e = newlineFrom s n start
   if e >= n then
-    [stripCR (stringSliceBytes start n s)]
+    [lastLine ended (stringSliceBytes start n s)]
   else
-    stripCR (stringSliceBytes start e s) :: linesFrom s n (e + 1)
+    stripCR (stringSliceBytes start e s) :: linesFrom ended s n (e + 1)
 
 -- The byte offset of the first `\n` at or after byte `i0`, or `n` when there
 -- is none.
@@ -2248,11 +2262,15 @@ propRows =
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "lines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EVar "stripCR") (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
+(DFunDef false "lines" ((PVar "s")) (EApp (EApp (EVar "linesEnding") (EVar "False")) (EVar "s")))
+(DTypeSig false "linesEnding" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "linesEnding" ((PVar "ended") (PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "lastLine") (EVar "ended")) (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "linesFrom") (EVar "ended")) (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
+(DTypeSig false "lastLine" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lastLine" ((PVar "ended") (PVar "line")) (EIf (EVar "ended") (EApp (EVar "stripCR") (EVar "line")) (EVar "line")))
 (DTypeSig true "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
-(DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
+(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EApp (EVar "linesEnding") (EVar "True")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EApp (EVar "linesEnding") (EVar "False")) (EVar "s")))))))
+(DTypeSig false "linesFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "linesFrom" ((PVar "ended") (PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EApp (EVar "lastLine") (EVar "ended")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "linesFrom") (EVar "ended")) (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))
@@ -2609,11 +2627,15 @@ propRows =
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "lines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EVar "stripCR") (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
+(DFunDef false "lines" ((PVar "s")) (EApp (EApp (EVar "linesEnding") (EVar "False")) (EVar "s")))
+(DTypeSig false "linesEnding" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "linesEnding" ((PVar "ended") (PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "lastLine") (EVar "ended")) (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "linesFrom") (EVar "ended")) (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
+(DTypeSig false "lastLine" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lastLine" ((PVar "ended") (PVar "line")) (EIf (EVar "ended") (EApp (EVar "stripCR") (EVar "line")) (EVar "line")))
 (DTypeSig true "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
-(DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
+(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EApp (EVar "linesEnding") (EVar "True")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EApp (EVar "linesEnding") (EVar "False")) (EVar "s")))))))
+(DTypeSig false "linesFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "linesFrom" ((PVar "ended") (PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EApp (EVar "lastLine") (EVar "ended")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "linesFrom") (EVar "ended")) (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))

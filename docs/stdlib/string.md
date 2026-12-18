@@ -1099,7 +1099,8 @@ lines s
 
 The lines of `s`, split on `\n`.
 
-A `\r` before the `\n` is removed, so Windows line endings work too.
+A `\r` before the `\n` is removed, so Windows line endings work too. A
+`\r` with no `\n` after it is ordinary content, as it is to `readLine`.
 Unlike `io.readLines`, this keeps the final empty line when `s` ends in
 a newline; `splitLines` drops it.
 
@@ -1108,6 +1109,8 @@ a newline; `splitLines` drops it.
 ["a", "b", "c"]
 > lines "a\n"
 ["a", ""]
+> lines "a\r\nb\r"
+["a", "b\r"]
 > lines ""
 [""]
 ```
@@ -1123,11 +1126,14 @@ The lines of `s`, as a file's lines are read.
 
 Lines are split on `\n`, with a `\r` before it removed. A final `\n`
 ends the last line rather than starting an empty one, and the empty
-string has no lines. `lines` keeps that final empty line.
+string has no lines. `lines` keeps that final empty line. A `\r` with
+no `\n` after it stays, as `readLine` keeps it.
 
 ```medaka
 > splitLines "a\r\nb\n"
 ["a", "b"]
+> splitLines "a\r\nb\r"
+["a", "b\r"]
 > splitLines "a\n\n"
 ["a", ""]
 > splitLines ""
