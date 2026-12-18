@@ -815,7 +815,7 @@ checkReportOf steps chainKey original =
         fdInputs =
           executedMainInputs
             original.fdInputs
-            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+            EntryKey { moduleId = "async", binding = "runMain" }
             (resolvedModules original.fdResolved),
       }
   let r = d.fdResolved

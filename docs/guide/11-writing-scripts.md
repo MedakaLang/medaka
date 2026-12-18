@@ -454,8 +454,8 @@ import bytes as B
 import process.{OutputStream(..), runOptions, runStreaming}
 
 forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
-forward ChildStdout bytes = B.writeStdoutBytes bytes
-forward ChildStderr bytes = B.writeStderrBytes bytes
+forward ChildStdout bytes = B.writeStdout bytes
+forward ChildStderr bytes = B.writeStderr bytes
 
 main =
   let options = { runOptions |
@@ -482,7 +482,7 @@ Ok (Ended (Exited 3))
 
 A piece is what one read returned, so a line can arrive in two pieces, and so can a
 character of several bytes: `forward` hands the bytes on as they are
-(`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
+(`writeStdout`, `writeStderr`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
 whichever the child wrote first, so error lines can show before output the child wrote
 earlier. A wrapper that only passes the output on keeps the child's order with

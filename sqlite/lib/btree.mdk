@@ -38,7 +38,7 @@
 -- left-child of cell[n-1], rightmost-child.
 
 import bytes.{Bytes, concat, fromU8Array, length as bytesLength}
-import byteparser.{BResult(..), runBP}
+import byteparser.{BResult(..), runFrom}
 import lib.varint.{sqVarint}
 import lib.overflow.{localPayloadSize, localPayloadSizeIndex, overflowCapacity}
 import lib.recordfmt.{Cell(..), parseRecord}
@@ -218,16 +218,15 @@ decodeCells bytes pageSize usable pageBase cpStart nCells i0 acc0 = go i0 acc0
 -- payload stays in the cell.
 export
 decodeLeafCell : Bytes -> Int -> Int -> Int -> Result String Row
-decodeLeafCell bytes pageSize usable off = bStep "payload-length varint" (runBP
-  sqVarint
-  bytes
-  off
-  (bytesLength bytes)) (payloadLen pos1 => bStep "rowid varint" (runBP
-  sqVarint
-  bytes
-  pos1
-  (bytesLength bytes)) (rowid pos2 =>
-  decodeCellPayload bytes pageSize usable payloadLen rowid pos2))
+decodeLeafCell bytes pageSize usable off = bStep
+  "payload-length varint"
+  (runFrom sqVarint bytes off (bytesLength bytes))
+  (payloadLen pos1 => bStep "rowid varint" (runFrom
+    sqVarint
+    bytes
+    pos1
+    (bytesLength bytes)) (rowid pos2 =>
+    decodeCellPayload bytes pageSize usable payloadLen rowid pos2))
 
 -- Reassemble a cell's payload (following the overflow chain when it spills),
 -- then parse the record out of it.
@@ -244,11 +243,15 @@ decodeCellPayload : Bytes ->
 decodeCellPayload bytes pageSize usable payloadLen rowid pos =
   let local = localPayloadSize usable payloadLen
   if local >= payloadLen then
-    bStep "record" (runBP parseRecord bytes pos (bytesLength bytes)) (cells _ =>
+    bStep "record" (runFrom
+      parseRecord
+      bytes
+      pos
+      (bytesLength bytes)) (cells _ =>
       Ok (Row rowid cells))
   else do
     payload <- gatherPayload bytes pageSize usable payloadLen local pos
-    bStep "overflow record" (runBP
+    bStep "overflow record" (runFrom
       parseRecord
       payload
       0
@@ -350,11 +353,15 @@ decodeIndexCellPayload : Bytes ->
 decodeIndexCellPayload bytes pageSize usable payloadLen pos =
   let local = localPayloadSizeIndex usable payloadLen
   if local >= payloadLen then
-    bStep "record" (runBP parseRecord bytes pos (bytesLength bytes)) (cells _ =>
+    bStep "record" (runFrom
+      parseRecord
+      bytes
+      pos
+      (bytesLength bytes)) (cells _ =>
       splitIndexRecord cells)
   else do
     payload <- gatherPayload bytes pageSize usable payloadLen local pos
-    bStep "overflow record" (runBP
+    bStep "overflow record" (runFrom
       parseRecord
       payload
       0
@@ -371,7 +378,7 @@ decodeIndexLeafCell : Bytes ->
   Result String (List Cell, Int)
 decodeIndexLeafCell bytes pageSize usable off = bStep
   "payload-length varint"
-  (runBP sqVarint bytes off (bytesLength bytes))
+  (runFrom sqVarint bytes off (bytesLength bytes))
   (payloadLen pos1 =>
     decodeIndexCellPayload bytes pageSize usable payloadLen pos1)
 
@@ -415,7 +422,7 @@ decodeIndexInteriorCell : Bytes ->
   Result String (Int, (List Cell, Int))
 decodeIndexInteriorCell bytes pageSize usable off = do
   leftChild <- beU32 bytes off
-  bStep "payload-length varint" (runBP
+  bStep "payload-length varint" (runFrom
     sqVarint
     bytes
     (off + 4)
@@ -639,7 +646,7 @@ scanInteriorCells bytes pageSize usable cpArrayStart pageBase nCells i rightmost
 -- | Decode a table-interior cell's rowid at absolute offset `off`, without
 --   decoding its left-child subtree: `[4-byte BE left-child][rowid varint]`.
 interiorCellRowid : Bytes -> Int -> Result String Int
-interiorCellRowid bytes off = bStep "interior rowid varint" (runBP
+interiorCellRowid bytes off = bStep "interior rowid varint" (runFrom
   sqVarint
   bytes
   (off + 4)

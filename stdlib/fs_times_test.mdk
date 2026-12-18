@@ -6,7 +6,7 @@
 -- `stdlib/fs_links_test.mdk`.
 
 import fs.{copyFile, copyTree, errCode, mkdirAll, stat}
-import path.{joinPath}
+import path.{join}
 import string.{repeat}
 import test.{
   expectAll, expectEqual, expectFalse, expectTrue, expectWithin, fail
@@ -28,7 +28,7 @@ microsecond = 1e-06
 
 test "a time with a fraction is read back as it was set" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => match (setModifiedTime file 1700000000.25, mtimeOf file)
@@ -37,7 +37,7 @@ test "a time with a fraction is read back as it was set" = withScratchDir
         (_, Err e) => fail "statFile failed: \{e}")
 
 test "a whole time is read back as it was set" = withScratchDir (dir =>
-  let file = joinPath dir "f.txt"
+  let file = join dir "f.txt"
   match writeFile file "x"
     Err e => fail "setup failed: \{e}"
     Ok _ => match (setModifiedTime file 1700000000.0, mtimeOf file)
@@ -47,7 +47,7 @@ test "a whole time is read back as it was set" = withScratchDir (dir =>
 
 test "the time zero and a time before the present are read back" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => match (setModifiedTime file 0.0, mtimeOf file)
@@ -61,8 +61,8 @@ test "the time zero and a time before the present are read back" = withScratchDi
 
 test "two files written in turn and given times half a second apart compare as older and newer" = withScratchDir
   (dir =>
-    let older = joinPath dir "older.txt"
-    let newer = joinPath dir "newer.txt"
+    let older = join dir "older.txt"
+    let newer = join dir "newer.txt"
     match (writeFile older "a", writeFile newer "b")
       (Ok _, Ok _) =>
         let olderSet = setModifiedTime older 1700000000.25
@@ -78,7 +78,7 @@ test "two files written in turn and given times half a second apart compare as o
       _ => fail "setup failed")
 
 test "fs.stat carries the same time as statFile" = withScratchDir (dir =>
-  let file = joinPath dir "f.txt"
+  let file = join dir "f.txt"
   match writeFile file "x"
     Err e => fail "setup failed: \{e}"
     Ok _ => match setModifiedTime file 1700000000.5
@@ -97,11 +97,11 @@ test "setModifiedTime on a directory sets the directory's time" = withScratchDir
 test "setModifiedTime on a missing path is ENOENT" = withScratchDir (dir =>
   expectEqual
     "ENOENT"
-    (codeOf (setModifiedTime (joinPath dir "absent") 1700000000.0)))
+    (codeOf (setModifiedTime (join dir "absent") 1700000000.0)))
 
 test "a negative time and a time that is not finite are refused and leave the time as it was" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match (writeFile file "x", setModifiedTime file 1700000000.25)
       (Ok _, Ok _) =>
         let negative = codeOf (setModifiedTime file (-1.0))
@@ -121,7 +121,7 @@ test "a negative time and a time that is not finite are refused and leave the ti
 
 test "createSymlink then readLink gives a relative target back" = withScratchDir
   (dir =>
-    let link = joinPath dir "l"
+    let link = join dir "l"
     match createSymlink "sub/f.txt" link
       Err e => fail "createSymlink failed: \{e}"
       Ok _ => expectAll [
@@ -131,7 +131,7 @@ test "createSymlink then readLink gives a relative target back" = withScratchDir
 
 test "createSymlink then readLink gives an absolute target back" = withScratchDir
   (dir =>
-    let link = joinPath dir "l"
+    let link = join dir "l"
     match createSymlink dir link
       Err e => fail "createSymlink failed: \{e}"
       Ok _ => expectAll [
@@ -141,7 +141,7 @@ test "createSymlink then readLink gives an absolute target back" = withScratchDi
 
 test "a link to a path that does not exist reads back and is a link" = withScratchDir
   (dir =>
-    let link = joinPath dir "l"
+    let link = join dir "l"
     match createSymlink "no/such/target" link
       Err e => fail "createSymlink failed: \{e}"
       Ok _ => expectAll [
@@ -152,14 +152,14 @@ test "a link to a path that does not exist reads back and is a link" = withScrat
       ])
 
 test "a target of 300 characters comes back whole" = withScratchDir (dir =>
-  let link = joinPath dir "l"
+  let link = join dir "l"
   let target = repeat 300 "x"
   match createSymlink target link
     Err e => fail "createSymlink failed: \{e}"
     Ok _ => expectEqual (Ok target) (readLink link))
 
 test "a target of 1000 characters comes back whole" = withScratchDir (dir =>
-  let link = joinPath dir "l"
+  let link = join dir "l"
   let target = "d/" ++ repeat 998 "y"
   match createSymlink target link
     Err e => fail "createSymlink failed: \{e}"
@@ -167,15 +167,15 @@ test "a target of 1000 characters comes back whole" = withScratchDir (dir =>
 
 test "a target with a space and a non-ASCII character comes back whole" = withScratchDir
   (dir =>
-    let link = joinPath dir "l"
+    let link = join dir "l"
     let target = "my dir/café ✓.txt"
     match createSymlink target link
       Err e => fail "createSymlink failed: \{e}"
       Ok _ => expectEqual (Ok target) (readLink link))
 
 test "a link reads through to the file it names" = withScratchDir (dir =>
-  let file = joinPath dir "f.txt"
-  let link = joinPath dir "l"
+  let file = join dir "f.txt"
+  let link = join dir "l"
   match writeFile file "contents"
     Err e => fail "setup failed: \{e}"
     Ok _ => match createSymlink "f.txt" link
@@ -187,8 +187,8 @@ test "a link reads through to the file it names" = withScratchDir (dir =>
 
 test "setModifiedTime on a link sets the time of what it names" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
-    let link = joinPath dir "l"
+    let file = join dir "f.txt"
+    let link = join dir "l"
     match (writeFile file "x", createSymlink "f.txt" link)
       (Ok _, Ok _) => match setModifiedTime link 1700000000.5
         Err e => fail "setModifiedTime failed: \{e}"
@@ -199,7 +199,7 @@ test "setModifiedTime on a link sets the time of what it names" = withScratchDir
 
 test "createSymlink onto an existing file is EEXIST and leaves the file as it was" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "kept"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -210,7 +210,7 @@ test "createSymlink onto an existing file is EEXIST and leaves the file as it wa
 
 test "createSymlink onto an existing link is EEXIST and leaves the link as it was" = withScratchDir
   (dir =>
-    let link = joinPath dir "l"
+    let link = join dir "l"
     match createSymlink "first" link
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -223,12 +223,10 @@ test "createSymlink onto an existing directory is EEXIST" = withScratchDir
 
 test "createSymlink in a directory that is not there is ENOENT" = withScratchDir
   (dir =>
-    expectEqual
-      "ENOENT"
-      (codeOf (createSymlink "t" (joinPath dir "no/such/l"))))
+    expectEqual "ENOENT" (codeOf (createSymlink "t" (join dir "no/such/l"))))
 
 test "readLink of a regular file is EINVAL" = withScratchDir (dir =>
-  let file = joinPath dir "f.txt"
+  let file = join dir "f.txt"
   match writeFile file "x"
     Err e => fail "setup failed: \{e}"
     Ok _ => expectEqual "EINVAL" (codeOf (readLink file)))
@@ -237,12 +235,12 @@ test "readLink of a directory is EINVAL" =
   withScratchDir (dir => expectEqual "EINVAL" (codeOf (readLink dir)))
 
 test "readLink of a missing path is ENOENT" = withScratchDir (dir =>
-  expectEqual "ENOENT" (codeOf (readLink (joinPath dir "absent"))))
+  expectEqual "ENOENT" (codeOf (readLink (join dir "absent"))))
 
 test "copyFile gives the copy the permission bits of its source" = withScratchDir
   (dir =>
-    let src = joinPath dir "run.sh"
-    let dst = joinPath dir "copy.sh"
+    let src = join dir "run.sh"
+    let dst = join dir "copy.sh"
     match (writeFile src "#!/bin/sh\n", setFileMode src 0o755)
       (Ok _, Ok _) => match copyFile src dst
         Err e => fail "copyFile failed: \{e}"
@@ -254,8 +252,8 @@ test "copyFile gives the copy the permission bits of its source" = withScratchDi
 
 test "copyFile of a read-only file gives a read-only copy" = withScratchDir
   (dir =>
-    let src = joinPath dir "a.txt"
-    let dst = joinPath dir "b.txt"
+    let src = join dir "a.txt"
+    let dst = join dir "b.txt"
     match (writeFile src "a", setFileMode src 0o444)
       (Ok _, Ok _) => match copyFile src dst
         Err e => fail "copyFile failed: \{e}"
@@ -267,8 +265,8 @@ test "copyFile of a read-only file gives a read-only copy" = withScratchDir
 
 test "copyFile over an existing file keeps the mode that file had" = withScratchDir
   (dir =>
-    let src = joinPath dir "a.sh"
-    let dst = joinPath dir "b.txt"
+    let src = join dir "a.sh"
+    let dst = join dir "b.txt"
     match (writeFile src "new", setFileMode src 0o755, writeFile dst "old")
       (Ok _, Ok _, Ok _) => match (setFileMode dst 0o640, copyFile src dst)
         (Ok _, Ok _) => expectAll [
@@ -280,26 +278,26 @@ test "copyFile over an existing file keeps the mode that file had" = withScratch
 
 test "copyFile of a missing source leaves no destination behind" = withScratchDir
   (dir =>
-    let dst = joinPath dir "b.txt"
+    let dst = join dir "b.txt"
     expectAll [
-      expectEqual "ENOENT" (codeOf (copyFile (joinPath dir "absent") dst)),
+      expectEqual "ENOENT" (codeOf (copyFile (join dir "absent") dst)),
       expectFalse (pathEntryExists dst),
     ])
 
 test "copyTree keeps the permission bits of the files it copies" = withScratchDir
   (dir =>
-    let src = joinPath dir "src"
-    let dst = joinPath dir "dst"
-    match mkdirAll (joinPath src "bin")
+    let src = join dir "src"
+    let dst = join dir "dst"
+    match mkdirAll (join src "bin")
       Err e => fail "setup failed: \{e}"
       Ok _ =>
-        let tool = joinPath src "bin/tool"
-        let note = joinPath src "note.txt"
+        let tool = join src "bin/tool"
+        let note = join src "note.txt"
         match (writeFile tool "t", writeFile note "n", setFileMode tool 0o755)
           (Ok _, Ok _, Ok _) => match copyTree src dst
             Err e => fail "copyTree failed: \{e}"
             Ok _ => expectAll [
-              expectEqual (Ok 0o755) (fileMode (joinPath dst "bin/tool")),
-              expectEqual (fileMode note) (fileMode (joinPath dst "note.txt")),
+              expectEqual (Ok 0o755) (fileMode (join dst "bin/tool")),
+              expectEqual (fileMode note) (fileMode (join dst "note.txt")),
             ]
           _ => fail "setup failed")

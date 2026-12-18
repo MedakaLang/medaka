@@ -59,7 +59,7 @@ import args.{
   value,
   withTrailing,
   withStrictDash,
-  parseArgs,
+  parse,
   flag,
   flagValue,
   unknownFlagMessage,
@@ -272,7 +272,7 @@ listMissingValue : List (String, String)
 listMissingValue = [("--registry", "medaka gate list: --registry needs a path")]
 
 parseListArgs : List String -> Result String ListArgs
-parseListArgs argv = match parseArgs listArgSpec argv
+parseListArgs argv = match parse listArgSpec argv
   Err m => Err (missingValueOverride listArgSpec listMissingValue m)
   Ok a => Ok ListArgs {
     json = flag "--json" a,
@@ -1071,7 +1071,7 @@ runJobs a = match flagValue "--jobs" a
     Some n => Ok n
 
 parseRunArgs : List String -> Result String RunArgs
-parseRunArgs argv = match parseArgs runArgSpec argv
+parseRunArgs argv = match parse runArgSpec argv
   Err m => Err (missingValueOverride runArgSpec runMissingValue m)
   Ok a => do
     timeoutSecs <- runTimeout a
@@ -2697,7 +2697,7 @@ verifyMissingValue =
 -- unclaimed flag, so a stray positional gets the SAME `unknownFlagMessage`
 -- rendering `args.mdk`'s own unclaimed-token path would have produced.
 parseVerifyArgs : List String -> Result String VerifyArgs
-parseVerifyArgs argv = match parseArgs verifyArgSpec argv
+parseVerifyArgs argv = match parse verifyArgSpec argv
   Err m => Err (missingValueOverride verifyArgSpec verifyMissingValue m)
   Ok a => match a.positionals
     [] => Ok VerifyArgs { registry = flagValue "--registry" a }
@@ -3011,7 +3011,7 @@ explainMissingValue =
   [("--registry", "medaka gate explain: --registry needs a path")]
 
 parseExplainArgs : List String -> Result String ExplainArgs
-parseExplainArgs argv = match parseArgs explainArgSpec argv
+parseExplainArgs argv = match parse explainArgSpec argv
   Err m => Err (missingValueOverride explainArgSpec explainMissingValue m)
   Ok a => match a.positionals
     [] => Ok ExplainArgs {
@@ -3421,7 +3421,7 @@ reachArgSpec =
 -- never fire, so any `Err` that survives the missing-value rewrites below
 -- must be the unrecognized-flag one.
 parseReachArgs : List String -> Result String ReachArgs
-parseReachArgs argv = match parseArgs reachArgSpec argv
+parseReachArgs argv = match parse reachArgSpec argv
   Err m => Err (reachRewriteErr m)
   Ok a => Ok ReachArgs {
     registry = flagValue "--registry" a,
@@ -3928,7 +3928,7 @@ budgetCommitMessage a = optionOr "" (flagValue "--commit-message" a)
 -- `budget`, like `verify`, takes no positionals — a leftover token is
 -- rejected the same way an unclaimed flag would be.
 parseBudgetArgs : List String -> Result String BudgetArgs
-parseBudgetArgs argv = match parseArgs budgetArgSpec argv
+parseBudgetArgs argv = match parse budgetArgSpec argv
   Err m => Err (missingValueOverride budgetArgSpec budgetMissingValue m)
   Ok a => match a.positionals
     [] => Ok BudgetArgs {

@@ -1,12 +1,12 @@
 -- #3415: the in-range half of the byte probe, literal and computed, on the
 -- builder and on MutBytes.  Without it, a check "fixed" into refusing every
 -- byte would leave the refusal rows green.
-import bytebuilder.{newBuilder, emitU8, buildArray}
+import bytebuilder.{new, emitU8, buildArray}
 import bytes as B
 import mut_bytes as MB
 
 main =
-  let buf = newBuilder ()
+  let buf = new ()
   emitU8 255 buf
   emitU8 (fromInt (length [1..=200])) buf
   println (buildArray buf)

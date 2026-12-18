@@ -12,8 +12,8 @@ import string.{
   startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
   stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
   toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  trimRight, unlines, unwords, words, equalsIgnoreCaseAscii, fromIntRadix,
+  toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -134,9 +134,6 @@ test "byteLength of a four-byte codepoint is 4" = expectEqual 4 (byteLength "�
 
 test "byteLength of ASCII equals its codepoint count" =
   expectEqual 5 (byteLength "hello")
-
-test "utf8ByteLength agrees with byteLength" =
-  expectEqual (byteLength "a→b日") (utf8ByteLength "a→b日")
 
 test "byteLength of a string that is a slice of a multibyte cell" =
   expectEqual 3 (byteLength (stringSlice 1 2 "é日本"))

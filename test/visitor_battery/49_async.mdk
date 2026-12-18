@@ -1,6 +1,6 @@
-import async.{runAsyncMain, spawn, await, sleep, liftIO}
+import async.{runMain, spawn, await, sleep, liftIO}
 
-main = runAsyncMain (do
+main = runMain (do
   a <- spawn (do
     sleep 10
     pure 1)

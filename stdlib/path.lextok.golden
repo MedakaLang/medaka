@@ -306,7 +306,7 @@ IDENT "contains"
 STRING "/"
 IDENT "path"
 THEN
-IDENT "joinPath"
+IDENT "join"
 LPAREN
 IDENT "dirname"
 IDENT "path"
@@ -319,7 +319,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "joinPath"
+IDENT "join"
 COLON
 UPPER "String"
 ARROW
@@ -327,7 +327,7 @@ UPPER "String"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "joinPath"
+IDENT "join"
 IDENT "a"
 IDENT "b"
 EQUAL
@@ -529,7 +529,7 @@ RPAREN
 EQUAL
 IDENT "joinAllFold"
 LPAREN
-IDENT "joinPath"
+IDENT "join"
 IDENT "acc"
 IDENT "s"
 RPAREN
@@ -1962,7 +1962,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "joinAll folds joinPath over its segments"
+STRING "joinAll folds join over its segments"
 LPAREN
 IDENT "xs"
 COLON
@@ -2088,7 +2088,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "joinPath then split recovers both non-empty segments"
+STRING "join then split recovers both non-empty segments"
 LPAREN
 IDENT "a"
 COLON
@@ -2126,7 +2126,7 @@ ELSE
 INDENT
 IDENT "segments"
 LPAREN
-IDENT "joinPath"
+IDENT "join"
 IDENT "a"
 IDENT "b"
 RPAREN
@@ -2169,7 +2169,7 @@ ELSE
 INDENT
 IDENT "normalize"
 LPAREN
-IDENT "joinPath"
+IDENT "join"
 LPAREN
 IDENT "dirname"
 IDENT "p"

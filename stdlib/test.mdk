@@ -4,7 +4,7 @@
    rendered operands it compared, so a report shows the values and not only
    a verdict. Write a test as `test "name" = expectEqual expected actual`
    and run the file with `medaka test`, which also runs the file's doctests
-   and `prop` declarations. `runTests` runs a list of tests from an ordinary
+   and `prop` declarations. `run` runs a list of tests from an ordinary
    program instead. -}
 
 import list.{last}
@@ -691,8 +691,8 @@ goTests ((name, thunk) :: rest) passed failed = match thunk ()
    Each test is a name and a function from `Unit` to an `Expectation`.
    Returns `True` when every test passes. -}
 export
-runTests : List (String, Unit -> Expectation) -> <Stdout> Bool
-runTests tests = goTests tests 0 0
+run : List (String, Unit -> Expectation) -> <Stdout> Bool
+run tests = goTests tests 0 0
 
 -- # Golden files
 

@@ -1,8 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/effect/row_var_tail_help.mdk:6:41: performs <Stdout> where only <> is allowed
+error: test/error_quality_fixtures/effect/row_var_tail_help.mdk:6:36: performs <Stdout> where only <> is allowed
   |
-6 | shout s = runAsync (liftIO (u => println s))
-  |                                          ^
+6 | shout s = run (liftIO (u => println s))
+  |                                     ^
   help: `shout`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off

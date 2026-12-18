@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 {- | Cooperative concurrency: tasks that take turns on one thread.
 
    An `Async e a` describes work that produces an `a`. Nothing in it runs
-   until `runAsync` drives it, and the row `e` records the effects it
+   until `run` drives it, and the row `e` records the effects it
    performs when it does. Build one in a `defer` block, which sequences
    `Async` steps the way a `do` block sequences `Option` or `Result` steps.
    `deferPure` makes the step that produces a value and does nothing else:
@@ -20,9 +20,9 @@ stages=DESUGAR,MARK
    with `newSemaphore` limits the same way for tasks that wait for each
    other: each takes a permit with `withPermit` only around its own work.
 
-   `runAsync` returns once the program and every task it spawned have
+   `run` returns once the program and every task it spawned have
    finished, and performs the program's own row `e` and nothing wider. A
-   program with a `main : Async e Unit` is run through `runAsyncMain`
+   program with a `main : Async e Unit` is run through `runMain`
    automatically. The `net_async`, `process_async` and `stdio_async`
    modules do input and output on top of this one. -}
 
@@ -35,19 +35,19 @@ stages=DESUGAR,MARK
 -- Errors ride `Result` inside `Async`; there is no rejected-promise channel and
 -- `panic` still aborts the process.  docs/design/ASYNC-RUNTIME-DESIGN.md adds
 -- the runtime behind that contract: a single-threaded scheduler with a run
--- queue and a park table, driven by `runAsync`.
+-- queue and a park table, driven by `run`.
 --
 -- EFFECT POLYMORPHISM.  `Async` is parametric in an effect ROW `e` as well as
 -- its value `a`: every stored continuation performs `<e>`, so the type carries
 -- exactly the capabilities the deferred work needs, and the one driver performs
--- exactly that row — `runAsync : Async e a -> <e> a`.  The scheduler calls no
+-- exactly that row — `run : Async e a -> <e> a`.  The scheduler calls no
 -- clock and no poll extern of its own: a `Wait` carries the capability the code
 -- that built it already performs, and the scheduler calls that.  A program that
 -- never sleeps and never waits on a descriptor therefore drives at its own row,
 -- down to `<>`.
 --
 -- Every scheduler queue is ordinary GC-visible Medaka data held in `Ref`s local
--- to one `runAsync` call; the runtime owns no descriptors and no C-side state.
+-- to one `run` call; the runtime owns no descriptors and no C-side state.
 
 import array.{fromList}
 import deque as D
@@ -83,7 +83,7 @@ export data Wait (e : Effect) =
 
 {- | A task: work that produces an `a` and performs `<e>` when it is run.
 
-   A value of this type does nothing by being built. `runAsync` runs it, and
+   A value of this type does nothing by being built. `run` runs it, and
    a `defer` block or `deferThen` sequences one after another. -}
 export data Async (e : Effect) a =
   | Done a
@@ -147,7 +147,7 @@ sleepFrom now d =
 
 {- | Starts `child` as a task of its own and continues at once.
 
-   `runAsync` returns only after every spawned task has finished. -}
+   `run` returns only after every spawned task has finished. -}
 export
 spawn : Async e Unit -> Async e Unit
 spawn child = Spawn child (u => Done ())
@@ -346,7 +346,7 @@ export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque (Ref Bool)))
    An `n` below 1 is taken as 1. One `Async` value run twice makes a new
    semaphore each time, so two runs do not share permits.
 
-   > runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
+   > run (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
    "in" -}
 export
 newSemaphore : Int -> Async e Semaphore
@@ -368,13 +368,13 @@ freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList []))
    `withPermit` on a semaphore of one permit inside a `withPermit` on the
    same semaphore never finishes.
 
-   > runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
+   > run (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
    [1, 4, 9, 16]
 
    Counting the tasks inside in a `Ref` shows the limit holding; five tasks
    share two permits and never more than two are inside at once:
 
-   > let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in runAsync (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
+   > let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in run (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
    2 -}
 export
 withPermit : Semaphore -> Async e a -> Async e a
@@ -424,8 +424,8 @@ releasePermit (Semaphore free waiting) a = match D.popFront !waiting
 
    Panics when the tasks that remain can never be woken. -}
 export
-runAsync : Async e a -> <e> a
-runAsync prog =
+run : Async e a -> <e> a
+run prog =
   let cell = Ref None
   let front = Ref [deferThen prog (a => Suspend (u => storeResult cell a))]
   let back = Ref []
@@ -433,13 +433,13 @@ runAsync prog =
   schedule front back parked 1
   optionOrPanic "async: the program finished without producing a value" !cell
 
-{- | `runAsync` for a program whose value is `Unit`.
+{- | `run` for a program whose value is `Unit`.
 
    A `main : Async e Unit` is run through this automatically, under
    `medaka run` and in a built program alike. -}
 export
-runAsyncMain : Async e Unit -> <e> Unit
-runAsyncMain prog = runAsync prog
+runMain : Async e Unit -> <e> Unit
+runMain prog = run prog
 
 storeResult : Ref (Option a) -> a -> Async e Unit
 storeResult cell a =
@@ -671,43 +671,43 @@ isWriteOf _ _ = False
 
 {- Doctests.
 
-   > runAsync (deferPure 5)
+   > run (deferPure 5)
    5
 
-   > runAsync (deferMap (x => x + 1) (deferPure 4))
+   > run (deferMap (x => x + 1) (deferPure 4))
    5
 
-   > runAsync (deferAp (deferPure (x => x * 2)) (deferPure 21))
+   > run (deferAp (deferPure (x => x * 2)) (deferPure 21))
    42
 
-   > runAsync (deferThen (deferPure 10) (x => deferPure (x + 5)))
+   > run (deferThen (deferPure 10) (x => deferPure (x + 5)))
    15
 
-   > runAsync (deferThen yield (_ => deferPure 99))
+   > run (deferThen yield (_ => deferPure 99))
    99
 
-   > runAsync (liftIO (u => 21 + 21))
+   > run (liftIO (u => 21 + 21))
    42
 
-   > runAsync (concurrent [deferPure 1, deferPure 2, deferPure 3])
+   > run (concurrent [deferPure 1, deferPure 2, deferPure 3])
    [1, 2, 3]
 
-   > runAsync (concurrentAtMost 2 [deferPure 1, deferPure 2, deferPure 3, deferPure 4, deferPure 5])
+   > run (concurrentAtMost 2 [deferPure 1, deferPure 2, deferPure 3, deferPure 4, deferPure 5])
    [1, 2, 3, 4, 5]
 
-   > runAsync (concurrentAtMost 2 [deferThen yield (_ => deferPure "slow"), deferPure "quick"])
+   > run (concurrentAtMost 2 [deferThen yield (_ => deferPure "slow"), deferPure "quick"])
    ["slow", "quick"]
 
-   > runAsync (concurrentAtMost 0 [deferPure 1, deferPure 2])
+   > run (concurrentAtMost 0 [deferPure 1, deferPure 2])
    [1, 2]
 
-   > runAsync (deferThen (spawnTask (deferPure 7)) await)
+   > run (deferThen (spawnTask (deferPure 7)) await)
    7
 
-   > runAsync (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => deferPure 8))) await)
+   > run (deferThen (spawnTask (deferThen (sleep (millis 5)) (_ => deferPure 8))) await)
    8
 
-   > runAsync (deferMap length (concurrent [sleep (millis 5), sleep (millis 5), sleep (millis 5)]))
+   > run (deferMap length (concurrent [sleep (millis 5), sleep (millis 5), sleep (millis 5)]))
    3
 -}
 # DESUGAR
@@ -804,10 +804,10 @@ isWriteOf _ _ = False
 (DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting")) (PVar "a")) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (EVar "a"))))) (arm (PCon "Some" (PTuple (PVar "flag") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flag")) (EVar "True"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))))
-(DTypeSig true "runAsync" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
-(DFunDef false "runAsync" ((PVar "prog")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "front") (EApp (EVar "Ref") (EListLit (EApp (EApp (EVar "deferThen") (EVar "prog")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "storeResult") (EVar "cell")) (EVar "a"))))))))) (DoLet false false (PVar "back") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "parked") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "schedule") (EVar "front")) (EVar "back")) (EVar "parked")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "optionOrPanic") (ELit (LString "async: the program finished without producing a value"))) (EUnOp "!" (EVar "cell"))))))
-(DTypeSig true "runAsyncMain" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "runAsyncMain" ((PVar "prog")) (EApp (EVar "runAsync") (EVar "prog")))
+(DTypeSig true "run" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
+(DFunDef false "run" ((PVar "prog")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "front") (EApp (EVar "Ref") (EListLit (EApp (EApp (EVar "deferThen") (EVar "prog")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "storeResult") (EVar "cell")) (EVar "a"))))))))) (DoLet false false (PVar "back") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "parked") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "schedule") (EVar "front")) (EVar "back")) (EVar "parked")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "optionOrPanic") (ELit (LString "async: the program finished without producing a value"))) (EUnOp "!" (EVar "cell"))))))
+(DTypeSig true "runMain" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyCon "Unit"))))
+(DFunDef false "runMain" ((PVar "prog")) (EApp (EVar "run") (EVar "prog")))
 (DTypeSig false "storeResult" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "storeResult" ((PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig false "popTask" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
@@ -991,10 +991,10 @@ isWriteOf _ _ = False
 (DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting")) (PVar "a")) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (EVar "a"))))) (arm (PCon "Some" (PTuple (PVar "flag") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flag")) (EVar "True"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))))
-(DTypeSig true "runAsync" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
-(DFunDef false "runAsync" ((PVar "prog")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "front") (EApp (EVar "Ref") (EListLit (EApp (EApp (EMethodRef "deferThen") (EVar "prog")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "storeResult") (EVar "cell")) (EVar "a"))))))))) (DoLet false false (PVar "back") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "parked") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "schedule") (EVar "front")) (EVar "back")) (EVar "parked")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "optionOrPanic") (ELit (LString "async: the program finished without producing a value"))) (EUnOp "!" (EVar "cell"))))))
-(DTypeSig true "runAsyncMain" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "runAsyncMain" ((PVar "prog")) (EApp (EVar "runAsync") (EVar "prog")))
+(DTypeSig true "run" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
+(DFunDef false "run" ((PVar "prog")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "front") (EApp (EVar "Ref") (EListLit (EApp (EApp (EMethodRef "deferThen") (EVar "prog")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "storeResult") (EVar "cell")) (EVar "a"))))))))) (DoLet false false (PVar "back") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "parked") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "schedule") (EVar "front")) (EVar "back")) (EVar "parked")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "optionOrPanic") (ELit (LString "async: the program finished without producing a value"))) (EUnOp "!" (EVar "cell"))))))
+(DTypeSig true "runMain" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyCon "Unit"))))
+(DFunDef false "runMain" ((PVar "prog")) (EApp (EVar "run") (EVar "prog")))
 (DTypeSig false "storeResult" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "storeResult" ((PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig false "popTask" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))

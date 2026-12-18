@@ -8,7 +8,7 @@ import test.{
   Expectation, expectEach, expectEqual, expectErr, expectFalse, expectOkThen,
   expectTrue, fail, pass
 }
-import base32.{base32Decode, base32Encode}
+import base32.{decode, encode}
 import lib.cid.{
   cidEqual,
   cidForDagCbor,
@@ -46,21 +46,21 @@ test "base32 round-trips empty and partial groups" =
     fromU8Array [|0, 1, 2, 3|],
     fromU8Array [|0, 1, 2, 3, 4|],
   ]
-  expectTrue (all (bs => base32Decode (base32Encode bs) == Ok bs) samples)
+  expectTrue (all (bs => decode (encode bs) == Ok bs) samples)
 
 test "base32 encoder is lowercase and unpadded" =
-  let encoded = base32Encode (fromU8Array [|255, 238, 221, 204, 187, 170|])
+  let encoded = encode (fromU8Array [|255, 238, 221, 204, 187, 170|])
   expectEach [
     ("the encoding is lowercase", expectEqual (toLowerAscii encoded) encoded),
     ("the encoding carries no padding", expectFalse (contains "=" encoded)),
   ]
 
 test "base32 rejects padding uppercase and alien alphabet" = expectEach [
-  ("padding characters are rejected", expectErr (base32Decode "aa======")),
-  ("uppercase input is rejected", expectErr (base32Decode "AA")),
+  ("padding characters are rejected", expectErr (decode "aa======")),
+  ("uppercase input is rejected", expectErr (decode "AA")),
   (
     "a character outside the alphabet is rejected",
-    expectErr (base32Decode "a1"),
+    expectErr (decode "a1"),
   ),
 ]
 

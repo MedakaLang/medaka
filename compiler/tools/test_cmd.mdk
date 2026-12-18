@@ -1325,7 +1325,7 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
 --
 -- THE GATE MUST NOT READ THE DOCTEST-INJECTED TREE.  A doctest EXPRESSION is not
 -- part of what `medaka check` accepts: an example need not type-check, and
--- `stdlib/async.mdk`'s `runAsync (sleep …)` examples perform `<Clock>` inside
+-- `stdlib/async.mdk`'s `async.run (sleep …)` examples perform `<Clock>` inside
 -- the synthesized `__dt_i__ () = debug (…)` functions.  Reading the injected
 -- tree would therefore reject modules `check` accepts.
 --

@@ -943,7 +943,7 @@ indented block, not `do`.
 ## defer blocks (`defer` keyword)
 
 ```medaka
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 
 prog : Async <Stdout> Int
 prog = defer

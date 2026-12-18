@@ -111,7 +111,7 @@ import args.{
   value,
   internal,
   oneOf,
-  parseArgs,
+  parse,
   flag,
   flagValue,
   lastValue,
@@ -437,13 +437,13 @@ reportChildTrees prelude =
 -- … --json …` or `medaka test … --json …`?  Each arm is deliberately the
 -- BYTE-IDENTICAL predicate its verb uses to compute its own `jsonMode`
 -- (`runFlagGiven "--json"` over the post-verb argv for `run`, program passthrough
--- args included; `parseArgs testArgSpec` for `test`, which never dies here).  If
+-- args included; `parse testArgSpec` for `test`, which never dies here).  If
 -- the two ever disagreed, a deferred notice would be staged for an invocation
 -- that never emits an envelope — i.e. suppression — so they are kept the same
 -- predicate on purpose, imprecision included.
 envelopeOnStderrInvocation : List String -> Bool
 envelopeOnStderrInvocation ("run" :: rest) = runFlagGiven "--json" rest
-envelopeOnStderrInvocation ("test" :: rest) = match parseArgs testArgSpec rest
+envelopeOnStderrInvocation ("test" :: rest) = match parse testArgSpec rest
   Ok a => flag "--json" a
   Err _ => False
 envelopeOnStderrInvocation _ = False
@@ -1162,7 +1162,7 @@ carryTargetProfile flagValue stdlibDir entry =
 -- leaves both properties K and S uncovered-but-green — update that derivation
 -- in the same commit.
 requireArgs : ArgSpec -> List String -> <IO> Args
-requireArgs sp argv = match parseArgs sp argv
+requireArgs sp argv = match parse sp argv
   Ok a => a
   Err msg =>
     ePutStrLn msg
@@ -3914,7 +3914,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -3977,7 +3977,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "reportChildTrees" ((PVar "prelude")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "reportTrees") (EVar "None")) (EVar "dieMsg")) (EApp (EVar "checkPreludeElab") (EVar "prelude")))) (DoExpr (EApp (EApp (EApp (EVar "reportDecls") (EVar "None")) (EVar "dieMsg")) (EVar "prelude")))))
 (DTypeSig false "envelopeOnStderrInvocation" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "run")) (PVar "rest"))) (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "rest")))
-(DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "test")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "testArgSpec")) (EVar "rest")) (arm (PCon "Ok" (PVar "a")) () (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "test")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "parse") (EVar "testArgSpec")) (EVar "rest")) (arm (PCon "Ok" (PVar "a")) () (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DFunDef false "envelopeOnStderrInvocation" (PWild) (EVar "False"))
 (DTypeSig false "registerEarlyNotice" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "registerEarlyNotice" ((PCons (PLit (LString "test")) PWild) (PVar "msg")) (EApp (EApp (EVar "setAbortReport") (EVar "msg")) (ELit (LString ""))))
@@ -4034,7 +4034,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "carryTargetProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "carryTargetProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")))
 (DTypeSig false "requireArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Args")))))
-(DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit)))))))))
+(DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit)))))))))
 (DTypeSig false "runCheckJsonCmd" (TyFun (TyCon "CheckFiles") (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))
 (DFunDef false "runCheckJsonCmd" ((PVar "files") (PVar "perfOn") (PVar "perfT0") (PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EMatch (EApp (EVar "readSourceE") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "println") (EApp (EApp (EVar "cjSourceReadJson") (EVar "target")) (EVar "e")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PTuple (PVar "cj") (PVar "hasErr") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "allowInternal")) (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "stdlibDir"))) (DoLet false false (PVar "refused") (EIf (EVar "hasErr") (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetJson") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "stdlibDir")) (EVar "cj")) (EVar "drive")))) (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfT0"))) (EVar "target"))) (DoExpr (EApp (EApp (EVar "emitTotal") (EVar "perfOn")) (EBinOp "-" (EVar "perfTCheck") (EVar "perfT0")))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "refusedCj")) () (EBlock (DoExpr (EApp (EVar "println") (EApp (EVar "ppCheckJson") (EVar "refusedCj")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "println") (EApp (EVar "ppCheckJson") (EVar "cj")))) (DoExpr (EIf (EVar "hasErr") (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))))))))
 (DTypeSig false "cjBuildFailedJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -4413,7 +4413,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -4476,7 +4476,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "reportChildTrees" ((PVar "prelude")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "reportTrees") (EVar "None")) (EVar "dieMsg")) (EApp (EVar "checkPreludeElab") (EVar "prelude")))) (DoExpr (EApp (EApp (EApp (EVar "reportDecls") (EVar "None")) (EVar "dieMsg")) (EVar "prelude")))))
 (DTypeSig false "envelopeOnStderrInvocation" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "run")) (PVar "rest"))) (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "rest")))
-(DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "test")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "testArgSpec")) (EVar "rest")) (arm (PCon "Ok" (PVar "a")) () (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "test")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "parse") (EVar "testArgSpec")) (EVar "rest")) (arm (PCon "Ok" (PVar "a")) () (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DFunDef false "envelopeOnStderrInvocation" (PWild) (EVar "False"))
 (DTypeSig false "registerEarlyNotice" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "registerEarlyNotice" ((PCons (PLit (LString "test")) PWild) (PVar "msg")) (EApp (EApp (EVar "setAbortReport") (EVar "msg")) (ELit (LString ""))))
@@ -4533,7 +4533,7 @@ runMcpServerFromEnv _ =
 (DTypeSig false "carryTargetProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "carryTargetProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EApp (EApp (EApp (EVar "carryVerbProfile") (EVar "dieMsg")) (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")))
 (DTypeSig false "requireArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Args")))))
-(DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit)))))))))
+(DFunDef false "requireArgs" ((PVar "sp") (PVar "argv")) (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "a")) () (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (EVar "usageExitCode"))) (DoExpr (ERecordCreate "Args" ((fa "given" (EListLit)) (fa "positionals" (EListLit)) (fa "rest" (EListLit)) (fa "aliases" (EListLit)))))))))
 (DTypeSig false "runCheckJsonCmd" (TyFun (TyCon "CheckFiles") (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))
 (DFunDef false "runCheckJsonCmd" ((PVar "files") (PVar "perfOn") (PVar "perfT0") (PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EMatch (EApp (EVar "readSourceE") (EVar "target")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EDictApp "println") (EApp (EApp (EVar "cjSourceReadJson") (EVar "target")) (EVar "e")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PTuple (PVar "cj") (PVar "hasErr") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "allowInternal")) (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "stdlibDir"))) (DoLet false false (PVar "refused") (EIf (EVar "hasErr") (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetJson") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "stdlibDir")) (EVar "cj")) (EVar "drive")))) (DoLet false false (PVar "perfTCheck") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "check"))) (EBinOp "-" (EVar "perfTCheck") (EVar "perfT0"))) (EVar "target"))) (DoExpr (EApp (EApp (EVar "emitTotal") (EVar "perfOn")) (EBinOp "-" (EVar "perfTCheck") (EVar "perfT0")))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "refusedCj")) () (EBlock (DoExpr (EApp (EDictApp "println") (EApp (EVar "ppCheckJson") (EVar "refusedCj")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EDictApp "println") (EApp (EVar "ppCheckJson") (EVar "cj")))) (DoExpr (EIf (EVar "hasErr") (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))))))))
 (DTypeSig false "cjBuildFailedJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

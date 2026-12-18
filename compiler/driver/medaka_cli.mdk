@@ -107,7 +107,7 @@ import args.{
   value,
   internal,
   oneOf,
-  parseArgs,
+  parse,
   flag,
   flagValue,
   lastValue,
@@ -433,13 +433,13 @@ reportChildTrees prelude =
 -- … --json …` or `medaka test … --json …`?  Each arm is deliberately the
 -- BYTE-IDENTICAL predicate its verb uses to compute its own `jsonMode`
 -- (`runFlagGiven "--json"` over the post-verb argv for `run`, program passthrough
--- args included; `parseArgs testArgSpec` for `test`, which never dies here).  If
+-- args included; `parse testArgSpec` for `test`, which never dies here).  If
 -- the two ever disagreed, a deferred notice would be staged for an invocation
 -- that never emits an envelope — i.e. suppression — so they are kept the same
 -- predicate on purpose, imprecision included.
 envelopeOnStderrInvocation : List String -> Bool
 envelopeOnStderrInvocation ("run" :: rest) = runFlagGiven "--json" rest
-envelopeOnStderrInvocation ("test" :: rest) = match parseArgs testArgSpec rest
+envelopeOnStderrInvocation ("test" :: rest) = match parse testArgSpec rest
   Ok a => flag "--json" a
   Err _ => False
 envelopeOnStderrInvocation _ = False
@@ -1158,7 +1158,7 @@ carryTargetProfile flagValue stdlibDir entry =
 -- leaves both properties K and S uncovered-but-green — update that derivation
 -- in the same commit.
 requireArgs : ArgSpec -> List String -> <IO> Args
-requireArgs sp argv = match parseArgs sp argv
+requireArgs sp argv = match parse sp argv
   Ok a => a
   Err msg =>
     ePutStrLn msg

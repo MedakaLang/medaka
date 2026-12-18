@@ -336,15 +336,15 @@ maxProxiedCallsPerWindow = 300
    while the PDS socket layer separately enforces `maxHttpClientWireBytes`. -}
 export
 maxHttpClientStatusLineBytes : Int
-maxHttpClientStatusLineBytes = H.maxHttpResponseStatusLineBytes
+maxHttpClientStatusLineBytes = H.maxResponseStatusLineBytes
 
 export
 maxHttpClientHeaderBytes : Int
-maxHttpClientHeaderBytes = H.maxHttpHeaderBytes
+maxHttpClientHeaderBytes = H.maxHeaderBytes
 
 export
 maxHttpClientHeaderFields : Int
-maxHttpClientHeaderFields = H.maxHttpHeaderFields
+maxHttpClientHeaderFields = H.maxHeaderFields
 
 -- | The ceiling on one chunk's declared size, independent of how many bytes
 -- of the decoded body have accumulated so far — a single chunk-size line
@@ -352,26 +352,25 @@ maxHttpClientHeaderFields = H.maxHttpHeaderFields
 -- rather than only once the running total crosses `maxHttpClientBodyBytes`.
 export
 maxHttpClientChunkBytes : Int
-maxHttpClientChunkBytes = H.maxHttpResponseChunkBytes
+maxHttpClientChunkBytes = H.maxResponseChunkBytes
 
 export
 maxHttpClientChunks : Int
-maxHttpClientChunks = H.maxHttpChunks
+maxHttpClientChunks = H.maxChunks
 
 export
 maxHttpClientBodyBytes : Int
-maxHttpClientBodyBytes = H.maxHttpBodyBytes
+maxHttpClientBodyBytes = H.maxBodyBytes
 
 export
 checkHttpClientStatusLineBytes : Int -> Result String Unit
-checkHttpClientStatusLineBytes size =
-  match H.checkHttpResponseStatusLineBytes size
-    Ok () => Ok ()
-    Err _ => Err "httpclient: status line exceeds 8192-byte resource limit"
+checkHttpClientStatusLineBytes size = match H.checkResponseStatusLineBytes size
+  Ok () => Ok ()
+  Err _ => Err "httpclient: status line exceeds 8192-byte resource limit"
 
 export
 checkHttpClientHeaderBytes : Int -> Result String Unit
-checkHttpClientHeaderBytes size = match H.checkHttpHeaderBytes size
+checkHttpClientHeaderBytes size = match H.checkHeaderBytes size
   Ok () => Ok ()
   Err _ =>
     Err
@@ -379,13 +378,13 @@ checkHttpClientHeaderBytes size = match H.checkHttpHeaderBytes size
 
 export
 checkHttpClientHeaderFields : Int -> Result String Unit
-checkHttpClientHeaderFields count = match H.checkHttpHeaderFields count
+checkHttpClientHeaderFields count = match H.checkHeaderFields count
   Ok () => Ok ()
   Err _ => Err "httpclient: header field count exceeds 100 resource limit"
 
 export
 checkHttpClientChunkBytes : Int -> Result String Unit
-checkHttpClientChunkBytes size = match H.checkHttpResponseChunkBytes size
+checkHttpClientChunkBytes size = match H.checkResponseChunkBytes size
   Ok () => Ok ()
   Err _ => Err "httpclient: chunk size exceeds 1048576-byte resource limit"
 
@@ -400,13 +399,13 @@ checkHttpClientChunkBytes size = match H.checkHttpResponseChunkBytes size
    True -}
 export
 checkHttpClientChunks : Int -> Result String Unit
-checkHttpClientChunks count = match H.checkHttpChunks count
+checkHttpClientChunks count = match H.checkChunks count
   Ok () => Ok ()
   Err _ => Err "httpclient: chunk count exceeds 65536 resource limit"
 
 export
 checkHttpClientBodyBytes : Int -> Result String Unit
-checkHttpClientBodyBytes size = match H.checkHttpBodyBytes size
+checkHttpClientBodyBytes size = match H.checkBodyBytes size
   Ok () => Ok ()
   Err _ => Err "httpclient: decoded body exceeds 5242880-byte resource limit"
 
@@ -481,11 +480,11 @@ maxUnchargedEgressBytes = 262144
    buffered at once, summed across all of them (#2951).
 
    The inbound counterpart of `maxHttpClientWireBytes` above, and here for the
-   same reason: `stdlib/http.mdk`'s `maxHttpRequestBytes` grades ONE arriving
+   same reason: `stdlib/http.mdk`'s `maxRequestBytes` grades ONE arriving
    request at six mebibytes, and a ceiling on their sum is not a question any
    codec grading one message can be asked. Neither is it one the socket layer's
    own ceilings answer — `maxConcurrentConnections` bounds the connections at
-   256 and `maxHttpRequestBytes` bounds each one's buffer, but nothing bounded
+   256 and `maxRequestBytes` bounds each one's buffer, but nothing bounded
    their product, which is about 1.5 gibibytes of live buffer against
    `pds/pds.service`'s `MemoryMax=512M`. What that overrun costs is not the
    caller's own request: one cgroup covers the whole unit, so the kill takes
@@ -503,7 +502,7 @@ maxUnchargedEgressBytes = 262144
    up front is one that never comes back to the budget for the rest of that
    body — which is what keeps a saturated budget a wait rather than a set of
    connections each holding part of a body and waiting for the other parts. A
-   chunked body declares nothing, so it reserves `maxHttpRequestBytes`, the
+   chunked body declares nothing, so it reserves `maxRequestBytes`, the
    most it could reach. `pds/shell/server.mdk`'s `readBufferTarget` is where
    that choice is made. -}
 export

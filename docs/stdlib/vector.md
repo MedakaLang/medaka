@@ -326,10 +326,10 @@ the smallest doubling that holds the result, so appending many elements
 costs one copy of the live prefix (when it grows) and one copy of `xs`,
 not one grow per element.
 
-### `rawParts`
+### `partsUnsafe`
 
 ```
-rawParts : Vector a -> (Array a, Int)
+partsUnsafe : Vector a -> (Array a, Int)
 ```
 
 The live backing array and its length, with no copy.

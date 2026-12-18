@@ -1000,8 +1000,8 @@ propBytes x n
    program's output as a string, so there bytes that are not UTF-8 are
    captured as U+FFFD. -}
 export
-writeStdoutBytes : Bytes -> <Stdout> Unit
-writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
+writeStdout : Bytes -> <Stdout> Unit
+writeStdout (Bytes bb) = byteBlockWriteStdout bb
 
 {- | Writes the bytes of `b` to standard error, unchanged.
 
@@ -1014,8 +1014,8 @@ writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
    (`medaka run --engine eval`) holds the text a program printed until it
    ends, so there the bytes come first, as `ePutStr`'s do. -}
 export
-writeStderrBytes : Bytes -> <Stderr> Unit
-writeStderrBytes (Bytes bb) = byteBlockWriteStderr bb
+writeStderr : Bytes -> <Stderr> Unit
+writeStderr (Bytes bb) = byteBlockWriteStderr bb
 
 -- # Runtime interop
 

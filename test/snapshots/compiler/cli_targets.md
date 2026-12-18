@@ -1,5 +1,5 @@
 # META
-source_lines=92
+source_lines=95
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/cli_targets.mdk — the shared CLI TARGET walk.
@@ -45,7 +45,10 @@ expandLintTarget target = match listDir target
   Err _ => [target]
 
 -- Join a directory path with an entry name (handles trailing slash).
+-- `path.join` also drops a leading slash on the name and answers the other
+-- side for an empty one; `rule-stdlib-reimpl` matches the signature alone.
 lintPathJoin : String -> String -> String
+-- lint-disable-next-line rule-stdlib-reimpl
 lintPathJoin dir name =
   if endsWith "/" dir then dir ++ name else "\{dir}/\{name}"
 

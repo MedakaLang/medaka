@@ -1,5 +1,5 @@
 # META
-source_lines=2045
+source_lines=2036
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -205,25 +205,16 @@ export
 length : String -> Int
 length s = stringLength s
 
-{- | The number of bytes in the string's UTF-8 encoding, an alias of
-   `utf8ByteLength`.
-
-   > byteLength "héllo"
-   6 -}
-export
-byteLength : String -> Int
-byteLength s = utf8ByteLength s
-
 {- | The number of bytes in the string's UTF-8 encoding.
 
    At least the codepoint count, and larger when the string has non-ASCII
    characters.
 
-   > utf8ByteLength "héllo"
+   > byteLength "héllo"
    6 -}
 export
-utf8ByteLength : String -> Int
-utf8ByteLength s = stringByteLength s
+byteLength : String -> Int
+byteLength s = stringByteLength s
 
 {- | The integer written in decimal in `s`, with an optional leading `-` or
    `+`.
@@ -2082,9 +2073,7 @@ propRows =
 (DTypeSig true "length" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "length" ((PVar "s")) (EApp (EVar "stringLength") (EVar "s")))
 (DTypeSig true "byteLength" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "byteLength" ((PVar "s")) (EApp (EVar "utf8ByteLength") (EVar "s")))
-(DTypeSig true "utf8ByteLength" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "utf8ByteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
+(DFunDef false "byteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
 (DTypeSig true "toInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "toInt" ((PVar "s")) (EApp (EVar "stringToInt") (EVar "s")))
 (DTypeSig true "fromIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -2441,9 +2430,7 @@ propRows =
 (DTypeSig true "length#shadow" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "length#shadow" ((PVar "s")) (EApp (EVar "stringLength") (EVar "s")))
 (DTypeSig true "byteLength" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "byteLength" ((PVar "s")) (EApp (EVar "utf8ByteLength") (EVar "s")))
-(DTypeSig true "utf8ByteLength" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "utf8ByteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
+(DFunDef false "byteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
 (DTypeSig true "toInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "toInt" ((PVar "s")) (EApp (EVar "stringToInt") (EVar "s")))
 (DTypeSig true "fromIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))

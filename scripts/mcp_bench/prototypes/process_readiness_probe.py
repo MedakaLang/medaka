@@ -83,11 +83,11 @@ main = match ioPoll (fromList [0]) (fromList [1]) 80
             if w >= 0:
                 os.close(w)
 
-    template = '''import async.{runAsync, spawn, sleep, liftIO, deadlineAfter, awaitAny, waitReadCANCEL_IMPORT}
+    template = '''import async.{run, spawn, sleep, liftIO, deadlineAfter, awaitAny, waitReadCANCEL_IMPORT}
 import time.{millis}
 main =
   let flag = Ref False
-  let result = runAsync (deferThen
+  let result = run (deferThen
     (spawn (deferThen (sleep (millis 40)) (_ => liftIO (_ => flag := True))))
     (_ => deferThen (deadlineAfter (millis 220)) (dl => deferThen
       (awaitAny [WAITS])

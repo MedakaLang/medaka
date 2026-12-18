@@ -44,7 +44,7 @@
    closed only by the second. -}
 
 import async.{deadlineAfter, expired}
-import bytebuilder.{Builder, buildBytes, builderParts, emitBytes, newBuilder}
+import bytebuilder.{Builder, buildBytes, partsUnsafe, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import http.{Header}
@@ -270,7 +270,7 @@ collectStep deadline mayHold conn acc (Ok bytes) =
   if B.length bytes == 0 then
     deferPure (decodeUpstream (buildBytes acc))
   else defer
-    let (_, collected) = builderParts acc
+    let (_, collected) = partsUnsafe acc
     held <- mayHold (collected + B.length bytes)
     if not held then
       deferPure (Err "egress: no headroom to hold a larger upstream answer")
@@ -285,7 +285,7 @@ keepChunk : WireDeadline h e ->
   Wire h e (Result String UpstreamAnswer)
 keepChunk deadline mayHold conn acc bytes =
   let () = emitBytes bytes acc
-  let (wire, collected) = builderParts acc
+  let (wire, collected) = partsUnsafe acc
   if collected > maxHttpClientWireBytes then
     deferPure
       (Err
@@ -304,7 +304,7 @@ exchange mayHold conn bytes = defer
   match sent
     Err message =>
       deferPure (Err "egress: upstream request could not be sent: \{message}")
-    Ok () => collectUpstream deadline mayHold conn (newBuilder ())
+    Ok () => collectUpstream deadline mayHold conn (new ())
 
 -- The connection is closed on every path out, success and failure alike, which
 -- is why the exchange's outcome is held and returned after the close rather

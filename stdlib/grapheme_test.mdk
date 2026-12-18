@@ -4,7 +4,7 @@ import string as S
 import test.{expectEach, expectEqual}
 
 test "empty text has one endpoint and no clusters" = expectEach [
-  ("count", expectEqual 0 (G.count "")),
+  ("length", expectEqual 0 (G.length "")),
   ("boundaries", expectEqual [0] (G.boundaries "")),
   ("split", expectEqual [] (G.split "")),
 ]
@@ -12,7 +12,7 @@ test "empty text has one endpoint and no clusters" = expectEach [
 test "combining marks, emoji ZWJ, flags and CRLF stay together" =
   let text = "á👩‍👩‍👧‍👦🇺🇸\r\nx"
   expectEach [
-    ("count", expectEqual 5 (G.count text)),
+    ("length", expectEqual 5 (G.length text)),
     (
       "clusters",
       expectEqual ["á", "👩‍👩‍👧‍👦", "🇺🇸", "\r\n", "x"] (G.split text),
@@ -27,9 +27,9 @@ test "Indic consonants linked by a virama form one cluster" =
 
 test "lazy segmentation yields the same clusters across Unicode rules" =
   let text = "á👩‍👩‍👧‍👦🇦🇧🇨🇩🇪\r\nक्षx"
-  let sequence = G.lazySplit text
+  let sequence = G.toSeq text
   expectEach [
-    ("empty", expectEqual [] (Seq.toList (G.lazySplit ""))),
+    ("empty", expectEqual [] (Seq.toList (G.toSeq ""))),
     (
       "all clusters",
       expectEqual (G.split text) (Seq.toList sequence),
@@ -46,7 +46,7 @@ test "lazy segmentation yields the same clusters across Unicode rules" =
 
 test "lazy segmentation handles a long single cluster" =
   let text = "a" ++ S.repeat 50000 "́"
-  expectEqual [text] (Seq.toList (G.lazySplit text))
+  expectEqual [text] (Seq.toList (G.toSeq text))
 
 test "segmentation state survives a balanced range boundary" =
   let prefix = S.repeat 16 "a"
@@ -54,9 +54,9 @@ test "segmentation state survives a balanced range boundary" =
   let emoji = "\{prefix}👩‍👧\{S.repeat 15 "x"}"
   let indic = "\{prefix}क्ष\{S.repeat 15 "x"}"
   expectEach [
-    ("regional pair", expectEqual 33 (G.count regional)),
-    ("emoji ZWJ", expectEqual 32 (G.count emoji)),
-    ("Indic conjunct", expectEqual 32 (G.count indic)),
+    ("regional pair", expectEqual 33 (G.length regional)),
+    ("emoji ZWJ", expectEqual 32 (G.length emoji)),
+    ("Indic conjunct", expectEqual 32 (G.length indic)),
   ]
 
 test "long input works in the evaluator" =
@@ -68,8 +68,8 @@ test "long input works in the evaluator" =
     first :: _ => first
     [] => ""
   expectEach [
-    ("ASCII count", expectEqual 50000 (G.count text)),
-    ("non-ASCII count", expectEqual 26000 (G.count (S.repeat 26000 "é"))),
+    ("ASCII length", expectEqual 50000 (G.length text)),
+    ("non-ASCII length", expectEqual 26000 (G.length (S.repeat 26000 "é"))),
     ("fold", expectEqual 50000 (G.fold (n _ => n + 1) 0 text)),
     ("boundaries", expectEqual 0 firstBoundary),
     ("split", expectEqual "x" firstCluster),
@@ -109,4 +109,4 @@ test "padding counts columns, never passing the target" = expectEach [
 ]
 
 prop "no cluster takes more than two columns" (s : String) =
-  G.width s >= 0 && G.width s <= 2 * G.count s
+  G.width s >= 0 && G.width s <= 2 * G.length s

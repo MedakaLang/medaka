@@ -2089,7 +2089,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "rawParts"
+IDENT "partsUnsafe"
 COLON
 UPPER "Vector"
 IDENT "a"
@@ -2101,7 +2101,7 @@ COMMA
 UPPER "Int"
 RPAREN
 NEWLINE
-IDENT "rawParts"
+IDENT "partsUnsafe"
 LPAREN
 UPPER "Vector"
 IDENT "backing"

@@ -573,12 +573,12 @@ runVmPackage entryPath host interfacePath arguments = do
   let runtime = resolvedRuntime front.fgResolved
   let core = resolvedCore front.fgResolved
   let desugared = resolvedModules front.fgResolved
-  let driver = EntryKey "async" "runAsyncMain"
+  let driver = EntryKey "async" "runMain"
   let (elab, report, outputs) =
     elaborateModulesWithReport
       (executedMainInputs inputs driver desugared)
       (valueMainCandidate core desugared)
-      (Some "runAsyncMain")
+      (Some "runMain")
       front.fgResolved
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)

@@ -527,8 +527,8 @@ pushArrayInPlace xs (Vector backing len) =
    write through it is visible in the vector, and slots at or past the
    returned length are spare capacity, not live elements. -}
 export
-rawParts : Vector a -> (Array a, Int)
-rawParts (Vector backing len) = (!backing, !len)
+partsUnsafe : Vector a -> (Array a, Int)
+partsUnsafe (Vector backing len) = (!backing, !len)
 
 -- ── Property tests ──────────────────────────────────────────────────────
 
@@ -714,8 +714,8 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DFunDef false "growTo" ((PVar "cap") (PVar "needed")) (EIf (EBinOp ">=" (EVar "cap") (EVar "needed")) (EVar "cap") (EApp (EApp (EVar "growTo") (EIf (EBinOp "==" (EVar "cap") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "cap") (ELit (LInt 2))))) (EVar "needed"))))
 (DTypeSig true "pushArrayInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "pushArrayInPlace" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "needed")))))
-(DTypeSig true "rawParts" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
-(DFunDef false "rawParts" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
+(DTypeSig true "partsUnsafe" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
+(DFunDef false "partsUnsafe" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "naiveInsert" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "naiveInsert" ((PVar "x") (PList)) (EListLit (EVar "x")))
 (DFunDef false "naiveInsert" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EVar "lte") (EVar "x")) (EVar "y")) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "naiveInsert") (EVar "x")) (EVar "ys")))))
@@ -820,8 +820,8 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DFunDef false "growTo" ((PVar "cap") (PVar "needed")) (EIf (EBinOp ">=" (EVar "cap") (EVar "needed")) (EVar "cap") (EApp (EApp (EVar "growTo") (EIf (EBinOp "==" (EVar "cap") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "*" (EVar "cap") (ELit (LInt 2))))) (EVar "needed"))))
 (DTypeSig true "pushArrayInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "pushArrayInPlace" ((PVar "xs") (PCon "Vector" (PVar "backing") (PVar "len"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "xs"))) (DoLet false false (PVar "needed") (EBinOp "+" (EUnOp "!" (EVar "len")) (EVar "n"))) (DoLet false false (PLit LUnit) (EIf (EBinOp ">" (EVar "needed") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EBlock (DoLet false false (PVar "newArr") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "growTo") (EApp (EVar "arrayLength") (EUnOp "!" (EVar "backing")))) (EVar "needed"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "xs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EUnOp "!" (EVar "backing"))) (ELit (LInt 0))) (EVar "newArr")) (ELit (LInt 0))) (EUnOp "!" (EVar "len")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "backing")) (EVar "newArr")))) (ELit LUnit))) (DoLet false false (PLit LUnit) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "xs")) (ELit (LInt 0))) (EUnOp "!" (EVar "backing"))) (EUnOp "!" (EVar "len"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "len")) (EVar "needed")))))
-(DTypeSig true "rawParts" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
-(DFunDef false "rawParts" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
+(DTypeSig true "partsUnsafe" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Int"))))
+(DFunDef false "partsUnsafe" ((PCon "Vector" (PVar "backing") (PVar "len"))) (ETuple (EUnOp "!" (EVar "backing")) (EUnOp "!" (EVar "len"))))
 (DTypeSig false "naiveInsert" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "naiveInsert" ((PVar "x") (PList)) (EListLit (EVar "x")))
 (DFunDef false "naiveInsert" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EMethodRef "lte") (EVar "x")) (EVar "y")) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys"))) (EBinOp "::" (EVar "y") (EApp (EApp (EDictApp "naiveInsert") (EVar "x")) (EVar "ys")))))

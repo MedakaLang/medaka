@@ -10,7 +10,7 @@ NEWLINE
 IMPORT
 IDENT "byteparser"
 DOT_LBRACE
-IDENT "runByteParser"
+IDENT "run"
 COMMA
 IDENT "beUint"
 COMMA
@@ -98,13 +98,13 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "newBuilder"
+IDENT "new"
 COLON
 UPPER "Unit"
 ARROW
 UPPER "Builder"
 NEWLINE
-IDENT "newBuilder"
+IDENT "new"
 UNDERSCORE
 EQUAL
 UPPER "Builder"
@@ -450,7 +450,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "builderParts"
+IDENT "partsUnsafe"
 COLON
 UPPER "Builder"
 ARROW
@@ -460,7 +460,7 @@ COMMA
 UPPER "Int"
 RPAREN
 NEWLINE
-IDENT "builderParts"
+IDENT "partsUnsafe"
 LPAREN
 UPPER "Builder"
 IDENT "backing"
@@ -1204,7 +1204,7 @@ INDENT
 LET
 IDENT "buf"
 EQUAL
-IDENT "newBuilder"
+IDENT "new"
 LPAREN
 RPAREN
 NEWLINE
@@ -1234,7 +1234,7 @@ IDENT "truncate"
 IDENT "v"
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 IDENT "leU16"
 LPAREN
 IDENT "build1"
@@ -1278,7 +1278,7 @@ IDENT "truncate"
 IDENT "v"
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 IDENT "leU32"
 LPAREN
 IDENT "build1"
@@ -1339,7 +1339,7 @@ INT 33
 RPAREN
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 IDENT "leU64"
 LPAREN
 IDENT "build1"
@@ -1400,7 +1400,7 @@ INT 33
 RPAREN
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 IDENT "beU64"
 LPAREN
 IDENT "build1"
@@ -1445,7 +1445,7 @@ MINUS
 INT 32768
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 LPAREN
 IDENT "leSint"
 INT 2
@@ -1493,7 +1493,7 @@ IDENT "truncate"
 IDENT "v"
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 LPAREN
 IDENT "takeBytes"
 INT 2
@@ -1528,7 +1528,7 @@ RPAREN
 RPAREN
 NEWLINE
 MATCH
-IDENT "runByteParser"
+IDENT "run"
 IDENT "leU16"
 IDENT "reversed"
 INDENT

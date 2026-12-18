@@ -5,9 +5,9 @@
 -- the literal `1` is also a type mismatch.
 -- Hand-derived: REJECT on all three verbs, `T-NO-IMPL` among the diagnostics.
 -- Before effect rows were erased in given matching this panicked, unlocated.
-import async.{runAsyncMain, liftIO, spawn, await}
+import async.{runMain, liftIO, spawn, await}
 
-main = runAsyncMain (do
+main = runMain (do
   t <- spawn (pure 1)
   x <- await t
   liftIO (_ => println x))

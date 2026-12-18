@@ -2180,7 +2180,6 @@ memberAliases = [
   ("spawn", "start"),
   ("popen", "start"),
   ("kill", "signal"),
-  ("join", "joinPath"),
   ("ext", "extname"),
   ("isabs", "isAbsolute"),
   ("parent", "dirname"),

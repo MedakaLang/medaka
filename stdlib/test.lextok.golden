@@ -2384,7 +2384,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runTests"
+IDENT "run"
 COLON
 UPPER "List"
 LPAREN
@@ -2400,7 +2400,7 @@ UPPER "Stdout"
 GT
 UPPER "Bool"
 NEWLINE
-IDENT "runTests"
+IDENT "run"
 IDENT "tests"
 EQUAL
 IDENT "goTests"

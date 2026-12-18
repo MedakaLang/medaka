@@ -384,20 +384,6 @@ NEWLINE
 IDENT "byteLength"
 IDENT "s"
 EQUAL
-IDENT "utf8ByteLength"
-IDENT "s"
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "utf8ByteLength"
-COLON
-UPPER "String"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "utf8ByteLength"
-IDENT "s"
-EQUAL
 IDENT "stringByteLength"
 IDENT "s"
 NEWLINE

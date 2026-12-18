@@ -228,10 +228,10 @@ main = Map.insert 1 2 (singleton 1 2)
     binds
       [("path", "Path", 1, 0), ("support.path", "Path", 2, 0)]
       """
-import path.{joinPath}
+import path.{join}
 import support.path.{normalize}
 
-main = Path.joinPath "a" "b"
+main = Path.join "a" "b"
 """,
   ),
 ]

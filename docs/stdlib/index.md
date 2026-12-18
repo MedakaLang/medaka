@@ -36,7 +36,7 @@ A command-line argument parser.
 - [`flagLabel`](args.md#flaglabel): `FlagSpec -> String`
 - [`usageOf`](args.md#usageof): `ArgSpec -> String`
 - [`usageExitCode`](args.md#usageexitcode): `Int`
-- [`parseArgs`](args.md#parseargs): `ArgSpec -> List String -> Result String Args`
+- [`parse`](args.md#parse): `ArgSpec -> List String -> Result String Args`
 - [`Outcome`](args.md#outcome): `data Outcome`
 - [`outcomeOf`](args.md#outcomeof): `ArgSpec -> List String -> Outcome`
 - [`scriptUsageExitCode`](args.md#scriptusageexitcode): `Int`
@@ -108,15 +108,15 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
 - [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
-- [`runAsync`](async.md#runasync): `Async e a -> <e> a`
-- [`runAsyncMain`](async.md#runasyncmain): `Async e Unit -> <e> Unit`
+- [`run`](async.md#run): `Async e a -> <e> a`
+- [`runMain`](async.md#runmain): `Async e Unit -> <e> Unit`
 
 ## [`base32`](base32.md)
 
 Base32 encoding and decoding, per RFC 4648.
 
-- [`base32Encode`](base32.md#base32encode): `Bytes -> String`
-- [`base32Decode`](base32.md#base32decode): `String -> Result String Bytes`
+- [`encode`](base32.md#encode): `Bytes -> String`
+- [`decode`](base32.md#decode): `String -> Result String Bytes`
 
 ## [`base64`](base64.md)
 
@@ -136,12 +136,12 @@ Base64 encoding and decoding, per RFC 4648.
 A buffer for building byte arrays.
 
 - [`Builder`](bytebuilder.md#builder): `data Builder  -- abstract: the constructors are not exported`
-- [`newBuilder`](bytebuilder.md#newbuilder): `Unit -> Builder`
+- [`new`](bytebuilder.md#new): `Unit -> Builder`
 - [`buildArray`](bytebuilder.md#buildarray): `Builder -> Array Int`
 - [`buildBytes`](bytebuilder.md#buildbytes): `Builder -> Bytes`
 - [`emitU8`](bytebuilder.md#emitu8): `U8 -> Builder -> Unit`
 - [`emitBytes`](bytebuilder.md#emitbytes): `Bytes -> Builder -> Unit`
-- [`builderParts`](bytebuilder.md#builderparts): `Builder -> (MutBytes, Int)`
+- [`partsUnsafe`](bytebuilder.md#partsunsafe): `Builder -> (MutBytes, Int)`
 - [`emitU16BE`](bytebuilder.md#emitu16be): `U16 -> Builder -> Unit`
 - [`emitU24BE`](bytebuilder.md#emitu24be): `Int -> Builder -> Unit`
 - [`emitU32BE`](bytebuilder.md#emitu32be): `U32 -> Builder -> Unit`
@@ -163,7 +163,7 @@ Parser combinators over `Bytes`.
 - [`BResult`](byteparser.md#bresult): `data BResult a`
 - [`ByteParserE`](byteparser.md#byteparsere): `data ByteParserE (e : Effect) a`
 - [`ByteParser`](byteparser.md#byteparser-1): `type ByteParser a = ByteParserE <> a`
-- [`runBP`](byteparser.md#runbp): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
+- [`runFrom`](byteparser.md#runfrom): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
 - [`onOk`](byteparser.md#onok): `BResult a -> (a -> Int -> <e> BResult b) -> <e> BResult b`
 - [`noMatch`](byteparser.md#nomatch): `ByteParserE e a`
 - [`orElse`](byteparser.md#orelse): `ByteParserE e a -> ByteParserE e a -> ByteParserE e a`
@@ -195,8 +195,8 @@ Parser combinators over `Bytes`.
 - [`leU16`](byteparser.md#leu16): `ByteParser U16`
 - [`leU32`](byteparser.md#leu32): `ByteParser U32`
 - [`leU64`](byteparser.md#leu64): `ByteParser U64`
-- [`runByteParser`](byteparser.md#runbyteparser): `ByteParser a -> Bytes -> Result String a`
-- [`runByteParserWithin`](byteparser.md#runbyteparserwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
+- [`run`](byteparser.md#run): `ByteParser a -> Bytes -> Result String a`
+- [`runWithin`](byteparser.md#runwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
 
 ## [`bytes`](bytes.md)
 
@@ -234,8 +234,8 @@ An immutable string of bytes.
 - [`encodeUtf8`](bytes.md#encodeutf8): `String -> Bytes`
 - [`decodeUtf8`](bytes.md#decodeutf8): `Bytes -> Option String`
 - [`decodeUtf8Lossy`](bytes.md#decodeutf8lossy): `Bytes -> String`
-- [`writeStdoutBytes`](bytes.md#writestdoutbytes): `Bytes -> <Stdout> Unit`
-- [`writeStderrBytes`](bytes.md#writestderrbytes): `Bytes -> <Stderr> Unit`
+- [`writeStdout`](bytes.md#writestdout): `Bytes -> <Stdout> Unit`
+- [`writeStderr`](bytes.md#writestderr): `Bytes -> <Stderr> Unit`
 - [`fromByteBlockPrefix`](bytes.md#frombyteblockprefix): `Int -> ByteBlock -> Bytes`
 - [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
 - [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`
@@ -551,14 +551,14 @@ Filesystem helpers built on the host file primitives.
 
 Unicode extended grapheme clusters.
 
-- [`count`](grapheme.md#count): `String -> Int`
+- [`length`](grapheme.md#length): `String -> Int`
 - [`width`](grapheme.md#width): `String -> Int`
 - [`padLeft`](grapheme.md#padleft): `Int -> Char -> String -> String`
 - [`padRight`](grapheme.md#padright): `Int -> Char -> String -> String`
 - [`boundaries`](grapheme.md#boundaries): `String -> List Int`
 - [`fold`](grapheme.md#fold): `(a -> String -> <e> a) -> a -> String -> <e> a`
 - [`split`](grapheme.md#split): `String -> List String`
-- [`lazySplit`](grapheme.md#lazysplit): `String -> Seq.Seq String`
+- [`toSeq`](grapheme.md#toseq): `String -> Seq.Seq String`
 
 ## [`grapheme_data`](grapheme_data.md)
 
@@ -642,34 +642,34 @@ Hexadecimal encoding and decoding.
 
 HTTP/1.1 message framing: request parsing, response building, and response parsing, over bytes the caller supplies.
 
-- [`maxHttpRequestBytes`](http.md#maxhttprequestbytes): `Int`
-- [`maxHttpHeaderBytes`](http.md#maxhttpheaderbytes): `Int`
-- [`maxHttpBodyBytes`](http.md#maxhttpbodybytes): `Int`
-- [`maxHttpRequestLineBytes`](http.md#maxhttprequestlinebytes): `Int`
-- [`maxHttpResponseStatusLineBytes`](http.md#maxhttpresponsestatuslinebytes): `Int`
-- [`maxHttpResponseChunkBytes`](http.md#maxhttpresponsechunkbytes): `Int`
-- [`maxHttpHeaderFields`](http.md#maxhttpheaderfields): `Int`
-- [`maxHttpTrailerFields`](http.md#maxhttptrailerfields): `Int`
-- [`maxHttpChunks`](http.md#maxhttpchunks): `Int`
+- [`maxRequestBytes`](http.md#maxrequestbytes): `Int`
+- [`maxHeaderBytes`](http.md#maxheaderbytes): `Int`
+- [`maxBodyBytes`](http.md#maxbodybytes): `Int`
+- [`maxRequestLineBytes`](http.md#maxrequestlinebytes): `Int`
+- [`maxResponseStatusLineBytes`](http.md#maxresponsestatuslinebytes): `Int`
+- [`maxResponseChunkBytes`](http.md#maxresponsechunkbytes): `Int`
+- [`maxHeaderFields`](http.md#maxheaderfields): `Int`
+- [`maxTrailerFields`](http.md#maxtrailerfields): `Int`
+- [`maxChunks`](http.md#maxchunks): `Int`
 - [`maxJsonBodyBytes`](http.md#maxjsonbodybytes): `Int`
 - [`maxTextBodyBytes`](http.md#maxtextbodybytes): `Int`
 - [`maxRawBodyBytes`](http.md#maxrawbodybytes): `Int`
-- [`checkHttpRequestBytes`](http.md#checkhttprequestbytes): `Int -> Result String Unit`
-- [`checkHttpHeaderBytes`](http.md#checkhttpheaderbytes): `Int -> Result String Unit`
-- [`checkHttpBodyBytes`](http.md#checkhttpbodybytes): `Int -> Result String Unit`
-- [`checkHttpRequestLineBytes`](http.md#checkhttprequestlinebytes): `Int -> Result String Unit`
-- [`checkHttpResponseStatusLineBytes`](http.md#checkhttpresponsestatuslinebytes): `Int -> Result String Unit`
-- [`checkHttpResponseChunkBytes`](http.md#checkhttpresponsechunkbytes): `Int -> Result String Unit`
-- [`checkHttpHeaderFields`](http.md#checkhttpheaderfields): `Int -> Result String Unit`
-- [`checkHttpTrailerFields`](http.md#checkhttptrailerfields): `Int -> Result String Unit`
-- [`checkHttpChunks`](http.md#checkhttpchunks): `Int -> Result String Unit`
+- [`checkRequestBytes`](http.md#checkrequestbytes): `Int -> Result String Unit`
+- [`checkHeaderBytes`](http.md#checkheaderbytes): `Int -> Result String Unit`
+- [`checkBodyBytes`](http.md#checkbodybytes): `Int -> Result String Unit`
+- [`checkRequestLineBytes`](http.md#checkrequestlinebytes): `Int -> Result String Unit`
+- [`checkResponseStatusLineBytes`](http.md#checkresponsestatuslinebytes): `Int -> Result String Unit`
+- [`checkResponseChunkBytes`](http.md#checkresponsechunkbytes): `Int -> Result String Unit`
+- [`checkHeaderFields`](http.md#checkheaderfields): `Int -> Result String Unit`
+- [`checkTrailerFields`](http.md#checktrailerfields): `Int -> Result String Unit`
+- [`checkChunks`](http.md#checkchunks): `Int -> Result String Unit`
 - [`checkJsonBodyBytes`](http.md#checkjsonbodybytes): `Int -> Result String Unit`
 - [`checkTextBodyBytes`](http.md#checktextbodybytes): `Int -> Result String Unit`
 - [`checkRawBodyBytes`](http.md#checkrawbodybytes): `Int -> Result String Unit`
 - [`Header`](http.md#header): `data Header  -- abstract: the constructors are not exported`
 - [`Request`](http.md#request): `data Request  -- abstract: the constructors are not exported`
-- [`HttpParseFailure`](http.md#httpparsefailure): `data HttpParseFailure`
-- [`httpParseFailureMessage`](http.md#httpparsefailuremessage): `HttpParseFailure -> String`
+- [`ParseFailure`](http.md#parsefailure): `data ParseFailure`
+- [`parseFailureMessage`](http.md#parsefailuremessage): `ParseFailure -> String`
 - [`headerName`](http.md#headername): `Header -> String`
 - [`headerValue`](http.md#headervalue): `Header -> Bytes`
 - [`requestMethod`](http.md#requestmethod): `Request -> String`
@@ -683,20 +683,20 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`findByte`](http.md#findbyte): `Bytes -> Int -> Int -> Int -> Option Int`
 - [`trimLeftOws`](http.md#trimleftows): `Bytes -> Int -> Int -> Int`
 - [`trimRightOws`](http.md#trimrightows): `Bytes -> Int -> Int -> Int`
-- [`parseFields`](http.md#parsefields): `Bytes -> Int -> Bool -> Result HttpParseFailure (List Header, Int)`
+- [`parseFields`](http.md#parsefields): `Bytes -> Int -> Bool -> Result ParseFailure (List Header, Int)`
 - [`hexDigit`](http.md#hexdigit): `Int -> Option Int`
 - [`skipOws`](http.md#skipows): `Bytes -> Int -> Int -> Int`
-- [`parseChunked`](http.md#parsechunked): `Bytes -> Int -> Result HttpParseFailure (Bytes, List Header, Int)`
-- [`parseRequestClassified`](http.md#parserequestclassified): `Bytes -> Result HttpParseFailure Request`
-- [`HttpFrame`](http.md#httpframe): `data HttpFrame`
-- [`HttpScan`](http.md#httpscan): `data HttpScan  -- abstract: the constructors are not exported`
-- [`httpScanStart`](http.md#httpscanstart): `HttpScan`
-- [`httpScanInHeaders`](http.md#httpscaninheaders): `HttpScan -> Bool`
-- [`httpScanBodyRemaining`](http.md#httpscanbodyremaining): `HttpScan -> Int -> Option Int`
-- [`scanRequestBoundaryWithin`](http.md#scanrequestboundarywithin): `MutBytes -> Int -> Int -> HttpScan -> (HttpFrame, HttpScan)`
-- [`scanRequestBoundaryFrom`](http.md#scanrequestboundaryfrom): `Bytes -> Int -> HttpScan -> (HttpFrame, HttpScan)`
-- [`scanRequestBoundary`](http.md#scanrequestboundary): `Bytes -> Int -> HttpFrame`
-- [`parseRequestAt`](http.md#parserequestat): `MutBytes -> Int -> Int -> Result HttpParseFailure Request`
+- [`parseChunked`](http.md#parsechunked): `Bytes -> Int -> Result ParseFailure (Bytes, List Header, Int)`
+- [`parseRequestClassified`](http.md#parserequestclassified): `Bytes -> Result ParseFailure Request`
+- [`Frame`](http.md#frame): `data Frame`
+- [`Scan`](http.md#scan): `data Scan  -- abstract: the constructors are not exported`
+- [`scanStart`](http.md#scanstart): `Scan`
+- [`scanInHeaders`](http.md#scaninheaders): `Scan -> Bool`
+- [`scanBodyRemaining`](http.md#scanbodyremaining): `Scan -> Int -> Option Int`
+- [`scanRequestBoundaryWithin`](http.md#scanrequestboundarywithin): `MutBytes -> Int -> Int -> Scan -> (Frame, Scan)`
+- [`scanRequestBoundaryFrom`](http.md#scanrequestboundaryfrom): `Bytes -> Int -> Scan -> (Frame, Scan)`
+- [`scanRequestBoundary`](http.md#scanrequestboundary): `Bytes -> Int -> Frame`
+- [`parseRequestAt`](http.md#parserequestat): `MutBytes -> Int -> Int -> Result ParseFailure Request`
 - [`parseRequest`](http.md#parserequest): `Bytes -> Result String Request`
 - [`ParsedResponse`](http.md#parsedresponse): `data ParsedResponse  -- abstract: the constructors are not exported`
 - [`parsedResponseStatus`](http.md#parsedresponsestatus): `ParsedResponse -> Int`
@@ -705,7 +705,7 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`parsedResponseTrailers`](http.md#parsedresponsetrailers): `ParsedResponse -> List Header`
 - [`parsedResponseBody`](http.md#parsedresponsebody): `ParsedResponse -> Bytes`
 - [`parsedResponseBodyLength`](http.md#parsedresponsebodylength): `ParsedResponse -> Int`
-- [`parseResponseClassified`](http.md#parseresponseclassified): `Bytes -> Result HttpParseFailure ParsedResponse`
+- [`parseResponseClassified`](http.md#parseresponseclassified): `Bytes -> Result ParseFailure ParsedResponse`
 - [`parseResponse`](http.md#parseresponse): `Bytes -> Result String ParsedResponse`
 - [`responseBoundaryWithin`](http.md#responseboundarywithin): `MutBytes -> Int -> Option Int`
 - [`responseBoundary`](http.md#responseboundary): `Bytes -> Option Int`
@@ -1022,7 +1022,7 @@ TCP connections and name resolution.
 - [`setTimeout`](net.md#settimeout): `Connection h -> Duration -> <Net h> Result String Unit`
 - [`withConnection`](net.md#withconnection): `(host : String) -> Int -> (Connection host -> <Net host | e> Result String a) -> <Net host | e> Result String a`
 - [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result String a) -> <Net addr | e> Result String a`
-- [`serveLoop`](net.md#serveloop): `Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit`
+- [`serve`](net.md#serve): `Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit`
 
 ## [`net_async`](net_async.md)
 
@@ -1065,7 +1065,7 @@ Manipulation of `/`-separated paths as text.
 - [`stem`](path.md#stem): `String -> String`
 - [`hasExtension`](path.md#hasextension): `String -> String -> Bool`
 - [`withExtension`](path.md#withextension): `String -> String -> String`
-- [`joinPath`](path.md#joinpath): `String -> String -> String`
+- [`join`](path.md#join): `String -> String -> String`
 - [`joinAll`](path.md#joinall): `List String -> String`
 - [`segments`](path.md#segments): `String -> List String`
 - [`matchGlob`](path.md#matchglob): `String -> String -> Bool`
@@ -1475,7 +1475,6 @@ Operations on `String` and `Char`.
 - [`fromUtf8`](string.md#fromutf8): `Array Int -> String`
 - [`length`](string.md#length): `String -> Int`
 - [`byteLength`](string.md#bytelength): `String -> Int`
-- [`utf8ByteLength`](string.md#utf8bytelength): `String -> Int`
 - [`toInt`](string.md#toint): `String -> Option Int`
 - [`fromIntRadix`](string.md#fromintradix): `Int -> Int -> Option String`
 - [`toIntRadix`](string.md#tointradix): `Int -> String -> Option Int`
@@ -1592,7 +1591,7 @@ Assertions for unit tests.
 - [`expectationMessage`](test.md#expectationmessage): `Expectation -> String`
 - [`expectationExpected`](test.md#expectationexpected): `Expectation -> String`
 - [`expectationActual`](test.md#expectationactual): `Expectation -> String`
-- [`runTests`](test.md#runtests): `List (String, Unit -> Expectation) -> <Stdout> Bool`
+- [`run`](test.md#run): `List (String, Unit -> Expectation) -> <Stdout> Bool`
 - [`expectGolden`](test.md#expectgolden): `(path : String) -> String -> <FileRead path> Expectation`
 
 ## [`test_process`](test_process.md)
@@ -1823,5 +1822,5 @@ A growable, mutable array.
 - [`sortInPlaceBy`](vector.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Vector a -> <e> Unit`
 - [`sortInPlace`](vector.md#sortinplace): `Ord a => Vector a -> Unit`
 - [`pushArrayInPlace`](vector.md#pusharrayinplace): `Array a -> Vector a -> Unit`
-- [`rawParts`](vector.md#rawparts): `Vector a -> (Array a, Int)`
+- [`partsUnsafe`](vector.md#partsunsafe): `Vector a -> (Array a, Int)`
 

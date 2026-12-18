@@ -17,6 +17,6 @@ value : String -> Result String J.Json
 value s = J.loads s
 
 file : String -> String
-file dir = P.join dir "a.txt"
+file dir = P.parent dir
 
 main = println (clean " a ")

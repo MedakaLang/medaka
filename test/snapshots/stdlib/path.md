@@ -130,7 +130,7 @@ withExtension ext path =
       else
         stringSlice 0 (stringLength base - stringLength e) base)
       ++ normalizeExt ext
-  if contains "/" path then joinPath (dirname path) newBase else newBase
+  if contains "/" path then join (dirname path) newBase else newBase
 
 -- # Joining and splitting
 
@@ -139,13 +139,13 @@ withExtension ext path =
    Slashes already at the boundary are collapsed, and an empty segment is
    skipped.
 
-   > joinPath "a/b" "c.txt"
+   > join "a/b" "c.txt"
    "a/b/c.txt"
-   > joinPath "a/b/" "/c.txt"
+   > join "a/b/" "/c.txt"
    "a/b/c.txt" -}
 export
-joinPath : String -> String -> String
-joinPath a b =
+join : String -> String -> String
+join a b =
   if a == "" then
     b
   else if b == "" then
@@ -153,7 +153,7 @@ joinPath a b =
   else
     "\{stripTrailingSlash a}/\{stripLeadingSlash b}"
 
--- > joinPath "" "c.txt"
+-- > join "" "c.txt"
 -- "c.txt"
 
 stripTrailingSlash : String -> String
@@ -164,7 +164,7 @@ stripLeadingSlash : String -> String
 stripLeadingSlash s =
   if startsWith "/" s then stringSlice 1 (stringLength s) s else s
 
-{- | The segments joined in order with `joinPath`.
+{- | The segments joined in order with `join`.
 
    `""` for the empty list.
 
@@ -190,13 +190,13 @@ atMost : Int -> List a -> Bool
 atMost _ [] = True
 atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
 
--- Same declared signature as `string.join`, but folds via `joinPath`'s
+-- Same declared signature as `string.join`, but folds via `join`'s
 -- slash-normalizing join (collapses a trailing/leading `/` at each seam)
 -- rather than `join`'s literal separator insertion — not a real duplicate.
 joinAllFold : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
 joinAllFold acc [] = acc
-joinAllFold acc (s :: rest) = joinAllFold (joinPath acc s) rest
+joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
 
 -- The same join with the text kept as its pieces, last first, none empty.
 -- Same declared signature as `string.join`, but slash-normalizing — not a
@@ -210,7 +210,7 @@ joinPiecesGo : List String -> List String -> List String
 joinPiecesGo acc [] = acc
 joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
 
--- `joinPath` on the pieces: the seam drops one trailing `/` of the text so far
+-- `join` on the pieces: the seam drops one trailing `/` of the text so far
 -- and one leading `/` of `b`, and an empty side joins nothing.
 joinPieces : List String -> String -> List String
 joinPieces [] b = if b == "" then [] else [b]
@@ -534,7 +534,7 @@ normGo abs (s :: rest) acc = normGo abs rest (s :: acc)
 prop "normalize is idempotent" (p : String) =
   normalize (normalize p) == normalize p
 
-prop "joinAll folds joinPath over its segments" (xs : List String) = match xs
+prop "joinAll folds join over its segments" (xs : List String) = match xs
   [] => joinAll xs == ""
   first :: rest => joinAll xs == joinAllFold first rest
 
@@ -548,17 +548,17 @@ prop "the piece-wise join agrees with the fold" (xs : List String) = match xs
   [] => True
   first :: rest => joinAllPieces first rest == joinAllFold first rest
 
-prop "joinPath then split recovers both non-empty segments" (a : String) (b : String) =
+prop "join then split recovers both non-empty segments" (a : String) (b : String) =
   if a == "" || b == "" || contains "/" a || contains "/" b then
     True
   else
-    segments (joinPath a b) == [a, b]
+    segments (join a b) == [a, b]
 
 prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p : String) =
   if p == "" || not (isAbsolute p) then
     True
   else
-    normalize (joinPath (dirname p) (basename p)) == normalize p
+    normalize (join (dirname p) (basename p)) == normalize p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "range" false))))
@@ -576,9 +576,9 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig false "normalizeExt" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "normalizeExt" ((PVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "e")) (EBinOp "==" (EVar "e") (ELit (LString "")))) (EVar "e") (EBinOp "++" (ELit (LString ".")) (EVar "e"))))
 (DTypeSig true "withExtension" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "withExtension" ((PVar "ext") (PVar "path")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoLet false false (PVar "newBase") (EBinOp "++" (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "base")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "base"))) (EApp (EVar "normalizeExt") (EVar "ext")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "dirname") (EVar "path"))) (EVar "newBase")) (EVar "newBase")))))
-(DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlash") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlash") (EVar "b")))) (ELit (LString ""))))))
+(DFunDef false "withExtension" ((PVar "ext") (PVar "path")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoLet false false (PVar "newBase") (EBinOp "++" (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "base")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "base"))) (EApp (EVar "normalizeExt") (EVar "ext")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "path")) (EApp (EApp (EVar "join") (EApp (EVar "dirname") (EVar "path"))) (EVar "newBase")) (EVar "newBase")))))
+(DTypeSig true "join" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "join" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlash") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlash") (EVar "b")))) (ELit (LString ""))))))
 (DTypeSig false "stripTrailingSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripTrailingSlash" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s")) (EVar "s")))
 (DTypeSig false "stripLeadingSlash" (TyFun (TyCon "String") (TyCon "String")))
@@ -593,7 +593,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "atMost" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "atMost") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "joinAllFold" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "joinAllFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "joinPath") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "join") (EVar "acc")) (EVar "s"))) (EVar "rest")))
 (DTypeSig false "joinAllPieces" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
 (DTypeSig false "joinPiecesGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -670,11 +670,11 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "normGo" ((PVar "abs") (PCons (PLit (LString "..")) (PVar "rest")) (PCons (PVar "top") (PVar "acc2"))) (EIf (EBinOp "==" (EVar "top") (ELit (LString ".."))) (EApp (EApp (EApp (EVar "normGo") (EVar "abs")) (EVar "rest")) (EBinOp "::" (ELit (LString "..")) (EBinOp "::" (ELit (LString "..")) (EVar "acc2")))) (EApp (EApp (EApp (EVar "normGo") (EVar "abs")) (EVar "rest")) (EVar "acc2"))))
 (DFunDef false "normGo" ((PVar "abs") (PCons (PVar "s") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "normGo") (EVar "abs")) (EVar "rest")) (EBinOp "::" (EVar "s") (EVar "acc"))))
 (DProp false "normalize is idempotent" ((pp "p" (TyCon "String"))) (EBinOp "==" (EApp (EVar "normalize") (EApp (EVar "normalize") (EVar "p"))) (EApp (EVar "normalize") (EVar "p"))))
-(DProp false "joinAll folds joinPath over its segments" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (ELit (LString "")))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
+(DProp false "joinAll folds join over its segments" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (ELit (LString "")))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
 (DProp false "a long join with slashes at the seams agrees with the fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "seams") (EBinOp "++" (EVar "xs") (EListLit (ELit (LString "/")) (ELit (LString "a/")) (ELit (LString "")) (ELit (LString "/b"))))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (ELam (PWild) (EVar "seams"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (ELit (LInt 16)))) (arm (PList) () (EVar "True")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))))
 (DProp false "the piece-wise join agrees with the fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EVar "True")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EApp (EVar "joinAllPieces") (EVar "first")) (EVar "rest")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
-(DProp false "joinPath then split recovers both non-empty segments" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "b") (ELit (LString "")))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "a"))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "b"))) (EVar "True") (EBinOp "==" (EApp (EVar "segments") (EApp (EApp (EVar "joinPath") (EVar "a")) (EVar "b"))) (EListLit (EVar "a") (EVar "b")))))
-(DProp false "dirname ++ / ++ basename normalizes back to the original absolute path" ((pp "p" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isAbsolute") (EVar "p")))) (EVar "True") (EBinOp "==" (EApp (EVar "normalize") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirname") (EVar "p"))) (EApp (EVar "basename") (EVar "p")))) (EApp (EVar "normalize") (EVar "p")))))
+(DProp false "join then split recovers both non-empty segments" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "b") (ELit (LString "")))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "a"))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "b"))) (EVar "True") (EBinOp "==" (EApp (EVar "segments") (EApp (EApp (EVar "join") (EVar "a")) (EVar "b"))) (EListLit (EVar "a") (EVar "b")))))
+(DProp false "dirname ++ / ++ basename normalizes back to the original absolute path" ((pp "p" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isAbsolute") (EVar "p")))) (EVar "True") (EBinOp "==" (EApp (EVar "normalize") (EApp (EApp (EVar "join") (EApp (EVar "dirname") (EVar "p"))) (EApp (EVar "basename") (EVar "p")))) (EApp (EVar "normalize") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "range" false))))
@@ -692,9 +692,9 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig false "normalizeExt" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "normalizeExt" ((PVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "e")) (EBinOp "==" (EVar "e") (ELit (LString "")))) (EVar "e") (EBinOp "++" (ELit (LString ".")) (EVar "e"))))
 (DTypeSig true "withExtension" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "withExtension" ((PVar "ext") (PVar "path")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoLet false false (PVar "newBase") (EBinOp "++" (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "base")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "base"))) (EApp (EVar "normalizeExt") (EVar "ext")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "dirname") (EVar "path"))) (EVar "newBase")) (EVar "newBase")))))
-(DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlash") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlash") (EVar "b")))) (ELit (LString ""))))))
+(DFunDef false "withExtension" ((PVar "ext") (PVar "path")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoLet false false (PVar "newBase") (EBinOp "++" (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "base")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "base"))) (EApp (EVar "normalizeExt") (EVar "ext")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "path")) (EApp (EApp (EVar "join") (EApp (EVar "dirname") (EVar "path"))) (EVar "newBase")) (EVar "newBase")))))
+(DTypeSig true "join" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "join" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlash") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlash") (EVar "b")))) (ELit (LString ""))))))
 (DTypeSig false "stripTrailingSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripTrailingSlash" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s")) (EVar "s")))
 (DTypeSig false "stripLeadingSlash" (TyFun (TyCon "String") (TyCon "String")))
@@ -709,7 +709,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "atMost" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "atMost") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "joinAllFold" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "joinAllFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "joinPath") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "join") (EVar "acc")) (EVar "s"))) (EVar "rest")))
 (DTypeSig false "joinAllPieces" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
 (DTypeSig false "joinPiecesGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -786,8 +786,8 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "normGo" ((PVar "abs") (PCons (PLit (LString "..")) (PVar "rest")) (PCons (PVar "top") (PVar "acc2"))) (EIf (EBinOp "==" (EVar "top") (ELit (LString ".."))) (EApp (EApp (EApp (EVar "normGo") (EMethodRef "abs")) (EVar "rest")) (EBinOp "::" (ELit (LString "..")) (EBinOp "::" (ELit (LString "..")) (EVar "acc2")))) (EApp (EApp (EApp (EVar "normGo") (EMethodRef "abs")) (EVar "rest")) (EVar "acc2"))))
 (DFunDef false "normGo" ((PVar "abs") (PCons (PVar "s") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "normGo") (EMethodRef "abs")) (EVar "rest")) (EBinOp "::" (EVar "s") (EVar "acc"))))
 (DProp false "normalize is idempotent" ((pp "p" (TyCon "String"))) (EBinOp "==" (EApp (EVar "normalize") (EApp (EVar "normalize") (EVar "p"))) (EApp (EVar "normalize") (EVar "p"))))
-(DProp false "joinAll folds joinPath over its segments" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (ELit (LString "")))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
+(DProp false "joinAll folds join over its segments" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (ELit (LString "")))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EVar "xs")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
 (DProp false "a long join with slashes at the seams agrees with the fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "seams") (EBinOp "++" (EVar "xs") (EListLit (ELit (LString "/")) (ELit (LString "a/")) (ELit (LString "")) (ELit (LString "/b"))))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (ELam (PWild) (EVar "seams"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (ELit (LInt 16)))) (arm (PList) () (EVar "True")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EVar "joinAll") (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))))
 (DProp false "the piece-wise join agrees with the fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "String")))) (EMatch (EVar "xs") (arm (PList) () (EVar "True")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "==" (EApp (EApp (EVar "joinAllPieces") (EVar "first")) (EVar "rest")) (EApp (EApp (EVar "joinAllFold") (EVar "first")) (EVar "rest"))))))
-(DProp false "joinPath then split recovers both non-empty segments" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "b") (ELit (LString "")))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "a"))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "b"))) (EVar "True") (EBinOp "==" (EApp (EVar "segments") (EApp (EApp (EVar "joinPath") (EVar "a")) (EVar "b"))) (EListLit (EVar "a") (EVar "b")))))
-(DProp false "dirname ++ / ++ basename normalizes back to the original absolute path" ((pp "p" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isAbsolute") (EVar "p")))) (EVar "True") (EBinOp "==" (EApp (EVar "normalize") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirname") (EVar "p"))) (EApp (EVar "basename") (EVar "p")))) (EApp (EVar "normalize") (EVar "p")))))
+(DProp false "join then split recovers both non-empty segments" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "b") (ELit (LString "")))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "a"))) (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "b"))) (EVar "True") (EBinOp "==" (EApp (EVar "segments") (EApp (EApp (EVar "join") (EVar "a")) (EVar "b"))) (EListLit (EVar "a") (EVar "b")))))
+(DProp false "dirname ++ / ++ basename normalizes back to the original absolute path" ((pp "p" (TyCon "String"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isAbsolute") (EVar "p")))) (EVar "True") (EBinOp "==" (EApp (EVar "normalize") (EApp (EApp (EVar "join") (EApp (EVar "dirname") (EVar "p"))) (EApp (EVar "basename") (EVar "p")))) (EApp (EVar "normalize") (EVar "p")))))

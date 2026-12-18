@@ -241,28 +241,13 @@ byteLength : String -> Int
 byteLength s
 ```
 
-The number of bytes in the string's UTF-8 encoding, an alias of
-`utf8ByteLength`.
-
-```medaka
-> byteLength "héllo"
-6
-```
-
-### `utf8ByteLength`
-
-```
-utf8ByteLength : String -> Int
-utf8ByteLength s
-```
-
 The number of bytes in the string's UTF-8 encoding.
 
 At least the codepoint count, and larger when the string has non-ASCII
 characters.
 
 ```medaka
-> utf8ByteLength "héllo"
+> byteLength "héllo"
 6
 ```
 

@@ -126,7 +126,7 @@ withExtension ext path =
       else
         stringSlice 0 (stringLength base - stringLength e) base)
       ++ normalizeExt ext
-  if contains "/" path then joinPath (dirname path) newBase else newBase
+  if contains "/" path then join (dirname path) newBase else newBase
 
 -- # Joining and splitting
 
@@ -135,13 +135,13 @@ withExtension ext path =
    Slashes already at the boundary are collapsed, and an empty segment is
    skipped.
 
-   > joinPath "a/b" "c.txt"
+   > join "a/b" "c.txt"
    "a/b/c.txt"
-   > joinPath "a/b/" "/c.txt"
+   > join "a/b/" "/c.txt"
    "a/b/c.txt" -}
 export
-joinPath : String -> String -> String
-joinPath a b =
+join : String -> String -> String
+join a b =
   if a == "" then
     b
   else if b == "" then
@@ -149,7 +149,7 @@ joinPath a b =
   else
     "\{stripTrailingSlash a}/\{stripLeadingSlash b}"
 
--- > joinPath "" "c.txt"
+-- > join "" "c.txt"
 -- "c.txt"
 
 stripTrailingSlash : String -> String
@@ -160,7 +160,7 @@ stripLeadingSlash : String -> String
 stripLeadingSlash s =
   if startsWith "/" s then stringSlice 1 (stringLength s) s else s
 
-{- | The segments joined in order with `joinPath`.
+{- | The segments joined in order with `join`.
 
    `""` for the empty list.
 
@@ -186,13 +186,13 @@ atMost : Int -> List a -> Bool
 atMost _ [] = True
 atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
 
--- Same declared signature as `string.join`, but folds via `joinPath`'s
+-- Same declared signature as `string.join`, but folds via `join`'s
 -- slash-normalizing join (collapses a trailing/leading `/` at each seam)
 -- rather than `join`'s literal separator insertion — not a real duplicate.
 joinAllFold : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
 joinAllFold acc [] = acc
-joinAllFold acc (s :: rest) = joinAllFold (joinPath acc s) rest
+joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
 
 -- The same join with the text kept as its pieces, last first, none empty.
 -- Same declared signature as `string.join`, but slash-normalizing — not a
@@ -206,7 +206,7 @@ joinPiecesGo : List String -> List String -> List String
 joinPiecesGo acc [] = acc
 joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
 
--- `joinPath` on the pieces: the seam drops one trailing `/` of the text so far
+-- `join` on the pieces: the seam drops one trailing `/` of the text so far
 -- and one leading `/` of `b`, and an empty side joins nothing.
 joinPieces : List String -> String -> List String
 joinPieces [] b = if b == "" then [] else [b]
@@ -530,7 +530,7 @@ normGo abs (s :: rest) acc = normGo abs rest (s :: acc)
 prop "normalize is idempotent" (p : String) =
   normalize (normalize p) == normalize p
 
-prop "joinAll folds joinPath over its segments" (xs : List String) = match xs
+prop "joinAll folds join over its segments" (xs : List String) = match xs
   [] => joinAll xs == ""
   first :: rest => joinAll xs == joinAllFold first rest
 
@@ -544,14 +544,14 @@ prop "the piece-wise join agrees with the fold" (xs : List String) = match xs
   [] => True
   first :: rest => joinAllPieces first rest == joinAllFold first rest
 
-prop "joinPath then split recovers both non-empty segments" (a : String) (b : String) =
+prop "join then split recovers both non-empty segments" (a : String) (b : String) =
   if a == "" || b == "" || contains "/" a || contains "/" b then
     True
   else
-    segments (joinPath a b) == [a, b]
+    segments (join a b) == [a, b]
 
 prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p : String) =
   if p == "" || not (isAbsolute p) then
     True
   else
-    normalize (joinPath (dirname p) (basename p)) == normalize p
+    normalize (join (dirname p) (basename p)) == normalize p

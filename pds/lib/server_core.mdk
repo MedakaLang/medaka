@@ -10,7 +10,7 @@ import http.{
   Header,
   headerName,
   headerValue,
-  HttpParseFailure(..),
+  ParseFailure(..),
   makeHeader,
   makeResponse,
   parseRequestClassified,
@@ -1523,13 +1523,13 @@ handleBytesAnnouncing : Server e ->
   <e> (Store, Bytes, Bool, Option String)
 handleBytesAnnouncing server context store bytes =
   match parseRequestClassified bytes
-    Err (HttpMalformed _) => (
+    Err (Malformed _) => (
       store,
       serializeResponse (withAllowOrigin malformedHttpResponse),
       False,
       None,
     )
-    Err (HttpResourceExcess _) => (
+    Err (ResourceExcess _) => (
       store,
       serializeResponse (withAllowOrigin resourceExcessResponse),
       False,

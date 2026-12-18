@@ -4,6 +4,6 @@
 -- implements only `DeferredApplicative` for `Async`.
 -- Hand-derived: REJECT on all three verbs, `T-NO-IMPL` at `pure`.  Before
 -- effect rows were erased in given matching this panicked, unlocated.
-import async.{runAsyncMain}
+import async.{runMain}
 
-main = runAsyncMain (pure ())
+main = runMain (pure ())

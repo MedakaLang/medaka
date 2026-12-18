@@ -37,7 +37,7 @@ refuse kind reason =
 -- VM lowering additionally requires the executing entry's checked manifest.
 runElab : DriveInputs -> ResolvedProgram -> <IO> Unit
 runElab inputs resolved =
-  let driver = EntryKey "async" "runAsyncMain"
+  let driver = EntryKey "async" "runMain"
   let runtime = resolvedRuntime resolved
   let core = resolvedCore resolved
   let modules = resolvedModules resolved
@@ -45,7 +45,7 @@ runElab inputs resolved =
     elaborateModulesWithReport
       (executedMainInputs inputs driver modules)
       (valueMainCandidate core modules)
-      (Some "runAsyncMain")
+      (Some "runMain")
       resolved
   let errors = reportErrorMessages report
   if not (isEmpty errors) then

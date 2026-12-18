@@ -49,7 +49,7 @@ import bytes.{fromArrayAssumeByteDomain}
 import fs.{walkDir}
 import hex.{encode, encodeString}
 import list.{get, indexed, last, sort}
-import path.{joinPath}
+import path as Path
 import regex as R
 import string.{
   contains,
@@ -306,7 +306,7 @@ prefsAndSessionsResumed dir p = do
     "SESSIONS LOAD: PASS"
     p.sessionsLoad
     "sessions load route did not pass"
-  mode <- fileMode (joinPath dir "sessions")
+  mode <- fileMode (Path.join dir "sessions")
   require (mode == 384) "sessions file is mode \{octal mode}, expected 600"
 
 -- A sessions file written before session families: three fields per row. A
@@ -322,7 +322,7 @@ legacySessionsAdmitted bin dir = do
     "5f5e5d5c5b5a595857565554535251505f5e5d5c5b5a59585756555453525150",
     "2000000000",
   ]
-  () <- writeFileMode (joinPath dir "sessions") 384 "\{row}\n"
+  () <- writeFileMode (Path.join dir "sessions") 384 "\{row}\n"
   out <- runRoute bin "sessions-legacy" dir
   requireLast
     "SESSIONS LEGACY: PASS"
@@ -358,19 +358,19 @@ baseSessionsAdmitted bin dir = do
       "1f1e1d1c1b1a191817161514131211101f1e1d1c1b1a19181716151413121110",
     ],
   ]
-  () <- writeFileMode (joinPath dir "sessions") 384 (join "\n" rows)
+  () <- writeFileMode (Path.join dir "sessions") 384 (join "\n" rows)
   out <- runRoute bin "sessions-base" dir
   requireLast "SESSIONS BASE: PASS" out "base sessions file was not admitted"
 
 test "resume: the repository, blobs, preferences and sessions persisted by one process are read back by another" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "data"
+    let dir = Path.join scratch "data"
     p <- persistInto bin dir
     () <- repoResumed p
     () <- blobsResumed p
     () <- prefsAndSessionsResumed dir p
-    () <- legacySessionsAdmitted bin (joinPath scratch "legacy-sessions")
-    baseSessionsAdmitted bin (joinPath scratch "base-sessions"))
+    () <- legacySessionsAdmitted bin (Path.join scratch "legacy-sessions")
+    baseSessionsAdmitted bin (Path.join scratch "base-sessions"))
 
 -- # The signing key
 
@@ -388,9 +388,9 @@ treeHex dir = do
 
 test "key: no persisted file carries the signing key, raw or as hex text" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "data"
+    let dir = Path.join scratch "data"
     _ <- persistInto bin dir
-    blobFiles <- filesUnder (joinPath dir "blobs")
+    blobFiles <- filesUnder (Path.join dir "blobs")
     () <- require
       (length blobFiles == 4)
       "expected 4 blob files under \{dir}/blobs, found \{intToString (length blobFiles)}"
@@ -436,20 +436,20 @@ isSidecar path = isSome (stripSuffix ".mime" path)
 
 test "tamper: a tampered block file and a tampered blob file are refused, not served" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "data"
+    let dir = Path.join scratch "data"
     _ <- persistInto bin dir
-    let blocks = joinPath scratch "tampered"
+    let blocks = Path.join scratch "tampered"
     () <- copyTree dir blocks
-    blockFiles <- filesUnder (joinPath blocks "blocks")
+    blockFiles <- filesUnder (Path.join blocks "blocks")
     victim <- firstOf "persisted block file to tamper with" blockFiles
     () <- tamper victim
     rejected <- runRoute bin "reject" blocks
     () <- require
       (any (startsWith "REJECT: PASS ") (lines rejected))
       "tampered block file was not rejected: \{debug rejected}"
-    let blobs = joinPath scratch "blobtampered"
+    let blobs = Path.join scratch "blobtampered"
     () <- copyTree dir blobs
-    blobFiles <- filesUnder (joinPath blobs "blobs")
+    blobFiles <- filesUnder (Path.join blobs "blobs")
     blobVictim <- firstOf
       "persisted blob file to tamper with"
       (filter (f => not (isSidecar f)) blobFiles)
@@ -463,7 +463,7 @@ test "tamper: a tampered block file and a tampered blob file are refused, not se
 -- upload and not about a directory that was already empty of other blobs.
 test "oversize: a blob the pure layer refuses reaches no file at all" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "oversize"
+    let dir = Path.join scratch "oversize"
     () <- makeDir dir
     out <- runRoute bin "blob-oversize" dir
     () <- requireLast
@@ -488,13 +488,13 @@ unpromotedHead : String ->
   String ->
   <Exec, FileRead, FileWrite> Result String Unit
 unpromotedHead bin scratch = do
-  let crash = joinPath scratch "crash-blocks-ahead"
+  let crash = Path.join scratch "crash-blocks-ahead"
   old <- runRoute bin "crash-save-old" crash
   () <- requireLast
     "CRASH-SAVE-OLD: PASS"
     old
     "old-generation save route did not pass"
-  let headFile = joinPath crash "head"
+  let headFile = Path.join crash "head"
   oldHead <- readText headFile
   _ <- runRoute bin "save" crash
   () <- writeFile headFile oldHead
@@ -510,9 +510,9 @@ unpromotedHead bin scratch = do
   () <- require
     (oldState == tagged "LOAD " loaded)
     "an unpromoted head served a repository that is not the previous one"
-  let first = joinPath scratch "crash-first-save"
+  let first = Path.join scratch "crash-first-save"
   _ <- runRoute bin "save" first
-  () <- removeOrErr (joinPath first "head")
+  () <- removeOrErr (Path.join first "head")
   refused <- runRoute bin "reject" first
   require
     (any (startsWith "REJECT: PASS ") (lines refused))
@@ -529,9 +529,9 @@ headOverMissingBlock : String ->
   (Int, String) ->
   <Exec, FileWrite> Result String Unit
 headOverMissingBlock bin scratch dataDir (i, rel) = do
-  let copy = joinPath scratch "headahead-\{intToString i}"
+  let copy = Path.join scratch "headahead-\{intToString i}"
   () <- copyTree dataDir copy
-  () <- removeOrErr (joinPath copy rel)
+  () <- removeOrErr (Path.join copy rel)
   out <- runRoute bin "reject" copy
   require
     (any (startsWith "REJECT: PASS ") (lines out))
@@ -549,22 +549,22 @@ blobHalfInterrupted : String ->
   String ->
   <Exec, FileRead, FileWrite> Result String Unit
 blobHalfInterrupted bin scratch dataDir = do
-  blobFiles <- filesUnder (joinPath dataDir "blobs")
+  blobFiles <- filesUnder (Path.join dataDir "blobs")
   victim <- firstOf
     "persisted blob to interrupt"
     (filter (f => not (isSidecar f)) blobFiles)
   let rel = relativeTo dataDir victim
-  let sidecarOnly = joinPath scratch "sidecar-only"
+  let sidecarOnly = Path.join scratch "sidecar-only"
   () <- copyTree dataDir sidecarOnly
-  () <- removeOrErr (joinPath sidecarOnly rel)
+  () <- removeOrErr (Path.join sidecarOnly rel)
   survey <- runRoute bin "blob-survey" sidecarOnly
   () <- requireLast
     "BLOB-SURVEY: OK 1"
     survey
     "a sidecar promoted without its bytes did not cost exactly its own blob"
-  let bytesOnly = joinPath scratch "bytes-only"
+  let bytesOnly = Path.join scratch "bytes-only"
   () <- copyTree dataDir bytesOnly
-  () <- removeOrErr (joinPath bytesOnly "\{rel}.mime")
+  () <- removeOrErr (Path.join bytesOnly "\{rel}.mime")
   survey2 <- runRoute bin "blob-survey" bytesOnly
   requireLast
     "BLOB-SURVEY: OK 1"
@@ -574,9 +574,9 @@ blobHalfInterrupted bin scratch dataDir = do
 test "crash: every half-written repository or blob state serves the previous value or refuses" = inScratch
   (bin scratch => do
     () <- unpromotedHead bin scratch
-    let dataDir = joinPath scratch "data"
+    let dataDir = Path.join scratch "data"
     _ <- persistInto bin dataDir
-    blockFiles <- filesUnder (joinPath dataDir "blocks")
+    blockFiles <- filesUnder (Path.join dataDir "blocks")
     let rels = map (relativeTo dataDir) blockFiles
     () <- eachOk (headOverMissingBlock bin scratch dataDir) (indexed rels)
     () <- require
@@ -598,7 +598,7 @@ test "crash: every half-written repository or blob state serves the previous val
    and the promoted count where the stage left them. -}
 test "event log: a staged entry is finished when its head is on disk, discarded when it is not, and planning writes nothing" = inScratch
   (bin scratch => do
-    owed <- runRoute bin "event-recover-owed" (joinPath scratch "event-owed")
+    owed <- runRoute bin "event-recover-owed" (Path.join scratch "event-owed")
     () <- require
       (hasMatch "^EVENTBEFORE staged .* entries 0$" owed)
       "the owed case did not stage an entry to recover"
@@ -609,7 +609,7 @@ test "event log: a staged entry is finished when its head is on disk, discarded 
     orphan <- runRoute
       bin
       "event-recover-orphan"
-      (joinPath scratch "event-orphan")
+      (Path.join scratch "event-orphan")
     () <- require
       (hasMatch "^EVENTBEFORE staged .* entries 0$" orphan)
       "the orphan case did not stage an entry to recover"
@@ -620,7 +620,7 @@ test "event log: a staged entry is finished when its head is on disk, discarded 
     free <- runRoute
       bin
       "event-recover-unanchored"
-      (joinPath scratch "event-unanchored")
+      (Path.join scratch "event-unanchored")
     () <- requireLine
       "EVENTBEFORE staged unanchored entries 0"
       free
@@ -641,7 +641,7 @@ test "event log: a staged entry is finished when its head is on disk, discarded 
 -- four events leaves.
 windBack : String -> Int -> <FileRead, FileWrite> Result String Unit
 windBack dir n = do
-  let entries = joinPath dir "events/entries"
+  let entries = Path.join dir "events/entries"
   names <- listDir entries
   let past =
     filter
@@ -650,8 +650,8 @@ windBack dir n = do
           (k => startsWith "000000000000000\{intToString k}-" name)
           [n + 1..=4])
       names
-  () <- eachOk (name => removeOrErr (joinPath entries name)) past
-  let pointer = joinPath dir "events/.last"
+  () <- eachOk (name => removeOrErr (Path.join entries name)) past
+  let pointer = Path.join dir "events/.last"
   () <- if n == 0 then
     if fileExists pointer then removeOrErr pointer else Ok ()
   else
@@ -670,7 +670,7 @@ genesisResumedFrom : String ->
   Int ->
   <Exec, FileRead, FileWrite> Result String Unit
 genesisResumedFrom bin scratch reference n = do
-  let dir = joinPath scratch "genesis-\{intToString n}"
+  let dir = Path.join scratch "genesis-\{intToString n}"
   created <- runRoute bin "genesis-init" dir
   () <- require
     (created == reference)
@@ -680,12 +680,12 @@ genesisResumedFrom bin scratch reference n = do
   () <- require
     (resumed == reference)
     "a start over a log holding \{intToString n} of the 4 did not finish it: \{debug resumed}"
-  lastAfter <- readText (joinPath dir "events/.last")
+  lastAfter <- readText (Path.join dir "events/.last")
   again <- runRoute bin "genesis-resume" dir
   () <- require
     (again == resumed)
     "a start after the quartet was finished (from \{intToString n}) emitted more"
-  lastAgain <- readText (joinPath dir "events/.last")
+  lastAgain <- readText (Path.join dir "events/.last")
   require
     (lastAgain == lastAfter)
     "a start after the quartet was finished (from \{intToString n}) moved the counter"
@@ -700,18 +700,18 @@ lostPointerRefused : String ->
   String ->
   <Exec, FileRead, FileWrite> Result String Unit
 lostPointerRefused bin scratch reference = do
-  let dir = joinPath scratch "genesis-lost-pointer"
+  let dir = Path.join scratch "genesis-lost-pointer"
   created <- runRoute bin "genesis-init" dir
   () <- require
     (created == reference)
     "two uninterrupted creations left different logs"
-  let pointer = joinPath dir "events/.last"
+  let pointer = Path.join dir "events/.last"
   () <- removeOrErr pointer
   out <- runRoute bin "genesis-guard" dir
   () <- require
     (any (startsWith "GENESIS-GUARD: ERR ") (lines out))
     "a lost last-promoted pointer over surviving entries was resumed instead of refused: \{debug out}"
-  remain <- listDir (joinPath dir "events/entries")
+  remain <- listDir (Path.join dir "events/entries")
   () <- require
     (length remain == 4)
     "the refused start left \{intToString (length remain)} entries where it found 4"
@@ -721,7 +721,7 @@ lostPointerRefused bin scratch reference = do
 
 test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is finished by the next start, once; a lost pointer is refused" = inScratch
   (bin scratch => do
-    reference <- runRoute bin "genesis-init" (joinPath scratch "genesis-ref")
+    reference <- runRoute bin "genesis-init" (Path.join scratch "genesis-ref")
     () <- requireLine
       "GENESIS count 4"
       reference
@@ -735,7 +735,7 @@ test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is f
 -- stray subdirectory, whose own file is untouched.
 stagingAfterSweep : String -> String -> <FileRead> Result String Unit
 stagingAfterSweep dir half = do
-  let staging = joinPath dir "\{half}/.staging"
+  let staging = Path.join dir "\{half}/.staging"
   () <- require
     (isDirectory staging)
     "the sweep removed the \{half}/.staging directory itself"
@@ -744,10 +744,10 @@ stagingAfterSweep dir half = do
     (left == ["stray-dir"])
     "\{half}/.staging holds \{debug left} after the sweep, expected only stray-dir"
   () <- require
-    (isDirectory (joinPath staging "stray-dir"))
+    (isDirectory (Path.join staging "stray-dir"))
     "\{half}/.staging/stray-dir is no longer a directory after the sweep"
   require
-    (fileIsRegular (joinPath staging "stray-dir/inner"))
+    (fileIsRegular (Path.join staging "stray-dir/inner"))
     "\{half}/.staging/stray-dir/inner did not survive the sweep"
 
 isDirectory : String -> <FileRead> Bool
@@ -765,7 +765,7 @@ isDirectory p = match statFile p
    untouched, and the legitimate content intact. -}
 test "residue: startup sweeps .staging crash residue and leaves stray subdirectories and real content alone" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "sweep-staging"
+    let dir = Path.join scratch "sweep-staging"
     out <- runRoute bin "sweep-staging" dir
     () <- requireLast
       "SWEEP-STAGING: PASS"
@@ -843,7 +843,7 @@ strayNamed out (name, store) = do
    an entry routed around would be an undetectable hole in the stream. -}
 test "stray: an entry no store wrote is skipped or refused as its module states, the refusal names it, and no other store moves" = inScratch
   (bin scratch => do
-    out <- runRoute bin "stray-entries" (joinPath scratch "stray")
+    out <- runRoute bin "stray-entries" (Path.join scratch "stray")
     () <- requireLast
       "STRAY-ENTRIES: PASS"
       out
@@ -977,7 +977,7 @@ modesUnder : String ->
   Int ->
   <Exec, FileRead> Result String Unit
 modesUnder bin scratch mask bytesMode = do
-  let dir = joinPath scratch "umask\{mask}"
+  let dir = Path.join scratch "umask\{mask}"
   () <- eachOk
     (route => do
       out <- runRouteUnder mask bin route dir
@@ -1065,7 +1065,7 @@ traceRoute : String ->
   String ->
   <Exec, FileRead> Result String (String, List String)
 traceRoute bin scratch route dir = do
-  let traceFile = joinPath scratch "trace.\{route}"
+  let traceFile = Path.join scratch "trace.\{route}"
   out <- graded
     "the traced \{route} route"
     (spawn runSeconds [] "strace" [
@@ -1370,18 +1370,22 @@ traceAll bin scratch = do
   -- strace -y resolves an fd to its canonical path while `rename` reports
   -- its literal arguments, so the traced directory must hold no symlink.
   root <- canonicalizePath scratch
-  let traced = joinPath root "traced"
-  let repo = joinPath traced "repo"
+  let traced = Path.join root "traced"
+  let repo = Path.join traced "repo"
   () <- makeDir traced
   saved <- traceRoute bin scratch "save" repo
   blobSaved <- traceRoute bin scratch "blob-save" repo
   prefs <- traceRoute bin scratch "prefs-save" repo
   sessions <- traceRoute bin scratch "sessions-save" repo
   credential <- traceRoute bin scratch "credential-save" repo
-  owed <- traceRoute bin scratch "event-recover-owed" (joinPath traced "events")
+  owed <- traceRoute
+    bin
+    scratch
+    "event-recover-owed"
+    (Path.join traced "events")
   -- The earlier generation is persisted before tracing starts, so the
   -- transition's own trace holds `persistTransition` and nothing else.
-  let transitionDir = joinPath traced "transition"
+  let transitionDir = Path.join traced "transition"
   _ <- runRoute bin "crash-save-old" transitionDir
   transition <- traceRoute bin scratch "transition" transitionDir
   () <- requireLast
@@ -1425,7 +1429,7 @@ test "barriers: every promote and every created directory is barriered, and the 
 -- itself moves its stamp exactly as a file written for the first time does.
 areaStamps : String -> String -> <Exec, FileRead> Result String (List String)
 areaStamps area dir = do
-  files <- filesUnder (joinPath dir area)
+  files <- filesUnder (Path.join dir area)
   out <- match spawn runSeconds [] "stat" (["-c", "%n %i %s %Z"] ++ files)
     Ok (0, gnu, "") => Ok gnu
     _ =>
@@ -1441,7 +1445,7 @@ areaStamps area dir = do
    hundredth. -}
 test "cost: the hundredth upload writes its own blob and sidecar, and no other blob's files" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "churn"
+    let dir = Path.join scratch "churn"
     () <- makeDir dir
     seed <- runRoute bin "blob-churn-seed" dir
     () <- requireLast
@@ -1498,7 +1502,7 @@ stampPath line = match words line
    disk. -}
 test "cost: one commit writes the blocks it adds, and no block the repository already held" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "blockchurn"
+    let dir = Path.join scratch "blockchurn"
     () <- makeDir dir
     seed <- runRoute bin "block-churn-seed" dir
     () <- requireLast
@@ -1540,14 +1544,14 @@ test "cost: one commit writes the blocks it adds, and no block the repository al
    longer declares (#3263). -}
 test "retype: re-declaring a stored blob's MIME type reaches the disk at an unchanged file count" = inScratch
   (bin scratch => do
-    let dir = joinPath scratch "retype"
+    let dir = Path.join scratch "retype"
     () <- makeDir dir
     seed <- runRoute bin "blob-retype-seed" dir
     () <- requireLast
       "BLOB-RETYPE-SEED: PASS"
       seed
       "the retype seed route did not pass"
-    files <- filesUnder (joinPath dir "blobs")
+    files <- filesUnder (Path.join dir "blobs")
     sidecar <- match filter isSidecar files
       [one] => Ok one
       more =>
@@ -1562,7 +1566,7 @@ test "retype: re-declaring a stored blob's MIME type reaches the disk at an unch
       "BLOB-RETYPE-ADD: PASS"
       add
       "the retype add route did not pass"
-    after <- filesUnder (joinPath dir "blobs")
+    after <- filesUnder (Path.join dir "blobs")
     () <- require
       (length after == length files)
       "the re-declared upload moved the blob file count from \{intToString (length files)} to \{intToString (length after)}; the test wants a pure type change"

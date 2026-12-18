@@ -1004,8 +1004,8 @@ propBytes x n
    program's output as a string, so there bytes that are not UTF-8 are
    captured as U+FFFD. -}
 export
-writeStdoutBytes : Bytes -> <Stdout> Unit
-writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
+writeStdout : Bytes -> <Stdout> Unit
+writeStdout (Bytes bb) = byteBlockWriteStdout bb
 
 {- | Writes the bytes of `b` to standard error, unchanged.
 
@@ -1018,8 +1018,8 @@ writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
    (`medaka run --engine eval`) holds the text a program printed until it
    ends, so there the bytes come first, as `ePutStr`'s do. -}
 export
-writeStderrBytes : Bytes -> <Stderr> Unit
-writeStderrBytes (Bytes bb) = byteBlockWriteStderr bb
+writeStderr : Bytes -> <Stderr> Unit
+writeStderr (Bytes bb) = byteBlockWriteStderr bb
 
 -- # Runtime interop
 
@@ -1241,10 +1241,10 @@ utf8Valid bb = validate 0 n == n
 (DProp false "Hashable Bytes: a 1,000-byte string hashes alike when rebuilt" ((pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "block") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "propBytes") (EVar "x")) (ELit (LInt 1000)))))) (DoExpr (EBinOp "==" (EApp (EVar "hash") (EVar "block")) (EApp (EVar "hash") (EApp (EVar "fromU8Array") (EApp (EVar "toU8Array") (EVar "block"))))))))
 (DTypeSig false "propBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
-(DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
-(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
-(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
+(DTypeSig true "writeStdout" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DFunDef false "writeStdout" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderr" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderr" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))
@@ -1391,10 +1391,10 @@ utf8Valid bb = validate 0 n == n
 (DProp false "Hashable Bytes: a 1,000-byte string hashes alike when rebuilt" ((pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "block") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "propBytes") (EVar "x")) (ELit (LInt 1000)))))) (DoExpr (EBinOp "==" (EApp (EMethodRef "hash") (EVar "block")) (EApp (EMethodRef "hash") (EApp (EVar "fromU8Array") (EApp (EVar "toU8Array") (EVar "block"))))))))
 (DTypeSig false "propBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "propBytes" ((PVar "x") (PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "bitXor") (EVar "n")) (EVar "x"))) (ELit (LInt 255))) (EApp (EApp (EVar "propBytes") (EVar "x")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "writeStdoutBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
-(DFunDef false "writeStdoutBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
-(DTypeSig true "writeStderrBytes" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
-(DFunDef false "writeStderrBytes" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
+(DTypeSig true "writeStdout" (TyFun (TyCon "Bytes") (TyEffect ("Stdout") None (TyCon "Unit"))))
+(DFunDef false "writeStdout" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStdout") (EVar "bb")))
+(DTypeSig true "writeStderr" (TyFun (TyCon "Bytes") (TyEffect ("Stderr") None (TyCon "Unit"))))
+(DFunDef false "writeStderr" ((PCon "Bytes" (PVar "bb"))) (EApp (EVar "byteBlockWriteStderr") (EVar "bb")))
 (DTypeSig true "fromByteBlockPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyCon "Bytes"))))
 (DFunDef false "fromByteBlockPrefix" ((PVar "n") (PVar "bb")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "panic") (ELit (LString "Bytes.fromByteBlockPrefix: length out of range"))) (EApp (EVar "Bytes") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "n")) (EVar "bb")))))
 (DTypeSig true "adoptByteBlockUnsafe" (TyFun (TyCon "ByteBlock") (TyCon "Bytes")))

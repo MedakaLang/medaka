@@ -2,7 +2,7 @@
 `process` and `process_async`; every `open` happens in a compiled child,
 because the native test runner's transcript is its own stdout. -}
 
-import async.{Async, runAsync, concurrent, liftIO}
+import async.{Async, run, concurrent, liftIO}
 import bytes.{
   Bytes, concat, decodeUtf8Lossy, drop, encodeUtf8, fromArrayAssumeByteDomain,
   take
@@ -141,12 +141,12 @@ withChild : (binary : String) ->
   (Process binary -> <Exec binary, Clock> a) ->
   <Exec binary, Clock> Result String (a, ExitStatus)
 withChild binary argv body =
-  let deadline = runAsync (after (millis 20000))
-  match runAsync (startUntil binary (options argv) deadline (newCancelToken ()))
+  let deadline = run (after (millis 20000))
+  match run (startUntil binary (options argv) deadline (newCancelToken ()))
     Ok (Started p) =>
       let result = body p
       bestEffort "the child may already have closed its stdin" (closeStdin p)
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       bestEffort "the exit status above is the verdict" (dispose p)
       match exited
         Ok (ChildExited status) => Ok (result, status)
@@ -155,12 +155,12 @@ withChild binary argv body =
 
 bothStreams : Process p -> <Exec p, Clock> (Bytes, String)
 bothStreams p =
-  let (out, _) = runAsync (collect p ChildStdout drainIdleMs)
+  let (out, _) = run (collect p ChildStdout drainIdleMs)
   (out, stderrText p)
 
 stderrText : Process p -> <Exec p, Clock> String
 stderrText p =
-  decodeUtf8Lossy (fst (runAsync (collect p ChildStderr drainIdleMs)))
+  decodeUtf8Lossy (fst (run (collect p ChildStderr drainIdleMs)))
 
 countLines : String -> String -> Int
 countLines needle text = count (== needle) (lines text)
@@ -218,7 +218,7 @@ echoTrip p =
     bestEffort "the child may already have closed its stdin" (closeStdin p)
     if ok then empty else encodeUtf8 "WRITE-FAILED"))
   let reader = deferMap fst (collect p ChildStdout drainIdleMs)
-  let echoed = match runAsync (concurrent [writer, reader])
+  let echoed = match run (concurrent [writer, reader])
     [_, b] => b
     _ => empty
   (echoed, stderrText p)
@@ -240,13 +240,13 @@ floodTotal = 1048576
 
 flood : Process p -> <Exec p, Clock> (Option Int, Bytes, Bytes, String)
 flood p =
-  let (line, _) = runAsync (awaitLine p ChildStderr "timed-out committed=")
+  let (line, _) = run (awaitLine p ChildStderr "timed-out committed=")
   let committed = match line
     Some l => labelledInt "timed-out committed=" [l]
     None => None
-  let (first, _) = runAsync (collect p ChildStdout 500)
-  let signalled = runAsync (send p (encodeUtf8 "g"))
-  let (rest, _) = runAsync (collect p ChildStdout drainIdleMs)
+  let (first, _) = run (collect p ChildStdout 500)
+  let signalled = run (send p (encodeUtf8 "g"))
+  let (rest, _) = run (collect p ChildStdout drainIdleMs)
   let err = stderrText p
   (
     committed,
@@ -278,7 +278,7 @@ test "a timed-out flood commits an exact prefix and resumes with the suffix only
 
 ticksTrip : Process p -> <Exec p, Clock> (Option String, String)
 ticksTrip p =
-  let (line, seen) = runAsync (awaitLine p ChildStderr "read-")
+  let (line, seen) = run (awaitLine p ChildStderr "read-")
   (line, decodeUtf8Lossy seen ++ stderrText p)
 
 test "a parked read lets other tasks tick and a cancel wakes it" = withScratchDir
@@ -391,7 +391,7 @@ test "writeUntil is refused without a Stdout grant and accepted with one" = expe
 
 feed : String -> Process p -> <Exec p, Clock> (Bytes, String)
 feed text p =
-  if runAsync (send p (encodeUtf8 text)) then
+  if run (send p (encodeUtf8 text)) then
     bothStreams p
   else
     (empty, "SEND-FAILED")

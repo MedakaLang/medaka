@@ -348,7 +348,7 @@ on it, and `++` appends two sequences. The generators are `S.range`, `S.iterate`
 sequence is empty), so take a prefix or stop at a `find`. The adapters `map.toSeq` and
 `map.toSeqFrom`, `set.toSeq` and `set.toSeqFrom`, and `string.toSeq` turn a container
 into a sequence; `string.toSeq` yields its characters.
-`grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
+`grapheme.toSeq` lets callers read a prefix of a string's grapheme clusters.
 [Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
 
 ### Folds and scans
@@ -1027,12 +1027,12 @@ kinds of tests; each covers different ground:
 | **Props** | `prop "name" (x : T) = bool_expr` | Universal laws; algebraic invariants; generative testing |
 | **Tests** | `test "name" = expectation_expr` | Error / negative paths; non-`Debug`-able results; multi-step or effectful checks; maintainer-only assertions |
 
-To use: `import test.{runTests, expectEqual, expectTrue, …}` in your file,
+To use: `import test.{run, expectEqual, expectTrue, …}` in your file,
 write `test "…" = …` declarations, then `medaka test your_file.mdk`.
 
 **Exports:** `Expectation` (ADT: `Pass | Fail String`), `pass`, `fail`,
 `expectEqual`, `expectNotEqual`, `expectTrue`, `expectFalse`,
-`expectLessThan`, `expectGreaterThan`, `expectAll`, `runTests`.
+`expectLessThan`, `expectGreaterThan`, `expectAll`, `run`.
 
 There is no `runExpectation` extern that catches a crashing test body —
 panics are uncatchable by design (isolation only, never catchability; see
@@ -1058,12 +1058,12 @@ threading; `Mappable`/`Applicative`/`Thenable` instances let `do`-notation
 sequence parsers, and a left-biased, full-backtracking `Alternative`
 (`orElse`).  Not auto-prelude — `import byteparser` by bare name.
 
-**Exports:** types `ByteParser`/`BResult` (`BOk`/`BErr`) + `onOk`/`runBP`;
+**Exports:** types `ByteParser`/`BResult` (`BOk`/`BErr`) + `onOk`/`runFrom`;
 primitives `satisfy`, `anyByte`, `byte`, `eof`, `peek`, `failWith`; combinators
 `many`, `some`, `many1`, `sepBy`, `sepBy1`, `optional`, `between`, `choice`,
 `chainl1`, `takeBytes`, `takeSlice`; big-endian binary readers `beUint`,
 `beSint`, `beFloat64` + **little-endian mirrors `leUint`, `leSint`, `leFloat64`**
-(P1, 2026-07-01); entry point `runByteParser`.  33 doctests.  (The `be`/`le`
+(P1, 2026-07-01); entry point `run`.  33 doctests.  (The `be`/`le`
 prefix = big-/little-endian and is semantic; the old `b`-prefixed combinator
 names were dropped on promotion.)
 
@@ -1078,7 +1078,7 @@ fixed `Array Int` (no reverse pass).  Each `emit*` writes in the byte order its
 matching `byteparser` decoder expects, so `encode → decode` round-trips exactly.
 Not auto-prelude — `import bytebuilder`.
 
-**Exports:** type `Builder`; `newBuilder`; `emitU8`, `emitU16BE`, `emitU24BE`,
+**Exports:** type `Builder`; `new`; `emitU8`, `emitU16BE`, `emitU24BE`,
 `emitU32BE`, `emitBytes`, `emitBeSint` + **little-endian mirrors `emitU16LE`,
 `emitU24LE`, `emitU32LE`, `emitLeUint`, `emitLeSint`** (P1, 2026-07-01);
 `buildArray`.  60 round-trip doctests + 4 props.
@@ -1101,7 +1101,7 @@ filesystem access, no effects**. Public sibling of the compiler-private
 
 **Exports:** `dirname`, `basename`, `extname` (dot-inclusive; a leading-dot-only
 name like `.bashrc` has no extension — Go `path.Ext`/Python `splitext`
-convention), `stem`, `hasExtension`, `withExtension`, `joinPath`, `joinAll`,
+convention), `stem`, `hasExtension`, `withExtension`, `join`, `joinAll`,
 `segments`, `isAbsolute`, `stripPrefix`, `normalize` (Go `path.Clean` lexical
 cleanup: collapse `//`, drop `.`, resolve `..`, drop `..` above an absolute
 root). 29 doctests + 3 props.
@@ -1221,7 +1221,7 @@ EOF), `netShutdown`, `netClose`, `netSetTimeout`. `mdk_net_*` BSD-socket C shims
 `listen`/`listenPort`/`accept`; `send`/`sendAll` (short-write loop)/`recv`/
 `recvAll`; `sendString`/`recvString`/`sendLine`/`recvLine`; `shutdown`/`close`/
 `closeListener`/`setTimeout`; **leak-safe brackets** `withConnection`/
-`withListener`/`serveLoop` (always close on Ok and Err paths). Gated by
+`withListener`/`serve` (always close on Ok and Err paths). Gated by
 `test/diff_net.sh` (build-run loopback + API-roundtrip fixtures + a wasm-reject
 leg), since net can't be doctested (unbound under the interpreter).
 
@@ -1327,7 +1327,7 @@ ratified in [`CLI-CONFORMANCE.md`](../ops/CLI-CONFORMANCE.md).
 
 A verb's whole argument vocabulary is an `ArgSpec` — a `List FlagSpec` plus a
 trailing-section policy and an unknown-token policy. `rosterOf`, `helpBlockOf`,
-`unknownFlagMessage` and `parseArgs` are four *renderings* of that one value, so
+`unknownFlagMessage` and `parse` are four *renderings* of that one value, so
 what a verb parses, what its help advertises and what its rejection names as
 `(known: …)` cannot drift apart.
 
@@ -1396,7 +1396,7 @@ an effect label).
 | 8 vector | `vector.mdk` | M | `push`/`pop`/`set`/`swap`/`clear`/`mapInPlace` mutate in place, untracked; capacity/length queries pure |
 | 9 json | `json.mdk` | P | `parse`/`stringify` are fully pure; transiently allocates arrays but the mutation never escapes |
 | 25 args | `args.mdk` | P | Fully pure; a CLI spec is data, parsing is a fold over it |
-| 10 test | `test.mdk` | P + H | `Expectation` ADT + assertion helpers are P; `runTests` → `<IO>` (prints results to stdout) |
+| 10 test | `test.mdk` | P + H | `Expectation` ADT + assertion helpers are P; `run` → `<IO>` (prints results to stdout) |
 
 **P+M kernel:** modules 1–9 (excluding io) cover the full capability-free
 surface. A plugin restricted to pure computation plus mutable local data

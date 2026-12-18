@@ -24,8 +24,8 @@ stages=DESUGAR,MARK
 
 import support.path.{hostText, hostTextAt, dirOf, baseName, joinPath}
 import args.{
-  Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs,
-  flag, flagValues, unknownFlagMessage
+  Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parse, flag,
+  flagValues, unknownFlagMessage
 }
 import io.{runCommandOk}
 import list.{zip, nub}
@@ -1085,7 +1085,7 @@ printHelp _ =
 -- [argv] parsed under [sp], then [run] over the parse; a parse that asks for help
 -- prints it instead.
 withArgs : ArgSpec -> List String -> (Args -> <IO> Unit) -> <IO> Unit
-withArgs sp argv run = match parseArgs sp argv
+withArgs sp argv run = match parse sp argv
   Err m => failWith m
   Ok a => if flag "--help" a then printHelp () else run a
 
@@ -1141,7 +1141,7 @@ runInterfaceCmd (sub :: _) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false) (mem "dirOf" false) (mem "baseName" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
@@ -1333,7 +1333,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "printHelp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printHelp" (PWild) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "interfaceHelpText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DTypeSig false "withArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
+(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -1351,7 +1351,7 @@ runInterfaceCmd (sub :: _) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false) (mem "dirOf" false) (mem "baseName" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
@@ -1543,7 +1543,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "printHelp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printHelp" (PWild) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "interfaceHelpText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DTypeSig false "withArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
+(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))

@@ -35,7 +35,7 @@ import test.{
   expectAll,
   pass,
   fail,
-  runTests,
+  run,
   Expectation(..),
 }
 

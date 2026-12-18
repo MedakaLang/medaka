@@ -562,7 +562,7 @@ Containers that record an effect to perform later.
 `Mappable`, `Applicative`, and `Thenable` perform a callback's effects at
 the call. The `DeferredMappable` family instead records them in the container's
 `Effect` index: `deferMap` and `deferThen` perform nothing, and the
-recorded effects run when the container is eliminated (`async.runAsync` for
+recorded effects run when the container is eliminated (`async.run` for
 `async.Async`). An `Async <IO> Int` can therefore be built inside a function
 typed `<>`.
 

@@ -1,4 +1,4 @@
-import async.{runAsync, spawn, sleep, liftIO}
+import async.{run, spawn, sleep, liftIO}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), OutputStream(..),
   pollExit, dispose
@@ -20,9 +20,9 @@ options = SpawnOptions {
 }
 
 main =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let started =
-    runAsync (startUntil "/bin/sh" options deadline (newCancelToken ()))
+    run (startUntil "/bin/sh" options deadline (newCancelToken ()))
   let passed = match started
     Ok (Started p) =>
       let disposed = Ref False
@@ -35,7 +35,7 @@ main =
           _ => False))
       let reading = deferThen (spawn control) (_ =>
         readUntil p ChildStdout 100 deadline (newCancelToken ()))
-      let outcome = runAsync reading
+      let outcome = run reading
       match outcome
         Err ProcessClosed => !disposed
         _ => False

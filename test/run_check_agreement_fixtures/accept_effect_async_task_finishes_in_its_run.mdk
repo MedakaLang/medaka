@@ -1,9 +1,9 @@
--- `runAsync` returns once every spawned task has finished, so a child's
+-- `run` returns once every spawned task has finished, so a child's
 -- effect is performed inside the run that spawned it. Awaiting the finished
 -- task in a later, pure run reads its value and performs nothing.
 -- Expected value from the source: the child prints during `mkTask`, before
 -- `between`; `awaitPure` then yields the child's 5.
-import async.{Async, Task, liftIO, runAsync, spawnTask, await, yield}
+import async.{Async, Task, liftIO, run, spawnTask, await, yield}
 
 child : Async <Stdout> Int
 child = defer
@@ -13,10 +13,10 @@ child = defer
   deferPure 5
 
 mkTask : Unit -> <Stdout> Task Int
-mkTask () = runAsync (spawnTask child)
+mkTask () = run (spawnTask child)
 
 awaitPure : Task Int -> Int
-awaitPure t = runAsync (await t)
+awaitPure t = run (await t)
 
 main =
   let t = mkTask ()

@@ -7,7 +7,7 @@ TCP connections and name resolution.
 passed where the other is expected. `sendAll` and `recvAll`
 loop until every byte is transferred, and `sendString`, `recvString`,
 `sendLine`, and `recvLine` work in UTF-8 text. `withConnection`,
-`withListener`, and `serveLoop` close their handle when the body
+`withListener`, and `serve` close their handle when the body
 finishes, on the `Ok` and `Err` paths alike.
 
 Every operation returns `Result String a`, with the host's error message
@@ -270,11 +270,11 @@ it whatever `body` returns.
 
 The result is `body`'s result, or the error when listening fails.
 
-### `serveLoop`
+### `serve`
 
 ```
-serveLoop : Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit
-serveLoop lis handle
+serve : Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit
+serve lis handle
 ```
 
 Accepts connections forever, running `handle` on each and closing it

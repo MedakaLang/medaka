@@ -1411,7 +1411,7 @@ runUnframedFlood port sockets budgetSeconds =
 
 {- | A request whose header section IS terminated and which declares a body
    that never arrives. `Content-Length` is 1 MiB — comfortably under
-   `maxHttpRequestBytes` (6 MiB), so the server admits the frame instead of
+   `maxRequestBytes` (6 MiB), so the server admits the frame instead of
    answering 413 and freeing the slot.
 
    Terminating the headers is the whole point: it leaves the un-framed

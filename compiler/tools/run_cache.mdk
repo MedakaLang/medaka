@@ -21,7 +21,7 @@ import hex as Hex
 import crypto.sha256_fast.{sha256Fast}
 import fs.{mkdirAll}
 import list.{sortBy, take}
-import path.{joinPath}
+import path as Path
 import string.{endsWith, join, split, toInt}
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf}
@@ -60,7 +60,7 @@ runCacheDir _ =
     None
   else
     map
-      (root => joinPath root "run")
+      (root => Path.join root "run")
       (cacheRootOf
         (getEnv "MEDAKA_CACHE_DIR")
         (getEnv "XDG_CACHE_HOME")
@@ -81,10 +81,10 @@ binaryIdentity _ =
         "\{buildFingerprint ()} \{exe} \{intToString size} \{intToString (floatToInt mtime)}"
 
 objectPath : String -> String -> String
-objectPath dir key = joinPath dir "\{key}.bco"
+objectPath dir key = Path.join dir "\{key}.bco"
 
 headerPath : String -> String -> String
-headerPath dir key = joinPath dir "\{key}.run"
+headerPath dir key = Path.join dir "\{key}.run"
 
 headerSuffix : String
 headerSuffix = ".run"
@@ -170,7 +170,7 @@ trimEntries limit dir = match listDir dir
   Ok names =>
     let headers = filter (endsWith headerSuffix) names
     if length headers > limit then
-      let dated = map (name => (headerAge (joinPath dir name), name)) headers
+      let dated = map (name => (headerAge (Path.join dir name), name)) headers
       let byAge = sortBy (a b => compare (fst a) (fst b)) dated
       removeEntries dir (map snd (take (length headers - limit / 2) byAge))
 

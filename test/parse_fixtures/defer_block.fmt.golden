@@ -1,7 +1,7 @@
 -- `defer` blocks (#824): the same statement grammar as `do`, lowered to
 -- `deferThen`/`deferPure` instead of `andThen`/`pure`.  This fixture pins the
 -- surface shapes only — parse, print, and a byte-for-byte fmt round-trip.
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 
 -- bare-statement and bind forms
 plain : Async <Stdout> Int
@@ -39,6 +39,4 @@ unOpt : Option Int -> Int
 unOpt (Some n) = n
 unOpt None = 0
 
-main =
-  println
-    (runAsync plain + runAsync withLet + runAsync refutable + runAsync nested)
+main = println (run plain + run withLet + run refutable + run nested)

@@ -1,4 +1,4 @@
-import async.{runAsync}
+import async.{run}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ExitStatus(..),
   closeStdin, dispose
@@ -24,14 +24,14 @@ sessions n =
   if n == 0 then
     True
   else
-    let launch = runAsync (after (millis 5000))
-    match runAsync (startUntil "/bin/cat" options launch (newCancelToken ()))
+    let launch = run (after (millis 5000))
+    match run (startUntil "/bin/cat" options launch (newCancelToken ()))
       Ok (Started p) =>
-        let idle = runAsync (after (millis 100))
+        let idle = run (after (millis 100))
         let result =
-          runAsync (readUntil p ChildStdout 10 idle (newCancelToken ()))
+          run (readUntil p ChildStdout 10 idle (newCancelToken ()))
         let closed = closeStdin p
-        let exited = runAsync (waitUntil p launch (newCancelToken ()))
+        let exited = run (waitUntil p launch (newCancelToken ()))
         let disposed = dispose p
         match (result, closed, exited, disposed)
           (Ok ReadTimedOut, Ok _, Ok (ChildExited (Exited 0)), Ok _) =>

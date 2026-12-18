@@ -31,8 +31,8 @@ error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:17:10: unbou
 17 | value s = J.loads s
   |           ^
   help: did you mean `J.parse`?
-error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.join`: module `path` has no export `join`
+error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:20:11: unbound variable `P.parent`: module `path` has no export `parent`
   |
-20 | file dir = P.join dir "a.txt"
+20 | file dir = P.parent dir
   |            ^
-  help: did you mean `P.joinPath`?
+  help: did you mean `P.dirname`?

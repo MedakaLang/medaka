@@ -648,10 +648,10 @@ bytes become three. The result is valid UTF-8 whatever `b` holds.
 
 ## Output
 
-### `writeStdoutBytes`
+### `writeStdout`
 
 ```
-writeStdoutBytes : Bytes -> <Stdout> Unit
+writeStdout : Bytes -> <Stdout> Unit
 ```
 
 Writes the bytes of `b` to standard output, unchanged.
@@ -662,10 +662,10 @@ as it is. The exception is `medaka test`'s interpreter, which captures a
 program's output as a string, so there bytes that are not UTF-8 are
 captured as U+FFFD.
 
-### `writeStderrBytes`
+### `writeStderr`
 
 ```
-writeStderrBytes : Bytes -> <Stderr> Unit
+writeStderr : Bytes -> <Stderr> Unit
 ```
 
 Writes the bytes of `b` to standard error, unchanged.

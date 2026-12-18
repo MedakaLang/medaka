@@ -1917,7 +1917,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runAsync"
+IDENT "run"
 COLON
 UPPER "Async"
 IDENT "e"
@@ -1928,7 +1928,7 @@ IDENT "e"
 GT
 IDENT "a"
 NEWLINE
-IDENT "runAsync"
+IDENT "run"
 IDENT "prog"
 EQUAL
 INDENT
@@ -1988,7 +1988,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runAsyncMain"
+IDENT "runMain"
 COLON
 UPPER "Async"
 IDENT "e"
@@ -1999,10 +1999,10 @@ IDENT "e"
 GT
 UPPER "Unit"
 NEWLINE
-IDENT "runAsyncMain"
+IDENT "runMain"
 IDENT "prog"
 EQUAL
-IDENT "runAsync"
+IDENT "run"
 IDENT "prog"
 NEWLINE
 IDENT "storeResult"

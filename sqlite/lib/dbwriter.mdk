@@ -87,7 +87,7 @@
 
 import array.{blitInPlace, sliceClamped}
 import bytebuilder.{
-  newBuilder,
+  new,
   emitU8,
   emitU16BE,
   emitU32BE,
@@ -218,7 +218,7 @@ encodeLeafCell : Int -> Array Int -> (Array Int, Array Int)
 encodeLeafCell rowid recBytes =
   let plen = arrayLength recBytes
   let local = localPayloadSize usableSize plen
-  let buf = newBuilder ()
+  let buf = new ()
   emitBytes (varintAsBytes plen) buf
   emitBytes (varintAsBytes rowid) buf
   emitBytes (asBytes (sliceClamped 0 local recBytes)) buf
@@ -350,7 +350,7 @@ setU32BE page off v =
 -- | Encode one interior cell: [4-byte BE left-child page][rowid varint].
 encodeInteriorCell : Int -> Int -> Array Int
 encodeInteriorCell childPage rowid =
-  let buf = newBuilder ()
+  let buf = new ()
   emitU32BE (fromInt childPage) buf
   emitBytes (varintAsBytes rowid) buf
   buildArray buf
@@ -492,7 +492,7 @@ assignOverflowBatches (b :: rest) next acc =
 --   Emitted field by field via `bytebuilder` in offset order.
 buildFileHeader : Int -> Array Int
 buildFileHeader pageCount =
-  let buf = newBuilder ()
+  let buf = new ()
   emitBytes magicBytes buf  -- 0..15  magic (16 bytes)
   emitU16BE (fromInt pageSize) buf  -- 16     page size
   emitU8 1 buf  -- 18     write version
@@ -1051,7 +1051,7 @@ encodeIndexLeafCell recBytes =
     Err
       "index key record of \{intToString plen} bytes needs an overflow page; multi-page/overflow indexes are not supported in v1"
   else
-    let buf = newBuilder ()
+    let buf = new ()
     emitBytes (varintAsBytes plen) buf
     emitBytes (asBytes recBytes) buf
     Ok (buildArray buf)

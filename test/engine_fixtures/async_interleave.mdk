@@ -2,7 +2,7 @@
 -- time, so the observable order is round-robin and deterministic — the v1
 -- contract (G1), which a child-runs-to-completion driver silently broke.
 -- Same answer on eval, native, and wasm.
-import async.{Async, liftIO, yield, concurrent, runAsync}
+import async.{Async, liftIO, yield, concurrent, run}
 
 task : Ref (List String) -> String -> Async <> Unit
 task log n = defer
@@ -14,5 +14,5 @@ task log n = defer
 
 main =
   let log = Ref []
-  let _ = runAsync (concurrent [task log "a", task log "b"])
+  let _ = run (concurrent [task log "a", task log "b"])
   println (display !log)

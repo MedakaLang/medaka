@@ -12,7 +12,7 @@
 -- such a walk moves the file's time to at least the walk's second, which
 -- changes the signature. A record that fails the rule is ignored, and a walk
 -- that fails it is not recorded.
-import path.{joinPath}
+import path as Path
 import list.{sort}
 import string.{endsWith, join, split}
 import support.content_digest.{sha256Hex}
@@ -46,7 +46,7 @@ entryRows depth dir names acc0 = go names acc0
   where
     go [] acc = Some acc
     go (name :: rest) acc =
-      let full = joinPath dir name
+      let full = Path.join dir name
       match statFile full
         -- An entry that cannot be examined still changes the signature when
         -- it starts or stops being one.
@@ -79,15 +79,15 @@ data Walk = Walk { signature : String, settled : Bool }
 
 walkSources : String -> Float -> <IO> Option Walk
 walkSources root startedAt = do
-  compilerRows <- dirRows 0 (joinPath root "compiler") (Rows [] 0.0)
-  rows <- dirRows 0 (joinPath root "stdlib") compilerRows
+  compilerRows <- dirRows 0 (Path.join root "compiler") (Rows [] 0.0)
+  rows <- dirRows 0 (Path.join root "stdlib") compilerRows
   Some Walk {
     signature = sha256Hex (join "\n" (sort rows.gathered)),
     settled = floatToInt startedAt > floatToInt rows.newest,
   }
 
 stampPath : String -> String
-stampPath root = joinPath (joinPath root ".medaka") "source-stamp"
+stampPath root = Path.join (Path.join root ".medaka") "source-stamp"
 
 -- The fingerprint recorded under [root] for [signature]. Only a settled walk
 -- records, and a file edited since then no longer has the time its row holds.
