@@ -91,6 +91,7 @@ deferFlatMap|PASS
 deferUnless|PASS
 deferWhen|PASS
 derivedDebugWrap|PASS
+derivedDisplayWrap|PASS
 derivedHashStep|PASS
 derivedShowWrap|PASS
 discard|PASS
