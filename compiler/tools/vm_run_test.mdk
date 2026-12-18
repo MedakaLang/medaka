@@ -299,11 +299,12 @@ runCase source wanted = withScratchDir (dir =>
 
 test "VM and evaluator create and clean up private temporary entries" = runCase
   """
+  import io_error.{fromHostTextAt}
   import temp.{createDirIn, withFileIn}
   main = do
     dir <- createDirIn "."
-    empty <- withFileIn dir (path => readFile path)
-    () <- removeDir dir
+    empty <- withFileIn dir (path => mapErr (fromHostTextAt path) (readFile path))
+    () <- mapErr (fromHostTextAt dir) (removeDir dir)
     Ok (empty == "")
   """
   ["Ok True\n"]

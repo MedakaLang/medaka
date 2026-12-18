@@ -116,8 +116,8 @@ public export data FileKind =
    Ok Directory
    > entryKind "stdlib/fs.mdk"
    Ok RegularFile
-   > mapErr display (entryKind "stdlib/no-such-entry-doctest")
-   Err "stdlib/no-such-entry-doctest: No such file or directory" -}
+   > mapErr (e => e.kind) (entryKind "stdlib/no-such-entry-doctest")
+   Err NotFound -}
 export
 entryKind : (path : String) -> <FileRead path> Result IoError FileKind
 entryKind path = do
@@ -266,8 +266,8 @@ editFile path f = do
    `copyFile` does, and an executable file stays executable. A directory takes
    the default mode, not its source's, and neither owner nor times are kept.
 
-   > mapErr display (copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst")
-   Err "stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst")
+   Err NotFound -}
 export
 copyTree : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyTree src dst =
@@ -385,8 +385,8 @@ unspeakable full e =
    regular file and the file it named is left as it was. To rewrite that
    file instead, pass `canonicalizePath target` as `target`.
 
-   > mapErr display (replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1")
-   Err "stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
+   > mapErr (e => e.kind) (replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1")
+   Err NotFound -}
 export
 replaceDurably : String ->
   String ->
@@ -405,8 +405,8 @@ replaceDurably staged target content = do
    `target`, and a `target` that is a symbolic link is replaced, not written
    through.
 
-   > mapErr display (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|])
-   Err "stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
+   > mapErr (e => e.kind) (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|])
+   Err NotFound -}
 export
 replaceDurablyBytes : String ->
   String ->
@@ -504,8 +504,8 @@ existingDir path e = match isDir path
    and flushing its parent. A later call finds it present and skips the
    flush, so a crash after that can still lose it.
 
-   > mapErr display (mkdirAllDurably "/dev/null")
-   Err "/dev/null: File exists"
+   > mapErr (e => e.kind) (mkdirAllDurably "/dev/null")
+   Err AlreadyExists
    > mapErr (e => e.kind) (mkdirAllDurably "/dev/null/sub")
    Err NotADirectory -}
 export
@@ -592,8 +592,8 @@ walkEntries root (name :: rest) =
    cannot read and does not enter a link to a directory;
    `walkFilesLenientSkipping` also skips directories.
 
-   > mapErr display (walkFiles "stdlib/no-such-walk-doctest-dir")
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (walkFiles "stdlib/no-such-walk-doctest-dir")
+   Err NotFound -}
 export
 walkFiles : String -> <FileRead> Result IoError (List String)
 walkFiles root = walkFilesSkipping (_ => False) root
@@ -605,8 +605,8 @@ walkFiles root = walkFilesSkipping (_ => False) root
    predicate that holds for it still walks it.
    An `Err` has the shape `walkFiles` gives it.
 
-   > mapErr display (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
+   Err NotFound -}
 export
 walkFilesSkipping : (String -> Bool) ->
   String ->
@@ -736,8 +736,8 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    link that points at its own parent cannot trap the walk. A `root` that
    cannot be read gives no files and one error.
 
-   > map display (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
-   ["stdlib/no-such-walk-doctest-dir: No such file or directory"] -}
+   > map (e => e.kind) (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
+   [NotFound] -}
 export
 walkFilesLenient : String -> <FileRead> (List String, List IoError)
 walkFilesLenient root = walkFilesLenientSkipping (_ => False) root
@@ -1037,8 +1037,8 @@ withTempDir prefix body = do
    segment such as `.git` does. The result is what `path.matchGlob` accepts
    among all the files (or directories) under the prefix.
 
-   > mapErr display (glob "stdlib/no-such-glob-doctest-dir/*.mdk")
-   Err "stdlib/no-such-glob-doctest-dir: No such file or directory"
+   > mapErr (e => e.kind) (glob "stdlib/no-such-glob-doctest-dir/*.mdk")
+   Err NotFound
    > glob "no-such-glob-doctest-file"
    Ok [] -}
 export

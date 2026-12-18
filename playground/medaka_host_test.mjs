@@ -91,20 +91,24 @@ main =
   trap: 'main =\n  let _ = putStr "out-partial"\n  let _ = ePutStr "err-partial"\n'
     + '  let z = length [1] - 1\n  println (10 / z)\n',
   hello: 'main = putStrLn "hello"\n',
-  temporary: String.raw`import temp as T
+  temporary: String.raw`import io_error.{IoError, fromHostTextAt}
+import temp as T
+
+at : String -> Result String a -> Result IoError a
+at path result = mapErr (fromHostTextAt path) result
 
 exercise () = do
   file <- T.createFileIn "."
-  filePermissions <- fileMode file
-  () <- writeFile file "sample"
-  content <- readFile file
-  () <- removeFile file
+  filePermissions <- at file (fileMode file)
+  () <- at file (writeFile file "sample")
+  content <- at file (readFile file)
+  () <- at file (removeFile file)
   directory <- T.createDirIn "."
-  dirPermissions <- fileMode directory
+  dirPermissions <- at directory (fileMode directory)
   scoped <- T.withFileIn directory (path => do
-    () <- writeFile path "scoped"
-    readFile path)
-  () <- removeDir directory
+    () <- at path (writeFile path "scoped")
+    at path (readFile path))
+  () <- at directory (removeDir directory)
   Ok (filePermissions, dirPermissions, content, scoped)
 
 main = println (exercise ())
