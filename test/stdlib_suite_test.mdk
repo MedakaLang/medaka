@@ -95,19 +95,36 @@ import test_process.{
    the second spawn. `async` is the row waiting to drain the other way: it
    is `Eval` today only because its native doctest build fails whole-file
    on two `sleep`-bearing examples (#3300), and it joins `EvalAndNative`
-   when that is fixed. -}
-data Engine = Eval | NativeCapability | NativeSpeed | EvalAndNative
+   when that is fixed.
+
+   `VmAndNative` is the same pair of spawns and the same equality rule, with
+   the interpreter arm on the bytecode VM (`--engines vm`) in place of the
+   tree evaluator. A row takes it when the tree evaluator needs more than
+   about twenty CPU-seconds for the module, which so far is always a
+   `*_test` file with tests at scale (a structure of 100000 elements, a
+   600000-character input): those ten rows were 1423 of the eval arms' 1593
+   CPU-seconds, and the longest of them set the wall time of the whole step.
+   The VM runs the same module in a few seconds, so the row keeps two engines
+   that must agree. It drains back to `EvalAndNative` if the tree evaluator
+   gets fast enough to carry the module. -}
+data Engine =
+  | Eval
+  | NativeCapability
+  | NativeSpeed
+  | EvalAndNative
+  | VmAndNative
 
 -- The extra `medaka test` arguments a module is spawned with.
 --
--- `EvalAndNative` is two spawns and so has no single argument list;
--- `engineArms` matches it before it can reach here, and the arm below
--- exists only because this function must be total.
+-- `EvalAndNative` and `VmAndNative` are two spawns and so have no single
+-- argument list; `engineArms` matches them before they can reach here, and
+-- the arms below exist only because this function must be total.
 engineArgs : Engine -> List String
 engineArgs Eval = ["--engines", "eval"]
 engineArgs NativeCapability = ["--native"]
 engineArgs NativeSpeed = ["--native"]
 engineArgs EvalAndNative = []
+engineArgs VmAndNative = []
 
 -- How a module's engine is named in this gate's own failure message, so a
 -- spawn error says which arm produced it.
@@ -116,6 +133,7 @@ engineLabel Eval = "eval"
 engineLabel NativeCapability = "native (capability)"
 engineLabel NativeSpeed = "native (speed)"
 engineLabel EvalAndNative = "eval+native"
+engineLabel VmAndNative = "vm+native"
 
 {- | The roster: module name, the assertion-count floor it commits, and the
    engine it runs under.
@@ -216,7 +234,7 @@ suites = [
   ("csv_stack_test", (2, NativeSpeed)),
   ("csv_test", (18, EvalAndNative)),
   ("deque", (18, EvalAndNative)),
-  ("deque_test", (28, EvalAndNative)),
+  ("deque_test", (28, VmAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
@@ -230,13 +248,13 @@ suites = [
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
-  ("grapheme_test", (8, EvalAndNative)),
+  ("grapheme_test", (8, VmAndNative)),
   ("hash_map", (32, EvalAndNative)),
   ("hash_map_test", (53, EvalAndNative)),
   ("hash_set", (19, EvalAndNative)),
   ("hash_set_test", (25, EvalAndNative)),
   ("heap", (14, EvalAndNative)),
-  ("heap_test", (36, EvalAndNative)),
+  ("heap_test", (36, VmAndNative)),
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
@@ -249,13 +267,13 @@ suites = [
   ("io_error", (11, EvalAndNative)),
   ("io_error_test", (15, EvalAndNative)),
   ("json", (66, EvalAndNative)),
-  ("json_test", (105, EvalAndNative)),
+  ("json_test", (105, VmAndNative)),
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (191, EvalAndNative)),
   ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, EvalAndNative)),
-  ("map_test", (33, EvalAndNative)),
+  ("map_test", (33, VmAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
@@ -270,16 +288,16 @@ suites = [
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
   ("random_state_test", (4, EvalAndNative)),
-  ("random_test", (26, EvalAndNative)),
+  ("random_test", (26, VmAndNative)),
   ("regex", (94, EvalAndNative)),
-  ("regex_test", (10, EvalAndNative)),
+  ("regex_test", (10, VmAndNative)),
   ("runtime", (4, NativeCapability)),
   ("seq", (11, EvalAndNative)),
-  ("seq_test", (13, EvalAndNative)),
+  ("seq_test", (13, VmAndNative)),
   ("set", (69, EvalAndNative)),
-  ("set_test", (13, EvalAndNative)),
+  ("set_test", (13, VmAndNative)),
   ("string_stack_test", (1, NativeSpeed)),
-  ("string_test", (21, EvalAndNative)),
+  ("string_test", (21, VmAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
   -- named in the header reaches this module either.
@@ -375,10 +393,10 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    `engine`, one list per arm.
 
    Every constructor is named explicitly and none of the clauses is a bare
-   variable. `EvalAndNative` is the one engine that is two spawns, and a
-   catch-all clause makes that dependent on clause ORDER: with the clauses
-   reordered, the variable pattern matches `EvalAndNative` too, every row
-   silently runs its eval arm alone, and the file still exits 0 reporting
+   variable. `EvalAndNative` and `VmAndNative` are the engines that are two
+   spawns, and a catch-all clause makes that dependent on clause ORDER: with
+   the clauses reordered, the variable pattern matches them too, every row
+   silently runs one arm alone, and the file still exits 0 reporting
    every floor met. Exhaustive arms make the same mistake a missing-arm
    compile error instead.
 
@@ -387,6 +405,7 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    `agreeingArms` must see each engine's count apart. -}
 engineArms : Engine -> List (List String)
 engineArms EvalAndNative = [["--engines", "eval"], ["--native"]]
+engineArms VmAndNative = [["--engines", "vm"], ["--native"]]
 engineArms Eval = [engineArgs Eval]
 engineArms NativeCapability = [engineArgs NativeCapability]
 engineArms NativeSpeed = [engineArgs NativeSpeed]
@@ -407,7 +426,9 @@ moduleSpawns (_, name, _, engine) =
    surface as a nonzero exit, and only the label says which arm was asked. -}
 gradeArms : String -> Engine -> List (Result String Int) -> Result String Int
 gradeArms path EvalAndNative [evalCounted, nativeCounted] =
-  agreeingArms path evalCounted nativeCounted
+  agreeingArms path EvalAndNative "eval" evalCounted nativeCounted
+gradeArms path VmAndNative [vmCounted, nativeCounted] =
+  agreeingArms path VmAndNative "vm" vmCounted nativeCounted
 gradeArms path Eval [counted] = oneArm path Eval counted
 gradeArms path NativeCapability [counted] = oneArm path NativeCapability counted
 gradeArms path NativeSpeed [counted] = oneArm path NativeSpeed counted
@@ -419,7 +440,9 @@ oneArm : String -> Engine -> Result String Int -> Result String Int
 oneArm path engine counted =
   mapErr (e => "\{path} (\{engineLabel engine}): \{e}") counted
 
-{- | The count the eval and native arms of the module at `path` agree on.
+{- | The count the interpreter and native arms of the module at `path` agree
+   on: `pair` is the two-spawn engine of its row, `arm` its interpreter arm as
+   `medaka test --engines` names it.
 
    The two counts must be equal, not merely both at or above the floor.
    Reducing them to the lower one would pass a module whose native arm has
@@ -431,19 +454,21 @@ oneArm path engine counted =
    over an unbound extern, the native backend over a doctest that does not
    typecheck). -}
 agreeingArms : String ->
+  Engine ->
+  String ->
   Result String Int ->
   Result String Int ->
   Result String Int
-agreeingArms path (Err e) _ =
-  Err "\{path} (eval arm of \{engineLabel EvalAndNative}): \{e}"
-agreeingArms path (Ok _) (Err e) =
-  Err "\{path} (native arm of \{engineLabel EvalAndNative}): \{e}"
-agreeingArms path (Ok evalRan) (Ok nativeRan) =
-  if evalRan == nativeRan then
-    Ok evalRan
+agreeingArms path pair arm (Err e) _ =
+  Err "\{path} (\{arm} arm of \{engineLabel pair}): \{e}"
+agreeingArms path pair _ (Ok _) (Err e) =
+  Err "\{path} (native arm of \{engineLabel pair}): \{e}"
+agreeingArms path pair arm (Ok interpreted) (Ok nativeRan) =
+  if interpreted == nativeRan then
+    Ok interpreted
   else
     Err
-      "\{path} (\{engineLabel EvalAndNative}): the eval arm ran \{intToString evalRan} assertions and the native arm ran \{intToString nativeRan} — the arms must run the same assertions, so one of them has stopped discovering some"
+      "\{path} (\{engineLabel pair}): the \{arm} arm ran \{intToString interpreted} assertions and the native arm ran \{intToString nativeRan} — the arms must run the same assertions, so one of them has stopped discovering some"
 
 -- Pairs each row with its graded count, gathering the row's arms, in
 -- `engineArms` order, from the spawn results tagged with its name.
