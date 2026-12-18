@@ -122,6 +122,7 @@ link = "production"
 name = "a"
 full_cores = false
 wasm_arm = false
+oracle_job = true
 rationale = "test/gate_shards/a.txt"
 pinned_gates = []
 
@@ -129,5 +130,6 @@ pinned_gates = []
 name = "b"
 full_cores = false
 wasm_arm = false
+oracle_job = true
 rationale = "test/gate_shards/b.txt"
 pinned_gates = []

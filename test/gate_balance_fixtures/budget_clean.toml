@@ -28,5 +28,6 @@ link = "production"
 name = "a"
 full_cores = false
 wasm_arm = false
+oracle_job = true
 rationale = "test/gate_shards/a.txt"
 pinned_gates = []

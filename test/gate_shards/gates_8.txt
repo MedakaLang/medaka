@@ -11,6 +11,11 @@ balancer treats that as a hard constraint, never as a cost.
 
 full_cores = false: an ordinary shared runner, open to the packer.
 
+oracle_job = true -> a row of the `gates` job. It waits for the `oracles`
+job and links the multicall oracle that job builds, so it can take a gate
+that reads one. It starts later than a `gates-early` row by that job's
+wall, and the balancer counts the wait against it.
+
 The row NAME is a required status-check context (`gates_8`), so renaming it
 is a ruleset change, not an edit here. It is a bare executor number by
 construction (#2178): a name that cannot describe contents cannot lie

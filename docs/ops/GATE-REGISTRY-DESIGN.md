@@ -266,12 +266,14 @@ name         = "gates_1"                         # a NEUTRAL executor number (#2
                                                  # membership is derived from measured cost
 full_cores   = true                              # ci.yml's `full_cores: "1"` matrix key
 wasm_arm     = true                              # ci.yml's `wasm_arm: "1"` matrix key
+oracle_job   = true                              # ci.yml's `oracle_job: "1"` key: the row waits
+                                                 # for the `oracles` job (§15)
 rationale    = "test/gate_shards/gates_1.txt"    # PATH to the row's placement prose
 pinned_gates = ["pds/test/protocol_all_engines", "diff_compiler_engines", "diff_compiler_rejection_parity"]
 ```
 
 - **Booleans, not `"1"`.** ci.yml OMITS the key when the option is off; that
-  absence is the generator's encoding of `false`, not the registry's. Both keys
+  absence is the generator's encoding of `false`, not the registry's. All three keys
   are required on every row — a row that merely forgot `wasm_arm` would otherwise
   lose its Wasm toolchain and take its gates' Wasm arms down without a word.
 - 🚨 **`pinned_gates` is a CLOSED ROW'S MEMBERSHIP, DECLARED — the one scheduling
@@ -478,6 +480,10 @@ own place in the bootstrap, for no gain — §5's circularity is unchanged eithe
   measure it) and `test/gate_cost_ingest.sh` refuses to ingest a new report
   without. The predicted job wall (`rload`) is graded against it per row, with
   the contract's +-15% bar as the verdict; a run lacking it is "not gradeable".
+
+  A row with `oracle_job = true` also starts later than a row without, by the
+  `oracles` job's wall, and what the packer minimises is when the last row is
+  done, not the longest job wall (§15).
 
   The tier axis (`merge` | `nightly` | `ondemand`) is the other lever on the
   pole besides re-ingesting: a gate whose failure is a breadth check rather
@@ -918,12 +924,14 @@ anyway (see *What it costs*, below).
 ### The mechanism
 
 `balPickStable` (`compiler/tools/gate_pack.mdk`) takes the LPT pick as its baseline
-and keeps the gate's **committed** row instead when all three of these hold:
+and keeps the gate's **committed** row instead when all four of these hold:
 
 1. the incumbent row is open, and
-2. the incumbent row is **legal** for that gate (`wasm_arm`), and
+2. the incumbent row is **legal** for that gate (`wasm_arm`, `oracle_job`), and
 3. the incumbent row is currently no more than `balStabPct` (5%) heavier than the
-   lightest legal row.
+   row the pick chose, and
+4. with the gate on it, the incumbent row would be done no more than 5% later than
+   the pick's row would be (§15).
 
 Clause (3) compares the rows **before** the gate is added, not after. Both forms were
 implemented and measured; the before-form caps the pole excess a hold can cause at 5%
@@ -1277,3 +1285,74 @@ same indivisible gate today, the two move together — the realistic way to spen
 that headroom is not a slow gate landing somewhere, it is a SECOND row growing
 past `gates_5`, or `diff_compiler_stage_ir_scaling` itself getting slower while
 some other row does not.
+
+## 15. Rows that do not wait for the oracle job (`oracle_job`)
+
+Every row of the gate matrix used to `needs:` ci.yml's `oracles` job, which builds
+the multicall oracle (`build_oracles.sh --multicall-names`: every `test/bin` oracle
+but three). That job takes about four minutes after the compiler build, and most
+gates read none of its oracles: on the registry as it stood when this landed, 157
+of the 196 schedulable gates, 5499 s of 7857 s of measured work.
+
+So a row declares whether it waits:
+
+- `oracle_job = true`: a row of the `gates` job, which needs `oracles` and links the
+  multicall oracle.
+- `oracle_job = false`: a row of the `gates-early` job, which needs only `build`.
+  It runs the same steps (one step list, shared by a YAML alias) except the two that
+  download and link the multicall oracle.
+
+Which job a row waits for is a `needs:` line, which a matrix key cannot vary. That is
+why there are two jobs and two generated regions (`gates-matrix`,
+`early-gates-matrix`) and not one matrix with a flag. The row names are still
+`gates_1` to `gates_8`, each in exactly one of the two jobs, so the required
+status-check contexts do not change.
+
+### What the packer does with it
+
+- **A constraint.** A gate needs the oracle job when it reads an oracle the multicall
+  serves: one named in its registry `oracles` field, or as `test/bin/<name>` in its
+  script (`balNeedsOracleJob`). Such a gate lands only on a row with
+  `oracle_job = true`, exactly as a gate needing wasm-tools lands only on a
+  `wasm_arm` row. The Wasm emitter oracle is one the multicall serves, so the
+  `wasm_arm` rows are all `oracle_job` rows.
+- **A wait.** A row with `oracle_job = true` starts later than a row without by the
+  `oracles` job's wall: the fixed setup any job pays plus the multicall build
+  (`balWaitMs`). The packer minimises when the last row is DONE (`balDone`, the wait
+  plus the job wall) counted from the first row's start, and the pole, the median
+  and the floor are in those terms. When every row waits, the wait is the same for
+  all of them and is left out, so a registry whose rows all have
+  `oracle_job = true` packs and reports exactly as it did before the flag existed.
+- **The floor.** Each term counts the wait where it cannot be avoided: the dearest
+  gate's own wait if it needs the job; a closed row's wait; and, for the capacity
+  term, the level at which the open slots' capacity `sum (jobs * max 0 (level -
+  wait))` covers the open work (`balLevel`). A fourth term bounds the pole by the
+  oracle-job gates' own work over the slots of the rows that can run them.
+
+### The pick is by when a row would be done
+
+The pick used to take the row with the lowest makespan, with the gate's setup
+charge added. On a row of several workers a makespan does not say how full the
+other workers are. Three gates of about 265 s each (`diff_compiler_engines_part1`
+to `part3`) went to one row of two workers, two of them queued on one worker; that
+was harmless while every row ended near the same pole, and it put that row 115 s
+behind the others once it also had to wait.
+
+`balPick` now takes the row that would be done soonest with the gate on it
+(`balDoneWith`), and among equals the row done soonest now. On a row of one worker
+the two orders are the same, so every fixture, which models its rows with one
+worker, packs as before. The stability preference gained the matching clause (4)
+(§12).
+
+### Measured
+
+On the baseline at landing, with four rows waiting (`gates_1`, `gates_3`, `gates_5`,
+`gates_8`: the three `wasm_arm` rows and one more) and four early, the packer
+predicts the last row done 678 s after the compiler build, against 548 s + 226 s =
+774 s with every row waiting. Three waiting rows miss the budget (the oracle-job
+gates' own work sets a floor of 639 s and the packing reaches 737 s); five reach
+685 s.
+
+A gate on an early row that reads a multicall oracle no rule saw is a loud failure,
+not a skip: the row's build step refuses a multicall name that is not linked, and a
+gate that opens a missing `test/bin` binary fails.

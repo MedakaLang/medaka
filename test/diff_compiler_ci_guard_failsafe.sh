@@ -88,7 +88,7 @@ lines = text.splitlines()
 # the fail-safe `if:` shape (a positive-match disjunct on every step) for
 # whichever job templates it's told about here. A ruleset context renamed,
 # added, or removed without a matching edit here goes unnoticed by this gate.
-REQUIRED_JOBS = {"gates", "soundness", "compiler-soundness", "seed-health", "inlang", "inlang-shard", "wasm"}
+REQUIRED_JOBS = {"gates", "gates-early", "soundness", "compiler-soundness", "seed-health", "inlang", "inlang-shard", "wasm"}
 
 # Known-good floors — see header comment. A job not listed here has floor 0.
 FLOORS = {
@@ -98,6 +98,7 @@ FLOORS = {
     "wasm": 3,
     "seed-health": 0,
     "gates": 0,
+    "gates-early": 0,
     "soundness": 0,
 }
 

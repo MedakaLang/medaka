@@ -113,9 +113,12 @@ of `--json` through a shell pipe — and rewrites everything between one marker 
 ```
 
 Both markers are whole YAML comment lines at the block's own indent, and the generator
-refuses a file that does not carry exactly one of each in order. Per row: the order and
-`name` come from `[[shard]]`'s file order; `full_cores:`/`wasm_arm:` are emitted **only
-when true** (ci.yml's key-omitted-when-false convention is the generator's encoding of
+refuses a file that does not carry exactly one of each in order. The rows with
+`oracle_job = false` go to a second region of the same shape, `early-gates-matrix`, in
+the `gates-early` job, which does not wait for the `oracles` job
+(`docs/ops/GATE-REGISTRY-DESIGN.md` §15). Per row: the order and
+`name` come from `[[shard]]`'s file order; `full_cores:`/`wasm_arm:`/`oracle_job:` are
+emitted **only when true** (ci.yml's key-omitted-when-false convention is the generator's encoding of
 `false`, which is why the registry insists the boolean is *present*); the comment block
 is the row's `rationale` file (`test/gate_shards/<row>.txt`) verbatim, one `# ` prefix
 per line, a bare `#` for a blank one; and `pattern:` names every `[[gate]]` whose

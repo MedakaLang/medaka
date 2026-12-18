@@ -111,6 +111,22 @@ run "a ci.yml without its region is a usage error" 2 "gates-matrix" --check
 out="$(sh "$SYNC" 2>&1)"; rc=$?
 [ "$rc" = 2 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: no mode flag must exit 2, got $rc: $out" >&2; }
 
+# a row of the `gates-early` job is a row like any other on GitLab
+write_ci "$P1" "$P2" 0
+{
+  echo "  gates-early:"
+  echo "          # GENERATED:BEGIN early-gates-matrix — test fixture"
+  echo "          - name: gates_3"
+  echo "            pattern: \"'e_gate'\""
+  echo "          # GENERATED:END early-gates-matrix"
+} >> "$CI"
+write_gl "a_gate pds/test/b" "c_gate" ""
+run "a row only the early region holds is drift" 1 "PATTERNS_gates_3" --check
+run "--write adds the early row" 0 "rewrote" --write
+grep -qF 'PATTERNS_gates_3: "e_gate"' "$GL" && grep -qF 'SHARD: [gates_3]' "$GL" && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: --write did not add the early row" >&2; }
+grep -v 'GENERATED:END early-gates-matrix' "$CI" > "$WORK/broken-early.yml"; cp "$WORK/broken-early.yml" "$CI"
+run "an early region without its end marker is a usage error" 2 "early-gates-matrix" --check
+
 # the real files must agree right now
 if (cd "$ROOT" && sh scripts/gitlab_sync_shards.sh --check >/dev/null 2>&1); then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: .gitlab-ci.yml has drifted from ci.yml (sh scripts/gitlab_sync_shards.sh --write)" >&2

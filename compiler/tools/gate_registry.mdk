@@ -274,6 +274,11 @@ parseRegistry src = match parse src
 -- must name it; an open row lists nothing, because its membership is the
 -- packer's output.
 --
+-- `oracle_job` says the row waits for ci.yml's `oracles` job and links the
+-- multicall oracle that job builds.  A row without it starts as soon as the
+-- compiler is built, so it can hold no gate that reads an oracle the multicall
+-- serves (`balNeedsOracleJob`, `tools/gate_pack.mdk`).
+--
 -- `rationale` is a PATH (`test/gate_shards/<name>.txt`), not the prose itself:
 -- the TOML subset this reader is built on has no multi-line string, and 180
 -- lines of English on one line would be worse than no home at all.  Nothing
@@ -285,6 +290,7 @@ public export data Shard = Shard {
   name : String,
   fullCores : Bool,
   wasmArm : Bool,
+  oracleJob : Bool,
   rationale : String,
   pinned : List String,
 }
@@ -329,12 +335,14 @@ readShardEntry i e = do
   name <- shardStr i "name" e
   fullCores <- shardBool i "full_cores" e
   wasmArm <- shardBool i "wasm_arm" e
+  oracleJob <- shardBool i "oracle_job" e
   rationale <- shardStr i "rationale" e
   pinned <- shardArr i "pinned_gates" e
   Ok Shard {
     name = name,
     fullCores = fullCores,
     wasmArm = wasmArm,
+    oracleJob = oracleJob,
     rationale = rationale,
     pinned = pinned,
   }
@@ -623,6 +631,7 @@ shardJson sh = jObject [
   ("name", JString sh.name),
   ("full_cores", JBool sh.fullCores),
   ("wasm_arm", JBool sh.wasmArm),
+  ("oracle_job", JBool sh.oracleJob),
   ("rationale", JString sh.rationale),
   ("pinned_gates", jArray (map JString sh.pinned)),
 ]
@@ -641,7 +650,7 @@ export
 renderShards : List Shard -> String
 renderShards [] = ""
 renderShards (sh :: shs) =
-  "\{sh.name}: full_cores=\{boolWord sh.fullCores} wasm_arm=\{boolWord sh.wasmArm} rationale=\{sh.rationale} pinned_gates=[\{joinSpace sh.pinned}]\n"
+  "\{sh.name}: full_cores=\{boolWord sh.fullCores} wasm_arm=\{boolWord sh.wasmArm} oracle_job=\{boolWord sh.oracleJob} rationale=\{sh.rationale} pinned_gates=[\{joinSpace sh.pinned}]\n"
     ++ renderShards shs
 
 -- ── Properties ──────────────────────────────────────────────────────────────

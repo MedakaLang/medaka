@@ -133,7 +133,8 @@ reason, not a rename.
 reds a REQUIRED check** (#2178). Rows are filled by measured cost, never by theme, and the
 thing doing the filling is `medaka gate balance`: it packs every schedulable gate onto the
 open rows from the per-gate costs in `test/gate_cost_baseline.json`, honouring each row's
-`wasm_arm` toolchain constraint and `full_cores` closure and an enforced pole/floor budget
+`wasm_arm` toolchain constraint, `oracle_job` (only such a row waits for the `oracles` job, so
+only it takes a gate that reads a multicall oracle) and `full_cores` closure and an enforced pole/floor budget
 (the pole against the best pole any assignment could reach — #2216, `GATE-REGISTRY-DESIGN.md` §13).
 
 🚨 **[W-SHARD-NEUTRAL] The eight executor rows are named `gates_1`…`gates_8` and mean nothing**

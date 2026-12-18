@@ -7,7 +7,9 @@
 # rows) is a GENERATED region, marked out by the exact whole-line markers
 # `GENERATED:BEGIN gates-matrix` / `GENERATED:END gates-matrix` and produced
 # from `test/gates.toml` by `medaka gate ci` (`make gen-ci`,
-# `compiler/tools/gate_cmd.mdk`). Nothing stops a hand-edit inside those
+# `compiler/tools/gate_cmd.mdk`). The `gates-early` job's matrix, the rows with
+# `oracle_job = false`, is a second region of the same kind
+# (`early-gates-matrix`), checked by the same command. Nothing stops a hand-edit inside those
 # markers, or a registry entry drifting out of sync with the workflow it
 # generates, from going unnoticed — this gate closes that gap.
 #
