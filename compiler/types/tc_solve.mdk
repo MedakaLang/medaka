@@ -20,6 +20,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_types.{
+  methodPredicateSlotsFor,
   Provenance(..),
   OblProjection(..),
   GoalReach(..),
@@ -779,7 +780,7 @@ admittedSelection sx env name mono =
 routableSelection : ModuleCtx -> String -> AdmittedAnswer -> AdmittedAnswer
 routableSelection mctx name (answer@(Selects iface _ _)) =
   let key = methodSlotKey iface (originMethodName mctx name)
-  match lookupAssoc key mctx.mcCells.methodPredicateSlotsRef.value
+  match methodPredicateSlotsFor mctx.mcCells key
     Some (_ :: _) => Unroutable iface
     _ => answer
 routableSelection _mctx _ answer = answer
@@ -2130,7 +2131,7 @@ methodSlotArgumentIdsOne slot = match slot.mpsPredicate.psArgs
 export
 methodRowRegistrySlotIds : ModuleCtx -> String -> List (List Int)
 methodRowRegistrySlotIds mctx key =
-  match lookupAssoc key mctx.mcCells.methodPredicateSlotsRef.value
+  match methodPredicateSlotsFor mctx.mcCells key
     None => []
     Some slots => methodSlotBoundIds slots
 

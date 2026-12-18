@@ -1,0 +1,16 @@
+polished-frolicking-finch    instr=68.356G cpu=20.82s
+polished-frolicking-finch    instr=68.354G cpu=20.52s
+polished-frolicking-finch    instr=68.357G cpu=20.30s
+polished-frolicking-finch    instr=68.354G cpu=17.81s
+polished-frolicking-finch    instr=68.356G cpu=20.30s
+polished-frolicking-finch    instr=68.354G cpu=19.53s
+polished-frolicking-finch    instr=68.354G cpu=19.22s
+polished-frolicking-finch    instr=68.353G cpu=18.18s
+exp                          instr=68.945G cpu=22.96s
+exp                          instr=69.033G cpu=21.29s
+exp                          instr=67.634G cpu=19.38s
+exp                          instr=69.012G cpu=21.33s
+exp                          instr=67.636G cpu=19.87s
+exp                          instr=69.023G cpu=20.27s
+exp                          instr=69.040G cpu=18.72s
+exp                          instr=69.040G cpu=19.81s

@@ -1,8 +1,10 @@
+addFunConstraintDeclared : ModuleCells -> String -> CDeclaredPrefix -> Unit
 drivePrelude : DriveInputs -> List Decl -> Ns -> String -> Option NameRef
 driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
 dynFor : ModuleCtx -> DynCtx
 elabFactsOf : DriveOutputs -> Map Int BinderRow -> ElabFacts
 emptyDriveOutputs : Unit -> DriveOutputs
+funConstraintDeclaredFor : ModuleCells -> String -> Option CDeclaredPrefix
 funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
 funSlotRowsNamed : Map String Unit -> FunSlotTable -> List (String, List PredicateSlot)
 funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
@@ -12,6 +14,7 @@ funSlotTablePrepend : List (String, List PredicateSlot) -> FunSlotTable -> FunSl
 grantTopKey : String -> String -> String
 manifestDriverFor : DriveInputs -> Option String -> Option EntryKey
 methodGrantKey : String -> String -> String
+methodPredicateSlotsFor : ModuleCells -> String -> Option (List MethodPredicateSlot)
 predicateSlotIndexDeduped : PredicateSlotIndex -> Map String (List PredicateSlot)
 predicateSlotIndexFront : PredicateSlotIndex -> Int
 predicateSlotIndexInsert : String -> List PredicateSlot -> PredicateSlotIndex -> PredicateSlotIndex
@@ -26,7 +29,9 @@ predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunS
 predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
 refBindingId : ModuleCtx -> String -> NameRef -> Int
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+setFunConstraintDeclared : ModuleCells -> List (String, CDeclaredPrefix) -> Unit
 setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit
+setMethodPredicateSlots : ModuleCells -> List (String, List MethodPredicateSlot) -> Unit
 siteFor : ModuleCtx -> SiteCtx
 slotCarriesArgs : PredicateSlot -> Bool
 unmaskedRows : Map String Unit -> Int -> List (String, List PredicateSlot) -> (List (String, List PredicateSlot), Int)

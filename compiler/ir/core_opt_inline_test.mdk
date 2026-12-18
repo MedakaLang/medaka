@@ -571,12 +571,13 @@ useDiv a b = match big a b
 main = useDiv 7 2
 """)
 
-test "P4: a callee whose two leaves select one arm keeps its call" =
-  expectKept
+test "P4: a callee whose two leaves select one small arm is inlined, the arm copied" =
+  expectCase
     "(CDecision (CApp (CVar \"both\" AGlobal) ((CVar \"a\" AGlobal) (CVar \"b\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "(CIf (CBinPrim \"==\" (CVar \"b\" AGlobal) (CLit (LInt 0)) \"Int\") (CBlock (CSExpr (CVar \"a\" AGlobal))) (CBlock (CSExpr (CVar \"b\" AGlobal))))"
     "2"
     (passCase
-      inlineSmallCalls
+      inlineThenSimplify
       "useDiv"
       """
 data Opt = Non | Som Int
@@ -588,6 +589,53 @@ useDiv a b = match both a b
   Non => 0
 main = useDiv 7 2
 """)
+
+-- The multi-clause callee the next tests share: one tested parameter, an
+-- untested one, and every constructor of `Org`.
+originSource : String -> String
+originSource clauses =
+  """
+data Org = Unres | Bltn | Modu Int
+data Opt = Non | Som Int
+origin : Org -> Int -> Opt
+\{clauses}
+useO : Org -> Int -> Int
+useO o k = match origin o k
+  Som q => q
+  Non => 7
+main = useO (Modu 3) 4 + useO Unres 4
+"""
+
+test "P4: a multi-clause callee is inlined as one decision and reduced" =
+  expectCase
+    "(CDecision (CApp (CVar \"origin\" AGlobal) ((CVar \"o\" AGlobal) (CVar \"k\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 7)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "(CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Unres\") () (CBlock (CSExpr (CLit (LInt 7))))) (arm (PCon \"Bltn\") () (CBlock (CSExpr (CVar \"k\" AGlobal)))) (arm (PCon \"Modu\" (PVar \"m$inl0\")) () (CBlock (CSLet false (PVar \"q\") (CBinPrim \"+\" (CVar \"m$inl0\" AGlobal) (CVar \"k\" AGlobal) \"Int\")) (CSExpr (CVar \"q\" AGlobal))))) (CTSwitch ((CTBranch (HCon \"Unres\" 0) (CTLeaf 0)) (CTBranch (HCon \"Bltn\" 0) (CTLeaf 1)) (CTBranch (HCon \"Modu\" 1) (CTLeaf 2))) CTFail))"
+    "14"
+    (passCase
+      inlineThenSimplify
+      "useO"
+      (originSource
+        "origin Unres _ = Non\norigin Bltn n = Som n\norigin (Modu m) n = Som (m + n)"))
+
+test "a multi-clause callee whose guard can fail keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"origin\" AGlobal) ((CVar \"o\" AGlobal) (CVar \"k\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 7)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "14"
+    (passCase
+      inlineThenSimplify
+      "useO"
+      (originSource
+        "origin (Modu m) n | m > 0 = Som (m + n)\norigin Bltn n = Som n\norigin _ _ = Non"))
+
+test "a multi-clause callee that tests a literal keeps its call" =
+  expectKept
+    "(CDecision (CApp (CVar \"origin\" AGlobal) ((CVar \"o\" AGlobal) (CVar \"k\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 7)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "11"
+    (passCase
+      inlineThenSimplify
+      "useO"
+      (originSource
+        "origin _ 0 = Non\norigin Unres _ = Non\norigin o n = Som n"))
 
 test "P4: an outer arm with a guard keeps the call" =
   expectKept
@@ -688,11 +736,108 @@ f n = big n
 main = f 2
 """
 
+-- A specialized worker keeps its dictionary parameter but reads it nowhere.
+test "a constrained function that reads no dictionary is inlined" =
+  expectCase
+    "(CApp (CDict \"totalWith\" ((RKey \"core::Num|Int|\"))) ((CVar \"n\" AGlobal) (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
+    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact true)))"
+    "5"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+sumWith : (Int -> Int) -> List Int -> Int
+sumWith _ [] = 0
+sumWith g (x :: xs) = g x + sumWith g xs
+totalWith : Num a => a -> (Int -> Int) -> List Int -> Int
+totalWith x g xs = sumWith g xs
+f : Int -> Int
+f n = totalWith n (x => x + n) [1, 2]
+main = f 1
+""")
+
+test "a constrained function that reads its dictionary keeps its call" =
+  expectKept
+    "(CApp (CDict \"lift\" ((RKey \"core::Num|Int|\"))) ((CVar \"n\" AGlobal)) CallExact true)"
+    "2"
+    (passCase
+      inlineSmallCalls
+      "f"
+      """
+lift : Num a => Int -> a
+lift n = fromInt n
+f : Int -> Int
+f n = lift n
+main = f 2
+""")
+
+test "P7: a call passing a lambda on to a loop is inlined" =
+  expectCase
+    "(CApp (CVar \"total\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
+    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "6"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+sumWith : (Int -> Int) -> List Int -> Int
+sumWith _ [] = 0
+sumWith g (x :: xs) = g x + sumWith g xs
+total : (Int -> Int) -> List Int -> Int
+total g xs = sumWith g xs + 1
+f : Int -> Int
+f n = total (x => x + n) [1, 2]
+main = f 1
+""")
+
+-- Inlining would save one indirect call, which clang can take as well.
+test "P7: a call passing a lambda the body only calls keeps its call" =
+  expectKept
+    "(CApp (CVar \"twiceWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 2)) \"Int\")) (CVar \"n\" AGlobal)) CallExact true)"
+    "7"
+    (passCase
+      inlineThenSimplify
+      "f"
+      """
+twiceWith : (Int -> Int) -> Int -> Int
+twiceWith g n = g (g n)
+f : Int -> Int
+f n = twiceWith (x => x + 2) n
+main = f 3
+""")
+
 test "an entry over the node budget keeps its call" =
   expectKept
     "(CApp (CMethod \"big\" \"passcase::Big\" 1 (RKey \"passcase::Big|Int|\") () ()) ((CVar \"n\" AGlobal)) CallExact true)"
     "80"
     (passCase inlineThenSimplify "f" srcBig)
+
+srcClauses : String
+srcClauses =
+  """
+data Opt = Non | Som Int
+data Sh = Cir Int | Sq Int | Tri
+interface Pick a where
+  pick : a -> Opt
+impl Pick Sh where
+  pick (Cir r) = Som r
+  pick Tri = Non
+  pick _ = Som 9
+f : Sh -> Int
+f s = match pick s
+  Som q => q
+  Non => 0
+main = f (Cir 4) + f Tri + f (Sq 1)
+"""
+
+-- One entry per clause: the entries become one decision in clause order, so the
+-- wildcard clause takes only what the clauses above it leave.
+test "P4: an impl method's clause entries are inlined as one decision" =
+  expectCase
+    "(CDecision (CApp (CMethod \"pick\" \"passcase::Pick\" 1 (RKey \"passcase::Pick|passcase.Sh|\") () ()) ((CVar \"s\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
+    "(CDecision (CVar \"s\" AGlobal) ((arm (PCon \"Cir\" (PVar \"r$inl0\")) () (CBlock (CSExpr (CVar \"r$inl0\" AGlobal)))) (arm (PCon \"Tri\") () (CBlock (CSExpr (CLit (LInt 0))))) (arm PWild () (CBlock (CSExpr (CLit (LInt 9)))))) (CTSwitch ((CTBranch (HCon \"Cir\" 1) (CTLeaf 0)) (CTBranch (HCon \"Tri\" 0) (CTLeaf 1))) (CTLeaf 2)))"
+    "13"
+    (passCase inlineThenSimplify "f" srcClauses)
 
 srcParam : String
 srcParam =

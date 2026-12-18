@@ -215,10 +215,11 @@ long long mdk_static_cell_bytes(const void *address) {
   return bytes;
 }
 
-/* Initial heap to pre-expand, in bytes, for the COMPILER/CLI only: the stage-B
- * provenance object (test/build_native_medaka.sh) defines this for ./medaka. Every
- * other link (user programs, the emitter, the seed) keeps the weak 0, so none of
- * them pre-expand the heap. An explicit GC_INITIAL_HEAP_SIZE in the environment wins. */
+/* Initial heap to pre-expand, in bytes, for the compiler's own binaries only:
+ * test/build_native_medaka.sh links a definition into ./medaka (the stage-B
+ * provenance object) and into ./medaka_emitter (stage A). Every other link (user
+ * programs, the seed) keeps the weak 0, so none of them pre-expand the heap. An
+ * explicit GC_INITIAL_HEAP_SIZE in the environment wins. */
 __attribute__((weak)) const long long mdk_gc_initial_heap_bytes = 0;
 
 /* Initialize Boehm once before main().  This runtime owns `int main` (bottom of

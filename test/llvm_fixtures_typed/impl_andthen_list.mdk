@@ -16,4 +16,10 @@ sumList : List Int -> Int
 sumList [] = 0
 sumList (x :: xs) = x + sumList xs
 
-main = sumList (andThen [1, 2] (x => [x, x + 100]))
+-- Called through a wrapper the optimizer may not copy, so `andThen` stays a
+-- method call and is not replaced by a copy specialized on the lambda.
+@noinline
+bindAll : List Int -> (Int -> List Int) -> List Int
+bindAll xs g = andThen xs g
+
+main = sumList (bindAll [1, 2] (x => [x, x + 100]))

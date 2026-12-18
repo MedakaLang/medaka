@@ -895,8 +895,49 @@ test "R7: three results select three arms" =
           (name "Hi")
           (CIf (name "c2") (name "Lo") (name "Mid")))))
 
-test "R7: two results selecting one arm keep the decision" =
-  let e = optionDecision (CIf (name "c") (some (name "a")) (some (name "b")))
+test "R7: two results selecting one small arm take a copy each" =
+  expectEqual
+    (sexpOf (CIf (name "c") (res (name "a")) (res (name "b"))))
+    (simplified
+      (optionDecision (CIf (name "c") (some (name "a")) (some (name "b")))))
+
+test "R7: an arm over the copy budget selected twice keeps the decision" =
+  let big = mkApp (name "f") (map (_ => name "x") [1..=60])
+  let e =
+    CDecision
+      (CIf (name "c") (some (name "a")) (some (name "b")))
+      [someArm (pvar "x") big, noneArm (CLit (LInt 0))]
+      optionTree
+  expectEqual (sexpOf e) (simplified e)
+
+-- ── R10: a let read once, as the scrutinee ──────────────────────────────────
+
+test "R10: a let read only as the next decision's scrutinee moves into it" =
+  expectEqual
+    (sexpOf (CBlock [CSExpr (optionDecision (mkApp (name "g") [name "x"]))]))
+    (simplified
+      (CBlock [
+        CSLet False (pvar "t") (mkApp (name "g") [name "x"]),
+        CSExpr (optionDecision (name "t")),
+      ]))
+
+test "R10: a let an arm also reads stays" =
+  let e = CBlock [
+    CSLet False (pvar "t") (mkApp (name "g") [name "x"]),
+    CSExpr
+      (CDecision
+        (name "t")
+        [someArm (pvar "y") (name "y"), noneArm (name "t")]
+        optionTree),
+  ]
+  expectEqual (sexpOf e) (simplified e)
+
+test "R10: a statement between the let and the decision keeps the let" =
+  let e = CBlock [
+    CSLet False (pvar "t") (mkApp (name "g") [name "x"]),
+    CSExpr (mkApp (name "h") [name "x"]),
+    CSExpr (optionDecision (name "t")),
+  ]
   expectEqual (sexpOf e) (simplified e)
 
 test "R7: a result that is not a known constructor keeps the decision" =
@@ -1107,9 +1148,10 @@ f n =
 main = f 4
 """)
 
-test "R6 source: a lambda read other than as a call head keeps its let" =
-  expectKept
+test "R6 source: a lambda read once as an argument moves to its read" =
+  expectCase
     "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\"))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"twice\" AGlobal) ((CVar \"g$passcase$0$lb\" AGlobal) (CVar \"n\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "(CBlock (CSExpr (CBinPrim \"+\" (CApp (CVar \"twice\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) (CVar \"n\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
     "7"
     (passCase
       simplify
@@ -1121,6 +1163,43 @@ f : Int -> Int
 f n =
   let g : Int -> Int = x => x + 1
   twice g n + 1
+main = f 4
+""")
+
+-- Moved into the inner lambda, it would be built at every call of that lambda.
+test "R6 source: a lambda read once inside another lambda keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\"))) (CSLet false (PVar \"k$passcase$1$lb\") (CLam ((PVar \"m\")) (CApp (CVar \"twice\" AGlobal) ((CVar \"g$passcase$0$lb\" AGlobal) (CVar \"m\" AGlobal)) CallExact true))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"k$passcase$1$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) (CApp (CVar \"k$passcase$1$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) \"Int\")))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+twice : (Int -> Int) -> Int -> Int
+twice h x = h (h x)
+f : Int -> Int
+f n =
+  let g : Int -> Int = x => x + 1
+  let k : Int -> Int = m => twice g m
+  k n + k n
+main = f 4
+""")
+
+-- Read twice, it would be built twice.
+test "R6 source: a lambda read twice as an argument keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\"))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"twice\" AGlobal) ((CVar \"g$passcase$0$lb\" AGlobal) (CVar \"n\" AGlobal)) CallExact false) (CApp (CVar \"twice\" AGlobal) ((CVar \"g$passcase$0$lb\" AGlobal) (CVar \"n\" AGlobal)) CallExact false) \"Int\")))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+twice : (Int -> Int) -> Int -> Int
+twice h x = h (h x)
+f : Int -> Int
+f n =
+  let g : Int -> Int = x => x + 1
+  twice g n + twice g n
 main = f 4
 """)
 
@@ -1288,10 +1367,37 @@ main = f 4
 """)
 
 -- The field is evaluated where `b` is bound; an arm that read it again would
--- tick the counter twice and not read 15.
+-- tick the counter twice and not read 15.  The assignment between the `let` and
+-- the decision keeps R10 out.
 test "R8 source: an arm reading a field that is not an atom keeps the decision" =
   expectKept
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 0)) \"Int\")) CallDynamic false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
+    "15"
+    (passCase
+      simplify
+      "f"
+      """
+data Cell = Cell Int
+tick : Ref Int -> Int -> Int
+tick r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let b = Cell (tick r 1)
+  r := !r + 0
+  match b
+    Cell v => v * 5 + !r * 10
+main = f 4
+""")
+
+-- With nothing between them, R10 moves the constructor into the decision and R5
+-- binds its field where it was computed.
+test "R10 source: a let read only as the scrutinee is matched where it is built" =
+  expectCase
     "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"v\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\")))))"
     "15"
     (passCase
       simplify

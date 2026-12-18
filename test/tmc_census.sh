@@ -33,6 +33,9 @@
 #     An unannotated polymorphic builder carries a `$dict` param ONLY here, which
 #     is how TMC once silently declined on every such builder while this census
 #     stayed green (archive/design/WASM-TMC-GAP-DESIGN.md).
+#     The LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
+#     emitter uses (`PassConfig.jitted`: no static-argument copies), so both
+#     backends decide TMC over the same Core.
 #
 # COVERAGE PINS: a fixture may declare `-- EXPECT-TMC: fn1 fn2 …` in its header.
 # Every pinned fn must appear (any mode) in BOTH backends' SHIPPING sets, else
@@ -121,13 +124,13 @@ run_arm() {
   be="$1"; kind="$2"; name="$3"; fx="$4"
   if [ "$kind" = G ]; then
     if [ "$be" = llvm ]; then
-      emit_to llvm "$name" "$EMITTER" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
+      emit_to llvm "$name" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     else
       emit_to wasm "$name" "$WASM_MODS" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     fi
   elif [ "$be" = llvm ]; then
     emit_to llvm "$name" "$LLVM_ONE" "$fx"
-    emit_to llvm "$name.ship" "$EMITTER" "$RUNTIME" "$CORE" "$fx"
+    emit_to llvm "$name.ship" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$fx"
   else
     emit_to wasm "$name" "$WASM_ONE" "$fx"
     emit_to wasm "$name.ship" "$WASM_MODS" "$RUNTIME" "$CORE" "$fx"

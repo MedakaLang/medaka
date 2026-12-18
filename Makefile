@@ -260,7 +260,8 @@ inlang-ir-core-ir-lower-test:
 inlang-ir-core-pass-test:
 	./medaka test compiler/ir/core_pass_test.mdk
 
-## Core optimization tests cover trivial-call unfolding and dictionary specialization.
+## Core optimization tests cover trivial-call unfolding, static-argument copies
+## and dictionary specialization.
 ## No entry imports these siblings.
 inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk
@@ -269,6 +270,7 @@ inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_lift_test.mdk
 	./medaka test compiler/ir/core_opt_static_test.mdk
 	./medaka test compiler/ir/core_opt_devirt_test.mdk
+	./medaka test compiler/ir/core_opt_static_args_test.mdk
 	./medaka test compiler/ir/core_specialize_test.mdk
 
 ## The Core IR lint fires each rule on a bad program and stays silent on its good

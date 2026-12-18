@@ -1249,10 +1249,17 @@ else
   # Elapsed seconds are logged for the link on both paths (and for stage B's
   # below), so "which codegen path did this build take, and what did it cost"
   # is answerable from any build log without re-running anything.
+  # The emitter's initial GC heap (runtime/medaka_emitter_heap.c says why), a plain
+  # object beside the LTO unit like stage B's provenance object. It is a runtime
+  # source, so FP_FULL covers it: changing it relinks a warm tree's emitter.
+  HEAP_O="$WORK/emitter_heap.o"
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
+    echo "FAIL (clang emitter_heap.c): $(cat "$WORK/heap.err")"; exit 1
+  fi
   LINK_A_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage A: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $EMITTER ..."
-    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err"; then
+    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err" "$HEAP_O"; then
       rm -f "$EMIT_NEW"
       echo "FAIL ($PCG_MODE codegen, fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1262,7 +1269,7 @@ else
     # "which codegen path did this build take" is only answerable from a log when
     # the answer happens to be "thinlto".
     echo "stage A: plain clang ${EMITTER_OPT:--O2} link (parallel codegen disabled or its LLVM tools not found) -> $EMITTER ..."
-    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
+    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" "$HEAP_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
       rm -f "$EMIT_NEW"
       echo "FAIL (clang fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1382,7 +1389,8 @@ else
   # The fourth line is the compiler-only GC heap pre-expansion (runtime/medaka_rt.c
   # mdk_gc_init). 128 MiB: measured on this box, the trivial `check` and parser.mdk
   # `check` CPU drop ~20-30% at 128M-256M, while 16M-32M leave most of it behind.
-  # Only ./medaka carries this; user programs and the emitter stay at the weak 0.
+  # ./medaka_emitter links the same value from runtime/medaka_emitter_heap.c;
+  # user programs stay at the weak 0.
   printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n' \
     "$FP_COMPILER" "$BUILD_COMMIT" "$BUILD_DATE" > "$PROV_C"
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then

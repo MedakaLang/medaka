@@ -31,7 +31,10 @@ import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.build_vm_runtime.{linkVmRuntime}
+import driver.build_vm_runtime.{
+  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive
+}
+import driver.cc_version.{ccVersion, ccVersionText}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -639,7 +642,10 @@ cleanupTempDir dir = match listDir dir
 -- swept — the age gate IS the concurrency guard.  The predicate is evaluated by
 -- `find -mmin +360`, atomic w.r.t. the filesystem and supported by BOTH GNU find
 -- (Linux) and BSD find (macOS), so no "now" primitive is needed and the module
--- stays self-contained.
+-- stays self-contained.  The root is listed in-process and `find` is handed
+-- only the `medaka_build_*` entries, and is not run when there are none: a
+-- scratch root other tools share can hold tens of thousands of entries, and
+-- `find` stats every one of them (~155 ms of CPU per build at 58,000).
 --
 -- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
 -- `find` absent, a foreign user's dir we cannot remove, a dir another process
@@ -665,25 +671,20 @@ sweepEachRoot (r :: rest) =
   sweepRoot r
   sweepEachRoot rest
 
+-- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
+-- so the sweep never follows one out of the root.
 sweepRoot : String -> <IO> Unit
-sweepRoot root =
-  let findArgs = [
-    "-H",
-    root,
-    "-mindepth",
-    "1",
-    "-maxdepth",
-    "1",
-    "-type",
-    "d",
-    "-name",
-    "medaka_build_*",
-    "-mmin",
-    "+360",
-  ]
-  match runCommand "find" findArgs
-    Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
-    Err _ => ()
+sweepRoot root = match listDir root
+  Err _ => ()
+  Ok names => match filter (startsWith "medaka_build_") names
+    [] => ()
+    built =>
+      let findArgs =
+        map (joinPath root) built
+          ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
+      match runCommand "find" findArgs
+        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Err _ => ()
 
 sweepEachStale : List String -> <IO> Unit
 sweepEachStale [] = ()
@@ -867,7 +868,7 @@ detectLto : String -> <IO> Option (List String)
 detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
-  else match runCommand cc ["--version"]
+  else match ccVersion cc
     Ok (0, out, _) => if contains "clang" out then ltoLinker cc else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
@@ -1142,7 +1143,7 @@ runBuildNativeIn paths tmpDir options frontGate =
 -- before the library probes (`linkInputsOf`), which run the same compiler: a
 -- missing tool is not the library's fault.
 probeClang : String -> <IO> Option Unit
-probeClang cc = match runCommand cc ["--version"]
+probeClang cc = match ccVersion cc
   -- fail-open-by-design: any non-clean version check reports "missing"
   -- (None), same as a spawn failure, so the caller shows clangMissingError.
   Ok (0, _, _) => Some ()
@@ -2060,7 +2061,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 -- without a compiler-source edit alongside it.  What we hash, exactly and only:
 -- the cc name, `cc --version`, the full compile flag list (opt level + -pthread
 -- + gcSectionsCflags + detectGC's cflags + -flto=thin when on), and the
--- contents of medaka_rt.c and medaka_abi.h.
+-- contents of medaka_rt.c, medaka_abi.h and medaka_runtime.h.
 --
 -- ⚠️ KNOWN GAPS in that key — it is NOT a complete function of everything the
 -- object depends on.  Inputs
@@ -2087,9 +2088,9 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 --
 -- ⚠️ FAIL-OPEN, ALWAYS.  Every failure path here ends in either "" (the caller
 -- compiles medaka_rt.c inline exactly as before) or a fresh compile over the bad
--- entry.  No cache problem — unset HOME, unwritable cache dir, missing
--- sha256sum, a failed mv, a truncated object (rtObjUsable) — may ever fail a
--- build that would otherwise succeed.
+-- entry.  No cache problem — unset HOME, unwritable cache dir, an unreadable
+-- runtime source, a failed mv, a truncated object (rtObjUsable) — may ever fail
+-- a build that would otherwise succeed.
 --
 -- Escape hatches: MEDAKA_NO_OBJ_CACHE (any non-empty value) disables it;
 -- MEDAKA_CACHE_DIR relocates it; an explicit MEDAKA_RT_OBJ still wins outright,
@@ -2114,63 +2115,34 @@ objCacheDir _ =
         (getEnv "XDG_CACHE_HOME")
         (getEnv "HOME"))
 
--- A missing SHA implementation or unreadable input disables object-cache reuse.
-rtObjCacheKey : String ->
-  String ->
-  String ->
-  List String ->
-  String ->
-  <IO> String
-rtObjCacheKey cc rtC optFlag rtCflags tmpDir =
-  let flagsPath = joinPath tmpDir "rtobj_flags"
-  let flagsText =
-    joinWith " " ([optFlag, "-pthread"] ++ gcSectionsCflags ++ rtCflags) ++ "\n"
-  match writeFile flagsPath flagsText
-    Err _ => ""
-    Ok _ =>
-      let header = joinPath (dirOf rtC) "medaka_abi.h"
-      let runtimeHeader = joinPath (dirOf rtC) "medaka_runtime.h"
-      let inputPath = joinPath tmpDir "rtobj_inputs"
-      let script = stringConcat [
-        "{ printf '%s\\n' \"$1\"; \"$1\" --version 2>/dev/null; ",
-        "cat \"$2\" \"$3\" \"$4\" \"$5\"; } > \"$6\" || exit 1; ",
-        "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$6\"; ",
-        "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 \"$6\"; ",
-        "else exit 1; fi",
-      ]
-      let hashResult = runCommand "sh" [
-        "-c",
-        script,
-        "sh",
-        cc,
-        flagsPath,
-        rtC,
-        header,
-        runtimeHeader,
-        inputPath,
-      ]
-      match hashResult
-        -- fail-open-by-design: "" on any failure, per cachedRtObj's contract
-        -- above (caller skips the cache entirely on a miss).
-        Ok (0, out, _) => match words out
-          key :: _ => key
-          [] => ""
-        _ => ""
+-- An unreadable input disables object-cache reuse.  A compiler that cannot
+-- report its version is keyed by its name alone.
+rtObjCacheKey : String -> String -> String -> List String -> <IO> String
+rtObjCacheKey cc rtC optFlag rtCflags =
+  let flags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ rtCflags
+  let version = resultOr "" (ccVersionText cc)
+  resultOr
+    ""
+    (inputDigest (debug (cc, version, flags)) (dirOf rtC) [
+      baseOf rtC,
+      "medaka_abi.h",
+      "medaka_runtime.h",
+    ])
 
 -- Resolve the cached runtime object, populating the cache on a miss.  Returns
 -- the object path, or "" meaning "no cached object — compile the .c inline".
-cachedRtObj : String -> String -> String -> List String -> String -> <IO> String
-cachedRtObj cc rtC optFlag rtCflags tmpDir =
+cachedRtObj : String -> String -> String -> List String -> <IO> String
+cachedRtObj cc rtC optFlag rtCflags =
   let dir = objCacheDir ()
   if dir == "" then
     ""
   else
-    let key = rtObjCacheKey cc rtC optFlag rtCflags tmpDir
+    let key = rtObjCacheKey cc rtC optFlag rtCflags
     if key == "" then
       ""
     else
       let objPath = joinPath dir "rt-\{key}.o"
-      let hit = if fileExists objPath then rtObjUsable cc objPath else False
+      let hit = if fileExists objPath then rtObjUsable objPath else False
       if hit then
         -- Refresh the entry's mtime on every hit (best-effort; a failed touch
         -- costs nothing) so `sweepStaleObjCacheEntries` below ages out only
@@ -2178,7 +2150,7 @@ cachedRtObj cc rtC optFlag rtCflags tmpDir =
         -- every build.
         bestEffort
           "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
-          (runCommand "touch" [objPath])
+          (runCommand "touch" [objPath, rtObjDigestPath objPath])
         objPath
       else
         populateRtObj cc rtC optFlag rtCflags dir objPath
@@ -2188,36 +2160,34 @@ cachedRtObj cc rtC optFlag rtCflags tmpDir =
 -- power loss mid-writeback — but if that happens the object still EXISTS at the
 -- expected path, and the next build fails with `undefined reference to 'main'`,
 -- an error pointing nowhere near the cache and with no self-repair.
--- medaka_rt.c owns `int main` (see its bottom), so an object that does not
--- define it is not a usable runtime object whatever its size — which makes the
--- symbol a sharper check than a size floor a truncated object could still pass.
---
--- ⚠️ FAIL-OPEN IN BOTH DIRECTIONS, and the two directions differ deliberately:
---   * no `nm` on the box            -> ACCEPT.  Rejecting would silently disable
---     the cache everywhere nm is absent — a far bigger regression than the narrow
---     corruption case this guards.
---   * `nm` runs but cannot read the object, or reads it and finds no `main`
---                                   -> REJECT.  The caller then repopulates over
---     it (mktemp + `mv -f`), so a corrupted entry SELF-REPAIRS rather than
---     needing a manual clear.
--- Matches both `T main` (ELF) and `T _main` (Mach-O's leading underscore), per
--- [B-DUAL-PLATFORM].  Under detectLto the entry is ThinLTO bitcode, which GNU
--- nm reads only with the LLVM gold plugin installed, so the compiler's own
--- llvm-nm is preferred when `cc -print-prog-name` names one that exists.
-rtObjUsable : String -> String -> <IO> Bool
-rtObjUsable cc objPath =
-  let script = stringConcat [
-    "n=$(\"$1\" -print-prog-name=llvm-nm 2>/dev/null)\n",
-    "case \"$n\" in /*) [ -x \"$n\" ] || n=nm ;; *) n=nm ;; esac\n",
-    "command -v \"$n\" >/dev/null 2>&1 || exit 0\n",
-    "syms=$(\"$n\" \"$2\" 2>/dev/null) || exit 1\n",
-    "printf '%s\\n' \"$syms\" | grep -qE ' T _?main$'\n",
-  ]
-  match runCommand "sh" ["-c", script, "sh", cc, objPath]
-    -- fail-open-by-design: FAIL-OPEN IN BOTH DIRECTIONS, per the comment
-    -- above (no `nm` -> accept; `nm` finds no `main` -> reject+self-repair).
-    Ok (0, _, _) => True
-    _ => False
+-- `populateRtObj` therefore writes the object's SHA-256 beside it, after the
+-- object is in place, and a hit is an object whose bytes still hash to it.  A
+-- missing, unreadable or different digest rejects the entry, and the caller
+-- repopulates over it (mktemp + `mv -f`), so a corrupted entry self-repairs
+-- rather than needing a manual clear.  The check reads the file in-process, so
+-- it needs no tool on the box and is the same on every platform.
+rtObjUsable : String -> <IO> Bool
+rtObjUsable objPath = match (
+  fileDigest objPath,
+  readFile (rtObjDigestPath objPath),
+)
+  (Ok actual, Ok recorded) => actual == trimAscii recorded
+  -- fail-open-by-design: an entry that cannot be verified is recompiled.
+  _ => False
+
+-- Where an object's recorded digest lives.
+rtObjDigestPath : String -> String
+rtObjDigestPath objPath = objPath ++ ".sha256"
+
+-- Records a freshly placed object's digest; an object left without one is
+-- recompiled by the next build, so a failure here costs only that compile.
+recordRtObjDigest : String -> <IO> Unit
+recordRtObjDigest objPath = match fileDigest objPath
+  Ok digest =>
+    bestEffort
+      "recording the cache entry's digest; without one the next build recompiles the entry"
+      (writeFile (rtObjDigestPath objPath) (digest ++ "\n"))
+  Err _ => ()
 
 -- Cache MISS: compile medaka_rt.c with EXACTLY the flags clangLinkGo would have
 -- applied to it inline (and exactly the flags emitRtObj uses — the same one
@@ -2258,6 +2228,7 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
                 -- as the shell build cache's cache_put -> cache_evict, and
                 -- best-effort like sweepStaleTempDirs: a population that just
                 -- succeeded must never be failed by a sweep of OTHER entries.
+                recordRtObjDigest objPath
                 sweepStaleObjCacheEntries dir
                 objPath
               _ =>
@@ -2286,15 +2257,16 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
 -- wrong shape the moment a second class with different size/cardinality
 -- shares the directory.
 --
--- The sweep is nonetheless restricted to `rt-*.o`, this cache's own entry
--- names, because MEDAKA_CACHE_DIR is a user-supplied path: a user may point
--- it at a directory that holds things medaka did not create, and deleting
--- those would be silent data loss no build has any business causing. A
--- future entry class adds its own pattern here; that is a deliberately
--- larger obligation than a shape-agnostic sweep, and the smaller one is not
--- available to a cache that does not own its directory.
--- `cachedRtObj` refreshes an entry's mtime on every HIT, so this can never
--- sweep a file this box is still actually using.
+-- The sweep is nonetheless restricted to this cache's own entry names
+-- (`rt-*.o` with its `.sha256`, and the `vm-*.a`, `process-*.a` and
+-- `stdio-*.a` archives of driver/build_vm_runtime.mdk), because
+-- MEDAKA_CACHE_DIR is a user-supplied path: a user may point it at a directory
+-- that holds things medaka did not create, and deleting those would be silent
+-- data loss no build has any business causing. A future entry class adds its own pattern here; that is a
+-- deliberately larger obligation than a shape-agnostic sweep, and the smaller
+-- one is not available to a cache that does not own its directory.
+-- Every reader refreshes an entry's mtime on a HIT, so this can never sweep a
+-- file this box is still actually using.
 --
 -- Same concurrency reasoning as sweepStaleTempDirs (age is the guard: a
 -- write in progress has a fresh mtime and is never swept), and the same
@@ -2305,8 +2277,9 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
 sweepStaleObjCacheEntries : String -> <IO> Unit
 sweepStaleObjCacheEntries dir =
   let findArgs = [
-    dir, "-maxdepth", "1", "-type", "f", "-name", "rt-*.o", "-mtime", "+30",
-    "-delete"
+    dir, "-maxdepth", "1", "-type", "f", "(", "-name", "rt-*.o", "-o", "-name",
+    "rt-*.o.sha256", "-o", "-name", "vm-*.a", "-o", "-name", "process-*.a",
+    "-o", "-name", "stdio-*.a", ")", "-mtime", "+30", "-delete"
   ]
   match runCommand "find" findArgs
     Ok _ => ()
@@ -2385,7 +2358,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         if rtObjEnv /= "" && fileExists rtObjEnv then
           rtObjEnv
         else
-          cachedRtObj cc rtC optFlag (gcCflags ++ ltoCflags lto) tmpDir
+          cachedRtObj cc rtC optFlag (gcCflags ++ ltoCflags lto)
       let rtInput = if rtCached == "" then rtC else rtCached
       let tRtObj = now ()
       emitPhase
@@ -2409,15 +2382,24 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- prelude functions into user code without LTO.  Proven output-identical
       -- inline-vs-prebuilt by test/diff_compiler_prelude_obj.sh.
       let preludeObj = preludeObjOf ()
+      let unitFlags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags
+      let cacheDir = objCacheDir ()
       let runtimeInputs = do
-        process <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "process"
-        stdio <- archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir "stdio"
-        vm <- linkVmRuntime
+        process <- runtimeUnitArchive
           cc
           (dirOf rtC)
-          ([optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags)
-          (objCacheDir ())
+          "process"
+          unitFlags
+          cacheDir
           tmpDir
+        stdio <- runtimeUnitArchive
+          cc
+          (dirOf rtC)
+          "stdio"
+          unitFlags
+          cacheDir
+          tmpDir
+        vm <- linkVmRuntime cc (dirOf rtC) unitFlags cacheDir tmpDir
         -- A linker reads archives left to right, and the VM's extern
         -- adapters call into the process runtime.
         Ok (vm ++ [process, stdio])
@@ -2461,33 +2443,6 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       match ccRes
         Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
         Ok _ => buildOk "built \{inputAbs} -> \{outPath}"
-
--- Only a strong process API reference extracts a process archive member, and
--- likewise a stdio API reference for the stdio member. The runtime's
--- weak startup hook then initializes it before Medaka code; unrelated programs
--- retain neither the worker nor its queue. Keep the member native so the system
--- archiver needs no LLVM bitcode plugin, including on installed toolchains.
-archiveRuntimeUnit : String ->
-  String ->
-  String ->
-  List String ->
-  String ->
-  String ->
-  <IO> Result String String
-archiveRuntimeUnit cc rtC optFlag gcCflags tmpDir unit =
-  let unitC = joinPath (dirOf rtC) "medaka_\{unit}.c"
-  let unitObj = joinPath tmpDir "\{unit}.o"
-  let unitLib = joinPath tmpDir "\{unit}.a"
-  let args =
-    [optFlag, "-pthread"]
-      ++ gcSectionsCflags
-      ++ gcCflags
-      ++ ["-c", unitC, "-o", unitObj]
-  do
-    _ <- runCommandOk cc args
-    match runCommandOk "ar" ["rcs", unitLib, unitObj]
-      Ok _ => Ok unitLib
-      Err _ => Ok unitObj
 
 -- A link against libgc.a that fails is retried once against the shared library,
 -- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO

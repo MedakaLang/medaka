@@ -1,11 +1,12 @@
 # META
-source_lines=123
+source_lines=201
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText, joinPath, chopExt}
 import io.{runCommandOk}
+import driver.cc_version.{ccVersionText}
 import crypto.sha256_fast.{sha256Fast}
-import bytes.{encodeUtf8}
+import bytes.{encodeUtf8, fromArray}
 import hex as Hex
 import list.{sort}
 import string.{endsWith, lines, trimAscii}
@@ -24,6 +25,23 @@ inputText directory (name :: rest) = do
   tail <- inputText directory rest
   Ok "\{name}:\{display (stringLength content)}:\{content}\{tail}"
 
+-- The hex SHA-256 of `prefix` followed by each named file of `directory`,
+-- framed by name and length.
+export
+inputDigest : String -> String -> List String -> <IO> Result String String
+inputDigest prefix directory names = do
+  sources <- inputText directory names
+  Ok (Hex.encode (sha256Fast (encodeUtf8 (prefix ++ sources))))
+
+-- The hex SHA-256 of a file's bytes.
+export
+fileDigest : String -> <IO> Result String String
+fileDigest path = do
+  octets <- readFileBytes path
+  match fromArray octets
+    Some bytes => Ok (Hex.encode (sha256Fast bytes))
+    None => Err "\{path}: a read byte is outside 0..255"
+
 cacheKey : String -> String -> List String -> <IO> Result String String
 cacheKey cc runtime flags = do
   let directory = joinPath runtime "vm"
@@ -31,12 +49,10 @@ cacheKey cc runtime flags = do
   sources <- inputText
     directory
     (sort (filter (name => endsWith ".c" name || endsWith ".h" name) files))
-  headers <- inputText runtime ["medaka_abi.h", "medaka_runtime.h"]
-  (version, _) <- runCommandOk cc ["--version"]
-  Ok
-    (Hex.encode
-      (sha256Fast
-        (encodeUtf8 (debug (cc, version, flags) ++ sources ++ headers))))
+  version <- ccVersionText cc
+  inputDigest (debug (cc, version, flags) ++ sources) runtime [
+    "medaka_abi.h", "medaka_runtime.h"
+  ]
 
 objectName : String -> String
 objectName source = "vm_" ++ chopExt source ++ ".o"
@@ -67,10 +83,12 @@ archiveMember name =
     && name /= "__.SYMDEF_64 SORTED"
 
 archiveValid : String -> List String -> <IO> Bool
-archiveValid path sources = match runCommandOk "ar" ["t", path]
+archiveValid path sources = archiveHolds path (map objectName sources)
+
+archiveHolds : String -> List String -> <IO> Bool
+archiveHolds path members = match runCommandOk "ar" ["t", path]
   Ok (output, _) =>
-    sort (filter archiveMember (map trimAscii (lines output)))
-      == sort (map objectName sources)
+    sort (filter archiveMember (map trimAscii (lines output))) == sort members
   Err _ => False
 
 publishArchive : String -> String -> String -> <IO> String
@@ -90,6 +108,14 @@ publishArchive directory destination archive =
           (removeFile path)
         Err reason
   resultOr archive publish
+
+-- A hit refreshes the entry's mtime, so the build cache's age sweep keeps it.
+reused : String -> <IO> String
+reused path =
+  bestEffort
+    "a stale mtime only lets the entry age out early; the next build repopulates it"
+    (runCommandOk "touch" [path])
+  path
 
 -- VM objects have their own cache: the ordinary runtime object does not include them.
 -- Hash every C source and header, including generated adapters, before reusing an archive.
@@ -112,7 +138,7 @@ linkVmRuntime cc runtime flags cache temporary = do
   if destination /= ""
     && fileExists destination
     && archiveValid destination sources then
-    Ok [destination]
+    Ok [reused destination]
   else do
     objects <- compileSources cc directory flags temporary sources
     let archive = joinPath temporary "vm.a"
@@ -125,12 +151,65 @@ linkVmRuntime cc runtime flags cache temporary = do
         else
           publishArchive cache destination archive,
       ]
+
+unitKey : String -> String -> String -> List String -> <IO> Result String String
+unitKey cc runtime unit flags = do
+  version <- ccVersionText cc
+  inputDigest (debug (cc, version, flags, unit)) runtime [
+    "medaka_\{unit}.c",
+    "medaka_\{unit}.h",
+    "medaka_abi.h",
+    "medaka_runtime.h",
+  ]
+
+-- One runtime unit (process or stdio) as a single-member archive: only a
+-- strong reference to the unit's API extracts the member, and the runtime's
+-- weak startup hook then initializes it before Medaka code, so a program that
+-- uses neither keeps neither the worker nor its queue.  The member stays native
+-- so the system archiver needs no LLVM bitcode plugin.  The archive is cached
+-- beside the VM's, keyed on the compiler, its flags and the unit's source and
+-- headers; a `cache` of "" compiles into `temporary` only, and an archiver
+-- failure falls back to the bare object.
+export
+runtimeUnitArchive : String ->
+  String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  <IO> Result String String
+runtimeUnitArchive cc runtime unit flags cache temporary = do
+  let member = "\{unit}.o"
+  let destination =
+    if cache == "" then
+      ""
+    else match unitKey cc runtime unit flags
+      Ok key => joinPath cache "\{unit}-\{key}.a"
+      Err _ => ""
+  if destination /= ""
+    && fileExists destination
+    && archiveHolds destination [member] then
+    Ok (reused destination)
+  else do
+    let object = joinPath temporary member
+    _ <- runCommandOk
+      cc
+      (flags ++ ["-c", joinPath runtime "medaka_\{unit}.c", "-o", object])
+    let archive = joinPath temporary "\{unit}.a"
+    _ <- if fileExists archive then removeFile archive else Ok ()
+    match runCommandOk "ar" ["rcs", archive, object]
+      Err _ => Ok object
+      Ok _ => Ok (if destination == "" then
+        archive
+      else
+        publishArchive cache destination archive)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false))))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
+(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "fromArray" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "trimAscii" false))))
@@ -140,8 +219,12 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DTypeSig false "inputText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "inputText" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "inputText" ((PVar "directory") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EVar "name"))))) (ELam ((PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "rest"))) (ELam ((PVar "tail")) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "stringLength") (EVar "content"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))
+(DTypeSig true "inputDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
+(DTypeSig true "fileDigest" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
 (DTypeSig false "cacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))) (ELam ((PVar "headers")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EListLit (ELit (LString "--version"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "version") PWild) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EBinOp "++" (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources")) (EVar "headers"))))))))))))))))))
+(DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EBinOp "++" (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources"))) (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))))))
 (DTypeSig false "objectName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "objectName" ((PVar "source")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm_")) (EApp (EVar "chopExt") (EVar "source"))) (ELit (LString ".o"))))
 (DTypeSig false "compileSources" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
@@ -149,17 +232,26 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DTypeSig false "archiveMember" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "archiveMember" ((PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString ""))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF SORTED")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF_64")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF_64 SORTED")))))
 (DTypeSig false "archiveValid" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "archiveValid" ((PVar "path") (PVar "sources")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "t")) (EVar "path"))) (arm (PCon "Ok" (PTuple (PVar "output") PWild)) () (EBinOp "==" (EApp (EVar "sort") (EApp (EApp (EVar "filter") (EVar "archiveMember")) (EApp (EApp (EVar "map") (EVar "trimAscii")) (EApp (EVar "lines") (EVar "output"))))) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "objectName")) (EVar "sources"))))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "archiveValid" ((PVar "path") (PVar "sources")) (EApp (EApp (EVar "archiveHolds") (EVar "path")) (EApp (EApp (EVar "map") (EVar "objectName")) (EVar "sources"))))
+(DTypeSig false "archiveHolds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "archiveHolds" ((PVar "path") (PVar "members")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "t")) (EVar "path"))) (arm (PCon "Ok" (PTuple (PVar "output") PWild)) () (EBinOp "==" (EApp (EVar "sort") (EApp (EApp (EVar "filter") (EVar "archiveMember")) (EApp (EApp (EVar "map") (EVar "trimAscii")) (EApp (EVar "lines") (EVar "output"))))) (EApp (EVar "sort") (EVar "members")))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "publishArchive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "publishArchive" ((PVar "directory") (PVar "destination") (PVar "archive")) (EBlock (DoLet false false (PVar "publish") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (EVar "directory")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "createFileIn") (EVar "directory"))) (ELam ((PVar "path")) (ELet false (PVar "moved") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "cp"))) (EListLit (EVar "archive") (EVar "path")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mv"))) (EListLit (ELit (LString "-f")) (EVar "path") (EVar "destination")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "destination")))))) (EMatch (EVar "moved") (arm (PCon "Ok" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a failed cache publication leaves only an unused temporary archive"))) (EApp (EVar "removeFile") (EVar "path")))) (DoExpr (EApp (EVar "Err") (EVar "reason")))))))))))) (DoExpr (EApp (EApp (EVar "resultOr") (EVar "archive")) (EVar "publish")))))
+(DTypeSig false "reused" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "reused" ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a stale mtime only lets the entry age out early; the next build repopulates it"))) (EApp (EApp (EVar "runCommandOk") (ELit (LString "touch"))) (EListLit (EVar "path"))))) (DoExpr (EVar "path"))))
 (DTypeSig true "linkVmRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "linkVmRuntime" ((PVar "cc") (PVar "runtime") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sourceFiles") (EVar "directory"))) (ELam ((PVar "sources")) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EVar "cacheKey") (EVar "cc")) (EVar "runtime")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-")) (EVar "key")) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveValid") (EVar "destination")) (EVar "sources"))) (EApp (EVar "Ok") (EListLit (EVar "destination"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "compileSources") (EVar "cc")) (EVar "directory")) (EVar "flags")) (EVar "temporary")) (EVar "sources"))) (ELam ((PVar "objects")) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (ELit (LString "vm.a"))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EBinOp "++" (EListLit (ELit (LString "rcs")) (EVar "archive")) (EVar "objects"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "objects"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))))
+(DFunDef false "linkVmRuntime" ((PVar "cc") (PVar "runtime") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sourceFiles") (EVar "directory"))) (ELam ((PVar "sources")) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EVar "cacheKey") (EVar "cc")) (EVar "runtime")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-")) (EVar "key")) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveValid") (EVar "destination")) (EVar "sources"))) (EApp (EVar "Ok") (EListLit (EApp (EVar "reused") (EVar "destination")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "compileSources") (EVar "cc")) (EVar "directory")) (EVar "flags")) (EVar "temporary")) (EVar "sources"))) (ELam ((PVar "objects")) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (ELit (LString "vm.a"))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EBinOp "++" (EListLit (ELit (LString "rcs")) (EVar "archive")) (EVar "objects"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "objects"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))))
+(DTypeSig false "unitKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "unitKey" ((PVar "cc") (PVar "runtime") (PVar "unit") (PVar "flags")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags") (EVar "unit")))) (EVar "runtime")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".h"))) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h")))))))
+(DTypeSig true "runtimeUnitArchive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
+(DFunDef false "runtimeUnitArchive" ((PVar "cc") (PVar "runtime") (PVar "unit") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "member") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".o"))) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "cc")) (EVar "runtime")) (EVar "unit")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveHolds") (EVar "destination")) (EListLit (EVar "member")))) (EApp (EVar "Ok") (EApp (EVar "reused") (EVar "destination"))) (ELet false (PVar "object") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (EVar "member")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EBinOp "++" (EVar "flags") (EListLit (ELit (LString "-c")) (EApp (EApp (EVar "joinPath") (EVar "runtime")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".c")))) (ELit (LString "-o")) (EVar "object"))))) (ELam (PWild) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".a")))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "rcs")) (EVar "archive") (EVar "object"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "object"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false))))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
+(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "fromArray" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "trimAscii" false))))
@@ -169,8 +261,12 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DTypeSig false "inputText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "inputText" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "inputText" ((PVar "directory") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EVar "name"))))) (ELam ((PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "rest"))) (ELam ((PVar "tail")) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "stringLength") (EVar "content"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))
+(DTypeSig true "inputDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
+(DTypeSig true "fileDigest" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
 (DTypeSig false "cacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))) (ELam ((PVar "headers")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EListLit (ELit (LString "--version"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "version") PWild) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EBinOp "++" (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources")) (EVar "headers"))))))))))))))))))
+(DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EBinOp "++" (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources"))) (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))))))
 (DTypeSig false "objectName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "objectName" ((PVar "source")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm_")) (EApp (EVar "chopExt") (EVar "source"))) (ELit (LString ".o"))))
 (DTypeSig false "compileSources" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
@@ -178,8 +274,16 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DTypeSig false "archiveMember" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "archiveMember" ((PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString ""))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF SORTED")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF_64")))) (EBinOp "/=" (EVar "name") (ELit (LString "__.SYMDEF_64 SORTED")))))
 (DTypeSig false "archiveValid" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "archiveValid" ((PVar "path") (PVar "sources")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "t")) (EVar "path"))) (arm (PCon "Ok" (PTuple (PVar "output") PWild)) () (EBinOp "==" (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (EVar "archiveMember")) (EApp (EApp (EMethodRef "map") (EVar "trimAscii")) (EApp (EVar "lines") (EVar "output"))))) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EVar "objectName")) (EVar "sources"))))) (arm (PCon "Err" PWild) () (EVar "False"))))
+(DFunDef false "archiveValid" ((PVar "path") (PVar "sources")) (EApp (EApp (EVar "archiveHolds") (EVar "path")) (EApp (EApp (EMethodRef "map") (EVar "objectName")) (EVar "sources"))))
+(DTypeSig false "archiveHolds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "archiveHolds" ((PVar "path") (PVar "members")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "t")) (EVar "path"))) (arm (PCon "Ok" (PTuple (PVar "output") PWild)) () (EBinOp "==" (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (EVar "archiveMember")) (EApp (EApp (EMethodRef "map") (EVar "trimAscii")) (EApp (EVar "lines") (EVar "output"))))) (EApp (EVar "sort") (EVar "members")))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "publishArchive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "publishArchive" ((PVar "directory") (PVar "destination") (PVar "archive")) (EBlock (DoLet false false (PVar "publish") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (EVar "directory")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "createFileIn") (EVar "directory"))) (ELam ((PVar "path")) (ELet false (PVar "moved") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "cp"))) (EListLit (EVar "archive") (EVar "path")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mv"))) (EListLit (ELit (LString "-f")) (EVar "path") (EVar "destination")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "destination")))))) (EMatch (EVar "moved") (arm (PCon "Ok" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a failed cache publication leaves only an unused temporary archive"))) (EApp (EVar "removeFile") (EVar "path")))) (DoExpr (EApp (EVar "Err") (EVar "reason")))))))))))) (DoExpr (EApp (EApp (EVar "resultOr") (EVar "archive")) (EVar "publish")))))
+(DTypeSig false "reused" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "reused" ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a stale mtime only lets the entry age out early; the next build repopulates it"))) (EApp (EApp (EVar "runCommandOk") (ELit (LString "touch"))) (EListLit (EVar "path"))))) (DoExpr (EVar "path"))))
 (DTypeSig true "linkVmRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "linkVmRuntime" ((PVar "cc") (PVar "runtime") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sourceFiles") (EVar "directory"))) (ELam ((PVar "sources")) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EVar "cacheKey") (EVar "cc")) (EVar "runtime")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-")) (EVar "key")) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveValid") (EVar "destination")) (EVar "sources"))) (EApp (EVar "Ok") (EListLit (EVar "destination"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "compileSources") (EVar "cc")) (EVar "directory")) (EVar "flags")) (EVar "temporary")) (EVar "sources"))) (ELam ((PVar "objects")) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (ELit (LString "vm.a"))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EBinOp "++" (EListLit (ELit (LString "rcs")) (EVar "archive")) (EVar "objects"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "objects"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))))
+(DFunDef false "linkVmRuntime" ((PVar "cc") (PVar "runtime") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sourceFiles") (EVar "directory"))) (ELam ((PVar "sources")) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EVar "cacheKey") (EVar "cc")) (EVar "runtime")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-")) (EVar "key")) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveValid") (EVar "destination")) (EVar "sources"))) (EApp (EVar "Ok") (EListLit (EApp (EVar "reused") (EVar "destination")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "compileSources") (EVar "cc")) (EVar "directory")) (EVar "flags")) (EVar "temporary")) (EVar "sources"))) (ELam ((PVar "objects")) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (ELit (LString "vm.a"))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EBinOp "++" (EListLit (ELit (LString "rcs")) (EVar "archive")) (EVar "objects"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "objects"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))))
+(DTypeSig false "unitKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "unitKey" ((PVar "cc") (PVar "runtime") (PVar "unit") (PVar "flags")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags") (EVar "unit")))) (EVar "runtime")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".h"))) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h")))))))
+(DTypeSig true "runtimeUnitArchive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
+(DFunDef false "runtimeUnitArchive" ((PVar "cc") (PVar "runtime") (PVar "unit") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "member") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".o"))) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "cc")) (EVar "runtime")) (EVar "unit")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveHolds") (EVar "destination")) (EListLit (EVar "member")))) (EApp (EVar "Ok") (EApp (EVar "reused") (EVar "destination"))) (ELet false (PVar "object") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (EVar "member")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EBinOp "++" (EVar "flags") (EListLit (ELit (LString "-c")) (EApp (EApp (EVar "joinPath") (EVar "runtime")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".c")))) (ELit (LString "-o")) (EVar "object"))))) (ELam (PWild) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "unit"))) (ELit (LString ".a")))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EListLit (ELit (LString "rcs")) (EVar "archive") (EVar "object"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "object"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))

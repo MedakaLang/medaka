@@ -1,5 +1,11 @@
 import frontend.ast.{
-  Addr(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
+  Addr(..),
+  BinderId,
+  Loc(..),
+  Pat(..),
+  Route(..),
+  noBinderId,
+  noDeclLoc,
 }
 import ir.core_ir.{
   CallSite(..),
@@ -19,6 +25,7 @@ import ir.core_ir.{
   entryKey,
   entryMethod,
   entryParts,
+  givenNames,
   instanceWord,
   leadingDictParams,
 }
@@ -43,9 +50,9 @@ import ir.core_opt_simplify.{
   simpleComponent,
   simplifyExpr,
 }
-import list.{last}
+import list.{drop, findMap, get, indexed, last, take, zip}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
 import string.{indexOf}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
@@ -61,8 +68,11 @@ import types.runtime_types.{
 -- that binds each argument, in order, and then runs the callee's body, as GHC's
 -- simplifier inlines an unfolding at a call site.
 --
--- A callee is a top-level function with one clause, or an impl entry that is
--- its method's only entry at its instance (`entryTable`).  It has at least one
+-- A callee is a top-level function, or an impl entry that is its method's only
+-- entry at its instance (`entryTable`).  A function with several clauses, or a
+-- method with one entry per clause, is a callee when its clauses make one
+-- decision on one parameter (`mergedClauses`), as GHC matches the equations of
+-- a function before it inlines one.  It has at least one
 -- parameter, none a dictionary, each a variable or the one constructor of its
 -- type applied to variables and wildcards (`admitsParam`).  It is not marked
 -- `@noinline`, does not name itself (an entry: its own method at its own
@@ -144,6 +154,7 @@ data Callee = Callee {
 data Inliner = Inliner {
   inReach : InlineReach,
   inCallees : OrdMap Callee,
+  inDictCallees : OrdMap (Int, Callee),
   inEntries : OrdMap Callee,
   inFacts : SimplifyFacts,
   inFresh : Ref Int,
@@ -172,6 +183,7 @@ inlineCallsFor reach noInline table prog =
   let inliner = Inliner {
     inReach = reach,
     inCallees = calleeTable noInline table facts prog,
+    inDictCallees = dictCalleeTable noInline table facts prog,
     inEntries = entryTable facts prog,
     inFacts = facts,
     inFresh = Ref 0,
@@ -204,7 +216,13 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 -- - P6 (`EverySmallCall` only): the body has at most `smallBodyBudget` nodes.
 --   The LLVM emitter's output is inlined again by clang, so there P1 to P5 are
 --   the calls only this pass can settle; bytecode runs as emitted, and a call
---   it keeps costs a frame every time it runs.
+--   it keeps costs a frame every time it runs;
+-- - P7: the callee is a function, not an impl entry (P5 judges those), and an
+--   argument is a lambda the body passes to another call, itself or inside a
+--   lambda it passes, so a loop it reaches can be copied for it
+--   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
+--   body that only calls the lambda gains one indirect call, which clang's
+--   inlining can take as well.
 profitable : Inliner -> OrdMap Unit -> Site -> Callee -> List CExpr -> Bool
 profitable inliner scope site callee args =
   returnsRaw32 callee
@@ -212,6 +230,33 @@ profitable inliner scope site callee args =
     || settledByLiterals inliner.inFacts scope callee args
     || settlesDecision inliner.inFacts scope site callee args
     || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
+    || not callee.ceEntry && passesLambda callee args
+
+passesLambda : Callee -> List CExpr -> Bool
+passesLambda callee args =
+  any
+    (pair => match pair
+      (PVar v _ _, CLam _ _) => passesOn v callee.ceBody
+      _ => False)
+    (zip callee.ceParams args)
+
+-- [v] is an argument of a call in [body], or is read in a lambda that is.
+passesOn : String -> CExpr -> Bool
+passesOn v body = foldExpr (acc e => acc || passedHere v e) False body
+
+passedHere : String -> CExpr -> Bool
+passedHere v (CApp _ args _) =
+  any (arg => namesVariable v arg || lambdaReads v arg) args
+passedHere _ _ = False
+
+lambdaReads : String -> CExpr -> Bool
+lambdaReads v (CLam _ body) =
+  foldExpr (acc e => acc || namesVariable v e) False body
+lambdaReads _ _ = False
+
+namesVariable : String -> CExpr -> Bool
+namesVariable v (CVar x _) = x == v
+namesVariable _ _ = False
 
 isTupleSite : Site -> Callee -> Bool
 isTupleSite (SiteTuple n) callee = tupleArity callee.ceBody == Some n
@@ -385,6 +430,18 @@ visit inliner depth spent scope (e@(CApp (CMethod name ev) args call)) =
       call
       (lookupEntry inliner name ev)
       args)
+visit inliner depth spent scope (e@(CApp (CDict f routes) args call)) =
+  optionOr
+    e
+    (inlineAt
+      inliner
+      depth
+      spent
+      scope
+      SitePlain
+      call
+      (lookupDictCallee inliner scope f (length routes))
+      args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -396,6 +453,15 @@ visit inliner depth spent scope (e@(CDecision (CApp (CVar f _) args _) _ _)) =
   scrutinized inliner depth spent scope (lookupFunction inliner scope f) args e
 visit inliner depth spent scope (e@(CDecision (CApp (CMethod name ev) args _) _ _)) =
   scrutinized inliner depth spent scope (lookupEntry inliner name ev) args e
+visit inliner depth spent scope (e@(CDecision (CApp (CDict f routes) args _) _ _)) =
+  scrutinized
+    inliner
+    depth
+    spent
+    scope
+    (lookupDictCallee inliner scope f (length routes))
+    args
+    e
 visit _ _ _ _ e = e
 
 -- The decision [e] with its scrutinee call, a call of [found] on [args], inlined
@@ -469,6 +535,16 @@ destructured _ _ _ _ _ rhs = rhs
 lookupFunction : Inliner -> OrdMap Unit -> String -> Option Callee
 lookupFunction inliner scope f =
   if omHasKey f scope then None else omLookup f inliner.inCallees
+
+-- The callee a constrained function [f] given [count] dictionaries names, when
+-- its body reads none of them, unless a binder in [scope] rebinds it.
+lookupDictCallee : Inliner -> OrdMap Unit -> String -> Int -> Option Callee
+lookupDictCallee inliner scope f count =
+  if omHasKey f scope then
+    None
+  else match omLookup f inliner.inDictCallees
+    Some (n, callee) if n == count => Some callee
+    _ => None
 
 -- The entry a method occurrence names: its evidence is a constant `RKey` and
 -- supplies no dictionary.
@@ -877,18 +953,220 @@ calleeRow : OrdMap Unit ->
   CBind ->
   OrdMap Callee ->
   OrdMap Callee
-calleeRow excluded table facts (CBind name [CClause pats body] _ bid) acc
-  | not (omHasKey name excluded) = match candidate facts pats body
-    Some callee =>
-      if elem name callee.ceFree then
-        acc
-      else
-        omInsert
-          name
-          { callee | ceSigned = signedReturn (binderRowIn table bid) }
+calleeRow excluded table facts (CBind name clauses loc bid) acc
+  | not (omHasKey name excluded) = match oneClause facts loc clauses
+    Some (CClause pats body) => match candidate facts pats body
+      Some callee =>
+        if elem name callee.ceFree then
           acc
+        else
+          omInsert
+            name
+            { callee | ceSigned = signedReturn (binderRowIn table bid) }
+            acc
+      None => acc
     None => acc
 calleeRow _ _ _ _ acc = acc
+
+-- The constrained functions whose bodies read none of their dictionaries, each
+-- with its dictionary count and as a callee of its other parameters.  A call
+-- drops the dictionaries it passes, which building cannot fail or affect.  The
+-- dictionary specializer's workers are such functions: their given is a
+-- constant at every read.
+dictCalleeTable : List String ->
+  Option BinderTypeTable ->
+  SimplifyFacts ->
+  CProgram ->
+  OrdMap (Int, Callee)
+dictCalleeTable noInline table facts (CProgram binds _ _ _ _ _) =
+  let excluded = omFromNames noInline omEmpty
+  fold
+    (acc (b@(CBind name _ _ _)) => match unreadDictionaries b
+      Some (count, stripped) =>
+        match omLookup name (calleeRow excluded table facts stripped omEmpty)
+          Some callee => omInsert name (count, callee) acc
+          None => acc
+      None => acc)
+    omEmpty
+    binds
+
+-- [b] without its leading dictionary parameters, with their count, when every
+-- clause has the same number of them and reads none.
+unreadDictionaries : CBind -> Option (Int, CBind)
+unreadDictionaries (CBind name clauses loc bid) = match clauses
+  (CClause pats _) :: _ =>
+    let count = leadingDictParams pats
+    if count > 0 && all (unreadIn count) clauses then
+      Some (
+        count,
+        CBind
+          name
+          (map ((CClause ps body) => CClause (drop count ps) body) clauses)
+          loc
+          bid,
+      )
+    else
+      None
+  [] => None
+
+unreadIn : Int -> CClause -> Bool
+unreadIn count (CClause pats body) =
+  leadingDictParams pats == count
+    && not (readsDictionaries (flatMap patBinders (take count pats)) body)
+
+readsDictionaries : List String -> CExpr -> Bool
+readsDictionaries names body =
+  foldExpr (acc e => acc || readsDictionaryHere names e) False body
+
+readsDictionaryHere : List String -> CExpr -> Bool
+readsDictionaryHere names (CMethod _ ev) =
+  any
+    (r => any (n => elem n names) (givenNames r))
+    (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+readsDictionaryHere names (CDict _ routes) =
+  any (r => any (n => elem n names) (givenNames r)) routes
+readsDictionaryHere names (CVar x _) = elem x names
+readsDictionaryHere _ _ = False
+
+-- A function's clauses as one clause: its only clause, or the decision its
+-- clauses make (`mergedClauses`).
+oneClause : SimplifyFacts -> Loc -> List CClause -> Option CClause
+oneClause _ _ [clause] = Some clause
+oneClause facts loc clauses = mergedClauses facts loc clauses
+
+-- The clauses of a function as one clause whose body is a decision, as GHC
+-- matches a function's equations: every clause has the same parameter count, one
+-- position (the column) holds each clause's pattern, the others only variables
+-- and wildcards, and the column's patterns make an exhaustive switch
+-- (`switchTree`).  Each arm binds its clause's other variables to the shared
+-- parameters by `let`s before the clause's body.  A clause whose body reads the
+-- fall-through sentinel resumes the next clause, which no decision arm can do, so
+-- such a function is refused; so is one with a leading dictionary parameter.
+mergedClauses : SimplifyFacts -> Loc -> List CClause -> Option CClause
+mergedClauses facts loc clauses = do
+  arity <- sharedArity clauses
+  col <- testedColumn clauses arity
+  tree <- switchTree facts loc (map (clauseParam col) clauses)
+  if any clauseReadsFallthrough clauses || any takesDictionary clauses then
+    None
+  else
+    Some
+      (CClause
+        (map (clauseParamVar clauses) [0..=arity - 1])
+        (CDecision
+          (CVar (clauseParamName col) AGlobal)
+          (map (clauseArm col) clauses)
+          tree))
+
+-- The parameter count every clause shares, when it is at least one.
+sharedArity : List CClause -> Option Int
+sharedArity ((CClause pats _) :: rest) =
+  let n = length pats
+  if n > 0 && all ((CClause ps _) => length ps == n) rest then Some n else None
+sharedArity [] = None
+
+-- The one position at which some clause's pattern can fail, or the first when
+-- none can.
+testedColumn : List CClause -> Int -> Option Int
+testedColumn clauses arity =
+  match (filter
+    (i => any (c => not (isVariable (clauseParam i c))) clauses)
+    [0..=arity - 1])
+    [] => Some 0
+    [i] => Some i
+    _ => None
+
+isVariable : Pat -> Bool
+isVariable (PVar _ _ _) = True
+isVariable PWild = True
+isVariable _ = False
+
+clauseParam : Int -> CClause -> Pat
+clauseParam i (CClause pats _) = optionOr PWild (get i pats)
+
+clauseParamName : Int -> String
+clauseParamName i = "$clause\{intToString i}"
+
+-- The shared parameter at [i].  It takes the binder id of the first clause's
+-- variable there, so it keeps that variable's representation.
+clauseParamVar : List CClause -> Int -> Pat
+clauseParamVar clauses i =
+  let bid =
+    optionOr noBinderId (findMap (c => varBinder (clauseParam i c)) clauses)
+  PVar (clauseParamName i) noDeclLoc bid
+
+varBinder : Pat -> Option BinderId
+varBinder (PVar _ _ bid) = Some bid
+varBinder _ = None
+
+-- The arm of a clause: its pattern in the column, and a `let` of each other
+-- variable parameter to the shared parameter at its position.
+clauseArm : Int -> CClause -> CArm
+clauseArm col (CClause pats body) =
+  let lets = flatMap (paramLet col) (indexed pats)
+  CArm (clauseParam col (CClause pats body)) [] (if isEmpty lets then
+    body
+  else
+    CBlock (lets ++ statements body))
+
+paramLet : Int -> (Int, Pat) -> List CStmt
+paramLet col (i, pat@(PVar _ _ _)) =
+  if i == col then [] else [CSLet False pat (CVar (clauseParamName i) AGlobal)]
+paramLet _ _ = []
+
+clauseReadsFallthrough : CClause -> Bool
+clauseReadsFallthrough (CClause _ body) = readsFallthrough body
+
+takesDictionary : CClause -> Bool
+takesDictionary (CClause pats _) = leadingDictParams pats > 0
+
+-- The decision tree of a column of patterns, each a constructor whose fields are
+-- variables and wildcards, or a variable or wildcard.  A
+-- head is tested once, by the first pattern that has it; the first variable is
+-- the default, and the patterns after it are never reached.  Without a variable
+-- the constructors must be every constructor of their type, so the switch's
+-- default is never taken; it fails at [loc], the function's site.
+switchTree : SimplifyFacts -> Loc -> List Pat -> Option CTree
+switchTree facts loc pats = go omEmpty [] (indexed pats)
+  where
+    go seen branches ((i, pat) :: rest) =
+      if isVariable pat then
+        Some (if isEmpty branches then
+          CTLeaf i
+        else
+          CTSwitch (reverseL branches) (CTLeaf i))
+      else do
+        (key, head) <- patternHead facts pat
+        if omHasKey key seen then
+          go seen branches rest
+        else
+          go (omInsert key () seen) (CTBranch head (CTLeaf i) :: branches) rest
+    go seen branches [] =
+      if coversRoster facts seen then
+        Some (CTSwitch (reverseL branches) (CTFail (NoArm loc)))
+      else
+        None
+
+-- The head a constructor pattern tests, with its constructor's name.  A literal
+-- is refused: its column's shared parameter would need the literal's
+-- representation.
+patternHead : SimplifyFacts -> Pat -> Option (String, CHead)
+patternHead facts (PCon c _ subs)
+  | all isVariable subs
+    && declaredCtorArity facts.ctors c == Some (length subs) =
+    Some (c, HCon c (length subs))
+patternHead _ _ = None
+
+-- The constructors [seen] are every constructor of their one type.
+coversRoster : SimplifyFacts -> OrdMap Unit -> Bool
+coversRoster facts seen = match omKeys seen
+  c :: _ => match declaredCtorOwner facts.ctors c
+    Some owner => match omLookup owner facts.ctors.rosters
+      Some roster =>
+        length roster == omSize seen && all (r => omHasKey r seen) roster
+      None => False
+    None => False
+  [] => False
 
 -- A clause of [pats] and [body] the pass may inline: it has parameters, none a
 -- dictionary, each a variable or a constructor pattern a decision can take
@@ -954,11 +1232,55 @@ onlyConstructor facts c = match declaredCtorOwner facts.ctors c
   None => False
 
 -- The impl entries the pass may unfold, by the instance and method they define.
--- A method with more than one entry at an instance (one per clause) has no row.
+-- A method with more than one entry at an instance (one per clause) has a row
+-- when its clauses make one decision (`mergedClauses`).
 entryTable : SimplifyFacts -> CProgram -> OrdMap Callee
 entryTable facts (CProgram _ _ _ impls _ _) =
   let repeated = repeatedKeys (map entryRowOf impls)
-  fold (acc ent => entryRow facts repeated ent acc) omEmpty impls
+  let single = fold (acc ent => entryRow facts repeated ent acc) omEmpty impls
+  let groups = fold (entryGroup repeated) omEmpty impls
+  fold
+    (acc key => clausesRow facts key (optionOr [] (omLookup key groups)) acc)
+    single
+    (omKeys groups)
+
+-- [ent] added in front of its row's group, when its row is repeated.
+entryGroup : OrdMap Unit ->
+  OrdMap (List CImplEntry) ->
+  CImplEntry ->
+  OrdMap (List CImplEntry)
+entryGroup repeated groups ent =
+  let key = entryRowOf ent
+  if omHasKey key repeated then
+    omInsert key (ent :: optionOr [] (omLookup key groups)) groups
+  else
+    groups
+
+-- The row of a method's entries at one instance, gathered last first.
+clausesRow : SimplifyFacts ->
+  String ->
+  List CImplEntry ->
+  OrdMap Callee ->
+  OrdMap Callee
+clausesRow facts key revEntries acc = match reverseL revEntries
+  ents@(first :: _) =>
+    match mergedClauses facts noDeclLoc (map entryClause ents)
+      Some (CClause pats body) => match candidate facts pats body
+        Some callee =>
+          if callsOwnMethod first callee.ceBody then
+            acc
+          else
+            omInsert key { callee | ceEntry = True } acc
+        None => acc
+      None => acc
+  [] => acc
+
+-- An impl entry as a clause of the function its row makes.
+export
+entryClause : CImplEntry -> CClause
+entryClause ent =
+  let (pats, body) = entryParts ent
+  CClause pats body
 
 -- The row key of an entry: the instance's route word, which `RKey` evidence
 -- names, and the method, so two methods of one instance never share a row.

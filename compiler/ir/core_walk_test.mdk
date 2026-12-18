@@ -215,6 +215,41 @@ test "foldExpr visits a node before its children, left to right" =
         []
         (CApp (v "a") [v "b"] site)))
 
+varOrder : CExpr -> List String
+varOrder e =
+  reverseL
+    (foldExpr
+      (acc node => match node
+        CVar x _ => x :: acc
+        _ => acc)
+      []
+      e)
+
+test "foldExpr visits clause bodies, guards, arm bodies, fields and statements in order" =
+  expectEqual
+    ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
+    (varOrder
+      (CLetGroup
+        [
+          CBind
+            "f"
+            [CClause [PWild] (v "a"), CClause [] (v "b")]
+            noDeclLoc
+            noBinderId,
+        ]
+        (CMatch (v "c") [
+          CArm PWild [CGBool (v "d"), CGBind PWild (v "e")] (v "f"),
+          CArmAlt PWild [CGBool (v "g")] 0,
+          CArm
+            PWild
+            []
+            (CRecordUpdate "R" (v "h") [
+              CField "a" 0 (v "i"),
+              CField "b" 1 (v "j"),
+            ]),
+          CArm PWild [] (CBlock [CSExpr (v "k"), CSAssign "z" (v "l")]),
+        ])))
+
 test "rewriteExpr rewrites children before their parent" =
   let f e = match e
     CVar "a" a => CVar "b" a
@@ -469,6 +504,34 @@ test "a let-group name is renamed in its clauses and the body" =
       (CLetGroup
         [CBind "k" [CClause [pv "p"] (v "k")] noDeclLoc noBinderId]
         (v "k")))
+
+test "a constrained let-group function's dictionary call heads are renamed" =
+  expectEqual
+    (printed
+      (CLetGroup
+        [
+          CBind
+            "k2"
+            [CClause [pv "$dict", pv "p"] (CDict "k2" [RDict "$dict"])]
+            noDeclLoc
+            noBinderId,
+        ]
+        (CDict "k2" [RKey "Num|Int|" [] []])))
+    (renamedK
+      (CLetGroup
+        [
+          CBind
+            "k"
+            [CClause [pv "$dict", pv "p"] (CDict "k" [RDict "$dict"])]
+            noDeclLoc
+            noBinderId,
+        ]
+        (CDict "k" [RKey "Num|Int|" [] []])))
+
+test "a free dictionary call head of the renamed spelling stays" =
+  expectEqual
+    (printed (CDict "k" [RKey "Num|Int|" [] []]))
+    (renamedK (CDict "k" [RKey "Num|Int|" [] []]))
 
 test "an inner binder shadowing a renamed outer one keeps its meaning" =
   expectEqual

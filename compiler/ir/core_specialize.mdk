@@ -36,15 +36,21 @@ export
 defaultSpecializeBudget : SpecializeBudget
 defaultSpecializeBudget = SpecializeBudget {
   maxBodyExpressions = 96,
-  maxWorkers = 16,
-  maxWorkersPerFunction = 2,
-  maxAddedExpressions = 768,
+  maxWorkers = 64,
+  maxWorkersPerFunction = 6,
+  maxAddedExpressions = 4096,
 }
 
+-- [recursive] says the body calls itself with its given.  A call site in the
+-- program's own bindings selects a recursive candidate, or any candidate when
+-- the call passes a lambda: the worker reads no dictionary, so the inliner can
+-- carry the lambda into its body (P7) and on to a loop the body calls.  A site
+-- inside a worker, whose given is then a constant, selects any.
 data Candidate = Candidate {
   source : CBind,
   valueArity : Int,
   expressions : Int,
+  recursive : Bool,
 }
 
 data Selection = Selection {
@@ -114,7 +120,7 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
       let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
       let rewritten =
         map (rewriteCaller budget candidates occupied state facts) binds
-      let workers = reverse (!state).workers
+      let workers = scanWorkers budget candidates occupied state
       let functions =
         fold
           (acc worker =>
@@ -159,15 +165,15 @@ assessCandidate budget denied (b@(CBind name clauses _ _)) =
         Err "clause-arity"
       else
         let opportunities = map (clauseOpportunities name) clauses
-        if not (any fst opportunities) then
-          Err "not-self-recursive"
-        else if not (any snd opportunities) then
-          Err "no-given-method"
+        let recursive = any fst opportunities
+        if not (any snd opportunities) then
+          Err (if recursive then "no-given-use" else "not-self-recursive")
         else
           Ok Candidate {
             source = b,
             valueArity = arity,
             expressions = expressions,
+            recursive = recursive,
           }
     _ => Err "dictionary-parameters"
 
@@ -175,6 +181,9 @@ eligibleClause : Int -> CClause -> Bool
 eligibleClause arity (CClause pats _) =
   leadingDictParams pats == 1 && length pats == arity + 1
 
+-- Whether the clause calls [name] again with its given, and whether it uses the
+-- given otherwise: a method dispatched through it, or the given passed on to
+-- another function, which in a worker then receives the selected instance.
 clauseOpportunities : String -> CClause -> (Bool, Bool)
 clauseOpportunities name (CClause ((PVar dict _ _) :: values) body) =
   let found = Ref (False, False)
@@ -188,6 +197,9 @@ clauseOpportunities name (CClause ((PVar dict _ _) :: values) body) =
           CApp (CDict target [actual]) _ _ =>
             if recursiveGiven name dict scope target actual then
               found := (True, snd !found)
+          CDict target [actual] =>
+            if forwardedGiven name dict scope target actual then
+              found := (fst !found, True)
           _ => ()
         e)
       (bindPats values omEmpty)
@@ -218,16 +230,47 @@ rewriteCaller budget candidates occupied state facts (b@(CBind name clauses site
     CBind
       name
       (map
-        (rewriteClause (selectSite budget candidates occupied state name))
+        (rewriteClause
+          (selectSite OriginalSite budget candidates occupied state name))
         clauses)
       site
       bid
+
+-- The workers made so far, in the order they were made, each with its own call
+-- sites selected in turn.  A worker's given is a constant, so a site there whose
+-- route became that constant may select another worker, which is scanned after
+-- it.  Reuse and the budget bound the run.
+scanWorkers : SpecializeBudget ->
+  OrdMap (Result String Candidate) ->
+  OrdMap Unit ->
+  Ref Selection ->
+  List CBind
+scanWorkers budget candidates occupied state = go []
+  where
+    go done = match reverse (!state).workers
+      [] => reverse done
+      fresh =>
+        let old = !state
+        state := { old | workers = [] }
+        go (reverse (map scan fresh) ++ done)
+    scan w =
+      mapClauses
+        (rewriteClause
+          (selectSite WorkerSite budget candidates occupied state (bindName w)))
+        w
+
+mapClauses : (CClause -> CClause) -> CBind -> CBind
+mapClauses f (CBind name clauses site bid) = CBind name (map f clauses) site bid
+
+-- Where a call site is: in one of the program's bindings, or in a worker.
+data SiteKind = OriginalSite | WorkerSite deriving (Eq)
 
 rewriteClause : (OrdMap Unit -> CExpr -> CExpr) -> CClause -> CClause
 rewriteClause f (CClause pats body) =
   CClause pats (rewriteExprScoped f (bindPats pats omEmpty) body)
 
-selectSite : SpecializeBudget ->
+selectSite : SiteKind ->
+  SpecializeBudget ->
   OrdMap (Result String Candidate) ->
   OrdMap Unit ->
   Ref Selection ->
@@ -235,15 +278,20 @@ selectSite : SpecializeBudget ->
   OrdMap Unit ->
   CExpr ->
   CExpr
-selectSite budget candidates occupied state caller scope (e@(CApp (CDict name routes) args site)) =
+selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict name routes) args site)) =
   let skip reason =
     noteDecision state caller name routes reason "" 0
     e
-  if omHasKey name scope then
+  if kind == WorkerSite && not (all (r => isSome (closedKey r)) routes) then
+    e
+  else if omHasKey name scope then
     skip "shadowed-target"
   else match omLookup name candidates
     None => skip "body-unavailable"
     Some (Err reason) => skip reason
+    Some (Ok candidate) if kind == OriginalSite
+      && not candidate.recursive
+      && not (any isLambda args) => skip "not-self-recursive"
     Some (Ok candidate) => match routes
       [route] => match closedKey route
         None => skip "open-or-required-dictionary"
@@ -288,7 +336,11 @@ selectSite budget candidates occupied state caller scope (e@(CApp (CDict name ro
                         candidate.expressions
                       CApp (CDict worker [route]) args site
       _ => skip "dictionary-arguments"
-selectSite _ _ _ _ _ _ e = e
+selectSite _ _ _ _ _ _ _ e = e
+
+isLambda : CExpr -> Bool
+isLambda (CLam _ _) = True
+isLambda _ = False
 
 budgetRejection : SpecializeBudget ->
   Candidate ->
@@ -361,6 +413,11 @@ recursiveGiven : String -> String -> OrdMap Unit -> String -> Route -> Bool
 recursiveGiven name dict scope target actual =
   target == name && not (omHasKey name scope) && visibleGiven dict scope actual
 
+-- The given passed on as the one dictionary of another function's occurrence.
+forwardedGiven : String -> String -> OrdMap Unit -> String -> Route -> Bool
+forwardedGiven name dict scope target actual =
+  target /= name && visibleGiven dict scope actual
+
 workerSite : String ->
   String ->
   String ->
@@ -376,6 +433,13 @@ workerSite _ _ dict route scope (e@(CMethod method ev)) =
 workerSite name worker dict _ scope (e@(CApp (CDict target [actual]) args site)) =
   if recursiveGiven name dict scope target actual then
     CApp (CDict worker [actual]) args site
+  else
+    e
+-- The rewrite is bottom-up, so a recursive call's own occurrence is left for
+-- the case above: only another function's occurrence takes the selected route.
+workerSite name _ dict route scope (e@(CDict target [actual])) =
+  if forwardedGiven name dict scope target actual then
+    CDict target [route]
   else
     e
 workerSite _ _ _ _ _ e = e

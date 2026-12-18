@@ -1,0 +1,26 @@
+-- What `<cc> --version` answers, asked once per process and compiler: a build
+-- reads it to probe for the compiler, to decide on ThinLTO and to key three
+-- object caches, and each clang start costs about 20 ms of CPU.
+
+import list.{lookup}
+
+versions : Ref (List (String, Result String (Int, String, String)))
+versions = Ref []
+
+-- The exit code, stdout and stderr of `<cc> --version`, or the spawn error.
+export
+ccVersion : String -> <IO> Result String (Int, String, String)
+ccVersion cc = match lookup cc !versions
+  Some answer => answer
+  None =>
+    let answer = runCommand cc ["--version"]
+    versions := (cc, answer) :: !versions
+    answer
+
+-- The version text of a compiler that answered with exit code 0.
+export
+ccVersionText : String -> <IO> Result String String
+ccVersionText cc = match ccVersion cc
+  Ok (0, out, _) => Ok out
+  Ok (code, _, err) => Err "\{cc} --version exited \{display code}: \{err}"
+  Err e => Err e

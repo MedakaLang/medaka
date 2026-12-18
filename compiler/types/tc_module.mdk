@@ -38,7 +38,8 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
+  setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
+  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
   OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
   GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
@@ -753,7 +754,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     gctx.crossRun.universeMethodDispatchIdxByIdRef.value
   -- The declared-prefix sidecar rides the IDS table — every
   -- whole-table replacement of `funPredicateSlotsRef` owes one of these.
-  mctx.mcCells.funConstraintDeclaredRef :=
+  setFunConstraintDeclared
+    mctx.mcCells
     gctx.crossRun.crossModuleFunConstraintDeclaredRef.value
   -- A module alias (`import m as A`) has no `currentImportDefinersRef` row for
   -- each dotted member, so its call sites resolve through these alias-local rows.
@@ -763,12 +765,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- such as `Tweak a Int` and `Tweak a Bool` to the ambiguous goal `Tweak a`.
   -- The graph-wide bare-name snapshot below remains vector-free because it lacks
   -- this source identity.
-  mctx.mcCells.funConstraintDeclaredRef :=
-    aliasConstraintEntries
+  setFunConstraintDeclared
+    mctx.mcCells
+    (aliasConstraintEntries
         (importerDefiners gctx mid)
         prog
         gctx.crossRun.crossModuleFunConstraintDeclaredQualRef.value
-      ++ mctx.mcCells.funConstraintDeclaredRef.value
+      ++ mctx.mcCells.funConstraintDeclaredRef.value)
   -- #1425 site 2: the three tables above were just seeded WHOLESALE from graph-wide
   -- BARE-NAME accumulators, so every name this module declares is currently answered by
   -- whichever module's same-named binding the topological order happened to put first.
@@ -789,12 +792,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
         gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value))
     (selfDeclMask mid prog)
     gctx.crossRun.crossModuleFunPredicateSlotsRef.value
-  mctx.mcCells.funConstraintDeclaredRef :=
-    selfDeclArities
+  setFunConstraintDeclared
+    mctx.mcCells
+    (selfDeclArities
       mid
       prog
       gctx.crossRun.crossModuleFunConstraintDeclaredQualRef.value
-      mctx.mcCells.funConstraintDeclaredRef.value
+      mctx.mcCells.funConstraintDeclaredRef.value)
   -- ONE derivation, two projections.  The two refs are read together
   -- (`qualConstraintKey` assembles a `(definer, origin)` key out of both), so they
   -- must not be derived by two independent walks that could admit different rows.
@@ -991,9 +995,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let envSeed = extendVars dataEnv seed
   -- #259/#2157: seed both halves from the same already-minted row selection.
   seedNumLitFromIntAnchor mctx visibleMethodRows
-  mctx.mcCells.methodPredicateSlotsRef :=
-    mctx.mcCells.methodPredicateSlotsRef.value
-      ++ gctx.crossRun.crossModuleMethodPredicateSlotsRef.value
+  setMethodPredicateSlots
+    mctx.mcCells
+    (mctx.mcCells.methodPredicateSlotsRef.value
+      ++ gctx.crossRun.crossModuleMethodPredicateSlotsRef.value)
   let envImported =
     annotateImportedMethodRows
       envSeed

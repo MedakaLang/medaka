@@ -29,13 +29,17 @@ bounded duplication, and preserving generic code for unsupported callers.
 `ir/core_specialize.mdk` implements a deliberately narrower version:
 
 - Eligible functions are small, self-recursive, top-level functions with exactly
-  one leading dictionary parameter and at least one method using that given.
+  one leading dictionary parameter that use that given: a method dispatched
+  through it, or the given passed on as the one dictionary of another
+  function's occurrence (`run` handing its `Vec a` to `step`).
 - A saturated call with a closed, prerequisite-free `RKey` can select a worker.
   Superclass evidence must also be closed and prerequisite-free and is retained
   in full. A given, projection, local route or parametric instance falls back.
 - The worker retains every argument and its generic representation. Direct
-  method uses of the selected given become calls with the known evidence.
-  Other dictionary uses and projections stay generic.
+  method uses of the selected given become calls with the known evidence, and
+  another function's occurrence that receives the given as its one dictionary
+  receives the selected instance instead, so LLVM sees a constant dictionary
+  there. Other dictionary uses and projections stay generic.
 - Recursive calls enter the worker only when they pass the same given. Calls
   with different evidence still enter the generic function. Partial and
   first-class calls are not selected by the caller rewrite.
@@ -50,10 +54,11 @@ is promised by the IR rewrite alone.
 ## Policy and identity
 
 `SpecializeBudget` separates selection limits from `specializeWorker`, the
-transformation. Defaults admit at most 96 expression nodes per body, two workers
-per function, 16 workers and 768 added expression nodes per program. Original
-call sites are visited once in deterministic order; workers are never fed back
-into discovery. Recursion is a cheap benefit heuristic, not a hotness profile.
+transformation. Defaults admit at most 96 expression nodes per body, six workers
+per function, 64 workers and 4096 added expression nodes per program; the
+compiler's own build selects 29 and meets none of the limits. Original call
+sites are visited once in deterministic order, then each worker's sites, in
+creation order. Recursion is a cheap benefit heuristic, not a hotness profile.
 `@noinline` functions are excluded. Identical target/evidence combinations reuse
 a worker; length-prefixed keys retain the entire superclass tree.
 
@@ -117,7 +122,7 @@ counts, not dynamic call frequencies or retained machine-code counts.
 The first applicable rejection is reported: `shadowed-target`,
 `body-unavailable`, then function eligibility (`noinline`,
 `dictionary-parameters`, `body-limit`, `clause-arity`, `not-self-recursive`,
-`no-given-method`), call evidence (`dictionary-arguments`,
+`no-given-use`), call evidence (`dictionary-arguments`,
 `open-or-required-dictionary`, `unsaturated-call`), and selection limits
 (`worker-limit`, `per-function-limit`, `added-expression-limit`,
 `worker-name-collision`). Reuse precedes budget checks. A skipped event adds

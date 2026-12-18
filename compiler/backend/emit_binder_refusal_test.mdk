@@ -238,13 +238,19 @@ mutatePlan requirement plan = match (manifestMutation (), requirement)
   _ => plan
 """
 
+-- The line of `playground_main.mdk` that lowers the program; the mutation wraps
+-- its result.
+playgroundLowering : String
+playgroundLowering =
+  "    lowerProgramEmitChecked (asJitted wholeProgramConfig) facts [] allDecls"
+
 playgroundMutationSource : String -> String
 playgroundMutationSource source =
   playgroundMutationHelpers
     ++ (source
       |> replaceAll
-        "  let lowered = lowerProgramEmitWith facts allDecls"
-        "  let lowered = mutateCore (lowerProgramEmitWith facts allDecls)"
+        playgroundLowering
+        "    mutateCore (lowerProgramEmitChecked (asJitted wholeProgramConfig) facts [] allDecls)"
       |> replaceAll "  let (plan, reached) =" "  let (originalPlan, reached) ="
       |> replaceAll
         "      lowered\n  if emit then"
@@ -333,7 +339,7 @@ test "real playground compile and analyze reject checked corruption before eithe
       Err e => fail e
       Ok source =>
         if not
-          (contains "  let lowered = lowerProgramEmitWith facts allDecls" source
+          (contains playgroundLowering source
             && contains "      lowered\n  if emit then" source) then
           fail "playground mutation insertion points moved"
         else match (

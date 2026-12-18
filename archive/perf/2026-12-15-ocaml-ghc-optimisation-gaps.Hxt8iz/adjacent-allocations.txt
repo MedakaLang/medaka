@@ -1,0 +1,27 @@
+allocation calls 9890916 sites hit 11348
+combinable with the previous allocation 1189033 12.0%
+    38116 of    114348  mdk.user.mtypes.tc_env__funDefs
+    36730 of     55095  mdk.user.mtypes.tc_state__envAt
+    33719 of     67438  mdk.gen.lambda.module.frontend.parse_engine..5
+    30570 of     61140  mdk.user.mfrontend.ast__sameTyConHead
+    27400 of     54800  mdk.user.mtypes.tc_mono__headTyconMono
+    26800 of     37518  mdk.gen.lambda.module.frontend.parser..100
+    24488 of     63484  mdk.user.mtypes.tc_solve__walkDispatch
+    22707 of     25230  mdk.user.mtypes.tc_solve_entail__reqWalkSeed
+    20828 of     41493  mdk.user.mtypes.tc_infer__applicationRow
+    18972 of     37944  mdk.user.m6c697374__zip
+    18944 of     28416  mdk.user.mstring__nextChar
+    17982 of     40337  mdk.user.mtypes.tc_env__ieHeadRows
+    17090 of     25661  mdk.user.mfrontend.name_scope__declBinders
+    16653 of     19032  mdk.user.mtypes.tc_solve_entail__reqWalkStart
+    16506 of     26977  mdk.user.mtypes.tc_pat__inferPatNode
+    16040 of     17644  mdk.gen.lambda.program..5021
+    15408 of     17976  mdk.gen.lambda.program..4805
+    15180 of     18975  mdk.user.mtypes.tc_unify__freshTvMap
+    15153 of     25255  mdk.user.mtypes.tc_solve_entail__positionBindings
+    13146 of     26292  mdk.gen.lambda.program..4916
+    12800 of     17920  mdk.gen.lambda.module.frontend.parser..335
+    12321 of     29017  mdk.user.mfrontend.ast_walk__childExprs
+    11830 of     28463  mdk.gen.lambda.program..4901
+    11140 of     22692  mdk.user.mtypes.publish__zonkRow
+    10718 of     21436  mdk.user.mfrontend.parser__atomRawLocated

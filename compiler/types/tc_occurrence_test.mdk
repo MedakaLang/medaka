@@ -130,6 +130,7 @@ import types.tc_unify.{
   unifyIn,
 }
 import types.tc_types.{
+  setMethodPredicateSlots,
   BuiltinClass(..),
   EvCell(..),
   EvDest(..),
@@ -994,8 +995,9 @@ methodReturnProbeSlotCase prev ownedRow foreignRow retainOwner =
   let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
   let mctx = carryModuleCtx gctx prev
   let _ = methodReturnProbeScope mctx "return-owner-slots"
-  mctx.mcCells.methodPredicateSlotsRef :=
-    [(methodSlotKey foreignRow.msrIface "make", foreignRow.msrMethodSlots)]
+  setMethodPredicateSlots mctx.mcCells [
+    (methodSlotKey foreignRow.msrIface "make", foreignRow.msrMethodSlots),
+  ]
   methodReturnProbeSpelling mctx foreignRow
   let env =
     if retainOwner then

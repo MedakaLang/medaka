@@ -280,6 +280,10 @@ callerOf names =
     []
     (CApp (local "f") (map (name => CVar name AGlobal) names) undecided)
 
+-- A static-argument copy of `lib.id`.
+staticCopy : String
+staticCopy = "$static$0123456789abcdef$id"
+
 linkFacts : DeclFacts
 linkFacts = { facts |
   factSymbolOrigins = Some CoreSymbolOrigins {
@@ -294,6 +298,10 @@ linkFacts = { facts |
           ("spare", ModuleOrigin "lib" "spare"),
           ("0autoprintln", ModuleOrigin "core" "0autoprintln"),
           ("$specialize$2:id", GeneratedOrigin "dictionary-worker" ["id"]),
+          (
+            staticCopy,
+            GeneratedOrigin "static-argument-worker" [staticCopy, "id"],
+          ),
           ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
           ("main", ModuleOrigin "main" "main"),
         ],
@@ -401,6 +409,16 @@ test "an absent row a retained specialised copy or lifted local names is refused
           copyNaming "go$lib$0$lb" "reader",
         ]
         ["$specialize$2:id"]).refused,
+  ]
+
+test "a static-argument copy of a library function stays in bytecode when retained code calls it" = expectAll
+  [
+    expectEqual
+      ["lib.reader: not exported, referenced by \{staticCopy}"]
+      (linkingCopies [copyNaming staticCopy "reader"] [staticCopy]).refused,
+    expectEqual
+      (1, 1, 0, 1, 0)
+      (counts (linkingCopies [copyNaming staticCopy "reader"] [staticCopy])),
   ]
 
 test "dropping a library body keeps its name and parameters and nothing it mentions" =

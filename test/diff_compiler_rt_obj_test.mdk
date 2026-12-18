@@ -215,7 +215,7 @@ test "rt_obj -O2: inline, prebuilt and cached builds are byte-identical" =
 test "rt_obj self-repair: a corrupt cache entry is rejected and recompiled" =
   withScratchDir repairArm
 
--- Exercise header invalidation in a private runtime tree, including missing SHA tools.
+-- Exercise header invalidation in a private runtime tree, and a PATH with no SHA tool.
 headerCacheScript : String
 headerCacheScript =
   """
@@ -261,10 +261,10 @@ for tool in /usr/bin/*; do
 done
 PATH="$w/path" MEDAKA_CACHE_DIR="$w/nosha-cache" "$bin" build "$w/probe.mdk" -o "$w/no-sha" >/dev/null
 test "$("$w/no-sha")" = 12345
-test -z "$(find "$w/nosha-cache" -name 'rt-*.o' -print)"
+test -n "$(find "$w/nosha-cache" -name 'rt-*.o' -print)"
 """
 
-test "rt_obj: header mutations invalidate cache and no SHA disables it" = withScratchDir
+test "rt_obj: header mutations invalidate cache, which needs no SHA tool" = withScratchDir
   (w =>
     gradeExit
       "header cache controls"

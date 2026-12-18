@@ -22,6 +22,7 @@ import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
+import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.constructor_facts.{planConstructors}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -1099,6 +1100,7 @@ lowerProgramWithFactsConfigured config facts prog =
       pcNoInline = [],
       pcWholeProgram = False,
       pcInterpreted = False,
+      pcJitted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1130,6 +1132,7 @@ lowerTypedProgramConfigured config facts prog =
       pcNoInline = [],
       pcWholeProgram = False,
       pcInterpreted = False,
+      pcJitted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1473,6 +1476,7 @@ lowerProgramEmitPasses passes config linked facts pins prog =
       pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
       pcInterpreted = config.interpreted,
+      pcJitted = config.jitted,
       pcLinked = linked,
     }
     passes
@@ -1714,6 +1718,7 @@ data PassCtx = PassCtx {
   pcNoInline : List String,
   pcWholeProgram : Bool,
   pcInterpreted : Bool,
+  pcJitted : Bool,
   pcLinked : LinkedRows,
 }
 
@@ -1781,7 +1786,31 @@ emitPassesWith specialize =
             c.pcNoInline
             c.pcFacts.pfBinders)
           p),
-      namedPass "simplify" (c p =>
+      namedPass
+        "simplify"
+        (c p => typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      -- a loop called with a known function calls a copy made for it, which
+      -- the second round then reduces; a jitted backend inlines such a call
+      -- itself (`PassConfig.jitted`)
+      namedPass
+        "specialize-static-args"
+        (c p =>
+          if c.pcJitted then
+            p
+          else
+            typedOnly c.pcLowering (specializeStaticArgs c.pcNoInline) p),
+      -- a second round reads each callee as the first round left it, so a call
+      -- of a function whose own calls were inlined is judged by that body, as
+      -- GHC's simplifier iterates over unfoldings it has already simplified
+      namedPass "reinline-small-calls" (c p =>
+        typedOnly
+          c.pcLowering
+          (inlineCallsFor
+            (if c.pcInterpreted then EverySmallCall else PayingCalls)
+            c.pcNoInline
+            c.pcFacts.pfBinders)
+          p),
+      namedPass "resimplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
       namedPass "direct-sole-impl" (c p =>
         typedOnly

@@ -24,13 +24,17 @@ public export data CorePass c = CorePass {
 -- top-level functions the inliner and specializer must leave alone, beyond those a
 -- `@noinline` attribute marks.  [interpreted] says the Core is run as it leaves
 -- the passes, by the bytecode VM: no later compiler inlines a call, so the
--- inliner takes every small function (`core_opt_inline`, P6).
+-- inliner takes every small function (`core_opt_inline`, P6).  [jitted] says a
+-- JIT compiles the emitted code with call feedback, as V8 compiles WasmGC: it
+-- inlines a call through a known function itself, so the static-argument pass
+-- makes no copies, which would cost the module size and compile time.
 public export data PassConfig = PassConfig {
   lint : Bool,
   dumpAfter : List String,
   wholeProgram : Bool,
   noInline : List String,
   interpreted : Bool,
+  jitted : Bool,
 }
 
 -- The library default: unlinted, because library callers (tests, tools) lower
@@ -43,7 +47,13 @@ defaultPassConfig = PassConfig {
   wholeProgram = False,
   noInline = [],
   interpreted = False,
+  jitted = False,
 }
+
+-- [config] for a backend a JIT compiles (`jitted`).
+export
+asJitted : PassConfig -> PassConfig
+asJitted config = { config | jitted = True }
 
 -- A broken invariant found after pass [faultPass].
 public export data PassFault = PassFault {
@@ -71,6 +81,17 @@ lintSwitch None = Ok True
 lintSwitch (Some "1") = Ok True
 lintSwitch (Some "0") = Ok False
 lintSwitch (Some other) = Err "unknown value `\{other}`; valid values: 0, 1"
+
+-- The jitted switch an emit entry reads: `1` lowers as for a jitted backend
+-- (`PassConfig.jitted`), `0` off, unset off.  Any other value is an error naming
+-- the valid ones.  The TMC census sets it on its LLVM arm, so that both backends
+-- emit the same Core.
+export
+jittedSwitch : Option String -> Result String Bool
+jittedSwitch None = Ok False
+jittedSwitch (Some "1") = Ok True
+jittedSwitch (Some "0") = Ok False
+jittedSwitch (Some other) = Err "unknown value `\{other}`; valid values: 0, 1"
 
 -- A comma-separated dump request against a pipeline whose passes are
 -- [passNames].  Besides those names it may use `input` (the program before the
