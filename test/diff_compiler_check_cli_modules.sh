@@ -3234,7 +3234,7 @@ export mine : Int
 mine = 42
 EOF
 cat > "$TMP/shadow/user.mdk" <<'EOF'
-import hash_map.{new as hmNew, setInPlace as hmSet, get as hmGet}
+import hash_map.{new as hmNew, insertInPlace as hmSet, get as hmGet}
 main : <IO> Unit
 main =
   let m = hmNew ()

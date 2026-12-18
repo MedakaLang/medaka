@@ -3258,7 +3258,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 COLON
 LPAREN
 UPPER "Int"
@@ -3279,11 +3279,11 @@ IDENT "e"
 GT
 UPPER "Unit"
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 IDENT "f"
 IDENT "arr"
 EQUAL
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 IDENT "f"
 IDENT "arr"
 INT 0
@@ -3292,7 +3292,7 @@ IDENT "arrayLength"
 IDENT "arr"
 RPAREN
 NEWLINE
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 COLON
 LPAREN
 UPPER "Int"
@@ -3317,7 +3317,7 @@ IDENT "e"
 GT
 UPPER "Unit"
 NEWLINE
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 IDENT "f"
 IDENT "arr"
 IDENT "i0"
@@ -3793,7 +3793,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "forEachWithIndex visits every index once, in order, matching zip with range"
+STRING "eachWithIndex visits every index once, in order, matching zip with range"
 LPAREN
 IDENT "xs"
 COLON
@@ -3815,7 +3815,7 @@ UPPER "Ref"
 LBRACKET
 RBRACKET
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 LPAREN
 IDENT "i"
 IDENT "x"

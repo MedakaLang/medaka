@@ -25,7 +25,7 @@ that must not wrap at `255`. `slice`, `take`, `drop`, `indexOf`,
 Byte strings compare lexicographically and can key a `hash_map.HashMap`
 or a `hash_set.HashSet`. `b1 ++ b2` joins two.
 
-Several names here (`length`, `isEmpty`, `fold`, `map`, `forEach`,
+Several names here (`length`, `isEmpty`, `fold`, `map`, `each`,
 `any`, `all`) are also prelude names, and others are exported by `list`
 (`take`, `drop`, `splitAt`, `startsWith`, `endsWith`) or by `string` and
 `array` (`concat`). Import the module qualified, as `import bytes as B`,
@@ -455,17 +455,17 @@ each one with `u8.toInt` first. This is a plain function, not
 0
 ```
 
-### `forEach`
+### `each`
 
 ```
-forEach : (U8 -> <e> Unit) -> Bytes -> <e> Unit
-forEach f _
+each : (U8 -> <e> Unit) -> Bytes -> <e> Unit
+each f _
 ```
 
 Runs `f` on each byte of `b` in order, for its effect.
 
 ```medaka
-> let acc = Ref [] in let _ = forEach (x => acc := U8.toInt x :: !acc) (fromArrayAssumeByteDomain [|7, 8, 9|]) in !acc
+> let acc = Ref [] in let _ = each (x => acc := U8.toInt x :: !acc) (fromArrayAssumeByteDomain [|7, 8, 9|]) in !acc
 [9, 8, 7]
 ```
 

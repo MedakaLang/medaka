@@ -42,7 +42,7 @@ import support.util.{
 }
 import list.{sortOn}
 import string.{trim}
-import hash_map.{HashMap, new, setInPlace, getOr}
+import hash_map.{HashMap, new, insertInPlace, getOr}
 import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
 -- ── the data ────────────────────────────────────────────────────────────────
@@ -101,7 +101,7 @@ baselineRowsGo origin i0 entries0 seen acc0 = go i0 entries0 acc0
         if contains r.rule rules then
           Err "\{origin}: duplicate row for '\{r.file}' / \{r.rule}"
         else
-          setInPlace r.file (r.rule :: rules) seen
+          insertInPlace r.file (r.rule :: rules) seen
           go (i + 1) rest (r :: acc)
 
 baselineRowAt : String -> Int -> Toml -> Result String BaselineRow

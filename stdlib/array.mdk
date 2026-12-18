@@ -781,14 +781,14 @@ foldWithIndexGo f arr i0 n acc0 = go i0 acc0
 
 {- | Runs `f` on each index and element in order, for its effect.
 
-   > let acc = Ref [] in let _ = forEachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+   > let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
    [(2, 9), (1, 8), (0, 7)] -}
 export
-forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
-forEachWithIndex f arr = forEachWithIndexGo f arr 0 (arrayLength arr)
+eachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
+eachWithIndex f arr = eachWithIndexGo f arr 0 (arrayLength arr)
 
-forEachWithIndexGo : (Int -> a -> <e> Unit) -> Array a -> Int -> Int -> <e> Unit
-forEachWithIndexGo f arr i0 n = go i0
+eachWithIndexGo : (Int -> a -> <e> Unit) -> Array a -> Int -> Int -> <e> Unit
+eachWithIndexGo f arr i0 n = go i0
   where
     go i =
       if i >= n then
@@ -854,7 +854,7 @@ prop "makeWith element at index 0" (n : Int) =
   let n' = if n <= 0 then 1 else n
   arrayGetUnsafe 0 (makeWith n' (i => i * 3 + 7)) == 7
 
-{- `foldWithIndex`/`forEachWithIndex` are checked against an oracle built
+{- `foldWithIndex`/`eachWithIndex` are checked against an oracle built
    from primitives with no shared implementation with them: `range` (a
    separate index-generation path) paired with the existing array `zip` and
    `Foldable.fold`, not against a restatement of `foldWithIndex` itself. -}
@@ -866,10 +866,10 @@ prop "foldWithIndex matches fold over zip with range" (xs : List Int) =
     fold (acc pair => pair :: acc) [] (zip (range 0 (length arr)) arr)
   eq viaIndex viaZip
 
-prop "forEachWithIndex visits every index once, in order, matching zip with range" (xs : List Int) =
+prop "eachWithIndex visits every index once, in order, matching zip with range" (xs : List Int) =
   let arr = fromList xs
   let seen = Ref []
-  forEachWithIndex (i x => seen := (i, x) :: !seen) arr
+  eachWithIndex (i x => seen := (i, x) :: !seen) arr
   let viaZip =
     fold (acc pair => pair :: acc) [] (zip (range 0 (length arr)) arr)
   eq !seen viaZip

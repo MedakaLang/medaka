@@ -240,7 +240,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     pair.
 12. **Index-callback argument order: the index immediately precedes the
     element; an accumulator, when present, precedes the index.** E.g.
-    `array.mapWithIndex`, `list.foldWithIndex`/`forEachWithIndex`. This is
+    `array.mapWithIndex`, `list.foldWithIndex`/`eachWithIndex`. This is
     the shape every `WithIndex`/`WithKey` callback in the surface follows.
 13. **`core.flat` is a ratified exception to the "no same-shaped synonym"
     sweep — no rename.** It collides in spelling only with `string.join`

@@ -3,7 +3,7 @@
 A mutable hash table from keys to values.
 
 `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+writing operations, `insertInPlace`, `deleteInPlace`, `insertWithInPlace`,
 and `adjustInPlace`, change the table in place and return `Unit`; every
 other operation reads it. Iteration order is unspecified. Use `map`
 instead when you want an immutable value or ordered keys.
@@ -146,11 +146,11 @@ The value at `key`, or `d` when the key is absent.
 
 ## Insertion
 
-### `setInPlace`
+### `insertInPlace`
 
 ```
-setInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
-setInPlace key val _
+insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
+insertInPlace key val _
 ```
 
 Stores `val` at `key`, replacing any existing value.

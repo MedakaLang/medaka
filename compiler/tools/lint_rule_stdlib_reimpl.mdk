@@ -11,7 +11,7 @@ import support.util.{
   escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup,
   isEmptyL
 }
-import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
 import string.{isDigit, isUpperAscii, replaceAll}
 import tools.lint_core.{
@@ -506,7 +506,7 @@ ownsModule None _ = False
 ownsModule (Some own) modName = modName == own
 
 -- name → the `Ty` its top-level `DTypeSig` declares.  Built by walking the
--- reversed decl list with an unconditional `setInPlace`, so the FIRST
+-- reversed decl list with an unconditional `insertInPlace`, so the FIRST
 -- signature in the file wins (a file with two signatures for one name is already a resolve error;
 -- this only fixes which one lint reads).
 sigTyMapOf : List Decl -> HashMap String Ty
@@ -518,7 +518,7 @@ sigTyMapOf prog =
 sigTyInto : List (String, Ty) -> HashMap String Ty -> Unit
 sigTyInto [] _ = ()
 sigTyInto ((n, t) :: rest) m =
-  setInPlace n t m
+  insertInPlace n t m
   sigTyInto rest m
 
 topSigPairL : Decl -> List (String, Ty)
