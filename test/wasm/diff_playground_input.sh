@@ -404,13 +404,13 @@ EOF2
 printf '%s\n' 'Some 5' 'None' 'Ok 21' 'Err (not a number: forty)' '0' > "$WORK/expected"
 check_imports_program option-result
 cat > "$WORK/input.mdk" <<'EOF2'
-import json.{parse, stringify, get, asInt, asString}
+import json.{parse, render, get, asInt, asString}
 
 main =
   match parse "{\"name\": \"medaka\", \"stars\": 3, \"tags\": [\"fp\", \"effects\"]}"
     Err e => println "parse error: \{e}"
     Ok j =>
-      println (stringify j)
+      println (render j)
       println (get "name" j |> flatMap asString)
       println (get "stars" j |> flatMap asInt)
 EOF2
@@ -428,10 +428,10 @@ main =
   A.sortInPlace arr
   println arr
   let v = V.new ()
-  V.push "a" v
-  V.push "b" v
+  V.pushInPlace "a" v
+  V.pushInPlace "b" v
   println (length v)
-  println (V.pop v)
+  println (V.popInPlace v)
 EOF2
 printf '%s\n' '[|99, 1, 2|]' '1' '[|1, 2, 99|]' '2' 'Some b' > "$WORK/expected"
 check_imports_program arrays-vectors

@@ -20,7 +20,7 @@
 -- `inflateFixedHuffman` already used — is reused unchanged, parameterized
 -- over whichever pair of tables (fixed or dynamic) is in play.
 --
--- The packed output accumulator (`out : Builder`, from `stdlib/bytebuilder.mdk`)
+-- The packed output accumulator (`out : Builder`, from `stdlib/byte_builder.mdk`)
 -- *is* the sliding window — see `copyBackPacked` below and
 -- `docs/design/GZIP-DESIGN.md` §"The sliding window and the overlap case".
 -- Each length/distance pair decoded from a Huffman block reads back through
@@ -36,10 +36,8 @@
 -- invisible to a subsequent Huffman block's `copyBackPacked`.
 
 import array.{get, make, sliceClamped}
-import vector.{Vector, push, get as maGet, toArray, fromList}
-import bytebuilder.{
-  Builder, newBuilder, emitU8, emitBytes, builderParts, buildBytes
-}
+import vector.{Vector, pushInPlace, get as maGet, toArray, fromList}
+import byte_builder.{Builder, new, emitU8, emitBytes, partsUnsafe, buildBytes}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
 import bytes as B
@@ -102,7 +100,7 @@ mask32 = 4294967295
 -- ---------------------------------------------------------------------------
 
 {- | Copy `length` bytes from `distance` bytes back in `out` to the end of
-   `out`, READ-then-PUSH one byte at a time (never a `blit`, never a
+   `out`, READ-then-PUSH one byte at a time (never a `blitInPlace`, never a
    pre-snapshotted slice — see the module header and the design doc's
    "overlap case" section: when `distance < length` the source region
    overlaps the bytes this very call is producing, and `distance = 1` — pure
@@ -135,9 +133,9 @@ copyBackGo distance remaining0 out = go remaining0
         let outLen = length out
         match maGet (outLen - distance) out
           Some b =>
-            push b out
+            pushInPlace b out
             go (remaining - 1)
-          -- `outLen` only grows across this loop (one `push` per iteration) and
+          -- `outLen` only grows across this loop (one `pushInPlace` per iteration) and
           -- `distance <= outLen` was already established by `copyBack` before
           -- the first call, so `outLen - distance` is always a valid live index
           -- — this arm is unreachable. Panic rather than a quiet `Err`: a
@@ -146,7 +144,7 @@ copyBackGo distance remaining0 out = go remaining0
 
 copyBackPacked : Int -> Int -> Builder -> Result String Unit
 copyBackPacked distance len out =
-  let (backing, outLen) = builderParts out
+  let (backing, outLen) = partsUnsafe out
   if distance <= 0 then
     Err "copyBack: distance must be positive, got \{distance}"
   else if distance > outLen then
@@ -170,7 +168,7 @@ copyBackPackedGo distance rem0 out back0 len0 = go rem0 back0 len0
           emitU8 byte out
           -- emitU8 replaces a full backing block; later reads must use that copy.
           if full then
-            let (nextBacking, nextLen) = builderParts out
+            let (nextBacking, nextLen) = partsUnsafe out
             go (remaining - 1) nextBacking nextLen
           else
             go (remaining - 1) backing (outLen + 1)
@@ -502,7 +500,7 @@ export
 inflate : Bytes -> Result String Bytes
 inflate bytes =
   let r = newBitReader bytes
-  let out = newBuilder ()
+  let out = new ()
   do
     _ <- inflateBlocks r out
     Ok (buildBytes out)
@@ -859,7 +857,7 @@ test "copyBack preserves arbitrary Int values outside the byte domain" =
 
 copyBackPackedResult : Bytes -> Int -> Int -> (Result String Unit, Bytes)
 copyBackPackedResult seed distance len =
-  let out = newBuilder ()
+  let out = new ()
   emitBytes seed out
   let result = copyBackPacked distance len out
   (result, buildBytes out)

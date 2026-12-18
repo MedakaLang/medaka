@@ -171,7 +171,7 @@ Err "app.toml: expected 1 occurrence of `line`, found 2"
 ### Count what is in a repository
 
 `walkFiles root` lists every file under a directory in a stable order, and `glob`
-takes a pattern such as `"tree/**/*.mdk"`. `countBy` turns a list into a map from
+takes a pattern such as `"tree/**/*.mdk"`. `countOn` turns a list into a map from
 each key to its count. Sorting by `Down` count puts the biggest first, and the
 second element of the key breaks ties by name. `toFixed` writes a float with a given
 number of places (`toSignificant` a given number of significant digits, as `'%.6g'`
@@ -181,7 +181,7 @@ does), and `groupThousands` puts commas in an integer:
 import fs.{glob, mkdirAll, walkFiles}
 import io.{readLines}
 import list.{Down(..), sortOn}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{extname}
 import string.{groupThousands, padLeft, padRight, repeat, toFixed}
 
@@ -209,7 +209,7 @@ main =
   makeTree ()
   let files = resultOrPanic "walk" (walkFiles "tree")
   let ranked =
-    sortOn (kv => (Down (snd kv), fst kv)) (entries (countBy extname files))
+    sortOn (kv => (Down (snd kv), fst kv)) (entries (countOn extname files))
   println "ext         files   share"
   each println (map (row (length files)) ranked)
   let total = fold (n p => n + lineCount p) 0 files
@@ -454,8 +454,8 @@ import bytes as B
 import process.{OutputStream(..), runOptions, runStreaming}
 
 forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
-forward ChildStdout bytes = B.writeStdoutBytes bytes
-forward ChildStderr bytes = B.writeStderrBytes bytes
+forward ChildStdout bytes = B.writeStdout bytes
+forward ChildStderr bytes = B.writeStderr bytes
 
 main =
   let options = { runOptions |
@@ -482,7 +482,7 @@ Ok (Ended (Exited 3))
 
 A piece is what one read returned, so a line can arrive in two pieces, and so can a
 character of several bytes: `forward` hands the bytes on as they are
-(`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
+(`writeStdout`, `writeStderr`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
 whichever the child wrote first, so error lines can show before output the child wrote
 earlier. A wrapper that only passes the output on keeps the child's order with
@@ -518,7 +518,7 @@ and `csv.render` writes rows of fields as CSV, quoting where it must:
 import csv as C
 import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
 import list.{partitionResults}
-import map.{entries, groupByKey}
+import map.{entries, groupOn}
 import math.{mean, median, percentile, roundInt}
 import string.{dedent, toFixed}
 
@@ -566,7 +566,7 @@ main =
   let (bad, parsed) = partitionResults (parseLines (dedent log))
   let (unusable, reqs) = partitionResults (map request parsed)
   let times = map (r => r.ms) reqs
-  let byStatus = entries (groupByKey (r => r.status) reqs)
+  let byStatus = entries (groupOn (r => r.status) reqs)
   let stats = jObject [
     ("mean", whole (mean times)),
     ("median", whole (median times)),
@@ -582,7 +582,7 @@ main =
   println (pretty 2 report)
   println (debug (atPath ["by_status", "200"] report))
   println (debug (atPath ["ms", "max"] report))
-  let byPath = entries (groupByKey (r => r.path) reqs)
+  let byPath = entries (groupOn (r => r.path) reqs)
   print (C.render (["path", "count", "mean_ms"] :: map pathRow byPath))
 ```
 
@@ -611,7 +611,7 @@ path,count,mean_ms
 ```
 
 To read a whole JSON document, use `json.parse` in place of `parseLines`. To write
-JSON Lines, `json.stringifyLines` is the other half of `parseLines`.
+JSON Lines, `json.renderLines` is the other half of `parseLines`.
 
 A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
 elements as a list: `names (JArray items) = map name (toList items)`. An array
@@ -729,22 +729,22 @@ Make it a function of `()`, `home () = getEnvOr "HOME" "/"`, and call it as `hom
 
 ### Imports
 
-A bare `import fs` binds no names; it only makes the module's instances available.
-Write `import fs as F` and call `F.walkDir`, or `import fs.{walkDir}`. Using a
-module's function without either gives `` unbound variable `walkDir` `` with the help line `` add `import fs.{walkDir}` ``.
+A bare `import fs` binds only the module's qualifier: call `Fs.walkDir`. To call it
+as plain `walkDir`, write `import fs.{walkDir}`. Using a module's function without
+either gives `` unbound variable `walkDir` `` with the help line `` add `import fs.{walkDir}` ``.
 
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
+  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
   which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
-- `map`: `countBy`, `groupByKey`, `entries`, and for one key `get`, `getOr`, `has`,
-  `set` and `delete`, where Haskell and Python have `lookup`, `member`, `insert`
-  and `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
+- `map`: `countOn`, `groupOn`, `entries`, and for one key `get`, `getOr`, `has`,
+  `insert` and `delete`, where Haskell and Python have `lookup`, `member` and
+  `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
   `empty`, from the prelude.
 - The prelude, with no import: `map`, `filter`, `filterMap`, `flatMap`, `fold`,
   `each`, `forEach`, `length`, `isEmpty`, `toList`, `any`, `all`, `find`, `count`,
@@ -873,7 +873,7 @@ A signature or an annotation such as `(m : R.Match).text` settles it.
 import regex as R
 
 main =
-  let re = R.mustCompile r"(\w+)@(\w+)"
+  let re = R.compileOrPanic r"(\w+)@(\w+)"
   println (R.replaceAll re "$2/$1" "user@host, ann@site")
   println (R.replaceAll re r"\2/\1" "user@host")
   println (debug (map (m => m.text) (R.findAll re "user@host, ann@site")))
@@ -887,16 +887,16 @@ host/user, site/ann
 
 ### Replacing text
 
-`string.replace old new s` replaces only the first occurrence. Python's
+`string.replaceFirst old new s` replaces only the first occurrence. Python's
 `s.replace(old, new)` replaces every one. For every occurrence use `replaceAll`; for
 an edit that must hit exactly one place, use `replaceOnce`, which is an `Err` when
 the text occurs no times or more than once:
 
 ```medaka
-import string.{replace, replaceAll, replaceOnce}
+import string.{replaceFirst, replaceAll, replaceOnce}
 
 main =
-  println (replace "a" "o" "banana")
+  println (replaceFirst "a" "o" "banana")
   println (replaceAll "a" "o" "banana")
   println (debug (replaceOnce "ban" "pan" "banana"))
   println (debug (replaceOnce "n" "m" "banana"))
@@ -1379,7 +1379,7 @@ $ N=25000 medaka run --engine=eval limit_csv.mdk
 
 ### Floats in JSON
 
-`json.pretty` and `json.stringify` write a float with `floatToString`, which
+`json.pretty` and `json.render` write a float with `floatToString`, which
 switches to an exponent from 1e12, while Python's `json.dumps` writes digits until
 1e16. A script that writes large floats into JSON for another program to read should
 check that the program accepts both spellings.
@@ -1480,7 +1480,7 @@ import fs.{copyFile, mkdirAll}
 import io.{getEnvOr, readLines}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{basename}
 import regex as R
 import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
@@ -1489,7 +1489,7 @@ matchText : R.Match -> String
 matchText m = m.text
 
 main =
-  let digits = R.mustCompile r"\d+"
+  let digits = R.compileOrPanic r"\d+"
   let doc = resultOrPanic "json" (parse "{\"a\": {\"b\": 1}}")
   let text = "alpha beta\nbeta gamma\ngamma\n"
   let s = "  banana split  "
@@ -1531,7 +1531,7 @@ main =
 | `head -n 2 file` | 1,807 | `println (debug (take 2 (lines text)))` |
 | `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (mkdirAll "a/b/c")` |
 | `sys.argv[1:]`, `"$@"` | 1,328 | `println (debug (args ()))` |
-| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.mustCompile r"b+") "B" "abba")` |
+| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")` |
 | `[x * x for x in xs if x % 2 == 0]` | 1,253 | `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))` |
 | `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile "out.txt")` |
 | `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits "a1b22")))` |
@@ -1542,7 +1542,7 @@ main =
 | `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")` |
 | `json.loads(s)["a"]["b"]` | 679 | `println (debug (atPath ["a", "b"] doc))` |
 | `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
-| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countBy (x => x) ["a", "b", "a"])))` |
+| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countOn (x => x) ["a", "b", "a"])))` |
 | `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
 | `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
 | `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |

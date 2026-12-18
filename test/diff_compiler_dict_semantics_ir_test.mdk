@@ -25,7 +25,7 @@ import compiler_cli_test_support.{
 }
 import fs.{isFile}
 import io.{runVerb}
-import list.{chunks, nub, somes}
+import list.{chunks, unique, somes}
 import regex.{Regex, compile, isMatch}
 import string.{lines, split, trim}
 import test.{
@@ -684,7 +684,7 @@ groupEntries group =
   labelGrades group (map finalOf settled)
 
 entries : List String
-entries = nub (map entryOf table)
+entries = unique (map entryOf table)
 
 -- `prepEntry` and `gradeBuilt` take effects, so they are applied by recursion.
 prepEntries : List String ->

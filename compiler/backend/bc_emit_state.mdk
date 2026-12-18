@@ -142,7 +142,7 @@ reserveFrame state owner frame =
       else
         "<lambda:" ++ encodePair owner (intToString frame.identity) ++ ">"
     state.nextFunction := index + 1
-    state.frameIds := M.set key index !state.frameIds
+    state.frameIds := M.insert key index !state.frameIds
     state.units := FunctionUnit owner name index frame :: !state.units
     do
       reserveClauses state owner frame.clauses
@@ -192,7 +192,7 @@ intern state key constant = match M.get key !state.constantIds
   None =>
     let index = !state.nextConstant
     state.nextConstant := index + 1
-    state.constantIds := M.set key index !state.constantIds
+    state.constantIds := M.insert key index !state.constantIds
     state.constants := constant :: !state.constants
     index
 
@@ -267,7 +267,7 @@ sourceSite state (Loc file line column endLine endColumn) =
       None =>
         let index = !state.nextSite
         state.nextSite := index + 1
-        state.siteIds := M.set key index !state.siteIds
+        state.siteIds := M.insert key index !state.siteIds
         state.sites :=
           SourceSite file line column endLine endColumn :: !state.sites
         index

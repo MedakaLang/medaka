@@ -195,7 +195,7 @@ MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute tr
 # are methods of `Ord Int`, an impl is kept whole and so is every default of an
 # interface once one instance reaches it, and with them the two fixtures gained
 # 112 functions (7261).
-# `writeStderrBytes` lowers to `$mdk_eprint_bytes`, one function in the stderr
+# `writeStderr` lowers to `$mdk_eprint_bytes`, one function in the stderr
 # group that `ePutStr` and every panic path carry.  Seven modules fixtures carry
 # that group, and each gains the function: 7177 -> 7184 (+7).  The F1-floor
 # ratio goes 4727 -> 4732 (7184 * 1000 / 1518 = 4732.2).

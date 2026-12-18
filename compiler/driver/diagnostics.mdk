@@ -94,6 +94,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last}
+import string.{split}
 import support.ordmap.{
   omFromNames,
   OrdMap,
@@ -178,6 +179,7 @@ import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
   joinNl,
+  splitNl,
   listLen,
   lookupAssoc,
   startsWith,
@@ -198,7 +200,7 @@ import backend.wasm_symbols.{
 }
 import backend.llvm_symbols as LlvmSymbols
 import support.symbol_origin.{SymbolOrigin, originPosition}
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 
 -- ── types ──────────────────────────────────────────────────────────────────
 
@@ -815,7 +817,7 @@ checkReportOf steps chainKey original =
         fdInputs =
           executedMainInputs
             original.fdInputs
-            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+            EntryKey { moduleId = "async", binding = "runMain" }
             (resolvedModules original.fdResolved),
       }
   let r = d.fdResolved
@@ -3224,7 +3226,7 @@ cjAllToJsonWith : List (String, Json) ->
   List (String, String, List Diag) ->
   String
 cjAllToJsonWith extra triples =
-  stringify
+  render
     (jObject
       ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
 
@@ -3989,6 +3991,51 @@ siblingPairFor roots mods mid path =
 export
 siblingTargetEnv : String
 siblingTargetEnv = "MEDAKA_SIBLING_TARGET"
+
+-- `siblingPairsOf` with the sibling relation of each module [standIns] names
+-- read off the file it stands for: a group build (`tools/probe_group.mdk`)
+-- holds one scratch copy per test file, none of them the entry.  [standIns] is
+-- keyed by a copy's canonical path.  Location stays the one grant, as in
+-- `siblingPairsAt`.
+export
+siblingPairsStanding : OrdMap String ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> List SiblingPair
+siblingPairsStanding standIns roots mods =
+  flatMap
+    ((mid, own, _) => siblingPairFor roots mods mid (standsForOr own standIns))
+    mods
+
+standsForOr : String -> OrdMap String -> <IO> String
+standsForOr own standIns =
+  optionOr own (omLookup (canonicalOrSelf own) standIns)
+
+-- The environment variable that hands an emitter child the file of stand-in
+-- rows of a group build (see `siblingPairsStanding`, `standInRows`).
+export
+siblingStandInsEnv : String
+siblingStandInsEnv = "MEDAKA_SIBLING_STANDINS"
+
+-- The text of a stand-in file: one `<copy>\t<real>` line per copy, both paths
+-- canonical.  A path holding a tab or a newline has no line.
+export
+standInText : List (String, String) -> Option String
+standInText rows = if anyList ((copy, real) => unlined copy || unlined real) rows then None else Some (joinNl (map ((copy, real) => "\{copy}\t\{real}") rows) ++ "\n")
+  where
+    unlined path =
+      isSome (stringIndexOf "\t" path) || isSome (stringIndexOf "\n" path)
+
+-- The rows of a stand-in file's [text], keyed by copy; an error names the first
+-- line that is not a row.
+export
+standInRows : String -> Result String (OrdMap String)
+standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
+  where
+    go [] acc = Ok acc
+    go (line :: rest) acc = match split "\t" line
+      [copy, real] => go rest (omInsert copy real acc)
+      _ => Err "stand-in rows: not a `<copy>\\t<real>` line: \{line}"
 
 -- An entry the loader could not load: its own parse error if it has one, else
 -- the loader's error.  An unparsable entry is reported against the spelling the

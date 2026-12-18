@@ -13,14 +13,14 @@
    to rewrite them from the tree instead of comparing. -}
 import fs.{walkDir}
 import list.{
-  drop, head, take, dropWhile, dropWhileEnd, filterMap, last, lookup, nub,
+  drop, head, take, dropWhile, dropWhileEnd, filterMap, last, lookup, unique,
   partition, reverse, sort, takeWhile, uncons, zip
 }
 import map as M
 import set as S
 import string.{
   capitalize, countOccurrences, endsWith, fromChars, split, toChars,
-  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replace, startsWith,
+  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replaceFirst, startsWith,
   stripPrefix, stripSuffix, trim, trimLeft, unlines, words, indexOf, isDigit,
   toInt
 }
@@ -83,7 +83,7 @@ modId root path =
   let rel = match stripPrefix "\{root}/" path
     Some r => r
     None => path
-  replace "/" "." (replace ".mdk" "" rel)
+  replaceFirst "/" "." (replaceFirst ".mdk" "" rel)
 
 -- A column-0 line that is neither blank, indented, nor a `--` comment.
 isColZero : String -> Bool
@@ -122,7 +122,7 @@ dottedPath s =
   fromChars (dropWhileEnd (== '.') raw)
 
 importsOf : List String -> List String
-importsOf ls = nub (filterMap importOf ls)
+importsOf ls = unique (filterMap importOf ls)
 
 -- module id -> imported compiler module ids
 type Graph = M.Map String (List String)
@@ -325,7 +325,7 @@ risenRows old new =
   let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
   let countRose = (k, n) => n > M.getOr 0 k oldCounts
   let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
-  count countRose newCounts + count itemRose (nub new)
+  count countRose newCounts + count itemRose (unique new)
 
 -- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
 -- newline, with no row after a final newline (`lines` would yield a trailing
@@ -796,7 +796,7 @@ hasContextToken ts = any (t => elem t contextTypes) ts
 -- [sig] with every allowed `Ref` spelling removed, then any `Ref` left over.
 hasDisallowedRef : String -> Bool
 hasDisallowedRef sig =
-  allowedRefs |> fold (acc r => replace r "" acc) sig |> sigTokens |> elem "Ref"
+  allowedRefs |> fold (acc r => replaceFirst r "" acc) sig |> sigTokens |> elem "Ref"
 
 diagTextSigs : Unit -> <IO> List (String, String)
 diagTextSigs () = topSigs (linesFor "types.tc_diag_text" (loadModules ()))
@@ -817,7 +817,7 @@ test "arch_boundaries: every tc_diag_text row has a signature" =
     []
     (filter
       (n => not (elem n (map fst (diagTextSigs ()))))
-      (nub
+      (unique
         (filterMap
           definedName
           (linesFor "types.tc_diag_text" (loadModules ())))))
@@ -842,7 +842,7 @@ test "arch_boundaries: tc_diag_text assigns no cell" =
 test "arch_boundaries: every tc_diag row takes a context type" =
   let sigs = topSigs (linesFor "types.tc_diag" (loadModules ()))
   let rows =
-    nub (filterMap definedName (linesFor "types.tc_diag" (loadModules ())))
+    unique (filterMap definedName (linesFor "types.tc_diag" (loadModules ())))
   let takesContext n = match lookup n sigs
     None => False
     Some sig => hasContextToken (sigParamTokens sig)
@@ -1232,8 +1232,8 @@ moduleBodies ls =
     (acc (n, d, rev) =>
       let b = segBody rev
       match M.get n acc
-        None => M.set n (b, d || fileExempt) acc
-        Some (ob, od) => M.set n ("\{ob}\n\{b}", od || d || fileExempt) acc)
+        None => M.insert n (b, d || fileExempt) acc
+        Some (ob, od) => M.insert n ("\{ob}\n\{b}", od || d || fileExempt) acc)
     (M.fromList [])
     (segmentLines ls)
 
@@ -1281,8 +1281,8 @@ definitionIndex mods =
             || startsWith "type " n then
             a
           else match M.get n a
-            None => M.set n [(m, b, d)] a
-            Some rows => M.set n ((m, b, d) :: rows) a)
+            None => M.insert n [(m, b, d)] a
+            Some rows => M.insert n ((m, b, d) :: rows) a)
         acc
         (M.entries (moduleBodies ls)))
     (M.fromList [])
@@ -1311,7 +1311,7 @@ rowBody (_, b, _) = b
 topCount : List String -> Int
 topCount bodies =
   let counts =
-    fold (acc b => M.set b (M.getOr 0 b acc + 1) acc) (M.fromList []) bodies
+    fold (acc b => M.insert b (M.getOr 0 b acc + 1) acc) (M.fromList []) bodies
   fold max 0 (M.values counts)
 
 test "arch_boundaries: llvm/wasm twins match twins.golden" =
@@ -1445,7 +1445,7 @@ moduleTextRows (m, ls) =
 
 keyCountRows : List String -> List String
 keyCountRows keys =
-  M.countBy (k => k) keys |> M.entries |> map ((k, n) => "\{k}\t\{n}")
+  M.countOn (k => k) keys |> M.entries |> map ((k, n) => "\{k}\t\{n}")
 
 generatedNameRows : List (String, List String) -> List String
 generatedNameRows mods =
@@ -1868,7 +1868,7 @@ layerRowId : String -> Option String
 layerRowId l = match split " | " l
   first :: cell :: _ if startsWith "| " first
     && startsWith "`types/" cell => match split "`" cell
-    _ :: path :: _ => Some (replace "/" "." (replace ".mdk" "" path))
+    _ :: path :: _ => Some (replaceFirst "/" "." (replaceFirst ".mdk" "" path))
     _ => None
   _ => None
 
@@ -1897,7 +1897,7 @@ layerCoverageProblems ids mods =
       (filter (m => not (elem m disk)) ids)
     ++ map
       (m => "\{m}: more than one row in the layer table")
-      (nub (filter (m => count (== m) ids > 1) ids))
+      (unique (filter (m => count (== m) ids > 1) ids))
 
 -- A row's import closure may hold only rows at or below it in the table.
 layerOrderProblems : List String -> List (String, List String) -> List String

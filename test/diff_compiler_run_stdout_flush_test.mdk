@@ -123,7 +123,7 @@ test "every fixture pins a runtime outcome" =
 test "run and build+exec agree with every fixture's pinned outcome" =
   fatalOutcomeSweep (corpus ()) declaredFixtureCount rows
 
--- # Order around `writeStdoutBytes`
+-- # Order around `writeStdout`
 --
 -- `medaka run` writes a byte block to stdout itself rather than through its
 -- String buffer, so the text before the block, the block, and the text after
@@ -135,7 +135,7 @@ test "run and build+exec agree with every fixture's pinned outcome" =
 
 orderSource : String -> String
 orderSource ending =
-  "import bytes.{writeStdoutBytes, fromArrayAssumeByteDomain}\n\nmain =\n  let _ = putStr \"A\"\n  let _ = putStr \"\"\n  let _ = writeStdoutBytes (fromArrayAssumeByteDomain [|66|])\n  let _ = putStr \"C\"\n  \{ending}\n"
+  "import bytes.{writeStdout, fromArrayAssumeByteDomain}\n\nmain =\n  let _ = putStr \"A\"\n  let _ = putStr \"\"\n  let _ = writeStdout (fromArrayAssumeByteDomain [|66|])\n  let _ = putStr \"C\"\n  \{ending}\n"
 
 orderRows : List (String, String, Int)
 orderRows = [
@@ -195,7 +195,7 @@ orderDir _ = match runVerb "mktemp" ["-d"]
   Ok (0, out, _) => Ok (trim out)
   Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
 
-test "run and build+exec print text and writeStdoutBytes in program order on every exit" =
+test "run and build+exec print text and writeStdout in program order on every exit" =
   match orderDir ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
@@ -439,7 +439,7 @@ test "run and build+exec hand standard output over before another stream, a read
 
 -- # Bytes on standard error
 --
--- `writeStderrBytes` hands standard output over first and then writes its
+-- `writeStderr` hands standard output over first and then writes its
 -- bytes as they are.  Each program below writes to one pipe on both streams
 -- (`2>&1`) and the pipe's bytes are read back in hex, so a byte that is not
 -- UTF-8 is compared as the byte it is.  Every row is asked of `run` and of
@@ -452,26 +452,26 @@ stderrBytesRows = [
   -- printed before it and after it.
   (
     "stderr_bytes_raw",
-    "putStr \"A\"\n  writeStderrBytes (fromArrayAssumeByteDomain [|97, 255, 98|])\n  putStr \"C\"",
+    "putStr \"A\"\n  writeStderr (fromArrayAssumeByteDomain [|97, 255, 98|])\n  putStr \"C\"",
     " 41 61 ff 62 43",
   ),
   -- A character cut between two calls arrives whole.
   (
     "stderr_bytes_split",
-    "putStr \"x\"\n  writeStderrBytes (fromArrayAssumeByteDomain [|195|])\n  writeStderrBytes (fromArrayAssumeByteDomain [|169|])",
+    "putStr \"x\"\n  writeStderr (fromArrayAssumeByteDomain [|195|])\n  writeStderr (fromArrayAssumeByteDomain [|169|])",
     " 78 c3 a9",
   ),
   -- An empty block writes nothing.
   (
     "stderr_bytes_empty",
-    "putStr \"A\"\n  writeStderrBytes (fromArrayAssumeByteDomain [||])\n  putStr \"C\"",
+    "putStr \"A\"\n  writeStderr (fromArrayAssumeByteDomain [||])\n  putStr \"C\"",
     " 41 43",
   ),
 ]
 
 stderrBytesSource : String -> String
 stderrBytesSource statements =
-  "import bytes.{writeStderrBytes, fromArrayAssumeByteDomain}\n\nmain =\n  \{statements}\n"
+  "import bytes.{writeStderr, fromArrayAssumeByteDomain}\n\nmain =\n  \{statements}\n"
 
 -- `$4` is the file the pipe's bytes are written to before they are read back.
 stderrBytesScript : String
@@ -488,7 +488,7 @@ stderrBytesExpectation dir (name, statements, hex) = (
     (streamRun dir name (stderrBytesSource statements) stderrBytesScript),
 )
 
-test "run and build+exec write writeStderrBytes' bytes unchanged and after the text printed before them" =
+test "run and build+exec write writeStderr' bytes unchanged and after the text printed before them" =
   match orderDir ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>

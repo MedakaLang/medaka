@@ -24,7 +24,7 @@ import json.{
   Json(..),
   jObject,
   jArray,
-  stringify,
+  render,
   parse,
   get,
   asString,
@@ -32,7 +32,7 @@ import json.{
 }
 import support.util.{utf8Len, utf8CharWidth}
 import string.{toInt}
-import regex.{Regex, mustCompile, find}
+import regex.{Regex, compileOrPanic, find}
 
 -- ── JSON-RPC message builders ───────────────────────────────────────────────
 
@@ -131,7 +131,7 @@ exitMsg = jObject [("jsonrpc", JString "2.0"), ("method", JString "exit")]
 export
 frame : Json -> String
 frame j =
-  let body = stringify j
+  let body = render j
   stringConcat [
     "Content-Length: ",
     intToString (utf8Len body),
@@ -172,7 +172,7 @@ parseFrames s =
 -- tail slice from `i` with `^` doing the anchoring, and `i` is added back
 -- onto the reported match position.
 headerRe : Regex
-headerRe = mustCompile "^Content-Length: *([0-9]+)\r\n\r\n"
+headerRe = compileOrPanic "^Content-Length: *([0-9]+)\r\n\r\n"
 
 pfGo : String -> Array Char -> Int -> Int -> (List Frame, Bool)
 pfGo s arr len i0 = go i0
@@ -480,10 +480,10 @@ summary total =
     ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "utf8CharWidth" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false))))
 (DTypeSig true "initializeMsg" (TyFun (TyCon "Int") (TyCon "Json")))
 (DFunDef false "initializeMsg" ((PVar "idn")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "jsonrpc")) (EApp (EVar "JString") (ELit (LString "2.0")))) (ETuple (ELit (LString "id")) (EApp (EVar "JInt") (EVar "idn"))) (ETuple (ELit (LString "method")) (EApp (EVar "JString") (ELit (LString "initialize")))) (ETuple (ELit (LString "params")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit)))))))))
 (DTypeSig true "initializedMsg" (TyCon "Json"))
@@ -503,14 +503,14 @@ summary total =
 (DTypeSig true "exitMsg" (TyCon "Json"))
 (DFunDef false "exitMsg" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "jsonrpc")) (EApp (EVar "JString") (ELit (LString "2.0")))) (ETuple (ELit (LString "method")) (EApp (EVar "JString") (ELit (LString "exit")))))))
 (DTypeSig true "frame" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "frame" ((PVar "j")) (EBlock (DoLet false false (PVar "body") (EApp (EVar "stringify") (EVar "j"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "Content-Length: ")) (EApp (EVar "intToString") (EApp (EVar "utf8Len") (EVar "body"))) (ELit (LString "\r\n\r\n")) (EVar "body"))))))
+(DFunDef false "frame" ((PVar "j")) (EBlock (DoLet false false (PVar "body") (EApp (EVar "render") (EVar "j"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "Content-Length: ")) (EApp (EVar "intToString") (EApp (EVar "utf8Len") (EVar "body"))) (ELit (LString "\r\n\r\n")) (EVar "body"))))))
 (DTypeSig true "runSession" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "runSession" ((PVar "medakaBin") (PVar "msgs")) (EBlock (DoLet false false (PVar "req") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "frame")) (EVar "msgs")))) (DoLet false false (PVar "tmp") (ELit (LString "/tmp/medaka_lsp_harness_req.txt"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "writeFile") (EVar "tmp")) (EVar "req"))) (ELam (PWild) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (EVar "out"))) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EApp (EVar "stringConcat") (EListLit (EVar "medakaBin") (ELit (LString " lsp < ")) (EVar "tmp")))))))))))
 (DData Public "Frame" () ((variant "Frame" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Bool")))) ())
 (DTypeSig true "parseFrames" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Frame")) (TyCon "Bool"))))
 (DFunDef false "parseFrames" ((PVar "s")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pfGo") (EVar "s")) (EVar "arr")) (EApp (EVar "arrayLength") (EVar "arr"))) (ELit (LInt 0))))))
 (DTypeSig false "headerRe" (TyCon "Regex"))
-(DFunDef false "headerRe" () (EApp (EVar "mustCompile") (ELit (LString "^Content-Length: *([0-9]+)\r\n\r\n"))))
+(DFunDef false "headerRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^Content-Length: *([0-9]+)\r\n\r\n"))))
 (DTypeSig false "pfGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Frame")) (TyCon "Bool")))))))
 (DFunDef false "pfGo" ((PVar "s") (PVar "arr") (PVar "len") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "len")) (ETuple (EListLit) (EVar "True")) (EIf (EApp (EApp (EApp (EVar "isTrailingJunk") (EVar "arr")) (EVar "len")) (EVar "i")) (ETuple (EListLit) (EVar "True")) (EMatch (EApp (EApp (EVar "find") (EVar "headerRe")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))) (arm (PCon "None") () (ETuple (EListLit) (EVar "False"))) (arm (PCon "Some" (PVar "m")) () (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EMatch (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text")) (arm (PCon "None") () (ETuple (EListLit) (EVar "False"))) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EFieldAccess (EVar "m") "end"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "takeBytes") (EVar "arr")) (EVar "len")) (EVar "bodyStart")) (EVar "n")) (arm (PCon "None") () (ETuple (EListLit (EApp (EApp (EApp (EVar "Frame") (EVar "n")) (ELit (LString ""))) (EVar "False"))) (EVar "False"))) (arm (PCon "Some" (PVar "bodyEnd")) () (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "stringSlice") (EVar "bodyStart")) (EVar "bodyEnd")) (EVar "s"))) (DoExpr (EMatch (EApp (EVar "go") (EVar "bodyEnd")) (arm (PTuple (PVar "rest") (PVar "clean")) () (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Frame") (EVar "n")) (EVar "body")) (EVar "True")) (EVar "rest")) (EVar "clean"))))))))))))) (arm PWild () (ETuple (EListLit) (EVar "False"))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isTrailingJunk" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -592,10 +592,10 @@ summary total =
 (DFunDef false "summary" ((PVar "total")) (EBlock (DoLet false false (PVar "failed") (EUnOp "!" (EVar "failCount"))) (DoExpr (EApp (EVar "println") (EApp (EVar "stringConcat") (EListLit (ELit (LString "HARNESS: ")) (EApp (EVar "intToString") (EBinOp "-" (EVar "total") (EVar "failed"))) (ELit (LString " passed, ")) (EApp (EVar "intToString") (EVar "failed")) (ELit (LString " failed"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "utf8CharWidth" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false))))
 (DTypeSig true "initializeMsg" (TyFun (TyCon "Int") (TyCon "Json")))
 (DFunDef false "initializeMsg" ((PVar "idn")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "jsonrpc")) (EApp (EVar "JString") (ELit (LString "2.0")))) (ETuple (ELit (LString "id")) (EApp (EVar "JInt") (EVar "idn"))) (ETuple (ELit (LString "method")) (EApp (EVar "JString") (ELit (LString "initialize")))) (ETuple (ELit (LString "params")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit)))))))))
 (DTypeSig true "initializedMsg" (TyCon "Json"))
@@ -615,14 +615,14 @@ summary total =
 (DTypeSig true "exitMsg" (TyCon "Json"))
 (DFunDef false "exitMsg" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "jsonrpc")) (EApp (EVar "JString") (ELit (LString "2.0")))) (ETuple (ELit (LString "method")) (EApp (EVar "JString") (ELit (LString "exit")))))))
 (DTypeSig true "frame" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "frame" ((PVar "j")) (EBlock (DoLet false false (PVar "body") (EApp (EVar "stringify") (EVar "j"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "Content-Length: ")) (EApp (EVar "intToString") (EApp (EVar "utf8Len") (EVar "body"))) (ELit (LString "\r\n\r\n")) (EVar "body"))))))
+(DFunDef false "frame" ((PVar "j")) (EBlock (DoLet false false (PVar "body") (EApp (EVar "render") (EVar "j"))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "Content-Length: ")) (EApp (EVar "intToString") (EApp (EVar "utf8Len") (EVar "body"))) (ELit (LString "\r\n\r\n")) (EVar "body"))))))
 (DTypeSig true "runSession" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "runSession" ((PVar "medakaBin") (PVar "msgs")) (EBlock (DoLet false false (PVar "req") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "frame")) (EVar "msgs")))) (DoLet false false (PVar "tmp") (ELit (LString "/tmp/medaka_lsp_harness_req.txt"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "writeFile") (EVar "tmp")) (EVar "req"))) (ELam (PWild) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (EVar "out"))) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EApp (EVar "stringConcat") (EListLit (EVar "medakaBin") (ELit (LString " lsp < ")) (EVar "tmp")))))))))))
 (DData Public "Frame" () ((variant "Frame" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Bool")))) ())
 (DTypeSig true "parseFrames" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Frame")) (TyCon "Bool"))))
 (DFunDef false "parseFrames" ((PVar "s")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pfGo") (EVar "s")) (EVar "arr")) (EApp (EVar "arrayLength") (EVar "arr"))) (ELit (LInt 0))))))
 (DTypeSig false "headerRe" (TyCon "Regex"))
-(DFunDef false "headerRe" () (EApp (EVar "mustCompile") (ELit (LString "^Content-Length: *([0-9]+)\r\n\r\n"))))
+(DFunDef false "headerRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^Content-Length: *([0-9]+)\r\n\r\n"))))
 (DTypeSig false "pfGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Frame")) (TyCon "Bool")))))))
 (DFunDef false "pfGo" ((PVar "s") (PVar "arr") (PVar "len") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "len")) (ETuple (EListLit) (EVar "True")) (EIf (EApp (EApp (EApp (EVar "isTrailingJunk") (EVar "arr")) (EVar "len")) (EVar "i")) (ETuple (EListLit) (EVar "True")) (EMatch (EApp (EApp (EDictApp "find") (EVar "headerRe")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))) (arm (PCon "None") () (ETuple (EListLit) (EVar "False"))) (arm (PCon "Some" (PVar "m")) () (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EMatch (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text")) (arm (PCon "None") () (ETuple (EListLit) (EVar "False"))) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "bodyStart") (EBinOp "+" (EVar "i") (EFieldAccess (EVar "m") "end"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "takeBytes") (EVar "arr")) (EVar "len")) (EVar "bodyStart")) (EVar "n")) (arm (PCon "None") () (ETuple (EListLit (EApp (EApp (EApp (EVar "Frame") (EVar "n")) (ELit (LString ""))) (EVar "False"))) (EVar "False"))) (arm (PCon "Some" (PVar "bodyEnd")) () (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "stringSlice") (EVar "bodyStart")) (EVar "bodyEnd")) (EVar "s"))) (DoExpr (EMatch (EApp (EVar "go") (EVar "bodyEnd")) (arm (PTuple (PVar "rest") (PVar "clean")) () (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Frame") (EVar "n")) (EVar "body")) (EVar "True")) (EVar "rest")) (EVar "clean"))))))))))))) (arm PWild () (ETuple (EListLit) (EVar "False"))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isTrailingJunk" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))

@@ -19,8 +19,8 @@
    not visible here); that the perf gate measures what it names; anything about
    timing. Pure text analysis: no compiler build, no spawn. -}
 
-import list.{nub}
-import regex.{Regex, mustCompile, isMatch}
+import list.{unique}
+import regex.{Regex, compileOrPanic, isMatch}
 import string.{lines, split, startsWith, trim}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectNoFindings,
@@ -43,13 +43,13 @@ waiverRel = "test/PERF-STAGE-WAIVERS.txt"
 -- A profiler call head: `emitPhaseAO on …`, or a bare `emitPhaseAO` whose arguments
 -- wrap onto the next lines. The import line `emitPhaseAO,` is not a call.
 callHeadRe : Regex
-callHeadRe = mustCompile "emitPhaseAO\\s+on\\b|emitPhaseAO\\s*$"
+callHeadRe = compileOrPanic "emitPhaseAO\\s+on\\b|emitPhaseAO\\s*$"
 
 backendGuardRe : Regex
-backendGuardRe = mustCompile "backend_graded\"?\\s*-eq\\s*0"
+backendGuardRe = compileOrPanic "backend_graded\"?\\s*-eq\\s*0"
 
 opsGuardRe : Regex
-opsGuardRe = mustCompile "ops_graded\"?\\s*-eq\\s*0"
+opsGuardRe = compileOrPanic "ops_graded\"?\\s*-eq\\s*0"
 
 data Inputs = Inputs {
   heads : List (String, Option (String, String)),
@@ -178,7 +178,7 @@ assignedValue l = match split "\"" l
 gradedOf : String -> Option (List String)
 gradedOf perf = match assignedWords "TIME_STAGES" (lines perf)
   None => None
-  Some t => map (o => nub (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
+  Some t => map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
 
 unmeasured : List String -> List String -> List (String, String) -> List String
 unmeasured _ _ [] = []

@@ -12,7 +12,7 @@ import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{resErrorCode, resolveProgram}
-import list.{filter, indexed, lookup, nub, reverse, sort, zip}
+import list.{filter, indexed, lookup, uniqueBy, reverse, sort, zip}
 import string.{isUpperAscii, join, split, toChars}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
@@ -45,7 +45,8 @@ idxName I2 = "2"
 idxName I3 = "3"
 
 successors : List (Idx, Idx) -> Idx -> List Idx
-successors edges i = nub (map snd (filter ((from, _) => from == i) edges))
+successors edges i =
+  uniqueBy (==) (map snd (filter ((from, _) => from == i) edges))
 
 -- The interfaces reachable from the frontier along one or more edges.
 reachable : List (Idx, Idx) -> List Idx -> List Idx -> List Idx
@@ -162,7 +163,7 @@ pick classes flags =
 
 -- A set of classes closed under `requires`: `Tg` brings `Sz`.
 superClosed : List Cls -> List Cls
-superClosed cs = if any (== Tg) cs then nub (cs ++ [Sz]) else cs
+superClosed cs = if any (== Tg) cs then uniqueBy (==) (cs ++ [Sz]) else cs
 
 sigContext : List Cls -> String
 sigContext [] = ""
@@ -618,7 +619,7 @@ userClass op ats =
   let header = "interface \{opClass op} a where\n  userOp : a -> Int\n"
   let instance =
     t => "impl \{opClass op} \{operandType t} where\n  userOp x = 0\n"
-  header ++ join "" (map instance (nub ats))
+  header ++ join "" (map instance (uniqueBy (==) ats))
 
 operatorProgram : Op -> Bool -> List Operand -> Operand -> String
 operatorProgram op user ats operand =

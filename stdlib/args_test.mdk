@@ -5,8 +5,8 @@
 import args.{
   ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagValue,
   flagValues, intValue, invalidValueMessage, lastValue, missingValueMessage,
-  oneOf, outcomeOf, parseArgs, script, spec, switch, unknownFlagMessage,
-  usageOf, value, withNoOperands, withOperands, withTrailing
+  oneOf, outcomeOf, parse, script, spec, switch, unknownFlagMessage, usageOf,
+  value, withNoOperands, withOperands, withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual, fail, expectFalse}
@@ -63,7 +63,7 @@ test "outcomeOf parses an ordinary argument list" =
     (outcomeOf census ["-a", "src", "--out=r.txt"])
 
 test "every name a flag declares answers a query for it" =
-  match parseArgs census ["-o", "a.txt", "--all", "--out", "b.txt"]
+  match parse census ["-o", "a.txt", "--all", "--out", "b.txt"]
     Ok a => expectAll [
       expectEqual (flag "--all" a) (flag "-a" a),
       expectEqual (Some "a.txt") (flagValue "-o" a),

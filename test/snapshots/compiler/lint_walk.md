@@ -90,9 +90,9 @@ import support.util.{
   endsWith,
   dedup,
 }
-import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, nub, nubBy}
+import list.{take, drop, indexed, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
@@ -853,7 +853,7 @@ projectActiveWith declares only disable r =
 -- above it, so a run never indexes the working directory it happens to start
 -- in.
 projectRootsOf : String -> List String -> <IO> List String
-projectRootsOf sdir paths = nub (map (projectRootOfPath sdir) paths)
+projectRootsOf sdir paths = unique (map (projectRootOfPath sdir) paths)
 
 projectRootOfPath : String -> String -> <IO> String
 projectRootOfPath sdir path =
@@ -870,7 +870,7 @@ packageFaultsIn sdir paths =
   let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
   flatMap
     (rp => packageFaultOf sdir (snd rp))
-    (nubBy (a b => fst a == fst b) byRoot)
+    (uniqueBy (a b => fst a == fst b) byRoot)
 
 packageFaultOf : String -> String -> <IO> List StdlibIndexError
 packageFaultOf sdir path =
@@ -968,7 +968,7 @@ buildProjectIndexResultRootsIn sdir shardDir roots =
   let depRoots =
     filterList
       (d => not (contains d roots))
-      (nub (flatMap (rd => map snd (snd rd)) deps))
+      (unique (flatMap (rd => map snd (snd rd)) deps))
   let perRoot = map projectRowsOf roots
   let perDep = map projectRowsOf depRoots
   map
@@ -1776,7 +1776,7 @@ dirTableFill : HashMap String (List Directive) ->
   Unit
 dirTableFill _ [] = ()
 dirTableFill m ((p, ds) :: rest) =
-  let _ = if has p m then () else setInPlace p ds m
+  let _ = if has p m then () else insertInPlace p ds m
   dirTableFill m rest
 
 fileDirectivesOf : (String, String) -> (String, List Directive)
@@ -1939,9 +1939,9 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "ProjectIndex" false) (mem "combineDigests" false) (mem "emptyProjectIndex" false) (mem "fileRows" false) (mem "stdlibShardDir" false) (mem "projectShardDirOf" false) (mem "lintCacheOverride" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "ppSeverity" false) (mem "readFileSafe" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false) (mem "nubBy" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "unique" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString") (mem "stripPrefix" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -2104,11 +2104,11 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "projectActiveWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProjectRule") (TyCon "Bool"))))))
 (DFunDef false "projectActiveWith" ((PVar "declares") (PVar "only") (PVar "disable") (PVar "r")) (EBinOp "&&" (EApp (EVar "declares") (EFieldAccess (EVar "r") "meta")) (EApp (EApp (EApp (EVar "projectRuleActive") (EVar "only")) (EVar "disable")) (EVar "r"))))
 (DTypeSig false "projectRootsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EVar "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
+(DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "unique") (EApp (EApp (EVar "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "sdir") (PVar "path")) (EBinOp "|>" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "sdir")) (EVar "path"))) (EVar "findProjectRootOrSelf")))
 (DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "nubBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
 (DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
 (DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
@@ -2135,7 +2135,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "buildProjectIndexResultIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))
 (DFunDef false "buildProjectIndexResultIn" ((PVar "sdir") (PVar "shardDir") (PVar "root")) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))))
 (DTypeSig true "buildProjectIndexResultRootsIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))
-(DFunDef false "buildProjectIndexResultRootsIn" ((PVar "sdir") (PVar "shardDir") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "dependencyClosure") (EVar "r"))))) (EVar "roots"))) (DoLet false false (PVar "depRoots") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EVar "roots"))))) (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (ELam ((PVar "rd")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "snd") (EVar "rd"))))) (EVar "deps"))))) (DoLet false false (PVar "perRoot") (EApp (EApp (EVar "map") (EVar "projectRowsOf")) (EVar "roots"))) (DoLet false false (PVar "perDep") (EApp (EApp (EVar "map") (EVar "projectRowsOf")) (EVar "depRoots"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sdigests") (PVar "srows"))) (EApp (EApp (EApp (EApp (EApp (EVar "mkStdlibIndexDeps") (EApp (EVar "combineDigests") (EVar "sdigests"))) (EVar "srows")) (EVar "perRoot")) (EVar "perDep")) (EVar "deps")))) (EApp (EApp (EVar "stdlibRowsResult") (EVar "sdir")) (EVar "shardDir"))))))
+(DFunDef false "buildProjectIndexResultRootsIn" ((PVar "sdir") (PVar "shardDir") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "dependencyClosure") (EVar "r"))))) (EVar "roots"))) (DoLet false false (PVar "depRoots") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EVar "roots"))))) (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (ELam ((PVar "rd")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "snd") (EVar "rd"))))) (EVar "deps"))))) (DoLet false false (PVar "perRoot") (EApp (EApp (EVar "map") (EVar "projectRowsOf")) (EVar "roots"))) (DoLet false false (PVar "perDep") (EApp (EApp (EVar "map") (EVar "projectRowsOf")) (EVar "depRoots"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sdigests") (PVar "srows"))) (EApp (EApp (EApp (EApp (EApp (EVar "mkStdlibIndexDeps") (EApp (EVar "combineDigests") (EVar "sdigests"))) (EVar "srows")) (EVar "perRoot")) (EVar "perDep")) (EVar "deps")))) (EApp (EApp (EVar "stdlibRowsResult") (EVar "sdir")) (EVar "shardDir"))))))
 (DTypeSig false "dependencyClosure" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "dependencyClosure" ((PVar "root")) (ELetGroup ((lgb "seen" (clause () (EApp (EVar "HS.fromList") (EListLit (EVar "root"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "dep")) (PVar "rest"))) (EIf (EApp (EApp (EVar "HS.has") (EVar "dep")) (EVar "seen")) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (EVar "dep")) (EVar "seen"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EVar "dep")) (EApp (EVar "go") (EBinOp "++" (EVar "rest") (EApp (EVar "declaredDeps") (EVar "dep"))))))))))) (EApp (EVar "go") (EApp (EVar "declaredDeps") (EVar "root")))))
 (DTypeSig false "declaredDeps" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -2302,7 +2302,7 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "dirTableMap" ((PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rows"))) (DoExpr (EVar "m"))))
 (DTypeSig false "dirTableFill" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Directive"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Directive")))) (TyCon "Unit"))))
 (DFunDef false "dirTableFill" (PWild (PList)) (ELit LUnit))
-(DFunDef false "dirTableFill" ((PVar "m") (PCons (PTuple (PVar "p") (PVar "ds")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "has") (EVar "p")) (EVar "m")) (ELit LUnit) (EApp (EApp (EApp (EVar "setInPlace") (EVar "p")) (EVar "ds")) (EVar "m")))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rest")))))
+(DFunDef false "dirTableFill" ((PVar "m") (PCons (PTuple (PVar "p") (PVar "ds")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "has") (EVar "p")) (EVar "m")) (ELit LUnit) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "p")) (EVar "ds")) (EVar "m")))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rest")))))
 (DTypeSig false "fileDirectivesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Directive")))))
 (DFunDef false "fileDirectivesOf" ((PTuple (PVar "path") (PVar "src"))) (ETuple (EVar "path") (EApp (EVar "directivesOfSource") (EVar "src"))))
 (DTypeSig false "findingSuppressedMulti" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Directive"))) (TyFun (TyCon "Finding") (TyCon "Bool"))))
@@ -2357,9 +2357,9 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "ProjectIndex" false) (mem "combineDigests" false) (mem "emptyProjectIndex" false) (mem "fileRows" false) (mem "stdlibShardDir" false) (mem "projectShardDirOf" false) (mem "lintCacheOverride" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "ppSeverity" false) (mem "readFileSafe" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false) (mem "nubBy" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "unique" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString") (mem "stripPrefix" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -2522,11 +2522,11 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "projectActiveWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProjectRule") (TyCon "Bool"))))))
 (DFunDef false "projectActiveWith" ((PVar "declares") (PVar "only") (PVar "disable") (PVar "r")) (EBinOp "&&" (EApp (EVar "declares") (EFieldAccess (EVar "r") "meta")) (EApp (EApp (EApp (EVar "projectRuleActive") (EVar "only")) (EVar "disable")) (EVar "r"))))
 (DTypeSig false "projectRootsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
+(DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "sdir") (PVar "path")) (EBinOp "|>" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "sdir")) (EVar "path"))) (EVar "findProjectRootOrSelf")))
 (DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "nubBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
 (DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
 (DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
@@ -2553,7 +2553,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "buildProjectIndexResultIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))
 (DFunDef false "buildProjectIndexResultIn" ((PVar "sdir") (PVar "shardDir") (PVar "root")) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))))
 (DTypeSig true "buildProjectIndexResultRootsIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))
-(DFunDef false "buildProjectIndexResultRootsIn" ((PVar "sdir") (PVar "shardDir") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "dependencyClosure") (EVar "r"))))) (EVar "roots"))) (DoLet false false (PVar "depRoots") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EVar "roots"))))) (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rd")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "snd") (EVar "rd"))))) (EVar "deps"))))) (DoLet false false (PVar "perRoot") (EApp (EApp (EMethodRef "map") (EVar "projectRowsOf")) (EVar "roots"))) (DoLet false false (PVar "perDep") (EApp (EApp (EMethodRef "map") (EVar "projectRowsOf")) (EVar "depRoots"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sdigests") (PVar "srows"))) (EApp (EApp (EApp (EApp (EApp (EVar "mkStdlibIndexDeps") (EApp (EVar "combineDigests") (EVar "sdigests"))) (EVar "srows")) (EVar "perRoot")) (EVar "perDep")) (EVar "deps")))) (EApp (EApp (EVar "stdlibRowsResult") (EVar "sdir")) (EVar "shardDir"))))))
+(DFunDef false "buildProjectIndexResultRootsIn" ((PVar "sdir") (PVar "shardDir") (PVar "roots")) (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "dependencyClosure") (EVar "r"))))) (EVar "roots"))) (DoLet false false (PVar "depRoots") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EVar "roots"))))) (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rd")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "snd") (EVar "rd"))))) (EVar "deps"))))) (DoLet false false (PVar "perRoot") (EApp (EApp (EMethodRef "map") (EVar "projectRowsOf")) (EVar "roots"))) (DoLet false false (PVar "perDep") (EApp (EApp (EMethodRef "map") (EVar "projectRowsOf")) (EVar "depRoots"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sdigests") (PVar "srows"))) (EApp (EApp (EApp (EApp (EApp (EVar "mkStdlibIndexDeps") (EApp (EVar "combineDigests") (EVar "sdigests"))) (EVar "srows")) (EVar "perRoot")) (EVar "perDep")) (EVar "deps")))) (EApp (EApp (EVar "stdlibRowsResult") (EVar "sdir")) (EVar "shardDir"))))))
 (DTypeSig false "dependencyClosure" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "dependencyClosure" ((PVar "root")) (ELetGroup ((lgb "seen" (clause () (EApp (EVar "HS.fromList") (EListLit (EVar "root"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "dep")) (PVar "rest"))) (EIf (EApp (EApp (EVar "HS.has") (EVar "dep")) (EVar "seen")) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (EVar "dep")) (EVar "seen"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EVar "dep")) (EApp (EVar "go") (EBinOp "++" (EVar "rest") (EApp (EVar "declaredDeps") (EVar "dep"))))))))))) (EApp (EVar "go") (EApp (EVar "declaredDeps") (EVar "root")))))
 (DTypeSig false "declaredDeps" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -2720,7 +2720,7 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "dirTableMap" ((PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rows"))) (DoExpr (EVar "m"))))
 (DTypeSig false "dirTableFill" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Directive"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Directive")))) (TyCon "Unit"))))
 (DFunDef false "dirTableFill" (PWild (PList)) (ELit LUnit))
-(DFunDef false "dirTableFill" ((PVar "m") (PCons (PTuple (PVar "p") (PVar "ds")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "has") (EVar "p")) (EVar "m")) (ELit LUnit) (EApp (EApp (EApp (EVar "setInPlace") (EVar "p")) (EVar "ds")) (EVar "m")))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rest")))))
+(DFunDef false "dirTableFill" ((PVar "m") (PCons (PTuple (PVar "p") (PVar "ds")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EApp (EApp (EVar "has") (EVar "p")) (EVar "m")) (ELit LUnit) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "p")) (EVar "ds")) (EVar "m")))) (DoExpr (EApp (EApp (EVar "dirTableFill") (EVar "m")) (EVar "rest")))))
 (DTypeSig false "fileDirectivesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Directive")))))
 (DFunDef false "fileDirectivesOf" ((PTuple (PVar "path") (PVar "src"))) (ETuple (EVar "path") (EApp (EVar "directivesOfSource") (EVar "src"))))
 (DTypeSig false "findingSuppressedMulti" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Directive"))) (TyFun (TyCon "Finding") (TyCon "Bool"))))

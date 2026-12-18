@@ -6,8 +6,8 @@
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
-import http.{maxHttpRequestLineBytes}
-import json.{Json(..), jObject, stringify}
+import http.{maxRequestLineBytes}
+import json.{Json(..), jObject, render}
 import string.{repeat}
 
 export
@@ -30,14 +30,14 @@ procedureRequest host token nsid body =
       "POST /xrpc/\{nsid} HTTP/1.1\r\nHost: \{host}\r\nAuthorization: Bearer \{token}\r\nContent-Type: application/json\r\nContent-Length: \{intToString (B.length bytes)}\r\n\r\n"
     ++ bytes
 
--- | A GET whose request line is one byte past `maxHttpRequestLineBytes`, the
+-- | A GET whose request line is one byte past `maxRequestLineBytes`, the
 -- smallest request the framer refuses for its size rather than its shape.
 export
 resourceRequest : Bytes
 resourceRequest =
   encodeUtf8
     ("GET /"
-      ++ repeat maxHttpRequestLineBytes "a"
+      ++ repeat maxRequestLineBytes "a"
       ++ " HTTP/1.1\r\nHost: pds.example\r\n\r\n")
 
 export
@@ -54,7 +54,7 @@ postJson host token nsid bodyJson =
 export
 loginJson : String -> String -> String
 loginJson identifier passwordText =
-  stringify
+  render
     (jObject [
       ("identifier", JString identifier),
       ("password", JString passwordText),
@@ -68,7 +68,7 @@ loginJson identifier passwordText =
 export
 createBody : String -> String -> String -> Json -> String
 createBody did collection rkey record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),
@@ -80,7 +80,7 @@ createBody did collection rkey record =
 export
 deleteBody : String -> String -> String -> String
 deleteBody did collection rkey =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),

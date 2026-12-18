@@ -111,7 +111,7 @@ arms are path globs, so a sibling derives its SUBJECT's gate set. Run one with
 `list`/`string`/`array`, `map`/`set` (ordered trees), `hash_map`/`hash_set` (mutable hash),
 `vector` (growable array), `u8`/`u16`/`u32` (the fixed-width unsigned types' operations; the
 types themselves are builtin — `docs/design/INTEGER-TYPES-DESIGN.md`), `json`, `crypto/` (`crypto.sha256`, `crypto.hmac` — the one nested
-namespace; a stdlib subdirectory's modules import dotted), `byteparser`/`bytebuilder` (parser-combinator libraries
+namespace; a stdlib subdirectory's modules import dotted), `byte_parser`/`byte_builder` (parser-combinator libraries
 for hand-rolled binary/text parsing and building — `parsec` is a separate, more general
 parser-combinator project under its own manifest, not part of `stdlib/`), `io.mdk` (ergonomic
 layer over `runtime.mdk` IO), `args` (one CLI argument parser — a verb's flag vocabulary is a

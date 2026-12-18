@@ -14,7 +14,7 @@ import fs.{fixtureFiles, mkdirAll}
 import path.{stem}
 import string.{lines}
 import list.{filter}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 
 samples : Unit -> <IO> List String
 samples () = [
@@ -26,10 +26,10 @@ samples () = [
 ]
 
 rtObjRe : Regex
-rtObjRe = mustCompile "/rt-[^/]*[.]o$"
+rtObjRe = compileOrPanic "/rt-[^/]*[.]o$"
 
 mainRe : Regex
-mainRe = mustCompile " T _?main$"
+mainRe = compileOrPanic " T _?main$"
 
 rtObjPath : String -> String -> String
 rtObjPath w opt = "\{w}/medaka_rt\{opt}.o"

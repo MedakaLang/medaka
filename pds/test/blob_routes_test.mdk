@@ -14,7 +14,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import http.{parseRequestClassified}
 import hex.{decode}
-import json.{Json(..), get, jArray, jObject, stringify}
+import json.{Json(..), get, jArray, jObject, render}
 import list.{sort}
 import test.{expectEqual, expectTrue}
 import u8 as U8
@@ -540,7 +540,7 @@ writeTo nsid fields =
       accountHostText
       (repoToken ())
       nsid
-      (stringify (jObject ([("repo", JString accountDidText)] ++ fields))))
+      (render (jObject ([("repo", JString accountDidText)] ++ fields))))
 
 createHolding : String ->
   Json ->
@@ -698,7 +698,7 @@ test "a ref carrying the type an earlier upload of the same bytes answered is ac
         accountHostText
         (repoToken ())
         "com.atproto.repo.createRecord"
-        (stringify
+        (render
           (jObject [
             ("repo", JString accountDidText),
             ("collection", JString holderCollection),

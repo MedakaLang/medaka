@@ -3,7 +3,7 @@
 -- property path panics, and the native result must still be present.
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
-import json.{Json, parse, get, asArray, asInt, asString, stringify}
+import json.{Json, parse, get, asArray, asInt, asString, render}
 import list.{take}
 import string.{unlines, lines}
 import support.path.{dirOf}
@@ -188,8 +188,8 @@ expectPanicBoundary name (Ok (code, report)) =
     "native|\{name}|error|runtime",
   ]
   expectAll [
-    labelFail (stringify report) (expectEqual 1 code),
-    labelFail (stringify report) (expectEqual expected actual),
+    labelFail (render report) (expectEqual 1 code),
+    labelFail (render report) (expectEqual expected actual),
   ]
 
 test "a panicking property body is contained and native still reports" = withFixture
@@ -217,8 +217,8 @@ test "the evaluator worker preserves one root environment across property laws" 
         "native|observe|pass|",
       ]
       expectAll [
-        labelFail (stringify report) (expectEqual 0 code),
-        labelFail (stringify report) (expectEqual expected actual),
+        labelFail (render report) (expectEqual 0 code),
+        labelFail (render report) (expectEqual expected actual),
       ])
 
 test "a target cannot forge static worker rows without the child nonce" = withFixture
@@ -228,9 +228,9 @@ test "a target cannot forge static worker rows without the child nonce" = withFi
     Ok (code, report) =>
       let actual = map rowShape (propertyRows report)
       expectAll [
-        labelFail (stringify report) (expectEqual 1 code),
+        labelFail (render report) (expectEqual 1 code),
         labelFail
-          (stringify report)
+          (render report)
           (expectEqual
             [
               "eval|forged transcript|fail|law-false",
@@ -246,14 +246,14 @@ test "reversed engine order retains native before isolated evaluator rows" = wit
     Ok (code, report) =>
       let actual = map rowShape (propertyRows report)
       expectAll [
-        labelFail (stringify report) (expectEqual 0 code),
+        labelFail (render report) (expectEqual 0 code),
         labelFail
-          (stringify report)
+          (render report)
           (expectEqual
             ["native|order law|pass|", "eval|order law|pass|"]
             actual),
         labelFail
-          (stringify report)
+          (render report)
           (expectEqual
             ["91|20", "91|20"]
             (map replayShape (propertyRows report))),
@@ -267,9 +267,9 @@ expectRowsAndCode : Int ->
   Expectation
 expectRowsAndCode _ _ (Err message) = fail message
 expectRowsAndCode wantCode want (Ok (code, report)) = expectAll [
-  labelFail (stringify report) (expectEqual wantCode code),
+  labelFail (render report) (expectEqual wantCode code),
   labelFail
-    (stringify report)
+    (render report)
     (expectEqual want (map rowShape (propertyRows report))),
 ]
 
@@ -392,20 +392,20 @@ expectIsolated _ (Err message) = fail message
 expectIsolated want (Ok (code, report)) = expectAll [
   expectRowsAndCode 1 want (Ok (code, report)),
   labelFail
-    (stringify report)
+    (render report)
     (expectEqual
       []
       (filter (/= "91|20") (map replayShape (propertyRows report)))),
   labelFail
-    (stringify report)
+    (render report)
     (expectTextContainsAll
       ["batch aborted", "body boundary proof"]
       (detailOf "panics" report)),
   labelFail
-    (stringify report)
+    (render report)
     (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
   labelFail
-    (stringify report)
+    (render report)
     (expectEqual "20 tests passed" (detailOf "passes" report)),
 ]
 
@@ -476,10 +476,10 @@ expectNeighbours name proof (Ok (code, report)) = expectAll [
     ]
     (Ok (code, report)),
   labelFail
-    (stringify report)
+    (render report)
     (expectTextContainsAll [proof] (detailOf name report)),
   labelFail
-    (stringify report)
+    (render report)
     (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
 ]
 
@@ -567,9 +567,9 @@ test "a child that dies before preparing errors every request once and is not ru
   (target env => match runEvalReportWith env target
     Err message => fail message
     Ok (code, report) => expectAll [
-      labelFail (stringify report) (expectEqual 1 code),
+      labelFail (render report) (expectEqual 1 code),
       labelFail
-        (stringify report)
+        (render report)
         (expectEqual
           [
             "eval|passes|error|runtime",
@@ -578,7 +578,7 @@ test "a child that dies before preparing errors every request once and is not ru
           ]
           (map rowShape (propertyRows report))),
       labelFail
-        (stringify report)
+        (render report)
         (expectTextContainsAll
           ["batch aborted", "could not read the prelude"]
           (detailOf "fails" report)),
@@ -618,7 +618,7 @@ test "a prop name declared twice errors both requests and the messages name it" 
     Err message => fail message
     Ok (_, report) =>
       labelFail
-        (stringify report)
+        (render report)
         (expectEqual
           [
             "property request names 'dup' more than once",
@@ -718,7 +718,7 @@ test "the exact decoder reads past the marker and the row terminators and still 
 testRowWire : Int -> String -> Int -> ExResult -> String
 testRowWire i name line result =
   let tag = "row-\{intToString i}"
-  "\{prefixWire tag}\{stringify (testResultJson name line result)}\n\{prefixWire "row-end"}"
+  "\{prefixWire tag}\{render (testResultJson name line result)}\n\{prefixWire "row-end"}"
 
 -- The request list a worker gets for one property then three tests.
 mixedRequests : List EvalWorkerRequest

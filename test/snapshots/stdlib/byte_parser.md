@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
    primitives (`byte`, `satisfy`, `takeBytes`, the integer and float
    readers) and the combinators (`many`, `orElse`, `choice`, `between`),
    sequence parsers with `defer` notation, and run the result with
-   `runByteParser`, or `runByteParserWithin` to parse a sub-range
+   `run`, or `runWithin` to parse a sub-range
    `[start, end)` of a larger `Bytes` value without copying it.
 
    Parsers backtrack: a failed parser never advances the position, and
@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
    fit `Int`, which only an eight-byte value can do. `beU16`, `beU32`,
    `beU64`, `leU16`, `leU32` and `leU64` read a fixed-width unsigned value as
    its own type, `U64` included, and `uvarint` reads a variable-width one.
-   `bytebuilder`'s emit functions write the same
+   `byte_builder`'s emit functions write the same
    encodings. -}
 
 import array.{reverse as arrayReverse}
@@ -51,10 +51,10 @@ public export data BResult a = BOk a Int | BErr String Int
 --
 -- The wrapped function's third argument is the exclusive end of the range it
 -- may read, and every base-level read checks against `end` rather than
--- against `input`'s own length. `runBP` takes that bound from its caller
+-- against `input`'s own length. `runFrom` takes that bound from its caller
 -- rather than defaulting to `length input`, so a primitive that delegates
--- through `runBP` inherits whatever bound its own caller was given —
--- `runByteParser` passes `length input`, `runByteParserWithin` passes its
+-- through `runFrom` inherits whatever bound its own caller was given —
+-- `run` passes `length input`, `runWithin` passes its
 -- own `end`. Every combinator that calls into another parser threads the
 -- SAME `end` through unchanged.
 {- | A parser indexed by the effect row `e` its steps may perform.
@@ -73,16 +73,16 @@ export type ByteParser a = ByteParserE <> a
    returns the raw `BResult`.
 
    A primitive that delegates to another parser (rather than composing with
-   the combinators above) must call `runBP` with the same `end` it was
+   the combinators above) must call `runFrom` with the same `end` it was
    itself handed, never `length input`, or it escapes a bound set by
-   `runByteParserWithin`. `runByteParser` and `runByteParserWithin` are the forms
+   `runWithin`. `run` and `runWithin` are the forms
    that supply `end` themselves and return a `Result`.
 
-   > runByteParserWithin 0 1 (ByteParserE (input pos end => runBP (takeBytes 2) input pos end)) (fromU8Array [|1, 2, 3|])
+   > runWithin 0 1 (ByteParserE (input pos end => runFrom (takeBytes 2) input pos end)) (fromU8Array [|1, 2, 3|])
    Err "unexpected end of input at byte 1" -}
 export
-runBP : ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a
-runBP (ByteParserE f) input pos end = f input pos end
+runFrom : ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a
+runFrom (ByteParserE f) input pos end = f input pos end
 
 -- Higher-kinded impl over the bare head `BResult`.
 export impl Mappable BResult where
@@ -103,7 +103,7 @@ onOk (BOk a pos) k = k a pos
 -- which is what lets the callback's row ride the index.
 
 export impl DeferredMappable ByteParserE where
-  deferMap g p = ByteParserE (input pos end => onOk (runBP
+  deferMap g p = ByteParserE (input pos end => onOk (runFrom
     p
     input
     pos
@@ -112,19 +112,19 @@ export impl DeferredMappable ByteParserE where
 
 export impl DeferredApplicative ByteParserE where
   deferPure a = ByteParserE (_ pos _ => BOk a pos)
-  deferAp pf pa = ByteParserE (input pos end => onOk (runBP
+  deferAp pf pa = ByteParserE (input pos end => onOk (runFrom
     pf
     input
     pos
-    end) (f p2 => onOk (runBP pa input p2 end) (a p3 => BOk (f a) p3)))
+    end) (f p2 => onOk (runFrom pa input p2 end) (a p3 => BOk (f a) p3)))
 
 export impl DeferredThenable ByteParserE where
-  deferThen p k = ByteParserE (input pos end => onOk (runBP
+  deferThen p k = ByteParserE (input pos end => onOk (runFrom
     p
     input
     pos
     end) (a p2 =>
-    runBP (k a) input p2 end))
+    runFrom (k a) input p2 end))
 
 -- # Alternatives
 
@@ -139,13 +139,13 @@ noMatch = ByteParserE (_ pos _ => BErr "noMatch" pos)
 
 {- | Tries `p`, and when it fails, runs `q` from the same starting position.
 
-   > runByteParser (orElse (byte 1) (byte 2)) (fromU8Array [|2|])
+   > run (orElse (byte 1) (byte 2)) (fromU8Array [|2|])
    Ok 2 -}
 export
 orElse : ByteParserE e a -> ByteParserE e a -> ByteParserE e a
-orElse p q = ByteParserE (input pos end => match runBP p input pos end
+orElse p q = ByteParserE (input pos end => match runFrom p input pos end
   BOk a pos2 => BOk a pos2
-  BErr _ _ => runBP q input pos end)
+  BErr _ _ => runFrom q input pos end)
 
 -- # Primitives
 
@@ -156,9 +156,9 @@ failWith msg = ByteParserE (_ pos _ => BErr msg pos)
 
 {- | One byte that satisfies `pred`.
 
-   > runByteParser (satisfy (b => b == 65)) (fromU8Array [|65, 66, 67|])
+   > run (satisfy (b => b == 65)) (fromU8Array [|65, 66, 67|])
    Ok 65
-   > runByteParser (satisfy (b => b == 65)) (fromU8Array [|99|])
+   > run (satisfy (b => b == 65)) (fromU8Array [|99|])
    Err "unexpected byte at byte 0" -}
 export
 satisfy : (U8 -> Bool) -> ByteParser U8
@@ -173,7 +173,7 @@ satisfyStep pred input pos end
 
 {- | Any one byte.
 
-   > runByteParser anyByte (fromU8Array [|42|])
+   > run anyByte (fromU8Array [|42|])
    Ok 42 -}
 export
 anyByte : ByteParser U8
@@ -181,9 +181,9 @@ anyByte = satisfy (_ => True)
 
 {- | Exactly the byte `b`.
 
-   > runByteParser (byte 0xFF) (fromU8Array [|255, 0|])
+   > run (byte 0xFF) (fromU8Array [|255, 0|])
    Ok 255
-   > runByteParser (byte 0x00) (fromU8Array [|1|])
+   > run (byte 0x00) (fromU8Array [|1|])
    Err "unexpected byte at byte 0" -}
 export
 byte : U8 -> ByteParser U8
@@ -191,9 +191,9 @@ byte b = satisfy (== b)
 
 {- | Succeeds at the end of the input, consuming nothing.
 
-   > runByteParser eof (fromU8Array [||])
+   > run eof (fromU8Array [||])
    Ok ()
-   > runByteParser eof (fromU8Array [|1|])
+   > run eof (fromU8Array [|1|])
    Err "expected end of input at byte 0" -}
 export
 eof : ByteParser Unit
@@ -218,7 +218,7 @@ peek = ByteParserE (input pos end =>
    Also stops when `p` succeeds without consuming anything, so `many` of
    such a parser terminates.
 
-   > runByteParser (many (byte 1)) (fromU8Array [|1, 1, 1, 2|])
+   > run (many (byte 1)) (fromU8Array [|1, 1, 1, 2|])
    Ok [1, 1, 1] -}
 export
 many : ByteParser a -> ByteParser (List a)
@@ -227,7 +227,7 @@ many p = ByteParserE (input pos end => manyGo p input pos end [])
 manyGo : ByteParser a -> Bytes -> Int -> Int -> List a -> BResult (List a)
 manyGo p input pos0 end acc0 = go pos0 acc0
   where
-    go pos acc = match runBP p input pos end
+    go pos acc = match runFrom p input pos end
       BErr _ _ => BOk (reverse acc) pos
       BOk a pos2 =>
         -- no progress: stop to avoid infinite loop
@@ -235,9 +235,9 @@ manyGo p input pos0 end acc0 = go pos0 acc0
 
 {- | One or more `p`.
 
-   > runByteParser (some (byte 2)) (fromU8Array [|2, 2, 3|])
+   > run (some (byte 2)) (fromU8Array [|2, 2, 3|])
    Ok [2, 2]
-   > runByteParser (some (byte 2)) (fromU8Array [|3|])
+   > run (some (byte 2)) (fromU8Array [|3|])
    Err "unexpected byte at byte 0" -}
 export
 some : ByteParser a -> ByteParser (List a)
@@ -263,9 +263,9 @@ sepBy p sep = orElse (sepBy1 p sep) (deferPure [])
 
 {- | `Some` the result of `p`, or `None` when `p` fails, consuming nothing.
 
-   > runByteParser (optional (byte 5)) (fromU8Array [|5|])
+   > run (optional (byte 5)) (fromU8Array [|5|])
    Ok (Some 5)
-   > runByteParser (optional (byte 5)) (fromU8Array [|9|])
+   > run (optional (byte 5)) (fromU8Array [|9|])
    Ok None -}
 export
 optional : ByteParser a -> ByteParser (Option a)
@@ -315,9 +315,9 @@ chainl1Rest p op acc0 = go acc0
    Fails when fewer than `n` bytes remain, even when `n` is far larger than
    any real input could hold: the bound check never overflows.
 
-   > runByteParser (takeBytes 3) (fromU8Array [|10, 20, 30, 40|])
+   > run (takeBytes 3) (fromU8Array [|10, 20, 30, 40|])
    Ok (Bytes "0a141e")
-   > runByteParser (deferThen anyByte (_ => takeBytes 4611686018427387903)) (fromU8Array [|10, 20, 30, 40|])
+   > run (deferThen anyByte (_ => takeBytes 4611686018427387903)) (fromU8Array [|10, 20, 30, 40|])
    Err "unexpected end of input at byte 4" -}
 export
 takeBytes : Int -> ByteParser Bytes
@@ -340,13 +340,13 @@ takeBytesStep n input pos end
    Fails when fewer than `n` bytes remain, and when the value is larger than
    `Int` holds, which needs eight bytes or more; `beU64` reads any eight.
 
-   > runByteParser (beUint 2) (fromU8Array [|1, 2|])
+   > run (beUint 2) (fromU8Array [|1, 2|])
    Ok 258
-   > runByteParser (beUint 1) (fromU8Array [|255|])
+   > run (beUint 1) (fromU8Array [|255|])
    Ok 255
-   > runByteParser (beUint 4) (fromU8Array [|0, 0, 1, 0|])
+   > run (beUint 4) (fromU8Array [|0, 0, 1, 0|])
    Ok 256
-   > runByteParser (beUint 8) (fromU8Array [|64, 0, 0, 0, 0, 0, 0, 0|])
+   > run (beUint 8) (fromU8Array [|64, 0, 0, 0, 0, 0, 0, 0|])
    Err "integer does not fit Int (read a U64 with beU64 or leU64) at byte 7" -}
 export
 beUint : Int -> ByteParser Int
@@ -369,15 +369,15 @@ intRangeMessage = "integer does not fit Int (read a U64 with beU64 or leU64)"
 {- | A signed two's-complement integer of `n` bytes, most significant byte
    first.
 
-   > runByteParser (beSint 1) (fromU8Array [|255|])
+   > run (beSint 1) (fromU8Array [|255|])
    Ok (-1)
-   > runByteParser (beSint 1) (fromU8Array [|127|])
+   > run (beSint 1) (fromU8Array [|127|])
    Ok 127
-   > runByteParser (beSint 2) (fromU8Array [|255, 255|])
+   > run (beSint 2) (fromU8Array [|255, 255|])
    Ok (-1)
-   > runByteParser (beSint 2) (fromU8Array [|0, 1|])
+   > run (beSint 2) (fromU8Array [|0, 1|])
    Ok 1
-   > runByteParser (beSint 9) (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 254|])
+   > run (beSint 9) (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 254|])
    Ok (-2) -}
 export
 beSint : Int -> ByteParser Int
@@ -415,9 +415,9 @@ pow2 n = shiftLeft 1 n
 
 {- | A 64-bit IEEE 754 float from eight bytes, most significant byte first.
 
-   > runByteParser beFloat64 (fromU8Array [|63, 248, 0, 0, 0, 0, 0, 0|])
+   > run beFloat64 (fromU8Array [|63, 248, 0, 0, 0, 0, 0, 0|])
    Ok 1.5
-   > runByteParser beFloat64 (fromU8Array [|192, 0, 0, 0, 0, 0, 0, 0|])
+   > run beFloat64 (fromU8Array [|192, 0, 0, 0, 0, 0, 0, 0|])
    Ok (-2.0) -}
 export
 beFloat64 : ByteParser Float
@@ -430,11 +430,11 @@ beFloat64 = defer
    Fails when fewer than `n` bytes remain, and when the value is larger than
    `Int` holds, which needs eight bytes or more; `leU64` reads any eight.
 
-   > runByteParser (leUint 2) (fromU8Array [|2, 1|])
+   > run (leUint 2) (fromU8Array [|2, 1|])
    Ok 258
-   > runByteParser (leUint 1) (fromU8Array [|255|])
+   > run (leUint 1) (fromU8Array [|255|])
    Ok 255
-   > runByteParser (leUint 4) (fromU8Array [|0, 1, 0, 0|])
+   > run (leUint 4) (fromU8Array [|0, 1, 0, 0|])
    Ok 256 -}
 export
 leUint : Int -> ByteParser Int
@@ -460,13 +460,13 @@ leUintGo n0 shift0 acc0 input pos0 end = go n0 shift0 acc0 pos0
 {- | A signed two's-complement integer of `n` bytes, least significant byte
    first.
 
-   > runByteParser (leSint 1) (fromU8Array [|255|])
+   > run (leSint 1) (fromU8Array [|255|])
    Ok (-1)
-   > runByteParser (leSint 1) (fromU8Array [|127|])
+   > run (leSint 1) (fromU8Array [|127|])
    Ok 127
-   > runByteParser (leSint 2) (fromU8Array [|255, 255|])
+   > run (leSint 2) (fromU8Array [|255, 255|])
    Ok (-1)
-   > runByteParser (leSint 2) (fromU8Array [|1, 0|])
+   > run (leSint 2) (fromU8Array [|1, 0|])
    Ok 1 -}
 export
 leSint : Int -> ByteParser Int
@@ -483,9 +483,9 @@ leSint n
 
 {- | A 64-bit IEEE 754 float from eight bytes, least significant byte first.
 
-   > runByteParser leFloat64 (fromU8Array [|0, 0, 0, 0, 0, 0, 248, 63|])
+   > run leFloat64 (fromU8Array [|0, 0, 0, 0, 0, 0, 248, 63|])
    Ok 1.5
-   > runByteParser leFloat64 (fromU8Array [|0, 0, 0, 0, 0, 0, 0, 192|])
+   > run leFloat64 (fromU8Array [|0, 0, 0, 0, 0, 0, 0, 192|])
    Ok (-2.0) -}
 export
 leFloat64 : ByteParser Float
@@ -496,9 +496,9 @@ leFloat64 = defer
 -- # Fixed-width unsigned readers
 
 {- | A `U16` from two bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU16BE`.
+   `byte_builder.emitU16BE`.
 
-   > runByteParser beU16 (fromU8Array [|1, 2|])
+   > run beU16 (fromU8Array [|1, 2|])
    Ok 258 -}
 export
 beU16 : ByteParser U16
@@ -507,9 +507,9 @@ beU16 = defer
   deferPure (U16.truncate n)
 
 {- | A `U32` from four bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU32BE`.
+   `byte_builder.emitU32BE`.
 
-   > runByteParser beU32 (fromU8Array [|255, 255, 255, 255|])
+   > run beU32 (fromU8Array [|255, 255, 255, 255|])
    Ok 4294967295 -}
 export
 beU32 : ByteParser U32
@@ -518,10 +518,10 @@ beU32 = defer
   deferPure (U32.truncate n)
 
 {- | A `U64` from eight bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU64BE`. Every eight-byte value fits, so this never
+   `byte_builder.emitU64BE`. Every eight-byte value fits, so this never
    fails for want of range.
 
-   > runByteParser beU64 (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255|])
+   > run beU64 (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255|])
    Ok 18446744073709551615 -}
 export
 beU64 : ByteParser U64
@@ -537,7 +537,7 @@ beU64Go n0 acc0 input pos0 end = go n0 acc0 pos0
 
 {- | A `U64` written as an unsigned LEB128 varint: seven bits per byte, least
    significant group first, with the high bit set on every byte but the last.
-   The inverse of `bytebuilder.emitUvarint`.
+   The inverse of `byte_builder.emitUvarint`.
 
    Only the shortest encoding of a value in `0` to `2^64 - 1` is accepted, so
    a value has one reading. Three refusals, each with its own message:
@@ -552,13 +552,13 @@ beU64Go n0 acc0 input pos0 end = go n0 acc0 pos0
    index of the tenth byte, and those coincide when the first nine bytes all
    have the high bit set.
 
-   > runByteParser uvarint (fromU8Array [|172, 2|])
+   > run uvarint (fromU8Array [|172, 2|])
    Ok 300
-   > runByteParser uvarint (fromU8Array [|128|])
+   > run uvarint (fromU8Array [|128|])
    Err "uvarint: truncated at byte 1"
-   > runByteParser uvarint (fromU8Array [|129, 0|])
+   > run uvarint (fromU8Array [|129, 0|])
    Err "uvarint: non-minimal at byte 1"
-   > runByteParser uvarint (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 255, 2|])
+   > run uvarint (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255, 255, 2|])
    Err "uvarint: over-long at byte 9" -}
 export
 uvarint : ByteParser U64
@@ -582,9 +582,9 @@ uvarintStep input pos0 end = go 0 0 pos0
           if b < 128 then BOk acc2 (pos + 1) else go (n + 1) acc2 (pos + 1)
 
 {- | A `U16` from two bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU16LE`.
+   `byte_builder.emitU16LE`.
 
-   > runByteParser leU16 (fromU8Array [|2, 1|])
+   > run leU16 (fromU8Array [|2, 1|])
    Ok 258 -}
 export
 leU16 : ByteParser U16
@@ -593,9 +593,9 @@ leU16 = defer
   deferPure (U16.truncate n)
 
 {- | A `U32` from four bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU32LE`.
+   `byte_builder.emitU32LE`.
 
-   > runByteParser leU32 (fromU8Array [|4, 3, 2, 1|])
+   > run leU32 (fromU8Array [|4, 3, 2, 1|])
    Ok 16909060 -}
 export
 leU32 : ByteParser U32
@@ -604,9 +604,9 @@ leU32 = defer
   deferPure (U32.truncate n)
 
 {- | A `U64` from eight bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU64LE`.
+   `byte_builder.emitU64LE`.
 
-   > runByteParser leU64 (fromU8Array [|21, 124, 74, 127, 185, 121, 55, 158|])
+   > run leU64 (fromU8Array [|21, 124, 74, 127, 185, 121, 55, 158|])
    Ok 11400714819323198485 -}
 export
 leU64 : ByteParser U64
@@ -630,13 +630,13 @@ leU64Go n0 shift0 acc0 input pos0 end = go n0 shift0 acc0 pos0
    happened. Bytes left over after `p` succeeds are not an error; sequence
    `p` with `eof` to require that the whole input is consumed.
 
-   > runByteParser (byte 42) (fromU8Array [|42|])
+   > run (byte 42) (fromU8Array [|42|])
    Ok 42
-   > runByteParser (byte 42) (fromU8Array [|7|])
+   > run (byte 42) (fromU8Array [|7|])
    Err "unexpected byte at byte 0" -}
 export
-runByteParser : ByteParser a -> Bytes -> Result String a
-runByteParser p bytes = match runBP p bytes 0 (bytesLength bytes)
+run : ByteParser a -> Bytes -> Result String a
+run p bytes = match runFrom p bytes 0 (bytesLength bytes)
   BOk a _ => Ok a
   BErr m pos => Err "\{m} at byte \{pos}"
 
@@ -652,19 +652,19 @@ runByteParser p bytes = match runBP p bytes 0 (bytesLength bytes)
    malformed range and fails without running `p` at all, rather than
    parsing an empty or truncated input.
 
-   > runByteParserWithin 1 3 (many anyByte) (fromU8Array [|10, 20, 30, 40|])
+   > runWithin 1 3 (many anyByte) (fromU8Array [|10, 20, 30, 40|])
    Ok [20, 30]
-   > runByteParserWithin 0 1 beU16 (fromU8Array [|1, 2|])
+   > runWithin 0 1 beU16 (fromU8Array [|1, 2|])
    Err "unexpected end of input at byte 1"
-   > runByteParserWithin 2 1 anyByte (fromU8Array [|1, 2, 3|])
+   > runWithin 2 1 anyByte (fromU8Array [|1, 2, 3|])
    Err "invalid range [2, 1) for input of length 3" -}
 export
-runByteParserWithin : Int -> Int -> ByteParser a -> Bytes -> Result String a
-runByteParserWithin start end p bytes
+runWithin : Int -> Int -> ByteParser a -> Bytes -> Result String a
+runWithin start end p bytes
   | start < 0 || end < start || end > bytesLength bytes =
     Err
       "invalid range [\{start}, \{end}) for input of length \{bytesLength bytes}"
-  | otherwise = match runBP p bytes start end
+  | otherwise = match runFrom p bytes start end
     BOk a _ => Ok a
     BErr m pos => Err "\{m} at byte \{pos}"
 # DESUGAR
@@ -679,19 +679,19 @@ runByteParserWithin start end p bytes
 (DData Public "BResult" ("a") ((variant "BOk" (ConPos (TyVar "a") (TyCon "Int"))) (variant "BErr" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DData Public "ByteParserE" ("e" "a") ((variant "ByteParserE" (ConPos (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))) ())
 (DTypeAlias true "ByteParser" ("a") (TyApp (TyApp (TyCon "ByteParserE") (TyRow () None)) (TyVar "a")))
-(DTypeSig true "runBP" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))
-(DFunDef false "runBP" ((PCon "ByteParserE" (PVar "f")) (PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EVar "f") (EVar "input")) (EVar "pos")) (EVar "end")))
+(DTypeSig true "runFrom" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))
+(DFunDef false "runFrom" ((PCon "ByteParserE" (PVar "f")) (PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EVar "f") (EVar "input")) (EVar "pos")) (EVar "end")))
 (DImpl true "Mappable" ((TyCon "BResult")) () ((im "map" ((PVar "f") (PCon "BOk" (PVar "a") (PVar "p"))) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p"))) (im "map" (PWild (PCon "BErr" (PVar "m") (PVar "p"))) (EApp (EApp (EVar "BErr") (EVar "m")) (EVar "p")))))
 (DTypeSig true "onOk" (TyFun (TyApp (TyCon "BResult") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "b"))))) (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "b"))))))
 (DFunDef false "onOk" ((PCon "BErr" (PVar "m") (PVar "ep")) PWild) (EApp (EApp (EVar "BErr") (EVar "m")) (EVar "ep")))
 (DFunDef false "onOk" ((PCon "BOk" (PVar "a") (PVar "pos")) (PVar "k")) (EApp (EApp (EVar "k") (EVar "a")) (EVar "pos")))
-(DImpl true "DeferredMappable" ((TyCon "ByteParserE")) () ((im "deferMap" ((PVar "g") (PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EVar "BOk") (EApp (EVar "g") (EVar "a"))) (EVar "p2")))))))))
-(DImpl true "DeferredApplicative" ((TyCon "ByteParserE")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos"))))) (im "deferAp" ((PVar "pf") (PVar "pa")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "pf")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "f") (PVar "p2")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "pa")) (EVar "input")) (EVar "p2")) (EVar "end"))) (ELam ((PVar "a") (PVar "p3")) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p3")))))))))))
-(DImpl true "DeferredThenable" ((TyCon "ByteParserE")) () ((im "deferThen" ((PVar "p") (PVar "k")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EApp (EApp (EVar "runBP") (EApp (EVar "k") (EVar "a"))) (EVar "input")) (EVar "p2")) (EVar "end")))))))))
+(DImpl true "DeferredMappable" ((TyCon "ByteParserE")) () ((im "deferMap" ((PVar "g") (PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EVar "BOk") (EApp (EVar "g") (EVar "a"))) (EVar "p2")))))))))
+(DImpl true "DeferredApplicative" ((TyCon "ByteParserE")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos"))))) (im "deferAp" ((PVar "pf") (PVar "pa")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "pf")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "f") (PVar "p2")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "pa")) (EVar "input")) (EVar "p2")) (EVar "end"))) (ELam ((PVar "a") (PVar "p3")) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p3")))))))))))
+(DImpl true "DeferredThenable" ((TyCon "ByteParserE")) () ((im "deferThen" ((PVar "p") (PVar "k")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EApp (EApp (EVar "runFrom") (EApp (EVar "k") (EVar "a"))) (EVar "input")) (EVar "p2")) (EVar "end")))))))))
 (DTypeSig true "noMatch" (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")))
 (DFunDef false "noMatch" () (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BErr") (ELit (LString "noMatch"))) (EVar "pos")))))
 (DTypeSig true "orElse" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "orElse" ((PVar "p") (PVar "q")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos2"))) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "q")) (EVar "input")) (EVar "pos")) (EVar "end")))))))
+(DFunDef false "orElse" ((PVar "p") (PVar "q")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos2"))) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "q")) (EVar "input")) (EVar "pos")) (EVar "end")))))))
 (DTypeSig true "failWith" (TyFun (TyCon "String") (TyApp (TyCon "ByteParser") (TyVar "a"))))
 (DFunDef false "failWith" ((PVar "msg")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BErr") (EVar "msg")) (EVar "pos")))))
 (DTypeSig true "satisfy" (TyFun (TyFun (TyCon "U8") (TyCon "Bool")) (TyApp (TyCon "ByteParser") (TyCon "U8"))))
@@ -711,7 +711,7 @@ runByteParserWithin start end p bytes
 (DTypeSig true "many" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "many" ((PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "manyGo") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (EListLit)))))
 (DTypeSig false "manyGo" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "BResult") (TyApp (TyCon "List") (TyVar "a")))))))))
-(DFunDef false "manyGo" ((PVar "p") (PVar "input") (PVar "pos0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos"))) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EIf (EBinOp "==" (EVar "pos2") (EVar "pos")) (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos2")) (EApp (EApp (EVar "go") (EVar "pos2")) (EBinOp "::" (EVar "a") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "acc0"))))
+(DFunDef false "manyGo" ((PVar "p") (PVar "input") (PVar "pos0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos"))) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EIf (EBinOp "==" (EVar "pos2") (EVar "pos")) (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos2")) (EApp (EApp (EVar "go") (EVar "pos2")) (EBinOp "::" (EVar "a") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "acc0"))))
 (DTypeSig true "some" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "some" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "p"))) (ELam ((PVar "xs")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "x") (EVar "xs"))))))))
 (DTypeSig true "sepBy1" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyApp (TyCon "ByteParser") (TyVar "b")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a"))))))
@@ -777,10 +777,10 @@ runByteParserWithin start end p bytes
 (DFunDef false "leU64" () (EApp (EVar "ByteParserE") (EApp (EApp (EApp (EVar "leU64Go") (ELit (LInt 8))) (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig false "leU64Go" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64")))))))))
 (DFunDef false "leU64Go" ((PVar "n0") (PVar "shift0") (PVar "acc0") (PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "shift") (PVar "acc") (PVar "pos")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "BOk") (EVar "acc")) (EVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "unexpected end of input"))) (EVar "pos")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EVar "U64.fromU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EVar "shift") (ELit (LInt 8)))) (EApp (EApp (EVar "U64.bitOr") (EVar "acc")) (EApp (EApp (EVar "U64.shiftLeft") (EVar "b")) (EVar "shift")))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "n0")) (EVar "shift0")) (EVar "acc0")) (EVar "pos0"))))
-(DTypeSig true "runByteParser" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
-(DFunDef false "runByteParser" ((PVar "p") (PVar "bytes")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "bytesLength") (EVar "bytes"))) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))))
-(DTypeSig true "runByteParserWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
-(DFunDef false "runByteParserWithin" ((PVar "start") (PVar "end") (PVar "p") (PVar "bytes")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "start") (ELit (LInt 0))) (EBinOp "<" (EVar "end") (EVar "start"))) (EBinOp ">" (EVar "end") (EApp (EVar "bytesLength") (EVar "bytes")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid range [")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ") for input of length "))) (EApp (EVar "$core.display") (EApp (EVar "bytesLength") (EVar "bytes")))) (ELit (LString "")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "bytes")) (EVar "start")) (EVar "end")) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "run" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
+(DFunDef false "run" ((PVar "p") (PVar "bytes")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "bytesLength") (EVar "bytes"))) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))))
+(DTypeSig true "runWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DFunDef false "runWithin" ((PVar "start") (PVar "end") (PVar "p") (PVar "bytes")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "start") (ELit (LInt 0))) (EBinOp "<" (EVar "end") (EVar "start"))) (EBinOp ">" (EVar "end") (EApp (EVar "bytesLength") (EVar "bytes")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid range [")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ") for input of length "))) (EApp (EVar "$core.display") (EApp (EVar "bytesLength") (EVar "bytes")))) (ELit (LString "")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "bytes")) (EVar "start")) (EVar "end")) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "reverse" false "arrayReverse"))))
@@ -793,19 +793,19 @@ runByteParserWithin start end p bytes
 (DData Public "BResult" ("a") ((variant "BOk" (ConPos (TyVar "a") (TyCon "Int"))) (variant "BErr" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DData Public "ByteParserE" ("e" "a") ((variant "ByteParserE" (ConPos (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))) ())
 (DTypeAlias true "ByteParser" ("a") (TyApp (TyApp (TyCon "ByteParserE") (TyRow () None)) (TyVar "a")))
-(DTypeSig true "runBP" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))
-(DFunDef false "runBP" ((PCon "ByteParserE" (PVar "f")) (PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EVar "f") (EVar "input")) (EVar "pos")) (EVar "end")))
+(DTypeSig true "runFrom" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "a"))))))))
+(DFunDef false "runFrom" ((PCon "ByteParserE" (PVar "f")) (PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EVar "f") (EVar "input")) (EVar "pos")) (EVar "end")))
 (DImpl true "Mappable" ((TyCon "BResult")) () ((im "map" ((PVar "f") (PCon "BOk" (PVar "a") (PVar "p"))) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p"))) (im "map" (PWild (PCon "BErr" (PVar "m") (PVar "p"))) (EApp (EApp (EVar "BErr") (EVar "m")) (EVar "p")))))
 (DTypeSig true "onOk" (TyFun (TyApp (TyCon "BResult") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "b"))))) (TyEffect () (Some "e") (TyApp (TyCon "BResult") (TyVar "b"))))))
 (DFunDef false "onOk" ((PCon "BErr" (PVar "m") (PVar "ep")) PWild) (EApp (EApp (EVar "BErr") (EVar "m")) (EVar "ep")))
 (DFunDef false "onOk" ((PCon "BOk" (PVar "a") (PVar "pos")) (PVar "k")) (EApp (EApp (EVar "k") (EVar "a")) (EVar "pos")))
-(DImpl true "DeferredMappable" ((TyCon "ByteParserE")) () ((im "deferMap" ((PVar "g") (PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EVar "BOk") (EApp (EVar "g") (EVar "a"))) (EVar "p2")))))))))
-(DImpl true "DeferredApplicative" ((TyCon "ByteParserE")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos"))))) (im "deferAp" ((PVar "pf") (PVar "pa")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "pf")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "f") (PVar "p2")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "pa")) (EVar "input")) (EVar "p2")) (EVar "end"))) (ELam ((PVar "a") (PVar "p3")) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p3")))))))))))
-(DImpl true "DeferredThenable" ((TyCon "ByteParserE")) () ((im "deferThen" ((PVar "p") (PVar "k")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EApp (EApp (EVar "runBP") (EApp (EVar "k") (EVar "a"))) (EVar "input")) (EVar "p2")) (EVar "end")))))))))
+(DImpl true "DeferredMappable" ((TyCon "ByteParserE")) () ((im "deferMap" ((PVar "g") (PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EVar "BOk") (EApp (EVar "g") (EVar "a"))) (EVar "p2")))))))))
+(DImpl true "DeferredApplicative" ((TyCon "ByteParserE")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos"))))) (im "deferAp" ((PVar "pf") (PVar "pa")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "pf")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "f") (PVar "p2")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "pa")) (EVar "input")) (EVar "p2")) (EVar "end"))) (ELam ((PVar "a") (PVar "p3")) (EApp (EApp (EVar "BOk") (EApp (EVar "f") (EVar "a"))) (EVar "p3")))))))))))
+(DImpl true "DeferredThenable" ((TyCon "ByteParserE")) () ((im "deferThen" ((PVar "p") (PVar "k")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EVar "onOk") (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end"))) (ELam ((PVar "a") (PVar "p2")) (EApp (EApp (EApp (EApp (EVar "runFrom") (EApp (EVar "k") (EVar "a"))) (EVar "input")) (EVar "p2")) (EVar "end")))))))))
 (DTypeSig true "noMatch#shadow" (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")))
 (DFunDef false "noMatch#shadow" () (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BErr") (ELit (LString "noMatch"))) (EVar "pos")))))
 (DTypeSig true "orElse#shadow" (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ByteParserE") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "orElse#shadow" ((PVar "p") (PVar "q")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos2"))) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "q")) (EVar "input")) (EVar "pos")) (EVar "end")))))))
+(DFunDef false "orElse#shadow" ((PVar "p") (PVar "q")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EApp (EApp (EVar "BOk") (EVar "a")) (EVar "pos2"))) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "q")) (EVar "input")) (EVar "pos")) (EVar "end")))))))
 (DTypeSig true "failWith" (TyFun (TyCon "String") (TyApp (TyCon "ByteParser") (TyVar "a"))))
 (DFunDef false "failWith" ((PVar "msg")) (EApp (EVar "ByteParserE") (ELam (PWild (PVar "pos") PWild) (EApp (EApp (EVar "BErr") (EVar "msg")) (EVar "pos")))))
 (DTypeSig true "satisfy" (TyFun (TyFun (TyCon "U8") (TyCon "Bool")) (TyApp (TyCon "ByteParser") (TyCon "U8"))))
@@ -825,7 +825,7 @@ runByteParserWithin start end p bytes
 (DTypeSig true "many" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "many" ((PVar "p")) (EApp (EVar "ByteParserE") (ELam ((PVar "input") (PVar "pos") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "manyGo") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (EListLit)))))
 (DTypeSig false "manyGo" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "BResult") (TyApp (TyCon "List") (TyVar "a")))))))))
-(DFunDef false "manyGo" ((PVar "p") (PVar "input") (PVar "pos0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos"))) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EIf (EBinOp "==" (EVar "pos2") (EVar "pos")) (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos2")) (EApp (EApp (EVar "go") (EVar "pos2")) (EBinOp "::" (EVar "a") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "acc0"))))
+(DFunDef false "manyGo" ((PVar "p") (PVar "input") (PVar "pos0") (PVar "end") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "input")) (EVar "pos")) (EVar "end")) (arm (PCon "BErr" PWild PWild) () (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos"))) (arm (PCon "BOk" (PVar "a") (PVar "pos2")) () (EIf (EBinOp "==" (EVar "pos2") (EVar "pos")) (EApp (EApp (EVar "BOk") (EApp (EVar "reverse") (EVar "acc"))) (EVar "pos2")) (EApp (EApp (EVar "go") (EVar "pos2")) (EBinOp "::" (EVar "a") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "acc0"))))
 (DTypeSig true "some" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "some" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "p"))) (ELam ((PVar "xs")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "x") (EVar "xs"))))))))
 (DTypeSig true "sepBy1" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyApp (TyCon "ByteParser") (TyVar "b")) (TyApp (TyCon "ByteParser") (TyApp (TyCon "List") (TyVar "a"))))))
@@ -891,7 +891,7 @@ runByteParserWithin start end p bytes
 (DFunDef false "leU64" () (EApp (EVar "ByteParserE") (EApp (EApp (EApp (EVar "leU64Go") (ELit (LInt 8))) (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig false "leU64Go" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "BResult") (TyCon "U64")))))))))
 (DFunDef false "leU64Go" ((PVar "n0") (PVar "shift0") (PVar "acc0") (PVar "input") (PVar "pos0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "shift") (PVar "acc") (PVar "pos")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "BOk") (EVar "acc")) (EVar "pos")) (EIf (EBinOp ">=" (EVar "pos") (EVar "end")) (EApp (EApp (EVar "BErr") (ELit (LString "unexpected end of input"))) (EVar "pos")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EVar "U64.fromU8") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "pos")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EVar "shift") (ELit (LInt 8)))) (EApp (EApp (EVar "U64.bitOr") (EVar "acc")) (EApp (EApp (EVar "U64.shiftLeft") (EVar "b")) (EVar "shift")))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "n0")) (EVar "shift0")) (EVar "acc0")) (EVar "pos0"))))
-(DTypeSig true "runByteParser" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
-(DFunDef false "runByteParser" ((PVar "p") (PVar "bytes")) (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "bytesLength") (EVar "bytes"))) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))))
-(DTypeSig true "runByteParserWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
-(DFunDef false "runByteParserWithin" ((PVar "start") (PVar "end") (PVar "p") (PVar "bytes")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "start") (ELit (LInt 0))) (EBinOp "<" (EVar "end") (EVar "start"))) (EBinOp ">" (EVar "end") (EApp (EVar "bytesLength") (EVar "bytes")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid range [")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ") for input of length "))) (EApp (EVar "$core.display") (EApp (EVar "bytesLength") (EVar "bytes")))) (ELit (LString "")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "runBP") (EVar "p")) (EVar "bytes")) (EVar "start")) (EVar "end")) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "run" (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
+(DFunDef false "run" ((PVar "p") (PVar "bytes")) (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "bytes")) (ELit (LInt 0))) (EApp (EVar "bytesLength") (EVar "bytes"))) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))))
+(DTypeSig true "runWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "ByteParser") (TyVar "a")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DFunDef false "runWithin" ((PVar "start") (PVar "end") (PVar "p") (PVar "bytes")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "start") (ELit (LInt 0))) (EBinOp "<" (EVar "end") (EVar "start"))) (EBinOp ">" (EVar "end") (EApp (EVar "bytesLength") (EVar "bytes")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid range [")) (EApp (EVar "$core.display") (EVar "start"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ") for input of length "))) (EApp (EVar "$core.display") (EApp (EVar "bytesLength") (EVar "bytes")))) (ELit (LString "")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "runFrom") (EVar "p")) (EVar "bytes")) (EVar "start")) (EVar "end")) (arm (PCon "BOk" (PVar "a") PWild) () (EApp (EVar "Ok") (EVar "a"))) (arm (PCon "BErr" (PVar "m") (PVar "pos")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString " at byte "))) (EApp (EVar "$core.display") (EVar "pos"))) (ELit (LString "")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

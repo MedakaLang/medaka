@@ -12,7 +12,7 @@
 
 import list.{
   indexed,
-  nub,
+  unique,
   sort,
   take,
   zipWith,
@@ -394,7 +394,7 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
   m2.mcCells.aliasTableRef := flatMap graphAliasRow chain
   rejectCyclicAliases m2 chain
   expectAll [
-    expectEqual ["T-RECURSIVE-ALIAS"] (nub (codesOf m1)),
+    expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m1)),
     expectEqual [] (codesOf m2),
   ]
 
@@ -447,7 +447,7 @@ test "a declared Effect parameter admits a row at its slot with no diagnostic" =
 test "pubTopFnNames lists the exported functions that have a definition" =
   expectEqual
     ["shown"]
-    (nub
+    (unique
       (pubTopFnNames
         (parse
           """
@@ -812,7 +812,7 @@ test "the same declared name from two modules stays two distinct identities" =
   let both = fieldXOwners (deFieldOwnerSameNameEnv (probeGraphCtx ()))
   expectAll [
     expectEqual ["Pt", "Pt"] (map snd both),
-    expectEqual 2 (listLen (nub (map fst both))),
+    expectEqual 2 (listLen (unique (map fst both))),
   ]
 
 -- The order half, on `deRecordIdents` rather than `deFieldOwnerIdents`:

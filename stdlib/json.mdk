@@ -1,6 +1,6 @@
 {- | A JSON value type with a parser and a serializer.
 
-   `parse` turns JSON text into a `Json` value and `stringify` turns a value
+   `parse` turns JSON text into a `Json` value and `render` turns a value
    back into compact text. Arrays and objects are stored in arrays, so
    indexing is `O(1)` and an object keeps its keys in source order. The
    accessors (`get`, `at`, `asString`, and the rest) take a value apart
@@ -48,25 +48,25 @@ public export data Json =
 
 {- | A `JArray` holding the elements of a list.
 
-   > stringify (jArray [JInt 1, JInt 2, JInt 3])
+   > render (jArray [JInt 1, JInt 2, JInt 3])
    "[1,2,3]" -}
 export
 jArray : List Json -> Json
 jArray xs = JArray (arrayFromList xs)
 
--- > stringify (jArray [])
+-- > render (jArray [])
 -- "[]"
 
 {- | A `JObject` holding the members of a list of key and value pairs, in
    order.
 
-   > stringify (jObject [("a", JInt 1), ("b", JBool True)])
+   > render (jObject [("a", JInt 1), ("b", JBool True)])
    "{\"a\":1,\"b\":true}" -}
 export
 jObject : List (String, Json) -> Json
 jObject xs = JObject (arrayFromList xs)
 
--- > stringify (jObject [])
+-- > render (jObject [])
 -- "{}"
 
 -- A codepoint to a `Char`, for the backspace and form-feed escapes, whose codes
@@ -212,7 +212,7 @@ escapeString s =
 
 -- Writing arrays and objects.
 --
--- `stringify`, `pretty` and `==` walk nested arrays and objects without
+-- `render`, `pretty` and `==` walk nested arrays and objects without
 -- recursion, as `parse` reads them: the containers still open are a list,
 -- innermost first, so neither the depth of a value nor the number of brackets
 -- beside it costs a frame. The container being walked is a loop's own
@@ -227,18 +227,18 @@ type WriteStep = WideStep (List String, List Walk) (List String)
 
 -- The text of a value, as pieces pushed onto `acc` in reverse order and
 -- joined once by the caller.
-stringifyInto : Json -> List String -> List String
-stringifyInto JNull acc = "null" :: acc
-stringifyInto (JBool True) acc = "true" :: acc
-stringifyInto (JBool False) acc = "false" :: acc
-stringifyInto (JInt n) acc = intToString n :: acc
-stringifyInto (JFloat f) acc = renderFloat f :: acc
-stringifyInto (JString s) acc = escapeString s :: acc
-stringifyInto (JArray arr) acc
+renderInto : Json -> List String -> List String
+renderInto JNull acc = "null" :: acc
+renderInto (JBool True) acc = "true" :: acc
+renderInto (JBool False) acc = "false" :: acc
+renderInto (JInt n) acc = intToString n :: acc
+renderInto (JFloat f) acc = renderFloat f :: acc
+renderInto (JString s) acc = escapeString s :: acc
+renderInto (JArray arr) acc
   | arrayLength arr == 0 = "[]" :: acc
   | otherwise =
     wideFinish writeStep (writeElems arr 0 ("[" :: acc) [] itemChunk)
-stringifyInto (JObject pairs) acc
+renderInto (JObject pairs) acc
   | arrayLength pairs == 0 = "{}" :: acc
   | otherwise =
     wideFinish writeStep (writeMembers pairs 0 ("{" :: acc) [] itemChunk)
@@ -281,7 +281,7 @@ writeElems arr i acc open k
     writeElems
       arr
       (i + 1)
-      (stringifyInto (arrayGetUnsafe i arr) (commaBefore i acc))
+      (renderInto (arrayGetUnsafe i arr) (commaBefore i acc))
       open
       (k - 1)
 
@@ -303,13 +303,13 @@ writeMembers pairs i acc open k
     if isNested (snd p) then
       writeOpen (snd p) keyed (WalkObject pairs (i + 1) :: open) (k - 1)
     else
-      writeMembers pairs (i + 1) (stringifyInto (snd p) keyed) open (k - 1)
+      writeMembers pairs (i + 1) (renderInto (snd p) keyed) open (k - 1)
 
 -- A value that opens a bracket: its first element or member comes next.
 writeOpen : Json -> List String -> List Walk -> Int -> WriteStep
 writeOpen (JArray arr) acc open k = writeElems arr 0 ("[" :: acc) open k
 writeOpen (JObject pairs) acc open k = writeMembers pairs 0 ("{" :: acc) open k
-writeOpen j acc open k = writeResume (stringifyInto j acc) open k
+writeOpen j acc open k = writeResume (renderInto j acc) open k
 
 -- The pieces of a member's key and its `:`, ahead of its value.
 memberKey : String -> List String -> List String
@@ -321,21 +321,21 @@ memberKey key acc = ":" :: escapeString key :: acc
    its decimal point, so the text parses again. A non-finite float comes back
    as null, since JSON has no number for it.
 
-   > stringify (jObject [("a", JInt 1), ("b", JString "hi")])
+   > render (jObject [("a", JInt 1), ("b", JString "hi")])
    "{\"a\":1,\"b\":\"hi\"}"
-   > stringify (JFloat 1000.0)
+   > render (JFloat 1000.0)
    "1000.0"
-   > stringify (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
+   > render (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
    "[null,null]"
-   > stringify (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
+   > render (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
    "{\"a\":[1,{}],\"b\":null}" -}
 export
-stringify : Json -> String
-stringify j = stringConcat (reverseWide (stringifyInto j []))
+render : Json -> String
+render j = stringConcat (reverseWide (renderInto j []))
 
--- > stringify JNull
+-- > render JNull
 -- "null"
--- > stringify (JArray (arrayFromList [JInt 1, JBool True]))
+-- > render (JArray (arrayFromList [JInt 1, JBool True]))
 -- "[1,true]"
 
 -- ── Parsing (over an Array Char and a position) ──────────────────────────
@@ -679,7 +679,7 @@ intOutOfRange =
   "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903"
 
 -- A number with a fraction or an exponent is read as a float or not at all: one
--- too large for a float would read as an infinity, which `stringify` writes as
+-- too large for a float would read as an infinity, which `render` writes as
 -- `null`. `f - f` is zero only for a finite `f`. One too small to tell from
 -- zero reads as zero.
 finishFloat : Int -> String -> Int -> Result Fault (Json, Int)
@@ -1009,23 +1009,23 @@ parse s =
 -- Ok 100000.0
 -- > parse "6.022e+23"
 -- Ok 6.022e+23
--- > parse (stringify (JFloat 1000000000000.0))
+-- > parse (render (JFloat 1000000000000.0))
 -- Ok 1e+12
 -- > parse "1e+"
 -- Err "line 1, column 1: invalid number"
 -- > parse "1e"
 -- Err "line 1, column 1: invalid number"
 
--- The value the text holds, or the message for a fault, as `render` writes it.
+-- The value the text holds, or the message for a fault, as `showFault` writes it.
 parseTop : (Fault -> String) -> Array Char -> Result String Json
-parseTop render arr = match readValue arr (skipWs arr 0)
-  Err fault => Err (render fault)
-  Ok (v, j) => ensureEnd render arr (skipWs arr j) v
+parseTop showFault arr = match readValue arr (skipWs arr 0)
+  Err fault => Err (showFault fault)
+  Ok (v, j) => ensureEnd showFault arr (skipWs arr j) v
 
 ensureEnd : (Fault -> String) -> Array Char -> Int -> Json -> Result String Json
-ensureEnd render arr j v
+ensureEnd showFault arr j v
   | j >= arrayLength arr = Ok v
-  | otherwise = Err (render (Fault j "trailing characters after JSON value"))
+  | otherwise = Err (showFault (Fault j "trailing characters after JSON value"))
 
 -- The message for a fault: the line and column of the character it is about,
 -- then what is wrong. `start` is the index in `arr` where the text read begins
@@ -1296,11 +1296,11 @@ atPath steps j = atPathGo [] steps j
 newlineAt : Int -> Int -> String
 newlineAt n level = stringConcat ["\n", repeat (n * level) " "]
 
--- The text of a value spread over lines, walked as `stringifyInto` walks it.
+-- The text of a value spread over lines, walked as `renderInto` walks it.
 prettyInto : Int -> Json -> List String -> List String
 prettyInto n j acc
   | isNested j = wideFinish (prettyStep n) (prettyOpen n j 1 acc [] itemChunk)
-  | otherwise = stringifyInto j acc
+  | otherwise = renderInto j acc
 
 -- The state is the pieces so far, the indentation level of the innermost
 -- open container's elements, and the open containers.
@@ -1325,7 +1325,7 @@ prettyOpen n (JArray arr) level acc open k =
 prettyOpen n (JObject pairs) level acc open k =
   prettyMembers n level pairs 0 ("{" :: acc) open k
 prettyOpen n j level acc open k =
-  prettyResume n (level - 1) (stringifyInto j acc) open k
+  prettyResume n (level - 1) (renderInto j acc) open k
 
 -- As `writeElems`, each element on its own line at `level`.
 prettyElems : Int ->
@@ -1356,7 +1356,7 @@ prettyElems n level arr i acc open k
       (WalkArray arr (i + 1) :: open)
       (k - 1)
   | otherwise =
-    let next = stringifyInto (arrayGetUnsafe i arr) (elemHead n level i acc)
+    let next = renderInto (arrayGetUnsafe i arr) (elemHead n level i acc)
     prettyElems n level arr (i + 1) next open (k - 1)
 
 -- The pieces ahead of an element: the separator and the indentation.
@@ -1401,7 +1401,7 @@ prettyMembers n level pairs i acc open k
         level
         pairs
         (i + 1)
-        (stringifyInto (snd p) keyed)
+        (renderInto (snd p) keyed)
         open
         (k - 1)
 
@@ -1497,34 +1497,34 @@ parseLines s =
 {- | The values as compact JSON, each followed by a newline. The empty list
    gives `""`. `parseLines` reads the text back.
 
-   > stringifyLines [JInt 1, jArray [JNull]]
+   > renderLines [JInt 1, jArray [JNull]]
    "1\n[null]\n" -}
 export
-stringifyLines : List Json -> String
-stringifyLines js =
-  stringifyLinesGo js [] itemChunk
-    |> wideFinish stringifyLinesStep
+renderLines : List Json -> String
+renderLines js =
+  renderLinesGo js [] itemChunk
+    |> wideFinish renderLinesStep
     |> reverseWide
     |> stringConcat
 
-stringifyLinesStep : (List Json, List String) ->
+renderLinesStep : (List Json, List String) ->
   WideStep (List Json, List String) (List String)
-stringifyLinesStep (js, acc) = stringifyLinesGo js acc itemChunk
+renderLinesStep (js, acc) = renderLinesGo js acc itemChunk
 
 -- The lines' pieces ahead of `acc`, last first.
-stringifyLinesGo : List Json ->
+renderLinesGo : List Json ->
   List String ->
   Int ->
   WideStep (List Json, List String) (List String)
-stringifyLinesGo js acc k
+renderLinesGo js acc k
   | k == 0 = WideMore (js, acc)
   | otherwise = match js
     [] => WideDone acc
-    j :: rest => stringifyLinesGo rest ("\n" :: stringify j :: acc) (k - 1)
+    j :: rest => renderLinesGo rest ("\n" :: render j :: acc) (k - 1)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
--- Two arrays or objects of one length are equal, walked as `stringifyInto`
+-- Two arrays or objects of one length are equal, walked as `renderInto`
 -- walks a value: the pairs of containers still open are a list. A pair of
 -- elements that holds no bracket compares with `eq` directly.
 data EqWalk =
@@ -1619,16 +1619,16 @@ export impl Eq Json where
   eq (JObject a) (JObject b) = arrayLength a == arrayLength b && objEqJson a b
   eq _ _ = False
 
--- | `debug` renders a value as compact JSON text, the same as `stringify`.
+-- | `debug` renders a value as compact JSON text, the same as `render`.
 export impl Debug Json where
-  debug j = stringify j
+  debug j = render j
 
--- | `display` renders a value as compact JSON text, the same as `stringify`.
+-- | `display` renders a value as compact JSON text, the same as `render`.
 export impl Display Json where
-  display j = stringify j
+  display j = render j
 
 -- ── Property tests ───────────────────────────────────────────────────────
--- `parse` is a left inverse of `stringify` for every value `stringify` emits.
+-- `parse` is a left inverse of `render` for every value `render` emits.
 -- (`Json` has no `Arbitrary` instance, so each prop builds representative
 -- values from generated `Int`/`String`/`Bool` inputs.)  A generative float
 -- round-trip is intentionally omitted: `floatToString`/`stringToFloat` lose
@@ -1636,22 +1636,22 @@ export impl Display Json where
 -- not a JSON bug — fixed-float round-tripping is covered by the `1000.0` and
 -- `1.5` doctests instead.
 
-prop "parse-then-stringify round-trips a JInt" (n : Int) =
-  parse (stringify (JInt n)) == Ok (JInt n)
+prop "parse-then-render round-trips a JInt" (n : Int) =
+  parse (render (JInt n)) == Ok (JInt n)
 
-prop "parse-then-stringify round-trips a JString (exercises escaping)" (s : String) =
-  parse (stringify (JString s)) == Ok (JString s)
+prop "parse-then-render round-trips a JString (exercises escaping)" (s : String) =
+  parse (render (JString s)) == Ok (JString s)
 
-prop "parse-then-stringify round-trips a JBool" (b : Bool) =
-  parse (stringify (JBool b)) == Ok (JBool b)
+prop "parse-then-render round-trips a JBool" (b : Bool) =
+  parse (render (JBool b)) == Ok (JBool b)
 
-prop "parse-then-stringify round-trips an int JArray" (xs : List Int) =
+prop "parse-then-render round-trips an int JArray" (xs : List Int) =
   let j = jArray (map JInt xs)
-  parse (stringify j) == Ok j
+  parse (render j) == Ok j
 
-prop "parse-then-stringify round-trips a JObject" (xs : List Int) =
+prop "parse-then-render round-trips a JObject" (xs : List Int) =
   let j = jObject (map (n => (intToString n, JInt n)) xs)
-  parse (stringify j) == Ok j
+  parse (render j) == Ok j
 
 prop "asInt (JInt n) == Some n" (n : Int) = asInt (JInt n) == Some n
 prop "asString (JString s) == Some s" (s : String) =

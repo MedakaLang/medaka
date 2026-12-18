@@ -1,5 +1,5 @@
 # META
-source_lines=2263
+source_lines=2330
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -12,12 +12,12 @@ import string.{
   isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
-  padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
+  padLeft, padRight, replaceFirst, replaceAll, reverse, nextChar, sliceBetween,
   startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
   stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
   toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  trimRight, unlines, unwords, words, equalsIgnoreCaseAscii, fromIntRadix,
+  toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -138,9 +138,6 @@ test "byteLength of a four-byte codepoint is 4" = expectEqual 4 (byteLength "�
 
 test "byteLength of ASCII equals its codepoint count" =
   expectEqual 5 (byteLength "hello")
-
-test "utf8ByteLength agrees with byteLength" =
-  expectEqual (byteLength "a→b日") (utf8ByteLength "a→b日")
 
 test "byteLength of a string that is a slice of a multibyte cell" =
   expectEqual 3 (byteLength (stringSlice 1 2 "é日本"))
@@ -285,19 +282,19 @@ test "center with a width at or below the length is unchanged" =
   expectEqual ("abc", "abc") (center 2 '.' "abc", center (0 - 1) '.' "abc")
 
 test "replace of an empty needle is unchanged" =
-  expectEqual "hi" (replace "" "x" "hi")
+  expectEqual "hi" (replaceFirst "" "x" "hi")
 
 test "replace of an absent needle is unchanged" =
-  expectEqual "hello" (replace "z" "y" "hello")
+  expectEqual "hello" (replaceFirst "z" "y" "hello")
 
 test "replace touches only the first occurrence" =
-  expectEqual "ba" (replace "aa" "b" "aaa")
+  expectEqual "ba" (replaceFirst "aa" "b" "aaa")
 
 test "replace counts codepoints around a multibyte hit" =
-  expectEqual "a-b日" (replace "日" "-" "a日b日")
+  expectEqual "a-b日" (replaceFirst "日" "-" "a日b日")
 
 test "replace can delete the first occurrence" =
-  expectEqual "xy" (replace "ab" "" "xaby")
+  expectEqual "xy" (replaceFirst "ab" "" "xaby")
 
 test "lines of the empty string is one empty line" = expectEqual [""] (lines "")
 
@@ -2265,9 +2262,79 @@ matchesAt n h ps =
   let m = stringLength n
   all (p => stringSlice p (p + m) h == n) ps
     && all (p => all (q => q <= p || q >= p + m) ps) ps
+
+-- # Effectful predicates
+
+-- The characters a walk handed to its predicate, in call order, with the
+-- walk's answer. The predicate sleeps for no time, which gives it an effect
+-- its type shows.
+askedBy : ((Char -> <Clock> Bool) -> <Clock> a) -> <Clock> (a, List Char)
+askedBy walk =
+  let asked : Ref (List Char) = Ref []
+  let isA c =
+    sleepMs 0
+    asked := c :: !asked
+    c == 'a'
+  let answer = walk isA
+  (answer, L.reverse !asked)
+
+test "a prefix walk stops asking at the first character that fails" = expectEach
+  [
+    (
+      "takeWhile",
+      expectEqual ("aa", ['a', 'a', 'b']) (askedBy (p => S.takeWhile p "aabab")),
+    ),
+    (
+      "dropWhile",
+      expectEqual
+        ("bab", ['a', 'a', 'b'])
+        (askedBy (p => S.dropWhile p "aabab")),
+    ),
+    (
+      "span",
+      expectEqual
+        (("aa", "bab"), ['a', 'a', 'b'])
+        (askedBy (p => S.span p "aabab")),
+    ),
+    (
+      "all",
+      expectEqual (False, ['a', 'a', 'b']) (askedBy (p => S.all p "aabab")),
+    ),
+  ]
+
+test "a search stops asking at the first character that satisfies" = expectEach
+  [
+    ("any", expectEqual (True, ['b', 'a']) (askedBy (p => S.any p "bab"))),
+    (
+      "find",
+      expectEqual (Some 'a', ['b', 'a']) (askedBy (p => S.find p "bab")),
+    ),
+    (
+      "findIndex",
+      expectEqual (Some 1, ['b', 'a']) (askedBy (p => S.findIndex p "bab")),
+    ),
+  ]
+
+test "a suffix walk and a count ask every character once, from the first" = expectEach
+  [
+    (
+      "takeWhileEnd",
+      expectEqual ("a", ['a', 'b', 'a']) (askedBy (p => S.takeWhileEnd p "aba")),
+    ),
+    (
+      "dropWhileEnd",
+      expectEqual
+        ("ab", ['a', 'b', 'a'])
+        (askedBy (p => S.dropWhileEnd p "aba")),
+    ),
+    (
+      "countWhere",
+      expectEqual (2, ['a', 'b', 'a']) (askedBy (p => S.countWhere p "aba")),
+    ),
+  ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2297,7 +2364,6 @@ matchesAt n h ps =
 (DTest false "byteLength counts UTF-8 bytes, not codepoints" (EApp (EApp (EVar "expectEqual") (ELit (LInt 6))) (EApp (EVar "byteLength") (ELit (LString "héllo")))))
 (DTest false "byteLength of a four-byte codepoint is 4" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "byteLength") (ELit (LString "😀")))))
 (DTest false "byteLength of ASCII equals its codepoint count" (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "byteLength") (ELit (LString "hello")))))
-(DTest false "utf8ByteLength agrees with byteLength" (EApp (EApp (EVar "expectEqual") (EApp (EVar "byteLength") (ELit (LString "a→b日")))) (EApp (EVar "utf8ByteLength") (ELit (LString "a→b日")))))
 (DTest false "byteLength of a string that is a slice of a multibyte cell" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "byteLength") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "é日本"))))))
 (DTest false "take 0 is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "take") (ELit (LInt 0))) (ELit (LString "héllo")))))
 (DTest false "take a negative count is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "take") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 2)))) (ELit (LString "abc")))))
@@ -2341,11 +2407,11 @@ matchesAt n h ps =
 (DTest false "center splits an even pad evenly" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "..ab..")) (ELit (LString ".ab.")))) (ETuple (EApp (EApp (EApp (EVar "center") (ELit (LInt 6))) (ELit (LChar "."))) (ELit (LString "ab"))) (EApp (EApp (EApp (EVar "center") (ELit (LInt 4))) (ELit (LChar "."))) (ELit (LString "ab"))))))
 (DTest false "center of the empty string" (EApp (EApp (EVar "expectEqual") (ELit (LString "..."))) (EApp (EApp (EApp (EVar "center") (ELit (LInt 3))) (ELit (LChar "."))) (ELit (LString "")))))
 (DTest false "center with a width at or below the length is unchanged" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "abc")) (ELit (LString "abc")))) (ETuple (EApp (EApp (EApp (EVar "center") (ELit (LInt 2))) (ELit (LChar "."))) (ELit (LString "abc"))) (EApp (EApp (EApp (EVar "center") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LChar "."))) (ELit (LString "abc"))))))
-(DTest false "replace of an empty needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hi"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hi")))))
-(DTest false "replace of an absent needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "z"))) (ELit (LString "y"))) (ELit (LString "hello")))))
-(DTest false "replace touches only the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "ba"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "aa"))) (ELit (LString "b"))) (ELit (LString "aaa")))))
-(DTest false "replace counts codepoints around a multibyte hit" (EApp (EApp (EVar "expectEqual") (ELit (LString "a-b日"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "日"))) (ELit (LString "-"))) (ELit (LString "a日b日")))))
-(DTest false "replace can delete the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "xy"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "xaby")))))
+(DTest false "replace of an empty needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hi"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hi")))))
+(DTest false "replace of an absent needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "z"))) (ELit (LString "y"))) (ELit (LString "hello")))))
+(DTest false "replace touches only the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "ba"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "aa"))) (ELit (LString "b"))) (ELit (LString "aaa")))))
+(DTest false "replace counts codepoints around a multibyte hit" (EApp (EApp (EVar "expectEqual") (ELit (LString "a-b日"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "日"))) (ELit (LString "-"))) (ELit (LString "a日b日")))))
+(DTest false "replace can delete the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "xy"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "xaby")))))
 (DTest false "lines of the empty string is one empty line" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")))) (EApp (EVar "lines") (ELit (LString "")))))
 (DTest false "lines removes one trailing carriage return per line" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "")))) (EApp (EVar "lines") (ELit (LString "a\r\nb\r\n")))))
 (DTest false "lines keeps a second carriage return" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a\r")) (ELit (LString "b")))) (EApp (EVar "lines") (ELit (LString "a\r\r\nb")))))
@@ -2750,9 +2816,14 @@ matchesAt n h ps =
 (DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
+(DTypeSig false "askedBy" (TyFun (TyFun (TyFun (TyCon "Char") (TyEffect ("Clock") None (TyCon "Bool"))) (TyEffect ("Clock") None (TyVar "a"))) (TyEffect ("Clock") None (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "askedBy" ((PVar "walk")) (EBlock (DoLet false false (PVar "asked") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Char"))))) (DoLet false true (PVar "isA") (ELam ((PVar "c")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "asked")) (EBinOp "::" (EVar "c") (EUnOp "!" (EVar "asked"))))) (DoExpr (EBinOp "==" (EVar "c") (ELit (LChar "a"))))))) (DoLet false false (PVar "answer") (EApp (EVar "walk") (EVar "isA"))) (DoExpr (ETuple (EVar "answer") (EApp (EVar "L.reverse") (EUnOp "!" (EVar "asked")))))))
+(DTest false "a prefix walk stops asking at the first character that fails" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "aa")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "dropWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "bab")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "span")) (EApp (EApp (EVar "expectEqual") (ETuple (ETuple (ELit (LString "aa")) (ELit (LString "bab"))) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.span") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "all")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.all") (EVar "p")) (ELit (LString "aabab"))))))))))
+(DTest false "a search stops asking at the first character that satisfies" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "any")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.any") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "find")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LChar "a"))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.find") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "findIndex")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.findIndex") (EVar "p")) (ELit (LString "bab"))))))))))
+(DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -2782,7 +2853,6 @@ matchesAt n h ps =
 (DTest false "byteLength counts UTF-8 bytes, not codepoints" (EApp (EApp (EVar "expectEqual") (ELit (LInt 6))) (EApp (EVar "byteLength") (ELit (LString "héllo")))))
 (DTest false "byteLength of a four-byte codepoint is 4" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "byteLength") (ELit (LString "😀")))))
 (DTest false "byteLength of ASCII equals its codepoint count" (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "byteLength") (ELit (LString "hello")))))
-(DTest false "utf8ByteLength agrees with byteLength" (EApp (EApp (EVar "expectEqual") (EApp (EVar "byteLength") (ELit (LString "a→b日")))) (EApp (EVar "utf8ByteLength") (ELit (LString "a→b日")))))
 (DTest false "byteLength of a string that is a slice of a multibyte cell" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "byteLength") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (ELit (LInt 2))) (ELit (LString "é日本"))))))
 (DTest false "take 0 is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "take") (ELit (LInt 0))) (ELit (LString "héllo")))))
 (DTest false "take a negative count is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "take") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 2)))) (ELit (LString "abc")))))
@@ -2826,11 +2896,11 @@ matchesAt n h ps =
 (DTest false "center splits an even pad evenly" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "..ab..")) (ELit (LString ".ab.")))) (ETuple (EApp (EApp (EApp (EVar "center") (ELit (LInt 6))) (ELit (LChar "."))) (ELit (LString "ab"))) (EApp (EApp (EApp (EVar "center") (ELit (LInt 4))) (ELit (LChar "."))) (ELit (LString "ab"))))))
 (DTest false "center of the empty string" (EApp (EApp (EVar "expectEqual") (ELit (LString "..."))) (EApp (EApp (EApp (EVar "center") (ELit (LInt 3))) (ELit (LChar "."))) (ELit (LString "")))))
 (DTest false "center with a width at or below the length is unchanged" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "abc")) (ELit (LString "abc")))) (ETuple (EApp (EApp (EApp (EVar "center") (ELit (LInt 2))) (ELit (LChar "."))) (ELit (LString "abc"))) (EApp (EApp (EApp (EVar "center") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LChar "."))) (ELit (LString "abc"))))))
-(DTest false "replace of an empty needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hi"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hi")))))
-(DTest false "replace of an absent needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "z"))) (ELit (LString "y"))) (ELit (LString "hello")))))
-(DTest false "replace touches only the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "ba"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "aa"))) (ELit (LString "b"))) (ELit (LString "aaa")))))
-(DTest false "replace counts codepoints around a multibyte hit" (EApp (EApp (EVar "expectEqual") (ELit (LString "a-b日"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "日"))) (ELit (LString "-"))) (ELit (LString "a日b日")))))
-(DTest false "replace can delete the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "xy"))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "xaby")))))
+(DTest false "replace of an empty needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hi"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hi")))))
+(DTest false "replace of an absent needle is unchanged" (EApp (EApp (EVar "expectEqual") (ELit (LString "hello"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "z"))) (ELit (LString "y"))) (ELit (LString "hello")))))
+(DTest false "replace touches only the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "ba"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "aa"))) (ELit (LString "b"))) (ELit (LString "aaa")))))
+(DTest false "replace counts codepoints around a multibyte hit" (EApp (EApp (EVar "expectEqual") (ELit (LString "a-b日"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "日"))) (ELit (LString "-"))) (ELit (LString "a日b日")))))
+(DTest false "replace can delete the first occurrence" (EApp (EApp (EVar "expectEqual") (ELit (LString "xy"))) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "xaby")))))
 (DTest false "lines of the empty string is one empty line" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")))) (EApp (EVar "lines") (ELit (LString "")))))
 (DTest false "lines removes one trailing carriage return per line" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "")))) (EApp (EVar "lines") (ELit (LString "a\r\nb\r\n")))))
 (DTest false "lines keeps a second carriage return" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a\r")) (ELit (LString "b")))) (EApp (EVar "lines") (ELit (LString "a\r\r\nb")))))
@@ -3235,3 +3305,8 @@ matchesAt n h ps =
 (DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EApp (EApp (EDictApp "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
+(DTypeSig false "askedBy" (TyFun (TyFun (TyFun (TyCon "Char") (TyEffect ("Clock") None (TyCon "Bool"))) (TyEffect ("Clock") None (TyVar "a"))) (TyEffect ("Clock") None (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "askedBy" ((PVar "walk")) (EBlock (DoLet false false (PVar "asked") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Char"))))) (DoLet false true (PVar "isA") (ELam ((PVar "c")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "asked")) (EBinOp "::" (EVar "c") (EUnOp "!" (EVar "asked"))))) (DoExpr (EBinOp "==" (EVar "c") (ELit (LChar "a"))))))) (DoLet false false (PVar "answer") (EApp (EVar "walk") (EVar "isA"))) (DoExpr (ETuple (EVar "answer") (EApp (EVar "L.reverse") (EUnOp "!" (EVar "asked")))))))
+(DTest false "a prefix walk stops asking at the first character that fails" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "aa")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "dropWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "bab")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "span")) (EApp (EApp (EVar "expectEqual") (ETuple (ETuple (ELit (LString "aa")) (ELit (LString "bab"))) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.span") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "all")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.all") (EVar "p")) (ELit (LString "aabab"))))))))))
+(DTest false "a search stops asking at the first character that satisfies" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "any")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.any") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "find")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LChar "a"))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.find") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "findIndex")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.findIndex") (EVar "p")) (ELit (LString "bab"))))))))))
+(DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))

@@ -1690,12 +1690,10 @@ test "the digest hashes the file's bytes after the header line" =
           "claimed digest"
           (expectEqual
             (Some (sha256Hex body))
-            (map snd (fromResult (readInterface good)))),
+            (map snd (toOption (readInterface good)))),
         labelFail
           "a changed body byte"
-          (expectEqual
-            None
-            (map snd (fromResult (readInterface (good ++ " "))))),
+          (expectEqual None (map snd (toOption (readInterface (good ++ " "))))),
       ]
 
 failureOf : String -> Option (String, String)
@@ -1750,7 +1748,7 @@ test "a malformed file is refused" = match preludeInterface ()
             "header/sections.1",
             "medaka-interface: header counts 2 section(s), the file holds 1",
           ))
-          (failureOf (S.replace "(sections 1)" "(sections 2)" good)),
+          (failureOf (S.replaceFirst "(sections 1)" "(sections 2)" good)),
       ),
       (
         "a header counting fewer sections than the file holds",
@@ -1759,7 +1757,7 @@ test "a malformed file is refused" = match preludeInterface ()
             "header/sections.1",
             "medaka-interface: header counts 0 section(s), the file holds 1",
           ))
-          (failureOf (S.replace "(sections 1)" "(sections 0)" good)),
+          (failureOf (S.replaceFirst "(sections 1)" "(sections 0)" good)),
       ),
       (
         "trailing text",

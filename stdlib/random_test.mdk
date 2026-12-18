@@ -10,7 +10,7 @@
 -- The functions that read OS entropy are tested in `random_secure_test.mdk`.
 
 import bytes as B
-import list.{head, nub, sort, take}
+import list.{head, unique, sort, take}
 import math.{isFinite, isNaN}
 import random.{
   bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
@@ -251,7 +251,7 @@ prop "sample is the prefix of the shuffle from the same state" (xs : List Int) (
 prop "sample draws distinct positions of the list" (xs : List Int) (k : Int) =
   let positions = [1..=length xs]
   let drawn = sample (k % 20) positions
-  nub drawn == drawn
+  unique drawn == drawn
     && length drawn == max 0 (min (k % 20) (length xs))
     && all (p => elem p positions) drawn
 

@@ -22,7 +22,7 @@ import regex.{
   matchOnce,
   mkMatch,
   mkMatchWith,
-  mustCompile,
+  compileOrPanic,
   searchFrom,
   searchWindow,
   atOffsets,
@@ -43,7 +43,7 @@ compileMessage pattern = match compile pattern
 
 foundText : String -> String -> Option String
 foundText pattern subject =
-  map (m => (m : Match).text) (find (mustCompile pattern) subject)
+  map (m => (m : Match).text) (find (compileOrPanic pattern) subject)
 
 -- # Escapes
 
@@ -134,7 +134,7 @@ test "an empty last branch matches the empty string" =
 -- # The required literal
 
 requiredOf : String -> List String
-requiredOf pattern = (mustCompile pattern).required
+requiredOf pattern = (compileOrPanic pattern).required
 
 test "the required literals are the runs of characters every match contains" =
   expectEqual
@@ -174,23 +174,23 @@ test "a subject without the required literal does not match" =
 
 matchStart : Regex -> B.Bytes -> Int -> Int -> Option Int
 matchStart re bytes lo hi =
-  map (m => (m : Match).start) (findBytes re bytes lo hi)
+  map (m => (m : Match).start) (findBytes lo hi re bytes)
 
 test "a byte subject is read as UTF-8 and searched in order inside the window" =
   expectEqual
     [None, Some 4, None, Some 0, Some 0, None, Some 0]
     [
       matchStart
-        (mustCompile "é")
+        (compileOrPanic "é")
         (B.fromArrayAssumeByteDomain [|97, 233|])
         0
         2,
-      matchStart (mustCompile "bc") (B.encodeUtf8 "abcabc") 3 6,
-      matchStart (mustCompile "bc") (B.encodeUtf8 "abcx") 0 2,
-      matchStart (mustCompile "→") (B.encodeUtf8 "→") 0 3,
-      matchStart (mustCompile "é") (B.encodeUtf8 "é") 0 2,
-      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ab") 0 2,
-      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ba") 0 2,
+      matchStart (compileOrPanic "bc") (B.encodeUtf8 "abcabc") 3 6,
+      matchStart (compileOrPanic "bc") (B.encodeUtf8 "abcx") 0 2,
+      matchStart (compileOrPanic "→") (B.encodeUtf8 "→") 0 3,
+      matchStart (compileOrPanic "é") (B.encodeUtf8 "é") 0 2,
+      matchStart (compileOrPanic "b.*a") (B.encodeUtf8 "ab") 0 2,
+      matchStart (compileOrPanic "b.*a") (B.encodeUtf8 "ba") 0 2,
     ]
 
 -- Every string over `a`, `b` and `c` of exactly `n` characters.
@@ -206,7 +206,7 @@ unfiltered re s =
 
 disagreements : String -> List (String, String)
 disagreements pattern =
-  let re = mustCompile pattern
+  let re = compileOrPanic pattern
   map
     (s => (pattern, s))
     (filter
@@ -273,7 +273,7 @@ prop "a search from a position finds what a search of the whole subject finds" (
   let starts = [0, 1, 2, n / 3, n / 2, n - 1, n, n + 3]
   all
     (p =>
-      let re = mustCompile p
+      let re = compileOrPanic p
       all
         (at =>
           findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
@@ -309,11 +309,11 @@ prop "a byte search finds what a search of the whole window finds" (xs : List In
   ]
   all
     (p =>
-      let re = mustCompile p
+      let re = compileOrPanic p
       all
         (w =>
           let (start, end) = w
-          findBytes re bytes start end == wholeWindowFind re bytes start end)
+          findBytes start end re bytes == wholeWindowFind re bytes start end)
         windows)
     fromPatterns
 
@@ -322,8 +322,8 @@ prop "a byte search finds the text a string search finds, at its byte offset" (x
   let bytes = B.encodeUtf8 s
   all
     (p =>
-      let re = mustCompile p
-      let onBytes = findBytes re bytes 0 (B.length bytes)
+      let re = compileOrPanic p
+      let onBytes = findBytes 0 (B.length bytes) re bytes
       let onText = find re s
       map (m => (m : Match).text) onBytes == map (m => (m : Match).text) onText
         && map (m => (m : Match).start) onBytes
@@ -344,7 +344,7 @@ loopBytesFrom re bytes = go 0 (-1) []
     n = B.length bytes
     go at prevEnd acc
       | at > n = reverse acc
-      | otherwise = match findBytesFrom at re bytes 0 n
+      | otherwise = match findBytesFrom at 0 n re bytes
         None => reverse acc
         Some m =>
           let keep = not (m.end == m.start && m.start == prevEnd)
@@ -366,8 +366,8 @@ prop "findAllBytes finds what findAll finds in the text, at byte offsets" (xs : 
   let byteAt i = B.length (B.encodeUtf8 (sliceClamped 0 i s))
   all
     (p =>
-      let re = mustCompile p
-      map spanOf (findAllBytes re bytes 0 (B.length bytes))
+      let re = compileOrPanic p
+      map spanOf (findAllBytes 0 (B.length bytes) re bytes)
         == map
           (m => (
             byteAt (m : Match).start,
@@ -381,9 +381,9 @@ prop "a loop of findBytesFrom finds what findAllBytes finds" (xs : List Int) =
   let bytes = B.encodeUtf8 (fromSubject xs)
   all
     (p =>
-      let re = mustCompile p
+      let re = compileOrPanic p
       map spanOf (loopBytesFrom re bytes)
-        == map spanOf (findAllBytes re bytes 0 (B.length bytes)))
+        == map spanOf (findAllBytes 0 (B.length bytes) re bytes))
     fromPatterns
 
 test "a search from a position keeps the window's anchors" =
@@ -392,13 +392,13 @@ test "a search from a position keeps the window's anchors" =
     [
       map
         (m => (m : Match).start)
-        (findBytesFrom 0 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+        (findBytesFrom 0 0 6 (compileOrPanic "^ab") (B.encodeUtf8 "ababab")),
       map
         (m => (m : Match).start)
-        (findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+        (findBytesFrom 2 0 6 (compileOrPanic "^ab") (B.encodeUtf8 "ababab")),
       map
         (m => (m : Match).start)
-        (findBytesFrom 1 (mustCompile "(?m)^b") (B.encodeUtf8 "a\nb") 0 3),
+        (findBytesFrom 1 0 3 (compileOrPanic "(?m)^b") (B.encodeUtf8 "a\nb")),
     ]
 
 -- Pieces of bytes, valid and not: a stray continuation byte, a lead with no
@@ -414,8 +414,8 @@ prop "a byte search reads bytes that are not UTF-8 as decodeUtf8Lossy reads them
   let text = B.decodeUtf8Lossy bytes
   all
     (p =>
-      let re = mustCompile p
-      map (m => (m : Match).text) (findBytes re bytes 0 (B.length bytes))
+      let re = compileOrPanic p
+      map (m => (m : Match).text) (findBytes 0 (B.length bytes) re bytes)
         == map (m => (m : Match).text) (find re text))
     ["a.b", "a..b", "\\u{FFFD}+", "€", "a\\u{FFFD}b", "^.", ".$", "b.*a"]
 
@@ -424,7 +424,7 @@ test "a literal outside ASCII is found in bytes, past the required-literal check
     (Some (3, 8, "café"))
     (map
       (m => (m.start, m.end, m.text))
-      (findBytes (mustCompile "café") (B.encodeUtf8 "un café") 0 9))
+      (findBytes 0 9 (compileOrPanic "café") (B.encodeUtf8 "un café")))
 
 test "a codepoint across the first piece's end is read whole" =
   let bytes = B.encodeUtf8 (repeat 255 "a" ++ "éb")
@@ -432,24 +432,32 @@ test "a codepoint across the first piece's end is read whole" =
     (Some (255, 258, "éb"))
     (map
       (m => (m.start, m.end, m.text))
-      (findBytes (mustCompile "éb") bytes 0 258))
+      (findBytes 0 258 (compileOrPanic "éb") bytes))
 
 test "a window that starts inside a codepoint reads its first byte as U+FFFD" =
   expectEqual
     (Some (1, 2, "\u{fffd}"))
     (map
       (m => (m.start, m.end, m.text))
-      (findBytes (mustCompile ".") (B.encodeUtf8 "é") 1 2))
+      (findBytes 1 2 (compileOrPanic ".") (B.encodeUtf8 "é")))
 
 test "a byte match may run past the first piece of its window" =
   let bytes = B.encodeUtf8 (repeat 1000 "a")
   expectEqual
     [Some (3, 1000), Some (0, 1000), Some (3, 700), Some (999, 1000)]
     [
-      map (m => (m.start, m.end)) (findBytes (mustCompile "a+$") bytes 3 1000),
-      map (m => (m.start, m.end)) (findBytes (mustCompile "a+") bytes 0 1000),
-      map (m => (m.start, m.end)) (findBytes (mustCompile "^a+$") bytes 3 700),
-      map (m => (m.start, m.end)) (findBytes (mustCompile "a$") bytes 999 1000),
+      map
+        (m => (m.start, m.end))
+        (findBytes 3 1000 (compileOrPanic "a+$") bytes),
+      map
+        (m => (m.start, m.end))
+        (findBytes 0 1000 (compileOrPanic "a+") bytes),
+      map
+        (m => (m.start, m.end))
+        (findBytes 3 700 (compileOrPanic "^a+$") bytes),
+      map
+        (m => (m.start, m.end))
+        (findBytes 999 1000 (compileOrPanic "a$") bytes),
     ]
 
 test "a match from a position may run past the first window" =
@@ -457,8 +465,8 @@ test "a match from a position may run past the first window" =
   expectEqual
     [Some (3, 1000), Some (0, 1000), None, Some (999, 1000)]
     [
-      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "a+$") s),
-      map (m => (m.start, m.end)) (findFrom 0 (mustCompile "a+") s),
-      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "\\ba") s),
-      map (m => (m.start, m.end)) (findFrom 999 (mustCompile "a$") s),
+      map (m => (m.start, m.end)) (findFrom 3 (compileOrPanic "a+$") s),
+      map (m => (m.start, m.end)) (findFrom 0 (compileOrPanic "a+") s),
+      map (m => (m.start, m.end)) (findFrom 3 (compileOrPanic "\\ba") s),
+      map (m => (m.start, m.end)) (findFrom 999 (compileOrPanic "a$") s),
     ]

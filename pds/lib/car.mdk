@@ -7,7 +7,7 @@
    unrelated blocks are accepted, while every block crosses the verified
    blockstore trust boundary. -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, newBuilder}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes.{Bytes, length as bytesLength, sliceClamped}
 import list.{reverse}
 import lib.blockstore.{BlockStore, blockStoreFromBlocks, blockStoreHas}
@@ -189,7 +189,7 @@ carEncodeChecked roots blocks verified = do
       do
         _ <- encodedSectionsSize blocks headerSize
         _ <- verified
-        let out = newBuilder ()
+        let out = new ()
         let () = emitBytes headerPrefix out
         let () = emitBytes header out
         let () = emitSections blocks out

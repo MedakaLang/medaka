@@ -196,7 +196,7 @@ now one derivation, and preflight calls it.
 - **5 genuine WasmGC codegen bugs** (7 fixtures) — `charCode` leaks the i31 tag
   (`char_max` → 2228223 = 2·1114111+1); an *unsignatured* float fn traps.
 - **`medaka run` could not do I/O at all** — 37 externs declared, implemented in C
-  *and* wasm, absent from eval. Even `Array.fill` — pure, no effect row, called by
+  *and* wasm, absent from eval. Even `Array.fillInPlace` — pure, no effect row, called by
   `stdlib/array.mdk:282` — panicked under `run` and worked under `build`.
 - **6 silently-fabricated constants** (worse than the panics, because silent):
   `wallTimeSec` = hardcoded `1700000000.0`; `monotonicSec` = `1000.0`, so **every

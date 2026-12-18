@@ -60,10 +60,10 @@ row number tokens =
     "case \{intToString number}",
     expectEach [
       ("boundaries", expectEqual expected (G.boundaries text)),
-      ("count", expectEqual (length expected - 1) (G.count text)),
+      ("count", expectEqual (length expected - 1) (G.length text)),
       (
         "lazy clusters",
-        expectEqual (clustersAt text expected) (Seq.toList (G.lazySplit text)),
+        expectEqual (clustersAt text expected) (Seq.toList (G.toSeq text)),
       ),
     ],
   )
@@ -94,7 +94,7 @@ test "all Unicode grapheme boundary cases" =
 firstClusterCost : String -> <IO> (Option String, Float)
 firstClusterCost text =
   let before = allocBytes ()
-  let cluster = map fst (Seq.next (G.lazySplit text))
+  let cluster = map fst (Seq.next (G.toSeq text))
   (cluster, allocBytes () - before)
 
 test "reading the first cluster has bounded allocation as the suffix grows" =

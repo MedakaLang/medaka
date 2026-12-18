@@ -72,8 +72,11 @@
 # ── THE ADMISSION CHECK IS LOAD-BEARING, AND IT IS THE POINT ─────────────────
 # ci.yml narrows the gate set for `pull_request` and for that event alone
 # (`detect`'s `plan` step), so a pull_request run measures a SUBSET of each
-# shard and its numbers are not a baseline sample. `run_gates.sh` already
-# refuses to PRODUCE a report on that event; this tool independently refuses to
+# shard and its numbers are not a baseline sample. (A `merge_group` run drops
+# the library-project gates its diff does not reach, #2179: those gates miss a
+# sample, and the row's `gatesDigest` records that its gate set differed.)
+# `run_gates.sh` already refuses to PRODUCE a report on `pull_request`; this
+# tool independently refuses to
 # ADMIT one whose recorded event is not on the allowlist, AND refuses to admit
 # one whose runId/runAttempt/sha/ref provenance is empty — both conditions must
 # hold. The event allowlist alone does not stop a locally-produced report that

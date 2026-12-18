@@ -39,7 +39,7 @@ import eval.eval.{
   lookupRuntimeBinding,
   runtimeCellsOf,
 }
-import list.{nub}
+import list.{unique}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}
 import frontend.ast.{
@@ -110,7 +110,7 @@ drawTuples n = boolsToBits (drawBools 8) :: drawTuples (n - 1)
 test "8-tuples of raw draws reach far more than 62/256 distinct assignments" =
   seedPropRng 123456789
   let tuples = drawTuples 625  -- 625 * 8 = 5000 raw draws
-  expectTrue (length (nub tuples) >= 200)
+  expectTrue (length (unique tuples) >= 200)
 
 namedTy : String -> Ty
 namedTy name = tyConUnresolved name None

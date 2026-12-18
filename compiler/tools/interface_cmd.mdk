@@ -20,11 +20,11 @@
 
 import support.path.{hostText, hostTextAt, dirOf, baseName, joinPath}
 import args.{
-  Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs,
-  flag, flagValues, unknownFlagMessage
+  Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parse, flag,
+  flagValues, unknownFlagMessage
 }
 import io.{runCommandOk}
-import list.{zip, nub}
+import list.{zip, unique}
 import map.{entries}
 import string as S
 import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
@@ -604,7 +604,7 @@ failureLines : List LoadedModule ->
   List String
 failureLines mods runs m =
   let own =
-    nub
+    unique
       (flatMap
         (run =>
           flatMap
@@ -640,7 +640,7 @@ writtenModules paths targets = do
       (mid => match lookupAssoc mid byId
         Some m => writeModule keys mods runs m
         None => False)
-      (nub asked))
+      (unique asked))
 
 -- `writtenModules` for the verb: it exits 1 unless every module was written.
 writeModules : List String -> List String -> <IO> Unit
@@ -1081,7 +1081,7 @@ printHelp _ =
 -- [argv] parsed under [sp], then [run] over the parse; a parse that asks for help
 -- prints it instead.
 withArgs : ArgSpec -> List String -> (Args -> <IO> Unit) -> <IO> Unit
-withArgs sp argv run = match parseArgs sp argv
+withArgs sp argv run = match parse sp argv
   Err m => failWith m
   Ok a => if flag "--help" a then printHelp () else run a
 

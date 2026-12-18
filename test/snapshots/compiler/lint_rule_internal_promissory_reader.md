@@ -11,7 +11,7 @@ import support.util.{listLen, anyList, splitNl, joinWith, startsWith}
 import list.{last}
 import support.char.{isAlnum}
 import regex.{
-  Regex, Match, mustCompile, isMatch, find as reFind, findAll as reFindAll,
+  Regex, Match, compileOrPanic, isMatch, find as reFind, findAll as reFindAll,
   replaceAll, escape
 }
 import tools.lint_core.{
@@ -126,14 +126,14 @@ promissoryLine (l :: rest) i
   | otherwise = promissoryLine rest (i + 1)
 
 nothingReadsRe : Regex
-nothingReadsRe = mustCompile (escape "nothing reads")
+nothingReadsRe = compileOrPanic (escape "nothing reads")
 
 yetRe : Regex
-yetRe = mustCompile (escape "yet")
+yetRe = compileOrPanic (escape "yet")
 
 promissoryPhraseRe : Regex
 promissoryPhraseRe =
-  mustCompile
+  compileOrPanic
     (joinWith
       "|"
       (map escape [
@@ -150,10 +150,10 @@ isPromissoryText t =
   isMatch nothingReadsRe t && isMatch yetRe t || isMatch promissoryPhraseRe t
 
 quoteCharRe : Regex
-quoteCharRe = mustCompile "\""
+quoteCharRe = compileOrPanic "\""
 
 pairedQuoteRe : Regex
-pairedQuoteRe = mustCompile "\"[^\"]*\""
+pairedQuoteRe = compileOrPanic "\"[^\"]*\""
 
 -- Drop every double-quoted span (an unterminated quote runs to end of line).
 -- Pairing is sequential from the start (1st+2nd quote, 3rd+4th, …), so an odd
@@ -226,7 +226,7 @@ dropPrefixWord w s
   | otherwise = s
 
 leadingIdentRe : Regex
-leadingIdentRe = mustCompile "^[A-Za-z0-9_']+"
+leadingIdentRe = compileOrPanic "^[A-Za-z0-9_']+"
 
 leadingIdent : String -> String
 leadingIdent s = match reFind leadingIdentRe s
@@ -330,7 +330,7 @@ wordReadIn : String -> String -> Bool
 wordReadIn w line =
   let cs = stringToChars line
   let n = arrayLength cs
-  anyList (m => wordReadOk cs n m) (reFindAll (mustCompile (escape w)) line)
+  anyList (m => wordReadOk cs n m) (reFindAll (compileOrPanic (escape w)) line)
 
 wordReadOk : Array Char -> Int -> Match -> Bool
 wordReadOk cs n m =
@@ -354,7 +354,7 @@ assignFollows cs n i0 = go i0
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factCodeLines" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "codeLineAt" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -371,17 +371,17 @@ assignFollows cs n i0 = go i0
 (DFunDef false "promissoryLine" ((PList) PWild) (EVar "None"))
 (DFunDef false "promissoryLine" ((PCons (PVar "l") (PVar "rest")) (PVar "i")) (EIf (EBinOp "&&" (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EVar "l"))) (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "l"))))) (EApp (EVar "Some") (ETuple (EVar "i") (EVar "l"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "promissoryLine") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nothingReadsRe" (TyCon "Regex"))
-(DFunDef false "nothingReadsRe" () (EApp (EVar "mustCompile") (EApp (EVar "escape") (ELit (LString "nothing reads")))))
+(DFunDef false "nothingReadsRe" () (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (ELit (LString "nothing reads")))))
 (DTypeSig false "yetRe" (TyCon "Regex"))
-(DFunDef false "yetRe" () (EApp (EVar "mustCompile") (EApp (EVar "escape") (ELit (LString "yet")))))
+(DFunDef false "yetRe" () (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (ELit (LString "yet")))))
 (DTypeSig false "promissoryPhraseRe" (TyCon "Regex"))
-(DFunDef false "promissoryPhraseRe" () (EApp (EVar "mustCompile") (EApp (EApp (EVar "joinWith") (ELit (LString "|"))) (EApp (EApp (EVar "map") (EVar "escape")) (EListLit (ELit (LString "no reader yet")) (ELit (LString "no readers yet")) (ELit (LString "no consumer yet")) (ELit (LString "no consumers yet")) (ELit (LString "do not add a reader")) (ELit (LString "don't add a reader")))))))
+(DFunDef false "promissoryPhraseRe" () (EApp (EVar "compileOrPanic") (EApp (EApp (EVar "joinWith") (ELit (LString "|"))) (EApp (EApp (EVar "map") (EVar "escape")) (EListLit (ELit (LString "no reader yet")) (ELit (LString "no readers yet")) (ELit (LString "no consumer yet")) (ELit (LString "no consumers yet")) (ELit (LString "do not add a reader")) (ELit (LString "don't add a reader")))))))
 (DTypeSig false "isPromissoryText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPromissoryText" ((PVar "t")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMatch") (EVar "nothingReadsRe")) (EVar "t")) (EApp (EApp (EVar "isMatch") (EVar "yetRe")) (EVar "t"))) (EApp (EApp (EVar "isMatch") (EVar "promissoryPhraseRe")) (EVar "t"))))
 (DTypeSig false "quoteCharRe" (TyCon "Regex"))
-(DFunDef false "quoteCharRe" () (EApp (EVar "mustCompile") (ELit (LString "\""))))
+(DFunDef false "quoteCharRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\""))))
 (DTypeSig false "pairedQuoteRe" (TyCon "Regex"))
-(DFunDef false "pairedQuoteRe" () (EApp (EVar "mustCompile") (ELit (LString "\"[^\"]*\""))))
+(DFunDef false "pairedQuoteRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\"[^\"]*\""))))
 (DTypeSig false "stripQuoted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripQuoted" ((PVar "s")) (EBlock (DoLet false false (PVar "quotes") (EApp (EApp (EVar "reFindAll") (EVar "quoteCharRe")) (EVar "s"))) (DoLet false false (PVar "truncated") (EIf (EBinOp "==" (EBinOp "%" (EApp (EVar "listLen") (EVar "quotes")) (ELit (LInt 2))) (ELit (LInt 1))) (EMatch (EApp (EVar "last") (EVar "quotes")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s"))) (arm (PCon "None") () (EVar "s"))) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "replaceAll") (EVar "pairedQuoteRe")) (ELit (LString " "))) (EVar "truncated")))))
 (DTypeSig false "claimSubject" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -395,7 +395,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "dropPrefixWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dropPrefixWord" ((PVar "w") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "w") (ELit (LString " ")))) (EVar "s")) (EApp (EVar "trimWs") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "w"))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))) (EIf (EVar "otherwise") (EVar "s") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "leadingIdentRe" (TyCon "Regex"))
-(DFunDef false "leadingIdentRe" () (EApp (EVar "mustCompile") (ELit (LString "^[A-Za-z0-9_']+"))))
+(DFunDef false "leadingIdentRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[A-Za-z0-9_']+"))))
 (DTypeSig false "leadingIdent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "leadingIdent" ((PVar "s")) (EMatch (EApp (EApp (EVar "reFind") (EVar "leadingIdentRe")) (EVar "s")) (arm (PCon "Some" (PVar "m")) () (EFieldAccess (EVar "m") "text")) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isIdentChar" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -423,7 +423,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "identBoundaryAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "identBoundaryAt" ((PVar "cs") (PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))))
 (DTypeSig false "wordReadIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "wordReadIn" ((PVar "w") (PVar "line")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "line"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "wordReadOk") (EVar "cs")) (EVar "n")) (EVar "m")))) (EApp (EApp (EVar "reFindAll") (EApp (EVar "mustCompile") (EApp (EVar "escape") (EVar "w")))) (EVar "line"))))))
+(DFunDef false "wordReadIn" ((PVar "w") (PVar "line")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "line"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "wordReadOk") (EVar "cs")) (EVar "n")) (EVar "m")))) (EApp (EApp (EVar "reFindAll") (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (EVar "w")))) (EVar "line"))))))
 (DTypeSig false "wordReadOk" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Match") (TyCon "Bool")))))
 (DFunDef false "wordReadOk" ((PVar "cs") (PVar "n") (PVar "m")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "m") "start") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EFieldAccess (EVar "m") "start") (ELit (LInt 1)))) (EVar "cs"))))) (EApp (EApp (EVar "identBoundaryAt") (EVar "cs")) (EFieldAccess (EVar "m") "end"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "assignFollows") (EVar "cs")) (EVar "n")) (EFieldAccess (EVar "m") "end")))))
 (DTypeSig false "assignFollows" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -436,7 +436,7 @@ assignFollows cs n i0 = go i0
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "anyList" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false "reFind") (mem "findAll" false "reFindAll") (mem "replaceAll" false) (mem "escape" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factCodeLines" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "codeLineAt" false) (mem "ruleNamePromissoryReader" false) (mem "trimWs" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -453,17 +453,17 @@ assignFollows cs n i0 = go i0
 (DFunDef false "promissoryLine" ((PList) PWild) (EVar "None"))
 (DFunDef false "promissoryLine" ((PCons (PVar "l") (PVar "rest")) (PVar "i")) (EIf (EBinOp "&&" (EApp (EVar "mayBePromissory") (EApp (EVar "stringToLower") (EVar "l"))) (EApp (EVar "isPromissoryText") (EApp (EVar "stringToLower") (EApp (EVar "stripQuoted") (EVar "l"))))) (EApp (EVar "Some") (ETuple (EVar "i") (EVar "l"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "promissoryLine") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nothingReadsRe" (TyCon "Regex"))
-(DFunDef false "nothingReadsRe" () (EApp (EVar "mustCompile") (EApp (EVar "escape") (ELit (LString "nothing reads")))))
+(DFunDef false "nothingReadsRe" () (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (ELit (LString "nothing reads")))))
 (DTypeSig false "yetRe" (TyCon "Regex"))
-(DFunDef false "yetRe" () (EApp (EVar "mustCompile") (EApp (EVar "escape") (ELit (LString "yet")))))
+(DFunDef false "yetRe" () (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (ELit (LString "yet")))))
 (DTypeSig false "promissoryPhraseRe" (TyCon "Regex"))
-(DFunDef false "promissoryPhraseRe" () (EApp (EVar "mustCompile") (EApp (EApp (EVar "joinWith") (ELit (LString "|"))) (EApp (EApp (EMethodRef "map") (EVar "escape")) (EListLit (ELit (LString "no reader yet")) (ELit (LString "no readers yet")) (ELit (LString "no consumer yet")) (ELit (LString "no consumers yet")) (ELit (LString "do not add a reader")) (ELit (LString "don't add a reader")))))))
+(DFunDef false "promissoryPhraseRe" () (EApp (EVar "compileOrPanic") (EApp (EApp (EVar "joinWith") (ELit (LString "|"))) (EApp (EApp (EMethodRef "map") (EVar "escape")) (EListLit (ELit (LString "no reader yet")) (ELit (LString "no readers yet")) (ELit (LString "no consumer yet")) (ELit (LString "no consumers yet")) (ELit (LString "do not add a reader")) (ELit (LString "don't add a reader")))))))
 (DTypeSig false "isPromissoryText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPromissoryText" ((PVar "t")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMatch") (EVar "nothingReadsRe")) (EVar "t")) (EApp (EApp (EVar "isMatch") (EVar "yetRe")) (EVar "t"))) (EApp (EApp (EVar "isMatch") (EVar "promissoryPhraseRe")) (EVar "t"))))
 (DTypeSig false "quoteCharRe" (TyCon "Regex"))
-(DFunDef false "quoteCharRe" () (EApp (EVar "mustCompile") (ELit (LString "\""))))
+(DFunDef false "quoteCharRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\""))))
 (DTypeSig false "pairedQuoteRe" (TyCon "Regex"))
-(DFunDef false "pairedQuoteRe" () (EApp (EVar "mustCompile") (ELit (LString "\"[^\"]*\""))))
+(DFunDef false "pairedQuoteRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\"[^\"]*\""))))
 (DTypeSig false "stripQuoted" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripQuoted" ((PVar "s")) (EBlock (DoLet false false (PVar "quotes") (EApp (EApp (EVar "reFindAll") (EVar "quoteCharRe")) (EVar "s"))) (DoLet false false (PVar "truncated") (EIf (EBinOp "==" (EBinOp "%" (EApp (EVar "listLen") (EVar "quotes")) (ELit (LInt 2))) (ELit (LInt 1))) (EMatch (EApp (EVar "last") (EVar "quotes")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s"))) (arm (PCon "None") () (EVar "s"))) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "replaceAll") (EVar "pairedQuoteRe")) (ELit (LString " "))) (EVar "truncated")))))
 (DTypeSig false "claimSubject" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "CommentBlock")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -477,7 +477,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "dropPrefixWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dropPrefixWord" ((PVar "w") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "w") (ELit (LString " ")))) (EVar "s")) (EApp (EVar "trimWs") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "w"))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))) (EIf (EVar "otherwise") (EVar "s") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "leadingIdentRe" (TyCon "Regex"))
-(DFunDef false "leadingIdentRe" () (EApp (EVar "mustCompile") (ELit (LString "^[A-Za-z0-9_']+"))))
+(DFunDef false "leadingIdentRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[A-Za-z0-9_']+"))))
 (DTypeSig false "leadingIdent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "leadingIdent" ((PVar "s")) (EMatch (EApp (EApp (EVar "reFind") (EVar "leadingIdentRe")) (EVar "s")) (arm (PCon "Some" (PVar "m")) () (EFieldAccess (EVar "m") "text")) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isIdentChar" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -505,7 +505,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "identBoundaryAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "identBoundaryAt" ((PVar "cs") (PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))))
 (DTypeSig false "wordReadIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "wordReadIn" ((PVar "w") (PVar "line")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "line"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "wordReadOk") (EVar "cs")) (EVar "n")) (EVar "m")))) (EApp (EApp (EVar "reFindAll") (EApp (EVar "mustCompile") (EApp (EVar "escape") (EVar "w")))) (EVar "line"))))))
+(DFunDef false "wordReadIn" ((PVar "w") (PVar "line")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "line"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "wordReadOk") (EVar "cs")) (EVar "n")) (EVar "m")))) (EApp (EApp (EVar "reFindAll") (EApp (EVar "compileOrPanic") (EApp (EVar "escape") (EVar "w")))) (EVar "line"))))))
 (DTypeSig false "wordReadOk" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Match") (TyCon "Bool")))))
 (DFunDef false "wordReadOk" ((PVar "cs") (PVar "n") (PVar "m")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "m") "start") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EFieldAccess (EVar "m") "start") (ELit (LInt 1)))) (EVar "cs"))))) (EApp (EApp (EVar "identBoundaryAt") (EVar "cs")) (EFieldAccess (EVar "m") "end"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "assignFollows") (EVar "cs")) (EVar "n")) (EFieldAccess (EVar "m") "end")))))
 (DTypeSig false "assignFollows" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))

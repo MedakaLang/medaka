@@ -36,7 +36,7 @@
 import array
 import bytes.{Bytes}
 import hex.{decode, encode}
-import json.{Json, asArray, jArray, parse, stringify}
+import json.{Json, asArray, jArray, parse, render}
 import string.{join, lines, split, toInt, trim}
 import lib.cid.{Cid, cidFromString, cidToString}
 import lib.credential.{
@@ -151,7 +151,7 @@ persistPreferences (datadir@(DataDir root)) prefs =
     root
     "\{root}preferences.tmp"
     (preferencesPath datadir)
-    (stringify (jArray prefs))
+    (render (jArray prefs))
 
 {- | Read back the persisted preference set, or the empty list when none has
    ever been written — a fresh account, or one that has never called

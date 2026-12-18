@@ -123,7 +123,7 @@ Import the module with an alias. Many of its names, `length`, `take`, `map`,
 `MutBytes`, from `mut_bytes`, is the mutable form for the rare case of filling a
 buffer byte by byte. For building a value in order, a builder is easier.
 
-## Writing a layout: `bytebuilder`
+## Writing a layout: `byte_builder`
 
 A binary format is a sequence of fields, each with a width and a byte order. A
 `Builder` collects bytes in the order you emit them, and each emit function
@@ -141,12 +141,12 @@ protocols use, and many file formats use `LE`, little-endian. The format's
 specification says which, and nothing is assumed.
 
 An emit function takes the value and then the builder, and returns `Unit`. A
-builder is created with `newBuilder ()` and turned into a `Bytes` with
+builder is created with `new ()` and turned into a `Bytes` with
 `buildBytes`.
 
-## Reading a layout: `byteparser`
+## Reading a layout: `byte_parser`
 
-`byteparser` is the reading side. A `ByteParser a` consumes some bytes and
+`byte_parser` is the reading side. A `ByteParser a` consumes some bytes and
 produces an `a`, or fails with a message and the position where it failed.
 There is a reader for each emit function, `beU16` for `emitU16BE` and so on, and
 `anyByte`, `byte`, `takeBytes` and `eof` for single bytes, an expected byte, a
@@ -183,12 +183,11 @@ The encoder writes those fields in order, and the decoder reads them in the same
 order:
 
 ```medaka
-import bytebuilder.{
-  Builder, buildBytes, emitBytes, emitU16BE, emitU32BE, emitU8, newBuilder
+import byte_builder.{
+  Builder, buildBytes, emitBytes, emitU16BE, emitU32BE, emitU8, new
 }
-import byteparser.{
-  ByteParser, anyByte, beU16, beU32, byte, eof, failWith, runByteParser,
-  takeBytes
+import byte_parser.{
+  ByteParser, anyByte, beU16, beU32, byte, eof, failWith, run, takeBytes
 }
 import bytes as B
 import bytes.{Bytes}
@@ -213,7 +212,7 @@ writeEntry out e =
 
 encode : List Entry -> Bytes
 encode entries =
-  let out = newBuilder ()
+  let out = new ()
   emitBytes (B.encodeUtf8 "EXP1") out
   emitU16BE (U16.truncate (length entries)) out
   each (writeEntry out) entries
@@ -252,7 +251,7 @@ ledger = defer
   deferPure found
 
 decode : Bytes -> Result String (List Entry)
-decode bytes = runByteParser ledger bytes
+decode bytes = run ledger bytes
 
 main =
   let sample = [

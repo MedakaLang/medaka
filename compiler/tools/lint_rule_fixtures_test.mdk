@@ -70,7 +70,7 @@ import test.{
   pass,
 }
 import test_process.{mdkModuleStem, underRoot, unrosteredUnits}
-import list.{sort, nub, indexed, replicate}
+import list.{sort, unique, indexed, replicate}
 import string.{lines, words, unwords, trim, stripPrefix, toInt}
 import frontend.ast.{Loc(..)}
 import tools.lint.{
@@ -273,7 +273,9 @@ readOr path = match readFile path
 
 unknownMarkers : String -> List String
 unknownMarkers src =
-  filter (r => not (elem r allRuleNames)) (nub (map markedRule (markers src)))
+  filter
+    (r => not (elem r allRuleNames))
+    (unique (map markedRule (markers src)))
 
 -- The flagged lines equal the annotated lines.
 flaggedMatchesMarked : String -> <IO, Env "MEDAKA_ROOT", FileRead> Expectation

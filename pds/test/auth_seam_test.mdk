@@ -40,7 +40,7 @@ import http.{
   serializeResponse,
 }
 import hex.{decode}
-import json.{Json(..), get, jObject, parse, stringify}
+import json.{Json(..), get, jObject, parse, render}
 import list.{lookup, sort}
 import test.{expectEach, expectEqual, expectNotEqual}
 import lib.handlers.{pdsRegistry, pdsServer, serverLinksEmpty}
@@ -765,7 +765,7 @@ lxmSessionToken =
     ("exp", JInt (testInstant + 3600)),
     ("lxm", JString uploadBlobNsid),
   ]
-  let claimsSeg = b64uEncode (encodeUtf8 (stringify claims))
+  let claimsSeg = b64uEncode (encodeUtf8 (render claims))
   let signingInput = "\{headerSeg}.\{claimsSeg}"
   let mac = hmacSha256FixedKey testSecret (encodeUtf8 signingInput)
   "\{signingInput}.\{b64uEncode mac}"

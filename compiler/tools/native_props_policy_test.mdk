@@ -3,7 +3,7 @@
 -- native probe consume exactly the same candidate order.
 
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
-import json.{Json, asArray, asInt, asString, get, parse, stringify}
+import json.{Json, asArray, asInt, asString, get, parse, render}
 import string.{contains, endsWith}
 import support.util.{listLen}
 import test.{
@@ -119,8 +119,8 @@ test "eval and native consume the shared structural shrink policy" = withFixture
     Ok (code, report) =>
       let rows = propertyRows report
       expectAll [
-        labelFail (stringify report) (expectEqual 1 code),
-        labelFail (stringify report) (expectEqual 14 (listLen rows)),
+        labelFail (render report) (expectEqual 1 code),
+        labelFail (render report) (expectEqual 14 (listLen rows)),
         lawFailureDetail "eval" "negative integer floor" "n = -11" False rows,
         lawFailureDetail "native" "negative integer floor" "n = -11" False rows,
         lawFailureDetail "eval" "positive integer floor" "n = 11" False rows,

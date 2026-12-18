@@ -14,7 +14,7 @@
 import string.{startsWith, lines, words}
 import hex.{encodeString}
 import path.{stem}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
@@ -115,12 +115,12 @@ sampleSrcs () = [
 -- both as a define and at its dispatch-arm call.
 implDefine : Regex
 implDefine =
-  mustCompile
+  compileOrPanic
     "^define internal tailcc i64 @mdk\\.impl\\.7a5a6d6f64656c735f32655f436174\\.737a4b\\(i64 [^,()]+\\) \\{"
 
 implCall : Regex
 implCall =
-  mustCompile
+  compileOrPanic
     "call tailcc i64 @mdk\\.impl\\.7a5a6d6f64656c735f32655f436174\\.737a4b\\(i64 [^,()]+\\)"
 
 abiRow : String -> <Exec, IO, FileRead, FileWrite> Expectation

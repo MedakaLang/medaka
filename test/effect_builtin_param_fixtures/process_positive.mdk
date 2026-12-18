@@ -1,8 +1,8 @@
 import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), start, StartError}
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null, group = SameGroup,

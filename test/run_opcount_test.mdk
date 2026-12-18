@@ -41,8 +41,8 @@ genDoc n = join " " (map (i => "| `L-CODE" ++ intToString i ++ "` | `P-OTHER" ++
 
 main =
   let doc = genDoc 40
-  let tickRe = R.mustCompile "`([A-Z]+-[A-Z0-9-]+)`"
-  let anyRe = R.mustCompile "([LPRTWE]-[A-Z][A-Z0-9-]*[A-Z0-9])"
+  let tickRe = R.compileOrPanic "`([A-Z]+-[A-Z0-9-]+)`"
+  let anyRe = R.compileOrPanic "([LPRTWE]-[A-Z][A-Z0-9-]*[A-Z0-9])"
   let tick = S.fromList (group1 tickRe doc)
   let anyw = S.fromList (group1 anyRe doc)
   println ("backticked " ++ display (S.size tick) ++ " any " ++ display (S.size anyw))

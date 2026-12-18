@@ -3,7 +3,7 @@
 Cooperative concurrency: tasks that take turns on one thread.
 
 An `Async e a` describes work that produces an `a`. Nothing in it runs
-until `runAsync` drives it, and the row `e` records the effects it
+until `run` drives it, and the row `e` records the effects it
 performs when it does. Build one in a `defer` block, which sequences
 `Async` steps the way a `do` block sequences `Option` or `Result` steps.
 `deferPure` makes the step that produces a value and does nothing else:
@@ -18,9 +18,9 @@ with a limit on how many of the tasks run at once. A `Semaphore` made
 with `newSemaphore` limits the same way for tasks that wait for each
 other: each takes a permit with `withPermit` only around its own work.
 
-`runAsync` returns once the program and every task it spawned have
+`run` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A
-program with a `main : Async e Unit` is run through `runAsyncMain`
+program with a `main : Async e Unit` is run through `runMain`
 automatically. The `net_async`, `process_async` and `stdio_async`
 modules do input and output on top of this one.
 
@@ -46,7 +46,7 @@ data Async (e : Effect) a  -- abstract: the constructors are not exported
 
 A task: work that produces an `a` and performs `<e>` when it is run.
 
-A value of this type does nothing by being built. `runAsync` runs it, and
+A value of this type does nothing by being built. `run` runs it, and
 a `defer` block or `deferThen` sequences one after another.
 
 Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
@@ -102,7 +102,7 @@ spawn child
 
 Starts `child` as a task of its own and continues at once.
 
-`runAsync` returns only after every spawned task has finished.
+`run` returns only after every spawned task has finished.
 
 ## `spawnTask`
 
@@ -266,7 +266,7 @@ An `n` below 1 is taken as 1. One `Async` value run twice makes a new
 semaphore each time, so two runs do not share permits.
 
 ```medaka
-> runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
+> run (deferThen (newSemaphore 2) (sem => withPermit sem (deferPure "in")))
 "in"
 ```
 
@@ -291,7 +291,7 @@ waits: take the permit only around the work, after the awaits. Using
 same semaphore never finishes.
 
 ```medaka
-> runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
+> run (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (deferPure (k * k))) [1, 2, 3, 4])))
 [1, 4, 9, 16]
 ```
 
@@ -299,15 +299,15 @@ Counting the tasks inside in a `Ref` shows the limit holding; five tasks
 share two permits and never more than two are inside at once:
 
 ```medaka
-> let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in runAsync (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
+> let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in run (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
 2
 ```
 
-## `runAsync`
+## `run`
 
 ```
-runAsync : Async e a -> <e> a
-runAsync prog
+run : Async e a -> <e> a
+run prog
 ```
 
 Runs a task and every task it spawns, and returns its value. It
@@ -322,14 +322,14 @@ earliest deadline or the next descriptor event.
 
 Panics when the tasks that remain can never be woken.
 
-## `runAsyncMain`
+## `runMain`
 
 ```
-runAsyncMain : Async e Unit -> <e> Unit
-runAsyncMain prog
+runMain : Async e Unit -> <e> Unit
+runMain prog
 ```
 
-`runAsync` for a program whose value is `Unit`.
+`run` for a program whose value is `Unit`.
 
 A `main : Async e Unit` is run through this automatically, under
 `medaka run` and in a built program alike.

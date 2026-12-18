@@ -4,13 +4,13 @@
    Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
    `boundaries` returns codepoint offsets, including the start and end of
-   the string. `split` returns all clusters as a list. `lazySplit`
+   the string. `split` returns all clusters as a list. `toSeq`
    produces clusters on demand and retains the original string.
    Traversing the whole string takes O(n) time in its number of codepoints.
-   `count` handles
+   `length` handles
    ASCII directly and otherwise decodes the input into an array of
    codepoints. `fold`, `boundaries`, and `split` each decode the input into
-   an array. `count` allocates no list of clusters, while `fold` constructs
+   an array. `length` allocates no list of clusters, while `fold` constructs
    one string per cluster.
 
    `width` measures the terminal columns a string takes, and `padLeft` and
@@ -151,11 +151,14 @@ foldStartsFrom f chars size i0 state0 acc0 = snd (walk i0 size state0 acc0)
 
 {- | The number of extended grapheme clusters in a string.
 
-   > count "á🇺🇸"
+   > length "á🇺🇸"
    2 -}
 export
-count : String -> Int
-count text =
+length : String -> Int
+-- Clusters, not codepoints: `string.length` counts codepoints, and
+-- `rule-stdlib-reimpl` matches the signature alone.
+-- lint-disable-next-line rule-stdlib-reimpl
+length text =
   let size = stringLength text
   if stringByteLength text == size then
     size - stringCountOccurrences "\r\n" text
@@ -375,11 +378,11 @@ scanCluster text start end initial = walk start end initial
    it. The sequence retains the source string and recomputes a step when it is
    requested again.
 
-   > Seq.toList (lazySplit "áb")
+   > Seq.toList (toSeq "áb")
    ["á", "b"] -}
 export
-lazySplit : String -> Seq.Seq String
-lazySplit text = Seq.unfold step 0
+toSeq : String -> Seq.Seq String
+toSeq text = Seq.unfold step 0
   where
     step start =
       if start >= stringByteLength text then

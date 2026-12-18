@@ -1,5 +1,5 @@
 -- A `main : Async _` is driven by every engine (#2506): all three apply the one
--- driver, `runAsyncMain`, which is the scheduler.  The scheduler names no clock
+-- driver, `runMain`, which is the scheduler.  The scheduler names no clock
 -- and no poll extern of its own, so it runs on wasm too.  Spawned tasks and
 -- `concurrent` collect in input order, so all three must print the same lines.
 import async.{Async, liftIO, spawnTask, await, concurrent}

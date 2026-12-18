@@ -101,7 +101,7 @@ frontend.desugar bindMethodName "deferThen" spellable	1
 frontend.desugar callBin "RCon" unspellable	1
 frontend.desugar callBin "RRecord" unspellable	1
 frontend.desugar fieldWrapName "derivedDebugWrap" spellable	1
-frontend.desugar fieldWrapName "derivedShowWrap" spellable	1
+frontend.desugar fieldWrapName "derivedDisplayWrap" spellable	1
 frontend.desugar genName "$\{family}$\{stem}" unspellable	1
 frontend.desugar pureMethodName "deferPure" spellable	1
 frontend.desugar pureMethodName "pure" spellable	1
@@ -218,6 +218,9 @@ tools.native_test_decls printerName "__tse_\{probeNameNonce nonce}_\{intToString
 tools.native_test_decls runnerName "__tsr_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_test_decls scratchEntryName "ts_" spellable	1
 tools.native_test_decls valueName "__tsv_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.probe_group groupArgumentsName "\{groupArgumentsPrefix}\{probeNameNonce nonce}__" unspellable	1
+tools.probe_group groupArgumentsPrefix "__tsa_" spellable	1
+tools.probe_group groupEntryPrefix "__tsg_" spellable	1
 tools.probe_transcript noncedPrefix "\{base}\{nonce}@@ " unspellable	1
 tools.probe_transcript runtimeDependencyPrefix "np_runtime_dep_" spellable	1
 tools.probe_transcript userMainName "__probe_user_main__" spellable	1

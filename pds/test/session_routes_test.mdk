@@ -16,7 +16,7 @@
 
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import http.{parseRequestClassified}
-import json.{Json(..), asBool, get, jObject, stringify}
+import json.{Json(..), asBool, get, jObject, render}
 import string.{contains}
 import u8 as U8
 import test.{
@@ -1028,7 +1028,7 @@ test "a write with the deleted session's access token is refused first" =
         accountHostText
         (accessToken ())
         createRecordNsid
-        (stringify
+        (render
           (jObject [
             ("repo", JString accountDidText),
             ("collection", JString "app.bsky.feed.post"),

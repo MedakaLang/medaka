@@ -24,7 +24,7 @@ loop, and property testing against an external oracle.
 | Module | What it does |
 |--------|--------------|
 | `lib/crc32.mdk` | CRC-32 (IEEE, reflected, `0xEDB88320`) and Adler-32 |
-| `lib/bitio.mdk` | LSB-first `BitReader`/`BitWriter` — the bit cursor `byteparser` cannot provide |
+| `lib/bitio.mdk` | LSB-first `BitReader`/`BitWriter` — the bit cursor `byte_parser` cannot provide |
 | `lib/container.mdk` | RFC 1952 gzip member header and trailer, parse and emit |
 | `lib/huffman.mdk` | Canonical Huffman decoding (counts-and-offsets), fixed tables, length/distance tables |
 | `lib/inflate.mdk` | The DEFLATE block loop — stored (`BTYPE=00`), fixed-Huffman (`BTYPE=01`), and dynamic-Huffman (`BTYPE=10`) blocks all decode — plus the gzip member decoder (`gunzipMember`) wrapping it |

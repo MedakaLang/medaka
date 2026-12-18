@@ -8,7 +8,7 @@
 
 import bytes.{Bytes}
 import hex.{encode}
-import map.{Map(..), get, set, size, entries}
+import map.{Map(..), get, insert, size, entries}
 import lib.cid.{Cid, cidCodec, cidEqual, cidForDagCbor, cidForRaw, cidToBytes}
 import lib.multiformats.{multicodecDagCbor}
 
@@ -63,7 +63,7 @@ blockStorePut cid bytes (BlockStore entries) = match get (cidKey cid) entries
     if not (cidEqual cid (expectedCid cid bytes)) then
       Err "blockstore: block content does not match CID"
     else
-      Ok (BlockStore (set (cidKey cid) (cid, bytes) entries))
+      Ok (BlockStore (insert (cidKey cid) (cid, bytes) entries))
 
 addRows : List (Cid, Bytes) -> BlockStore -> Result String BlockStore
 addRows [] store = Ok store

@@ -25,7 +25,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
 }
-import list.{last, nub, replicate, sort}
+import list.{last, unique, replicate, sort}
 import frontend.name_scope_test.{
   bareVarsOf,
   declId,
@@ -276,7 +276,7 @@ foreignMemberGraph = [
     "kv",
     desugar
       (parse
-        "export\nset : Int -> Int\nset n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
+        "export\ninsert : Int -> Int\ninsert n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
   ),
   (
     "bag",
@@ -286,7 +286,7 @@ foreignMemberGraph = [
     "entry",
     desugar
       (parse
-        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.insert (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
+        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.put (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
   ),
 ]
 
@@ -295,10 +295,10 @@ test "a module member named as another language names it is answered with this l
     [
       "module `kv` has no export `lookup`\n  help: did you mean `get`?",
       "unbound variable `B.add`: module `bag` has no export `add`\n  help: did you mean `B.insert`?",
-      "unbound variable `K.add`: module `kv` has no export `add`\n  help: did you mean `K.set`?",
+      "unbound variable `K.add`: module `kv` has no export `add`\n  help: did you mean `K.insert`?",
       "unbound variable `K.frobnicate`: module `kv` has no export `frobnicate`",
-      "unbound variable `K.insert`: module `kv` has no export `insert`\n  help: did you mean `K.set`?",
       "unbound variable `K.member`: module `kv` has no export `member`\n  help: did you mean `K.has`?",
+      "unbound variable `K.put`: module `kv` has no export `put`\n  help: did you mean `K.insert`?",
       "unbound variable `K.remove`: module `kv` has no export `remove`\n  help: did you mean `K.delete`?",
       "unbound variable `K.toList`: module `kv` has no export `toList`\n  help: did you mean `K.entries`?",
     ]
@@ -564,7 +564,7 @@ test "an unbound name that is a library module's id is answered with that module
   expectAll [
     expectEqual
       [
-        "unbound variable `list`: `list` is a module this file does not import; write `import list.{name}` to bind a name of it, or `import list as M` and `M.name`; for a value named `list`, add `import json_decode.{list}`",
+        "unbound variable `list`: `list` is a module this file does not import; write `import list` and `List.name`, or `import list.{name}` to bind a name of it; for a value named `list`, add `import json_decode.{list}`",
       ]
       (answer "list" None),
     expectEqual (answer "list" None) (answer "list" (Some "lst")),
@@ -578,7 +578,7 @@ test "no name has two answers in the alias tables, and no answer is itself a row
   let written = map fst prelude ++ map fst libraryRenames
   let answers = map snd prelude ++ map (row => fst (snd row)) libraryRenames
   expectAll [
-    expectEqual (sort written) (sort (nub written)),
+    expectEqual (sort written) (sort (unique written)),
     expectEqual [] (filter (name => elem name answers) written),
   ]
 
@@ -3266,6 +3266,19 @@ a xs = concatMap (x => [x]) xs
 b xs = mapM_ (x => x) xs
 c o = fromMaybe 0 o
 d o = isJust o
+""")))
+
+test "a prelude function written as validation spells it is answered with the prelude's name" =
+  expectEqual
+    [
+      "unbound variable `toResult`\n  help: did you mean `okOr`?",
+      "unbound variable `fromResult`\n  help: did you mean `toOption`?",
+    ]
+    (map
+      resErrorText
+      (resolveProgram [] [] (parse """
+a o = toResult 0 o
+b r = fromResult r
 """)))
 
 test "an ordering constructor in Rust's spelling names the type it belongs to" =

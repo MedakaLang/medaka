@@ -3,7 +3,7 @@
 A mutable hash table from keys to values.
 
 `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+writing operations, `insertInPlace`, `deleteInPlace`, `insertWithInPlace`,
 and `adjustInPlace`, change the table in place and return `Unit`; every
 other operation reads it. Iteration order is unspecified. Use `map`
 instead when you want an immutable value or ordered keys.
@@ -146,11 +146,11 @@ The value at `key`, or `d` when the key is absent.
 
 ## Insertion
 
-### `setInPlace`
+### `insertInPlace`
 
 ```
-setInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
-setInPlace key val _
+insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
+insertInPlace key val _
 ```
 
 Stores `val` at `key`, replacing any existing value.
@@ -160,7 +160,7 @@ The table is changed in place and grows as needed.
 ### `insertWithInPlace`
 
 ```
-insertWithInPlace : (Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit
+insertWithInPlace : (Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit
 insertWithInPlace f key val m
 ```
 
@@ -175,7 +175,7 @@ answers `Some 710`.
 ### `adjustInPlace`
 
 ```
-adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace : (Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Unit
 adjustInPlace f key m
 ```
 
@@ -220,7 +220,7 @@ Some 10
 ### `unionWith`
 
 ```
-unionWith : (Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v
+unionWith : (Eq k, Hashable k) => (v -> v -> <e> v) -> HashMap k v -> HashMap k v -> <e> HashMap k v
 unionWith f a b
 ```
 
@@ -254,7 +254,7 @@ either argument.
 ### `intersectionWith`
 
 ```
-intersectionWith : (Eq k, Hashable k) => (v -> w -> x) -> HashMap k v -> HashMap k w -> HashMap k x
+intersectionWith : (Eq k, Hashable k) => (v -> w -> <e> x) -> HashMap k v -> HashMap k w -> <e> HashMap k x
 intersectionWith f a b
 ```
 

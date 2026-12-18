@@ -64,7 +64,7 @@ import types.tc_mark.{constrainedSigNames}
 
 main : <IO> Unit
 -- WasmGC has no clock host-imports yet (`sleepMs`/`monotonicSec` are WASM-GAP
--- rows), so an `Async` main is driven by the sequential `runAsync` here.  The
+-- rows), so an `Async` main is driven by the sequential `async.run` here.  The
 -- `*Main` variant declares a `Unit` result, which is how the emitter's
 -- `mainBodyIsUnit` knows not to auto-print it.
 main = oracleMain ()

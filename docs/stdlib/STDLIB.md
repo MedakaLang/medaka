@@ -227,8 +227,8 @@ and prepended to every program by the compiler.
   - ✅ `isSome : Option a -> Bool` — true if `Some _`
   - ✅ `isNone : Option a -> Bool` — true if `None`
   - ✅ `fromOption : a -> Option a -> a` — extract value or fall back to default (also known as `withDefault` in some langs)
-  - ✅ `toResult : e -> Option a -> Result e a` — `Some x → Ok x`, `None → Err e`
-  - ✅ `fromResult : Result e a -> Option a` — `Ok x → Some x`, `Err _ → None` *(was named `toOption` in earlier draft)*
+  - ✅ `okOr : e -> Option a -> Result e a` — `Some x → Ok x`, `None → Err e`
+  - ✅ `toOption : Result e a -> Option a` — `Ok x → Some x`, `Err _ → None`
   - ✅ Instances: `Eq (Option a)`, `Ord (Option a)`, `Debug (Option a)`, `Mappable Option`, `Foldable Option`, `Applicative Option`, `Thenable Option`
 
 - ✅ `Result e a` — `Ok a | Err e` — success-or-error value
@@ -348,13 +348,13 @@ on it, and `++` appends two sequences. The generators are `S.range`, `S.iterate`
 sequence is empty), so take a prefix or stop at a `find`. The adapters `map.toSeq` and
 `map.toSeqFrom`, `set.toSeq` and `set.toSeqFrom`, and `string.toSeq` turn a container
 into a sequence; `string.toSeq` yields its characters.
-`grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
+`grapheme.toSeq` lets callers read a prefix of a string's grapheme clusters.
 [Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
 
 ### Folds and scans
 
-- ✅ `scanLeft : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator
-- ✅ `scanRight : (a -> b -> b) -> b -> List a -> List b` — right-associated `scanLeft`
+- ✅ `scan : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator
+- ✅ `scanRight : (a -> b -> b) -> b -> List a -> List b` — right-associated `scan`
 - ✅ `maximum` / `minimum` — **generic in `core`** now (`(Foldable t, Ord a) => t a -> Option a`); they work on `List` directly, so no List-specific copy is needed here
 
 ### Search
@@ -402,8 +402,9 @@ into a sequence; `string.toSeq` yields its characters.
 - ✅ `isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` — whether every adjacent pair satisfies the relation (a `Bool`, so strict ascent is `isSortedBy (<)`); `True` for an empty or one-element list; an effectful relation runs left to right and stops at the first `False`
 - ✅ `isSorted : Ord a => List a -> Bool` — whether each element is `<=` the next (equal neighbours allowed); `True` for an empty or one-element list
 - ✅ `sortOn : Ord b => (a -> b) -> List a -> List a` — sort by a derived key, computing the key **once per element** (decorate–sort–undecorate). (Historically used the recompute-per-comparison form to dodge a `sortBy` generalisation bug; that bug was fixed in Phase 90, so both `List.sortOn` and `array.sortOn` now decorate.)
-- ✅ `nub : Eq a => List a -> List a` — remove duplicates, keeping the first occurrence; O(N²) baseline
-- ✅ `nubBy : (a -> a -> Bool) -> List a -> List a` — `nub` with a custom equality test
+- ✅ `unique : Ord a => List a -> List a` — remove duplicates, keeping the first occurrence in place; O(N log N)
+- ✅ `uniqueOn : Ord k => (a -> k) -> List a -> List a` — keep the first element for each key
+- ✅ `uniqueBy : (a -> a -> Bool) -> List a -> List a` — duplicates decided by a custom equality test; O(N²)
 
 ### Grouping
 
@@ -571,7 +572,7 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `toLower : String -> String` — full Unicode 17.0 lowercase mapping, with the Greek final-sigma rule, so it does not distribute over `++`; ASCII input takes the primitive `stringToLower`
 - ✅ `toLowerAscii : String -> String` — the ASCII-letters-only lowercasing under its exact name; a non-ASCII codepoint passes through unchanged
 - ✅ `capitalize : String -> String` — titlecases the first character by Unicode 17.0, leaves the rest alone
-- ✅ `replace : String -> String -> String -> String` — `replace old new s` — replace the first occurrence
+- ✅ `replaceFirst : String -> String -> String -> String` — `replaceFirst old new s` — replace the first occurrence
 - ✅ `replaceAll : String -> String -> String -> String` — replace every non-overlapping occurrence
 
 ### Slicing and splitting
@@ -707,7 +708,7 @@ typechecked as if it had no declared effect, then errored on the
 - ✅ `partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int` — binary search: the index of the first element for which the predicate is false, given it holds for a prefix and fails for the rest (`partitionPoint (< x)` is the lower bound, `partitionPoint (<= x)` the upper bound); `length arr` when it holds throughout; an unspecified index in `[0, length arr]` when it does not partition
 - 🟡 `elem`, `sum`, `product`, `maximum`, `minimum` — **no longer array-specific**: the generic `Foldable` versions in `core` dispatch over `impl Foldable Array` (same tight loop), so the array copies were removed as redundant
 - ✅ `foldWithIndex : (b -> Int -> a -> <e> b) -> b -> Array a -> <e> b` — left-to-right fold threading the index alongside each element; bounds-safe by construction (#1294)
-- ✅ `forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit` — visit every element in order for its side effect, given its index; bounds-safe replacement for hand-rolled index recursion over `get`/`arrayGetUnsafe` (#1294)
+- ✅ `eachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit` — visit every element in order for its side effect, given its index; bounds-safe replacement for hand-rolled index recursion over `get`/`arrayGetUnsafe` (#1294)
 
 ### Sorting (pure)
 
@@ -765,10 +766,10 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
   `Foldable (Map k)` (folds over values in ascending key order; `foldRight`
   combines from the largest key down)
-- **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
+- **Insertion:** `insert`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
-- **Folds / traversal (ascending key order):** `foldrWithKey`, `foldlWithKey`,
+- **Folds / traversal (ascending key order):** `foldRightWithKey`, `foldWithKey`,
   `entries` (assoc pairs), `keys`, `values`, `mapWithKey`, `filterWithKey`
 - **Combining:** `union` (left-biased), `unions` (a list of maps; the earliest
   map holding a key wins), `unionWith`, `difference`, `intersectionWith`
@@ -997,7 +998,7 @@ parser) is local.
   stays **pure** while the stored value is contiguous. Handles
   strings + escapes (`\" \\ \/ \n \t \r \b \f \uXXXX`), int/float numbers with
   exponents, nested arrays/objects, and reports a message on malformed input.
-- ✅ `stringify : Json -> String` — compact serialization. Escapes control chars,
+- ✅ `render : Json -> String` — compact serialization. Escapes control chars,
   and normalizes `floatToString`'s trailing-dot form (`1000.` → `1000.0`) so
   output is always valid JSON.
 - ✅ `jArray`/`jObject` — build from a `List` (stored as `Array`).
@@ -1027,12 +1028,12 @@ kinds of tests; each covers different ground:
 | **Props** | `prop "name" (x : T) = bool_expr` | Universal laws; algebraic invariants; generative testing |
 | **Tests** | `test "name" = expectation_expr` | Error / negative paths; non-`Debug`-able results; multi-step or effectful checks; maintainer-only assertions |
 
-To use: `import test.{runTests, expectEqual, expectTrue, …}` in your file,
+To use: `import test.{run, expectEqual, expectTrue, …}` in your file,
 write `test "…" = …` declarations, then `medaka test your_file.mdk`.
 
 **Exports:** `Expectation` (ADT: `Pass | Fail String`), `pass`, `fail`,
 `expectEqual`, `expectNotEqual`, `expectTrue`, `expectFalse`,
-`expectLessThan`, `expectGreaterThan`, `expectAll`, `runTests`.
+`expectLessThan`, `expectGreaterThan`, `expectAll`, `run`.
 
 There is no `runExpectation` extern that catches a crashing test body —
 panics are uncatchable by design (isolation only, never catchability; see
@@ -1050,35 +1051,35 @@ rather than mysterious (compiler/tools/test_cmd.mdk's `runTestLoop`).
 
 ---
 
-## Module 11 — `byteparser` ✅ implemented
+## Module 11 — `byte_parser` ✅ implemented
 
-`stdlib/byteparser.mdk` — a generic **binary parser-combinator** library.  A
+`stdlib/byte_parser.mdk` — a generic **binary parser-combinator** library.  A
 `ByteParser a` wraps `(Array Int -> Int -> BResult a)` with explicit position
 threading; `Mappable`/`Applicative`/`Thenable` instances let `do`-notation
 sequence parsers, and a left-biased, full-backtracking `Alternative`
-(`orElse`).  Not auto-prelude — `import byteparser` by bare name.
+(`orElse`).  Not auto-prelude — `import byte_parser` by bare name.
 
-**Exports:** types `ByteParser`/`BResult` (`BOk`/`BErr`) + `onOk`/`runBP`;
+**Exports:** types `ByteParser`/`BResult` (`BOk`/`BErr`) + `onOk`/`runFrom`;
 primitives `satisfy`, `anyByte`, `byte`, `eof`, `peek`, `failWith`; combinators
 `many`, `some`, `many1`, `sepBy`, `sepBy1`, `optional`, `between`, `choice`,
 `chainl1`, `takeBytes`, `takeSlice`; big-endian binary readers `beUint`,
 `beSint`, `beFloat64` + **little-endian mirrors `leUint`, `leSint`, `leFloat64`**
-(P1, 2026-07-01); entry point `runByteParser`.  33 doctests.  (The `be`/`le`
+(P1, 2026-07-01); entry point `run`.  33 doctests.  (The `be`/`le`
 prefix = big-/little-endian and is semantic; the old `b`-prefixed combinator
 names were dropped on promotion.)
 
 ---
 
-## Module 12 — `bytebuilder` ✅ implemented
+## Module 12 — `byte_builder` ✅ implemented
 
-`stdlib/bytebuilder.mdk` — the symmetric **byte-output builder**, inverse of
-`byteparser`.  A `Builder` backed by a growable `Vector Int` accumulates bytes
+`stdlib/byte_builder.mdk` — the symmetric **byte-output builder**, inverse of
+`byte_parser`.  A `Builder` backed by a growable `Vector Int` accumulates bytes
 in amortised-O(1) `push`; `buildArray` freezes the emission-order range into a
 fixed `Array Int` (no reverse pass).  Each `emit*` writes in the byte order its
-matching `byteparser` decoder expects, so `encode → decode` round-trips exactly.
-Not auto-prelude — `import bytebuilder`.
+matching `byte_parser` decoder expects, so `encode → decode` round-trips exactly.
+Not auto-prelude — `import byte_builder`.
 
-**Exports:** type `Builder`; `newBuilder`; `emitU8`, `emitU16BE`, `emitU24BE`,
+**Exports:** type `Builder`; `new`; `emitU8`, `emitU16BE`, `emitU24BE`,
 `emitU32BE`, `emitBytes`, `emitBeSint` + **little-endian mirrors `emitU16LE`,
 `emitU24LE`, `emitU32LE`, `emitLeUint`, `emitLeSint`** (P1, 2026-07-01);
 `buildArray`.  60 round-trip doctests + 4 props.
@@ -1101,7 +1102,7 @@ filesystem access, no effects**. Public sibling of the compiler-private
 
 **Exports:** `dirname`, `basename`, `extname` (dot-inclusive; a leading-dot-only
 name like `.bashrc` has no extension — Go `path.Ext`/Python `splitext`
-convention), `stem`, `hasExtension`, `withExtension`, `joinPath`, `joinAll`,
+convention), `stem`, `hasExtension`, `withExtension`, `join`, `joinAll`,
 `segments`, `isAbsolute`, `stripPrefix`, `normalize` (Go `path.Clean` lexical
 cleanup: collapse `//`, drop `.`, resolve `..`, drop `..` above an absolute
 root). 29 doctests + 3 props.
@@ -1221,7 +1222,7 @@ EOF), `netShutdown`, `netClose`, `netSetTimeout`. `mdk_net_*` BSD-socket C shims
 `listen`/`listenPort`/`accept`; `send`/`sendAll` (short-write loop)/`recv`/
 `recvAll`; `sendString`/`recvString`/`sendLine`/`recvLine`; `shutdown`/`close`/
 `closeListener`/`setTimeout`; **leak-safe brackets** `withConnection`/
-`withListener`/`serveLoop` (always close on Ok and Err paths). Gated by
+`withListener`/`serve` (always close on Ok and Err paths). Gated by
 `test/diff_net.sh` (build-run loopback + API-roundtrip fixtures + a wasm-reject
 leg), since net can't be doctested (unbound under the interpreter).
 
@@ -1258,9 +1259,9 @@ which is what makes `impl Bimappable (,)` possible.
 - ✅ `resultToValidation : Result e a -> Validation e a` — lift a `Result` into
   the accumulating `Validation`
 
-## Module 21 — `nonempty` ✅ implemented (P1, 2026-07-02)
+## Module 21 — `non_empty` ✅ implemented (P1, 2026-07-02)
 
-`stdlib/nonempty.mdk` — a guaranteed-non-empty list. `import nonempty`.
+`stdlib/non_empty.mdk` — a guaranteed-non-empty list. `import non_empty`.
 
 - ✅ `NonEmpty a = NonEmpty a (List a)` — a head element plus a (possibly empty)
   tail; never empty by construction
@@ -1290,7 +1291,7 @@ There is no `import option`; the name is in the auto-prelude:
   a default for `None`, a function for `Some` (Haskell calls this `maybe`;
   Medaka names it for the type it eliminates)
 
-It sits with `Option`/`isSome`/`isNone`/`optionOr`/`toResult`/`fromResult`
+It sits with `Option`/`isSome`/`isNone`/`optionOr`/`okOr`/`toOption`
 (`optionOr` was `fromOption` until #2306 D-1 — `fromX` now always means
 "build from an X").
 
@@ -1327,7 +1328,7 @@ ratified in [`CLI-CONFORMANCE.md`](../ops/CLI-CONFORMANCE.md).
 
 A verb's whole argument vocabulary is an `ArgSpec` — a `List FlagSpec` plus a
 trailing-section policy and an unknown-token policy. `rosterOf`, `helpBlockOf`,
-`unknownFlagMessage` and `parseArgs` are four *renderings* of that one value, so
+`unknownFlagMessage` and `parse` are four *renderings* of that one value, so
 what a verb parses, what its help advertises and what its rejection names as
 `(known: …)` cannot drift apart.
 
@@ -1394,9 +1395,9 @@ an effect label).
 | 6 hash_set | `hash_set.mdk` | M | Same as hash_map |
 | 7 io | `io.mdk` | H (`<IO>`) | Entirely host-capability; not available without the `<IO>` grant |
 | 8 vector | `vector.mdk` | M | `push`/`pop`/`set`/`swap`/`clear`/`mapInPlace` mutate in place, untracked; capacity/length queries pure |
-| 9 json | `json.mdk` | P | `parse`/`stringify` are fully pure; transiently allocates arrays but the mutation never escapes |
+| 9 json | `json.mdk` | P | `parse`/`render` are fully pure; transiently allocates arrays but the mutation never escapes |
 | 25 args | `args.mdk` | P | Fully pure; a CLI spec is data, parsing is a fold over it |
-| 10 test | `test.mdk` | P + H | `Expectation` ADT + assertion helpers are P; `runTests` → `<IO>` (prints results to stdout) |
+| 10 test | `test.mdk` | P + H | `Expectation` ADT + assertion helpers are P; `run` → `<IO>` (prints results to stdout) |
 
 **P+M kernel:** modules 1–9 (excluding io) cover the full capability-free
 surface. A plugin restricted to pure computation plus mutable local data

@@ -201,7 +201,7 @@ the shell is native-bound.
   signing key, and hands `pds/shell/server.mdk` a listener and the one
   `Ref Store` all connection tasks share. Its `main` dispatches to `keygen`,
   `--version` or `serve`; `serve` runs `configure` in one synchronous step and
-  then hands the serving loop to the async scheduler (`runAsyncMain`), so
+  then hands the serving loop to the async scheduler (`runMain`), so
   `medaka build pds/serve.mdk` produces a program the scheduler drives. There is no `--data` flag: the server serves
   `data/` under its working directory, which must already exist.
   The listener is bound by `shell.server`'s `bindAddress` at the fixed

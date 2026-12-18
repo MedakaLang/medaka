@@ -14,7 +14,7 @@
 import bytes
 import hex.{decode}
 import http.{parseRequest, responseStatus, serializeResponse}
-import json.{Json(..), get, jArray, jObject, parse, stringify}
+import json.{Json(..), get, jArray, jObject, parse, render}
 import string.{repeat, startsWith}
 import test.{expectEach, expectEqual, expectTrue}
 import lib.handlers.{pdsServer, recordServer, serverLinksEmpty}
@@ -116,7 +116,7 @@ send store nsid fields =
       server
       testContext
       store
-      (procedureRequest hostText (token ()) nsid (stringify (jObject fields)))
+      (procedureRequest hostText (token ()) nsid (render (jObject fields)))
   Answer {
     store = next,
     body =
@@ -727,7 +727,7 @@ updateHandleOutcome fields =
           hostText
           (token ())
           "com.atproto.identity.updateHandle"
-          (stringify (jObject fields))))
+          (render (jObject fields))))
   let (_, response, announced, _) =
     handleAnnouncing fullServer testContext (initialStore ()) request
   let error = match parse (bodyText (serializeResponse response))
@@ -801,7 +801,7 @@ updateHandleCharge bearer bodyJson =
   charge
 
 handleBody : String -> String
-handleBody requested = stringify (jObject [("handle", JString requested)])
+handleBody requested = render (jObject [("handle", JString requested)])
 
 -- The reference charges its per-DID limit after the credential and the
 -- lexicon input check (body shape and handle syntax), and before the

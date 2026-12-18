@@ -4,7 +4,7 @@
 -- `data OrdMap a = OEmpty | OMap (Map String a)` wrapper is no longer needed.
 -- The `om*` helpers below keep the String-keyed interface used by compiler callers.
 
-import map.{Map(..), get, has, set, size, delete, keys, mapWithKey}
+import map.{Map(..), get, has, insert, size, delete, keys, mapWithKey}
 
 export type OrdMap a = Map String a
 
@@ -18,7 +18,7 @@ omSize m = size m
 
 export
 omInsert : String -> a -> OrdMap a -> OrdMap a
-omInsert k v m = set k v m
+omInsert k v m = insert k v m
 
 export
 omLookup : String -> OrdMap a -> Option a

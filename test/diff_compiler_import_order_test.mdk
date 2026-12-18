@@ -120,7 +120,7 @@ import compiler_cli_test_support.{emitterBin, inFreshDirOf, spawnEach, stageRun}
 import fs.{fixtureDirs, fixtureFiles, mkdirAll}
 import io.{runVerb}
 import list.{
-  chunks, drop, errs, indexed, lookup, mapWithIndex, nub, oks, permutations,
+  chunks, drop, errs, indexed, lookup, mapWithIndex, unique, oks, permutations,
   range, reverse, somes, sort, zip
 }
 import path.{basename}
@@ -129,7 +129,7 @@ import string.{
   stripSuffix, trim, trimLeft, unlines
 }
 import regex.{
-  Regex, Match, mustCompile, isMatch, find as reFind, findAll as reFindAll
+  Regex, Match, compileOrPanic, isMatch, find as reFind, findAll as reFindAll
 }
 import test.{Expectation, fail, pass}
 import test_process.{medakaBin, medakaRoot, missingUnits, testJobs}
@@ -176,7 +176,7 @@ startsChunk piece =
   piece /= "" && not (startsWith " " piece) && not (startsWith "\t" piece)
 
 importHeadRe : Regex
-importHeadRe = mustCompile "^(?:export[ \\t]+)?import[ \\t]"
+importHeadRe = compileOrPanic "^(?:export[ \\t]+)?import[ \\t]"
 
 -- Matches `import m…` and `export import m…`, the two forms a top-level
 -- import clause takes.
@@ -249,7 +249,7 @@ escapeCell s =
       (replaceAll ";" "\\s" (replaceAll "|" "\\p" (replaceAll "\\" "\\\\" s))))
 
 codeRe : Regex
-codeRe = mustCompile "\"code\":\"([^\"]*)\""
+codeRe = compileOrPanic "\"code\":\"([^\"]*)\""
 
 -- Every `"code":"…"` in `check --json`'s output, sorted, as a multiset.
 codesIn : String -> String
@@ -271,7 +271,7 @@ schemeDump : String -> String
 schemeDump out = unlines (filter schemeLine (lines out))
 
 schemeLineRe : Regex
-schemeLineRe = mustCompile "^[A-Za-z_][A-Za-z0-9_']*\\s:\\s"
+schemeLineRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_']*\\s:\\s"
 
 schemeLine : String -> Bool
 schemeLine line = isMatch schemeLineRe line
@@ -589,8 +589,8 @@ runCase scratch unit =
                   clauseCount = n,
                   orderingCount = length trials,
                   partial = plan.shrunken,
-                  sigs = sort (nub (map (t => t.sigText) trials)),
-                  emitSigs = sort (nub (map (t => t.emitText) trials)),
+                  sigs = sort (unique (map (t => t.sigText) trials)),
+                  emitSigs = sort (unique (map (t => t.emitText) trials)),
                   anyBuilt = any (t => t.madeBinary) trials,
                   anyEmitted =
                     any (t => contains "emit=0:ir" t.emitText) trials,
@@ -639,7 +639,7 @@ rowOf pinAt line =
       rowCase = fields[0],
       tag = fields[1],
       reason = if pinAt >= 3 then fields[2] else "",
-      pins = sort (nub (filter (/= "") (drop pinAt fields))),
+      pins = sort (unique (filter (/= "") (drop pinAt fields))),
     }
 
 rowFor : String -> List Row -> Option Row
@@ -648,7 +648,7 @@ rowFor unit rows = match filter (r => r.rowCase == unit) rows
   [] => None
 
 issueDigitsRe : Regex
-issueDigitsRe = mustCompile "^#([0-9]+)$"
+issueDigitsRe = compileOrPanic "^#([0-9]+)$"
 
 {- | The digits of an issue field spelled `#<digits>`, or `None`.
 

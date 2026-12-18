@@ -29,7 +29,7 @@ import test.{
 }
 import fs.{fixtureFiles, mkdirAll, copyFile}
 import path.{stem}
-import json.{Json(..), jObject, jArray, stringify, parse, get, asString}
+import json.{Json(..), jObject, jArray, render, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
 import list.{unsnoc}
 
@@ -217,7 +217,7 @@ test "mcp memo-hit: two medaka_check calls on one project keep the terminal main
 
 coordinateCall : Int -> String -> Json -> String
 coordinateCall id name args =
-  stringify
+  render
     (jObject [
       ("jsonrpc", JString "2.0"),
       ("id", JInt id),
@@ -1245,7 +1245,7 @@ interruptedCase dir =
       ],
     ),
   ]
-  match writeFile input (stringify request ++ "\n")
+  match writeFile input (render request ++ "\n")
     Err e => fail e
     Ok _ => match boundedVerbSeconds 30 "sh" [
       "-c",

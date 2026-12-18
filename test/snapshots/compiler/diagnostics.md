@@ -1,5 +1,5 @@
 # META
-source_lines=4054
+source_lines=4101
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -98,6 +98,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last}
+import string.{split}
 import support.ordmap.{
   omFromNames,
   OrdMap,
@@ -182,6 +183,7 @@ import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
   joinNl,
+  splitNl,
   listLen,
   lookupAssoc,
   startsWith,
@@ -202,7 +204,7 @@ import backend.wasm_symbols.{
 }
 import backend.llvm_symbols as LlvmSymbols
 import support.symbol_origin.{SymbolOrigin, originPosition}
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 
 -- ── types ──────────────────────────────────────────────────────────────────
 
@@ -819,7 +821,7 @@ checkReportOf steps chainKey original =
         fdInputs =
           executedMainInputs
             original.fdInputs
-            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+            EntryKey { moduleId = "async", binding = "runMain" }
             (resolvedModules original.fdResolved),
       }
   let r = d.fdResolved
@@ -3228,7 +3230,7 @@ cjAllToJsonWith : List (String, Json) ->
   List (String, String, List Diag) ->
   String
 cjAllToJsonWith extra triples =
-  stringify
+  render
     (jObject
       ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
 
@@ -3994,6 +3996,51 @@ export
 siblingTargetEnv : String
 siblingTargetEnv = "MEDAKA_SIBLING_TARGET"
 
+-- `siblingPairsOf` with the sibling relation of each module [standIns] names
+-- read off the file it stands for: a group build (`tools/probe_group.mdk`)
+-- holds one scratch copy per test file, none of them the entry.  [standIns] is
+-- keyed by a copy's canonical path.  Location stays the one grant, as in
+-- `siblingPairsAt`.
+export
+siblingPairsStanding : OrdMap String ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> List SiblingPair
+siblingPairsStanding standIns roots mods =
+  flatMap
+    ((mid, own, _) => siblingPairFor roots mods mid (standsForOr own standIns))
+    mods
+
+standsForOr : String -> OrdMap String -> <IO> String
+standsForOr own standIns =
+  optionOr own (omLookup (canonicalOrSelf own) standIns)
+
+-- The environment variable that hands an emitter child the file of stand-in
+-- rows of a group build (see `siblingPairsStanding`, `standInRows`).
+export
+siblingStandInsEnv : String
+siblingStandInsEnv = "MEDAKA_SIBLING_STANDINS"
+
+-- The text of a stand-in file: one `<copy>\t<real>` line per copy, both paths
+-- canonical.  A path holding a tab or a newline has no line.
+export
+standInText : List (String, String) -> Option String
+standInText rows = if anyList ((copy, real) => unlined copy || unlined real) rows then None else Some (joinNl (map ((copy, real) => "\{copy}\t\{real}") rows) ++ "\n")
+  where
+    unlined path =
+      isSome (stringIndexOf "\t" path) || isSome (stringIndexOf "\n" path)
+
+-- The rows of a stand-in file's [text], keyed by copy; an error names the first
+-- line that is not a row.
+export
+standInRows : String -> Result String (OrdMap String)
+standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
+  where
+    go [] acc = Ok acc
+    go (line :: rest) acc = match split "\t" line
+      [copy, real] => go rest (omInsert copy real acc)
+      _ => Err "stand-in rows: not a `<copy>\\t<real>` line: \{line}"
+
 -- An entry the loader could not load: its own parse error if it has one, else
 -- the loader's error.  An unparsable entry is reported against the spelling the
 -- caller gave, not the path the loader minted, so the entry's own parse is
@@ -4072,6 +4119,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
@@ -4085,12 +4133,12 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
-(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "splitNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "defectCode" false) (mem "defectMessage" false) (mem "defectOrigin" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false) (mem "originPosition" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
 (DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EApp (EVar "resErrorLocIsNotTheName") (EVar "e")) (EVar "None") (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug"))))))
@@ -4185,7 +4233,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "modOwnSchemes" (TyFun (TyCon "ModDiags") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
 (DFunDef false "modOwnSchemes" ((PTuple (PVar "mid") (PTuple (PVar "schemes") PWild PWild))) (ETuple (EVar "mid") (EVar "schemes")))
 (DTypeSig true "checkReportOf" (TyFun (TyCon "ChainSteps") (TyFun (TyCon "String") (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))
-(DFunDef false "checkReportOf" ((PVar "steps") (PVar "chainKey") (PVar "original")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "original") "fdInputs") "diProfileName") (ELit (LString ""))) (EVar "original") (ERecordUpdate (EVar "original") ((fa "fdInputs" (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "original") "fdInputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (EApp (EVar "resolvedModules") (EFieldAccess (EVar "original") "fdResolved")))))))) (DoLet false false (PVar "r") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "core") (EApp (EVar "resolvedCore") (EVar "r"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EVar "r"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EListLit (EVar "up")))) (EVar "r"))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkChainReport") (EVar "steps")) (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EVar "pairs"))) (EVar "chainKey")) (EVar "mods")) (EVar "r")))))))
+(DFunDef false "checkReportOf" ((PVar "steps") (PVar "chainKey") (PVar "original")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "original") "fdInputs") "diProfileName") (ELit (LString ""))) (EVar "original") (ERecordUpdate (EVar "original") ((fa "fdInputs" (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "original") "fdInputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runMain")))))) (EApp (EVar "resolvedModules") (EFieldAccess (EVar "original") "fdResolved")))))))) (DoLet false false (PVar "r") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "core") (EApp (EVar "resolvedCore") (EVar "r"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EVar "r"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EListLit (EVar "up")))) (EVar "r"))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkChainReport") (EVar "steps")) (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EVar "pairs"))) (EVar "chainKey")) (EVar "mods")) (EVar "r")))))))
 (DTypeSig true "checkDriveReport" (TyFun (TyCon "String") (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDrive") (TyCon "TcReport") (TyCon "DriveOutputs")))))
 (DFunDef false "checkDriveReport" ((PVar "chainKey") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "r") (PVar "outputs")) (EApp (EApp (EApp (EVar "checkReportOf") (EVar "NoSteps")) (EVar "chainKey")) (EVar "d"))) (DoLet false false (PVar "drive") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EFieldAccess (EVar "d") "fdResolved"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ERecordCreate "CheckDrive" ((fa "cdEntrySchemes" (EApp (EVar "pubSchemes") (EVar "schemes"))) (fa "cdCoreSchemes" (EApp (EVar "pubSchemes") (EVar "coreSchemes"))) (fa "cdOutputs" (EVar "outputs")) (fa "cdMods" (EListLit (EVar "up"))) (fa "cdPaths" (EListLit))))))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EVar "graphCheckDrive") (EVar "r")) (EVar "outputs")) (EVar "pairs")) (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "mods")))))) (DoExpr (ETuple (EVar "drive") (EVar "r") (EVar "outputs")))))
 (DTypeSig true "checkFrontDrive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDump") (TyCon "TcReport") (TyCon "DriveOutputs"))))))
@@ -4586,7 +4634,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))
 (DFunDef false "cjAllToJson" ((PVar "triples")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "triples")))
 (DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String"))))
-(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "stringify") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
+(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
 (DTypeSig true "pendingStaleNotice" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "pendingStaleNotice" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "pendingPreludeNotices" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -4737,6 +4785,16 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "path"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
+(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "mods")))
+(DTypeSig false "standsForOr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "standsForOr" ((PVar "own") (PVar "standIns")) (EApp (EApp (EVar "optionOr") (EVar "own")) (EApp (EApp (EVar "omLookup") (EApp (EVar "canonicalOrSelf") (EVar "own"))) (EVar "standIns"))))
+(DTypeSig true "siblingStandInsEnv" (TyCon "String"))
+(DFunDef false "siblingStandInsEnv" () (ELit (LString "MEDAKA_SIBLING_STANDINS")))
+(DTypeSig true "standInText" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "standInText" ((PVar "rows")) (ELetGroup ((lgb "unlined" (clause ((PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\t"))) (EVar "path"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "path"))))))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "copy") (PVar "real"))) (EBinOp "||" (EApp (EVar "unlined") (EVar "copy")) (EApp (EVar "unlined") (EVar "real"))))) (EVar "rows")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "copy") (PVar "real"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "copy"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (EVar "rows"))) (ELit (LString "\n")))))))
+(DTypeSig true "standInRows" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "standInRows" ((PVar "text")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EApp (EVar "Ok") (EVar "acc"))) (clause ((PCons (PVar "line") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "copy") (PVar "real")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "copy")) (EVar "real")) (EVar "acc")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "stand-in rows: not a `<copy>\\t<real>` line: ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ""))))))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text")))) (EVar "omEmpty"))))
 (DTypeSig true "cjLoadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "CheckJson")))))))
 (DFunDef false "cjLoadFailure" ((PVar "target") (PVar "src") (PVar "stdlibDir") (PVar "le")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "CjRendered") (EApp (EApp (EApp (EVar "cjParseErrJson") (EVar "target")) (EVar "src")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "checkJsonLoadErr") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le"))))))
 (DTypeSig true "cjGraphParts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))
@@ -4764,6 +4822,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
@@ -4777,12 +4836,12 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
-(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "splitNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "defectCode" false) (mem "defectMessage" false) (mem "defectOrigin" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false) (mem "originPosition" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
 (DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EApp (EVar "resErrorLocIsNotTheName") (EVar "e")) (EVar "None") (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug"))))))
@@ -4877,7 +4936,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "modOwnSchemes" (TyFun (TyCon "ModDiags") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
 (DFunDef false "modOwnSchemes" ((PTuple (PVar "mid") (PTuple (PVar "schemes") PWild PWild))) (ETuple (EVar "mid") (EVar "schemes")))
 (DTypeSig true "checkReportOf" (TyFun (TyCon "ChainSteps") (TyFun (TyCon "String") (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))
-(DFunDef false "checkReportOf" ((PVar "steps") (PVar "chainKey") (PVar "original")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "original") "fdInputs") "diProfileName") (ELit (LString ""))) (EVar "original") (ERecordUpdate (EVar "original") ((fa "fdInputs" (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "original") "fdInputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runAsyncMain")))))) (EApp (EVar "resolvedModules") (EFieldAccess (EVar "original") "fdResolved")))))))) (DoLet false false (PVar "r") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "core") (EApp (EVar "resolvedCore") (EVar "r"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EVar "r"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EListLit (EVar "up")))) (EVar "r"))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkChainReport") (EVar "steps")) (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EVar "pairs"))) (EVar "chainKey")) (EVar "mods")) (EVar "r")))))))
+(DFunDef false "checkReportOf" ((PVar "steps") (PVar "chainKey") (PVar "original")) (EBlock (DoLet false false (PVar "d") (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "original") "fdInputs") "diProfileName") (ELit (LString ""))) (EVar "original") (ERecordUpdate (EVar "original") ((fa "fdInputs" (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "original") "fdInputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runMain")))))) (EApp (EVar "resolvedModules") (EFieldAccess (EVar "original") "fdResolved")))))))) (DoLet false false (PVar "r") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "core") (EApp (EVar "resolvedCore") (EVar "r"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EVar "r"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EApp (EApp (EApp (EVar "checkModulesEntryFullReportK") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EListLit (EVar "up")))) (EVar "r"))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkChainReport") (EVar "steps")) (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EVar "pairs"))) (EVar "chainKey")) (EVar "mods")) (EVar "r")))))))
 (DTypeSig true "checkDriveReport" (TyFun (TyCon "String") (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDrive") (TyCon "TcReport") (TyCon "DriveOutputs")))))
 (DFunDef false "checkDriveReport" ((PVar "chainKey") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "r") (PVar "outputs")) (EApp (EApp (EApp (EVar "checkReportOf") (EVar "NoSteps")) (EVar "chainKey")) (EVar "d"))) (DoLet false false (PVar "drive") (EMatch (ETuple (EFieldAccess (EVar "d") "fdMods") (EApp (EVar "resolvedModules") (EFieldAccess (EVar "d") "fdResolved"))) (arm (PTuple (PList) (PList (PVar "up"))) () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") (PVar "schemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "r"))) (DoExpr (ERecordCreate "CheckDrive" ((fa "cdEntrySchemes" (EApp (EVar "pubSchemes") (EVar "schemes"))) (fa "cdCoreSchemes" (EApp (EVar "pubSchemes") (EVar "coreSchemes"))) (fa "cdOutputs" (EVar "outputs")) (fa "cdMods" (EListLit (EVar "up"))) (fa "cdPaths" (EListLit))))))) (arm (PTuple (PVar "mods") (PVar "pairs")) () (EApp (EApp (EApp (EApp (EVar "graphCheckDrive") (EVar "r")) (EVar "outputs")) (EVar "pairs")) (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "mods")))))) (DoExpr (ETuple (EVar "drive") (EVar "r") (EVar "outputs")))))
 (DTypeSig true "checkFrontDrive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyTuple (TyCon "CheckDump") (TyCon "TcReport") (TyCon "DriveOutputs"))))))
@@ -5051,7 +5110,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "addNoteTriple" (TyFun (TyCon "OverrideNote") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "addNoteTriple" ((PVar "n") (PVar "triples")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "f") PWild PWild)) (EBinOp "==" (EVar "f") (EFieldAccess (EVar "n") "onFile")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "triples")) (EBinOp "++" (EVar "triples") (EListLit (ETuple (EFieldAccess (EVar "n") "onFile") (ELit (LString "")) (EListLit (EApp (EVar "overrideDiag") (EVar "n"))))))))
 (DTypeSig true "emitOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EVar "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
+(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EDictApp "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
 (DTypeSig false "bucketsResolveRejected" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
 (DFunDef false "bucketsResolveRejected" ((PVar "buckets")) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "resolveRejected") (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets")))
 (DTypeSig true "projectEntrySchemes" (TyFun (TyCon "ProjectLoad") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))
@@ -5278,7 +5337,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))
 (DFunDef false "cjAllToJson" ((PVar "triples")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "triples")))
 (DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String"))))
-(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "stringify") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
+(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
 (DTypeSig true "pendingStaleNotice" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "pendingStaleNotice" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "pendingPreludeNotices" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -5429,6 +5488,16 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "path"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
+(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "mods")))
+(DTypeSig false "standsForOr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "standsForOr" ((PVar "own") (PVar "standIns")) (EApp (EApp (EVar "optionOr") (EVar "own")) (EApp (EApp (EVar "omLookup") (EApp (EVar "canonicalOrSelf") (EVar "own"))) (EVar "standIns"))))
+(DTypeSig true "siblingStandInsEnv" (TyCon "String"))
+(DFunDef false "siblingStandInsEnv" () (ELit (LString "MEDAKA_SIBLING_STANDINS")))
+(DTypeSig true "standInText" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "standInText" ((PVar "rows")) (ELetGroup ((lgb "unlined" (clause ((PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\t"))) (EVar "path"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "path"))))))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "copy") (PVar "real"))) (EBinOp "||" (EApp (EVar "unlined") (EVar "copy")) (EApp (EVar "unlined") (EVar "real"))))) (EVar "rows")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "copy") (PVar "real"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "copy"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (EVar "rows"))) (ELit (LString "\n")))))))
+(DTypeSig true "standInRows" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "standInRows" ((PVar "text")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EApp (EVar "Ok") (EVar "acc"))) (clause ((PCons (PVar "line") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "copy") (PVar "real")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "copy")) (EVar "real")) (EVar "acc")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "stand-in rows: not a `<copy>\\t<real>` line: ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ""))))))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "text")))) (EVar "omEmpty"))))
 (DTypeSig true "cjLoadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "CheckJson")))))))
 (DFunDef false "cjLoadFailure" ((PVar "target") (PVar "src") (PVar "stdlibDir") (PVar "le")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "CjRendered") (EApp (EApp (EApp (EVar "cjParseErrJson") (EVar "target")) (EVar "src")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "checkJsonLoadErr") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le"))))))
 (DTypeSig true "cjGraphParts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))

@@ -7,7 +7,7 @@ import test.{expectEach, expectEqual, expectTrue}
 import frontend.ast.{Loc(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import support.source_index.{indexSource, offsetToSourcePosition}
-import json.{stringify}
+import json.{render}
 import string.{indexOf}
 import tools.lint.{
   Category(..),
@@ -150,7 +150,7 @@ test "a reported fix over a comment is a suggestion" =
             isSome
               (indexOf
                 "\"applicability\":\"suggest\""
-                (stringify (cjDiagnostic "probe.mdk" src (findingToDiag f)))))
+                (render (cjDiagnostic "probe.mdk" src (findingToDiag f)))))
           reported),
     ),
   ]
@@ -240,7 +240,7 @@ test "parenIfNeeded brackets an open replacement only where it would regroup" = 
 test "a finding's fix renders its applicability and edits in json" =
   let loc = Loc "probe.mdk" 1 7 1 10
   let json =
-    stringify
+    render
       (cjDiagnostic
         "probe.mdk"
         "main = old\n"

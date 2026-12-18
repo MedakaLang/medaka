@@ -77,6 +77,7 @@ import driver.diagnostics.{
   Severity(..),
   emitDiagExitCode,
   siblingTargetEnv,
+  siblingStandInsEnv,
   mkDiag,
   parseErrDiag,
   ppDiag,
@@ -1022,6 +1023,9 @@ public export data BuildPaths = BuildPaths {
 --   boRealTarget = the sibling target a synthesized test entry drives, handed to
 --              the emitter child; the engine entries only, the build verb
 --              always unsets it.
+--   boStandIns = the file of stand-in rows of a group build
+--              (`driver/diagnostics.standInText`), handed to the emitter child
+--              the same way; every other build hands it none.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -1030,6 +1034,7 @@ public export data BuildOptions = BuildOptions {
   boStrictEmit : Bool,
   boProfile : BuildProfile,
   boRealTarget : Option String,
+  boStandIns : Option String,
 }
 
 -- Every switch off; a caller overrides only what it needs.
@@ -1043,6 +1048,7 @@ defaultBuildOptions = BuildOptions {
   boStrictEmit = False,
   boProfile = BuildNormal,
   boRealTarget = None,
+  boStandIns = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -2513,12 +2519,17 @@ runEmitterFor frontGate options diagPath prog args =
   let siblingSet = match options.boRealTarget
     Some real => ["\{siblingTargetEnv}=\{real}"]
     None => ["-u", siblingTargetEnv]
+  -- Always an assignment, the empty one for none: `env` reads no option after
+  -- its first assignment, and the sibling's may be one.
+  let standInSet = ["\{siblingStandInsEnv}=\{optionOr "" options.boStandIns}"]
   let ackPath = joinPath (dirOf diagPath) "gate.ack"
   let gateSet = match frontGate
     Some ask => gateAssignments ask diagPath ackPath
     None => noGateAssignments
   let res =
-    runCommand "env" (siblingSet ++ profileSet ++ gateSet ++ [prog] ++ args)
+    runCommand
+      "env"
+      (siblingSet ++ standInSet ++ profileSet ++ gateSet ++ [prog] ++ args)
   match (frontGate, res)
     (Some _, Ok (0, _, _)) =>
       if fileExists ackPath then

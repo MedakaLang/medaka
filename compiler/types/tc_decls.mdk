@@ -1798,7 +1798,7 @@ recordExistentials gctx cells =
   gctx.graphRun.anyExistentialsRef := True
   gctx.graphRun.ctorExistentialsRef :=
     fold
-      (m c => IdMap.set (authvarId (snd c)) () m)
+      (m c => IdMap.insert (authvarId (snd c)) () m)
       gctx.graphRun.ctorExistentialsRef.value
       cells
 

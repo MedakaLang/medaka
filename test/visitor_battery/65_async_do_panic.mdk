@@ -1,6 +1,6 @@
-import async.{runAsyncMain, liftIO, spawnTask, await}
+import async.{runMain, liftIO, spawnTask, await}
 
-main = runAsyncMain (do
+main = runMain (do
   t <- spawnTask (pure 1)
   u <- spawnTask (pure 2)
   x <- await t

@@ -371,11 +371,11 @@ After:
 
 an imported name that nothing in the file uses
 
-A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma; when no name of the line is used it removes the whole line, since the bare `import m` it would leave binds no names. A bare `import m` that the file itself writes is never touched.
+A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.
 
 ```
 Before:
-  import list.{sort, nub}
+  import list.{sort, unique}
   main = sort [2, 1]
 After:
   import list.{sort}
@@ -570,15 +570,15 @@ After:
 
 ## rule-regex-literal
 
-a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern
+a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern
 
-A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.
+A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.
 
 ```
 Before:
-  mustCompile "(unclosed"
+  compileOrPanic "(unclosed"
 After:
-  mustCompile "(closed)"
+  compileOrPanic "(closed)"
 ```
 
 ## rule-test-bool-literal-equal

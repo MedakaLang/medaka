@@ -483,7 +483,7 @@ export
 stdlibModulePaths : String -> <IO> List String
 stdlibModulePaths root =
   map
-    (mid => "\{root}/\{S.replace "." "/" mid}.mdk")
+    (mid => "\{root}/\{S.replaceFirst "." "/" mid}.mdk")
     (["core", "runtime"] ++ availableModuleIds root)
 
 -- The nearest directory at or above the one holding [modulePath] that holds the
@@ -513,7 +513,11 @@ moduleIdUnder : String -> String -> Option String
 moduleIdUnder root modulePath =
   let below = "\{root}/"
   if S.startsWith below modulePath then
-    Some (S.replace "/" "." (stripMdk (S.drop (S.byteLength below) modulePath)))
+    Some
+      (S.replaceFirst
+        "/"
+        "."
+        (stripMdk (S.drop (S.byteLength below) modulePath)))
   else
     None
 
@@ -553,12 +557,12 @@ savedSyntax : (String -> <IO> Unit) ->
   String ->
   <IO> Option (List Decl)
 savedSyntax notice root compiler path src = do
-  file <- fromResult (canonicalizePath path)
+  file <- toOption (canonicalizePath path)
   mid <- moduleIdUnder root file
   if mid == "core" then
     None
   else do
-    text <- fromResult (readFile (file ++ "d"))
+    text <- toOption (readFile (file ++ "d"))
     match (readModuleDecls
       (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
       text)
@@ -566,7 +570,7 @@ savedSyntax notice root compiler path src = do
       Err (StaleKey "sources") => None
       Err fault =>
         notice
-          "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
+          "stdlib/\{S.replaceFirst "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
         None
 
 -- One module of a load: its id, path and source text, and the ids it imports
@@ -1144,5 +1148,5 @@ moduleStaleLine verdicts = match filterMap staleModule verdicts
 
 staleModule : (String, FileVerdict) -> Option String
 staleModule (mid, FileStale component) =
-  Some "stdlib/\{S.replace "." "/" mid}.mdk (\{component})"
+  Some "stdlib/\{S.replaceFirst "." "/" mid}.mdk (\{component})"
 staleModule _ = None

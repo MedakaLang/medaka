@@ -296,7 +296,7 @@ scopeRolesOf members =
           _ => []
         (
           fold
-            (m id => IdMap.set id (index :: optionOr [] (IdMap.get id m)) m)
+            (m id => IdMap.insert id (index :: optionOr [] (IdMap.get id m)) m)
             acc
             ids,
           index + 1,
@@ -305,9 +305,9 @@ scopeRolesOf members =
       members
   ScopeRoles {
     rlQuantified =
-      IdMap.foldlWithKey
+      IdMap.foldWithKey
         (acc id indices => match indices
-          [index] => IdMap.set id index acc
+          [index] => IdMap.insert id index acc
           _ => acc)
         Tip
         (fst owners),
@@ -1082,7 +1082,7 @@ notePerformSite env eff = match env.teDyn.dcPerformSites
 
 markBinders : Ref (Map Int Unit) -> List (Ref Authvar) -> Unit
 markBinders table cells =
-  table := fold (m c => IdMap.set (authvarId c) () m) table.value cells
+  table := fold (m c => IdMap.insert (authvarId c) () m) table.value cells
 
 export
 collectProducedSummary : ModuleCtx -> List EffRow -> EffRow
@@ -1146,7 +1146,7 @@ noteArgumentShape env top prelude q e xt =
   if prelude then
     ()
   else
-    let seen = fold (m c => IdMap.set (authvarId c) () m) Tip (authVars q)
+    let seen = fold (m c => IdMap.insert (authvarId c) () m) Tip (authVars q)
     markBinders
       env.teDyn.dcModule.mcCells.displayHiddenBindersRef
       (filterList
@@ -1629,8 +1629,8 @@ memberEffectRoots member roots =
       roots
     else
       effectRoots member.smOwned.bsValue roots
-  IdMap.foldlWithKey
-    (acc id _ => IdMap.set id () acc)
+  IdMap.foldWithKey
+    (acc id _ => IdMap.insert id () acc)
     inputs
     member.smDeclaredRoots.value
 

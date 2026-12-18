@@ -1,7 +1,8 @@
 import async.{
-  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent,
-  spawnTask, await
+  Async, run, sleep, expiredNow, spawn, liftIO, yield, concurrent, spawnTask,
+  await
 }
+import async as Async
 import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
@@ -22,9 +23,9 @@ import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -32,7 +33,8 @@ options = SpawnOptions {
 }
 
 pipedOptions : List String -> SpawnOptions
-pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
+pipedOptions args =
+  { options | arguments = args, stdin = Piped, stdout = Piped }
 
 test "how a read, a write, a wait and a stop ended can be compared and printed" =
   expectEqual
@@ -65,34 +67,33 @@ test "cancel tokens retain cancellation" =
   expectEqual (False, True) (before, cancelled token)
 
 test "cancel takes priority over an expired deadline" =
-  let deadline = runAsync (after (millis -1))
+  let deadline = run (after (millis -1))
   let token = newCancelToken ()
   cancel token
-  let result = runAsync (startUntil "/bin/true" options deadline token)
+  let result = run (startUntil "/bin/true" options deadline token)
   expectTrue (match result
     Ok (StartCancelled LaunchStopped) => True
     _ => False)
 
 test "expired deadline stops before submission" =
-  let deadline = runAsync (after (millis -1))
-  let result =
-    runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (after (millis -1))
+  let result = run (startUntil "/bin/true" options deadline (newCancelToken ()))
   expectTrue (match result
     Ok (StartTimedOut LaunchStopped) => True
     _ => False)
 
 test "deadline wait remains absolute after delayed scheduling" =
-  let deadline = runAsync (after (millis 5))
-  runAsync (sleep (millis 20))
+  let deadline = run (after (millis 5))
+  run (sleep (millis 20))
   expectTrue (expiredNow (deadlineWait deadline))
 
 test "launch transfers an owner and observes direct child exit" =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let outcome =
-    runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+    run (startUntil "/bin/true" options deadline (newCancelToken ()))
   let result = match outcome
     Ok (Started p) =>
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (exited, disposed)
         (Ok (ChildExited (Exited 0)), Ok _) => True
@@ -117,14 +118,14 @@ startAndWait deadline = deferThen (startUntil
   _ => deferPure False)
 
 test "more tasks than the launch queue holds all start their program" =
-  let deadline = runAsync (after (millis 20000))
-  let ran = runAsync (concurrent (replicate 24 (startAndWait deadline)))
+  let deadline = run (after (millis 20000))
+  let ran = run (concurrent (replicate 24 (startAndWait deadline)))
   expectEqual 24 (count identity ran)
 
 test "a wait watches the child's exit while it runs, and nothing of a collected child" =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let outcome =
-    runAsync
+    run
       (startUntil
         "/bin/sh"
         (pipedOptions ["-c", "read line"])
@@ -134,7 +135,7 @@ test "a wait watches the child's exit while it runs, and nothing of a collected 
     Ok (Started p) =>
       let running = length (exitWaits p)
       let closed = closeStdin p
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let collected = length (exitWaits p)
       let disposed = dispose p
       match (running, closed, exited, collected, disposed)
@@ -145,20 +146,17 @@ test "a wait watches the child's exit while it runs, and nothing of a collected 
 
 test "writes and reads child pipes with exact bytes" =
   let opts = pipedOptions []
-  let deadline = runAsync (after (millis 5000))
-  let started =
-    runAsync (startUntil "/bin/cat" opts deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  let started = run (startUntil "/bin/cat" opts deadline (newCancelToken ()))
   let result = match started
     Ok (Started p) =>
       let empty =
-        runAsync (writeUntil p (encodeUtf8 "") deadline (newCancelToken ()))
+        run (writeUntil p (encodeUtf8 "") deadline (newCancelToken ()))
       let written =
-        runAsync
-          (writeUntil p (encodeUtf8 "hello") deadline (newCancelToken ()))
+        run (writeUntil p (encodeUtf8 "hello") deadline (newCancelToken ()))
       let closed = closeStdin p
-      let read =
-        runAsync (readUntil p ChildStdout 100 deadline (newCancelToken ()))
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let read = run (readUntil p ChildStdout 100 deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (empty, written, closed, read, exited, disposed)
         (Ok (Written 0), Ok (Written 5), Ok _, Ok (Read bytes), Ok (ChildExited (Exited 0)), Ok _) =>
@@ -169,18 +167,17 @@ test "writes and reads child pipes with exact bytes" =
 
 test "cancellation wakes a parked read" =
   let opts = pipedOptions []
-  let deadline = runAsync (after (millis 5000))
-  let started =
-    runAsync (startUntil "/bin/cat" opts deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  let started = run (startUntil "/bin/cat" opts deadline (newCancelToken ()))
   let result = match started
     Ok (Started p) =>
       let token = newCancelToken ()
       let reading = deferThen (spawn
         (deferThen (sleep (millis 20)) (_ => liftIO (_ => cancel token)))) (_ =>
         readUntil p ChildStdout 100 deadline token)
-      let read = runAsync reading
+      let read = run reading
       let closed = closeStdin p
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (read, closed, exited, disposed)
         (Ok ReadCancelled, Ok _, Ok (ChildExited (Exited 0)), Ok _) => True
@@ -190,19 +187,18 @@ test "cancellation wakes a parked read" =
 
 test "backpressured write returns its committed prefix on timeout" =
   let opts = pipedOptions ["-c", "sleep 0.3; wc -c"]
-  let launchDeadline = runAsync (after (millis 5000))
+  let launchDeadline = run (after (millis 5000))
   let started =
-    runAsync (startUntil "/bin/sh" opts launchDeadline (newCancelToken ()))
+    run (startUntil "/bin/sh" opts launchDeadline (newCancelToken ()))
   let result = match started
     Ok (Started p) =>
       let bytes = encodeUtf8 (repeat 1000000 "x")
-      let deadline = runAsync (after (millis 100))
-      let written = runAsync (writeUntil p bytes deadline (newCancelToken ()))
+      let deadline = run (after (millis 100))
+      let written = run (writeUntil p bytes deadline (newCancelToken ()))
       let closed = closeStdin p
       let observed =
-        runAsync
-          (readUntil p ChildStdout 100 launchDeadline (newCancelToken ()))
-      let exited = runAsync (waitUntil p launchDeadline (newCancelToken ()))
+        run (readUntil p ChildStdout 100 launchDeadline (newCancelToken ()))
+      let exited = run (waitUntil p launchDeadline (newCancelToken ()))
       let disposed = dispose p
       match (written, closed, observed, exited, disposed)
         (Ok (WriteTimedOut n), Ok _, Ok (Read count), Ok (ChildExited (Exited 0)), Ok _) =>
@@ -215,9 +211,8 @@ test "backpressured write returns its committed prefix on timeout" =
 
 test "backpressured cancellation retains its committed prefix" =
   let opts = pipedOptions ["-c", "sleep 0.3; wc -c"]
-  let deadline = runAsync (after (millis 5000))
-  let started =
-    runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  let started = run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
   let result = match started
     Ok (Started p) =>
       let token = newCancelToken ()
@@ -226,11 +221,11 @@ test "backpressured cancellation retains its committed prefix" =
         (deferThen (sleep (millis 100)) (_ => liftIO (_ =>
           cancel token)))) (_ =>
         writeUntil p bytes deadline token)
-      let written = runAsync writing
+      let written = run writing
       let closed = closeStdin p
       let observed =
-        runAsync (readUntil p ChildStdout 100 deadline (newCancelToken ()))
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+        run (readUntil p ChildStdout 100 deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (written, closed, observed, exited, disposed)
         (Ok (WriteCancelled n), Ok _, Ok (Read count), Ok (ChildExited (Exited 0)), Ok _) =>
@@ -247,17 +242,16 @@ yieldSteps n =
 
 test "continuous writable progress yields to cancellation" =
   let opts = SpawnOptions {
-    argv = ["-c", "cat >/dev/null"],
-    cwd = "/tmp",
-    env = [],
+    arguments = ["-c", "cat >/dev/null"],
+    workDir = "/tmp",
+    environment = [],
     stdin = Piped,
     stdout = Null,
     stderr = Null,
     group = SameGroup,
   }
-  let deadline = runAsync (after (millis 5000))
-  let started =
-    runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  let started = run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
   let result = match started
     Ok (Started p) =>
       let token = newCancelToken ()
@@ -266,9 +260,9 @@ test "continuous writable progress yields to cancellation" =
         deferThen (yieldSteps 30) (_ => liftIO (_ => cancel token))
       let writing =
         deferThen (spawn cancelTask) (_ => writeUntil p bytes deadline token)
-      let written = runAsync writing
+      let written = run writing
       let closed = closeStdin p
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (written, closed, exited, disposed)
         (Ok (WriteCancelled n), Ok _, Ok (ChildExited (Exited 0)), Ok _) =>
@@ -295,7 +289,7 @@ cleanupStart : Result (StartError (LaunchTicket p)) (StartResult (Process p) (La
   <Clock, Exec p | e> Bool
 cleanupStart (Ok (Started p)) deadline =
   let closed = closeStdin p
-  let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+  let exited = run (waitUntil p deadline (newCancelToken ()))
   let disposed = dispose p
   match (closed, exited, disposed)
     (Ok _, Ok (ChildExited _), Ok _) => True
@@ -311,9 +305,9 @@ cleanupStart (Err (StartRejected _)) _ = True
 cleanupStart _ _ = False
 
 test "partial launch outcomes release their owners" =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let started =
-    runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+    run (startUntil "/bin/true" options deadline (newCancelToken ()))
   let cleanedStarted = cleanupStart started deadline
   let timed = match submit "/bin/true" options
     Ok ticket =>
@@ -340,11 +334,9 @@ test "partial launch outcomes release their owners" =
 test "a backpressured worker does not prevent another worker or status progress" =
   let stalled = pipedOptions ["-c", "sleep 0.3; wc -c"]
   let echo = pipedOptions []
-  let deadline = runAsync (after (millis 5000))
-  let first =
-    runAsync (startUntil "/bin/sh" stalled deadline (newCancelToken ()))
-  let second =
-    runAsync (startUntil "/bin/cat" echo deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  let first = run (startUntil "/bin/sh" stalled deadline (newCancelToken ()))
+  let second = run (startUntil "/bin/cat" echo deadline (newCancelToken ()))
   let result = match (first, second)
     (Ok (Started a), Ok (Started b)) =>
       let token = newCancelToken ()
@@ -378,13 +370,13 @@ test "a backpressured worker does not prevent another worker or status progress"
                 decodeUtf8 bytes == Some "ready"
               _ => False)
         cancel token))))))
-      runAsync concurrent
+      run concurrent
       let closedA = closeStdin a
       let closedB = closeStdin b
       let observed =
-        runAsync (readUntil a ChildStdout 100 deadline (newCancelToken ()))
-      let exitedA = runAsync (waitUntil a deadline (newCancelToken ()))
-      let exitedB = runAsync (waitUntil b deadline (newCancelToken ()))
+        run (readUntil a ChildStdout 100 deadline (newCancelToken ()))
+      let exitedA = run (waitUntil a deadline (newCancelToken ()))
+      let exitedB = run (waitUntil b deadline (newCancelToken ()))
       let disposedA = dispose a
       let disposedB = dispose b
       match (observed, exitedA, exitedB, disposedA, disposedB, closedA, closedB)
@@ -396,21 +388,21 @@ test "a backpressured worker does not prevent another worker or status progress"
             && map trim (decodeUtf8 count) == Some (intToString !offset)
         _ => False
     _ =>
-      let cleanupDeadline = runAsync (after (millis 5000))
+      let cleanupDeadline = run (after (millis 5000))
       let _ = cleanupStart first cleanupDeadline
       let _ = cleanupStart second cleanupDeadline
       False
   expectTrue result
 
 sleeper : SpawnOptions
-sleeper = { options | argv = ["30"] }
+sleeper = { options | arguments = ["30"] }
 
 -- The bound, in milliseconds, that every start and every cleanup wait ends at.
 boundMs : Int
 boundMs = 5000
 
 deadlineIn : Int -> <Clock | e> Deadline <Clock | e>
-deadlineIn ms = runAsync (after (millis ms))
+deadlineIn ms = run (after (millis ms))
 
 -- A child the stop left running (`KillTimedOut`, or a stop that errored) is
 -- sent `Kill` and waited for under `boundMs`, so a failing test leaks no
@@ -424,7 +416,7 @@ reapAfterStop p _ =
   bestEffort "the child may already be gone" (signal p Kill)
   bestEffort
     "the wait only reaps; dispose reports whether the child ended"
-    (runAsync (waitUntil p (deadlineIn boundMs) (newCancelToken ())))
+    (run (waitUntil p (deadlineIn boundMs) (newCancelToken ())))
 
 -- The stop's answer, the milliseconds the stop took, and the dispose's answer,
 -- each reported apart. Only the stop is timed.
@@ -434,7 +426,7 @@ stopAndDispose : Process p ->
   <Clock, Exec p | e> (Result ProcessError StopResult, Int, Result ProcessError Unit)
 stopAndDispose p graceMs deadline =
   let t0 = monotonic ()
-  let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+  let stopped = run (terminateUntil p (millis graceMs) deadline)
   let ms = floatToInt ((monotonic () - t0) * 1000.0)
   reapAfterStop p stopped
   (stopped, ms, dispose p)
@@ -442,19 +434,19 @@ stopAndDispose p graceMs deadline =
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
 stopSleeper graceMs =
   let deadline = deadlineIn boundMs
-  match runAsync (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
+  match run (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
     Ok (Started p) => match stopAndDispose p graceMs deadline
       (Ok result, _, Ok _) => Some result
       _ => None
     _ => None
 
 test "terminate on a disposed handle is ProcessClosed" =
-  let deadline = runAsync (after (millis 5000))
-  match runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  match run (startUntil "/bin/true" options deadline (newCancelToken ()))
     Ok (Started p) =>
-      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
-      let stopped = runAsync (terminateUntil p (millis 100) deadline)
+      let stopped = run (terminateUntil p (millis 100) deadline)
       expectTrue (match (exited, disposed, stopped)
         (Ok (ChildExited _), Ok _, Err ProcessClosed) => True
         _ => False)
@@ -471,7 +463,7 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
 
 stubborn : SpawnOptions
 stubborn = { options |
-  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  arguments = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
   stdout = Piped,
   group = OwnGroup,
 }
@@ -484,9 +476,9 @@ stopStubborn : (Int, Int) ->
   <Clock, Exec "/bin/sh"> Result String (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
   let start = deadlineIn boundMs
-  match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
+  match run (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
-      match runAsync (readUntil p ChildStdout 100 start (newCancelToken ()))
+      match run (readUntil p ChildStdout 100 start (newCancelToken ()))
         Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
           (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
           (Ok result, ms, Ok _) => Ok (result, ms)
@@ -540,43 +532,43 @@ drainShell : String ->
   (CancelToken -> Async <Clock, Exec "/bin/sh"> Unit) ->
   <Clock, Exec "/bin/sh"> Result String DrainResult
 drainShell script limit ms prepare =
-  let opts = { options | argv = ["-c", script], stdout = Piped }
-  let deadline = runAsync (after (millis ms))
-  match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+  let opts = { options | arguments = ["-c", script], stdout = Piped }
+  let deadline = run (after (millis ms))
+  match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
     Ok (Started p) =>
       let token = newCancelToken ()
       let drained =
-        runAsync
+        run
           (deferThen (spawn (prepare token)) (_ =>
             drainUntil p ChildStdout limit deadline token))
-      let later = runAsync (after (millis 2000))
+      let later = run (after (millis 2000))
       bestEffort
         "the child is killed only to clean up"
-        (runAsync (terminateUntil p (millis 0) later))
+        (run (terminateUntil p (millis 0) later))
       bestEffort "the child is already collected" (dispose p)
       mapErr debug drained
     _ => Err "the child did not start"
 
 test "a launch into a missing directory names it" =
-  let deadline = runAsync (after (millis 5000))
-  let opts = { options | cwd = "/medaka-no-such-dir" }
+  let deadline = run (after (millis 5000))
+  let opts = { options | workDir = "/medaka-no-such-dir" }
   expectEqual
     "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
-    (match runAsync (startUntil "/bin/true" opts deadline (newCancelToken ()))
+    (match run (startUntil "/bin/true" opts deadline (newCancelToken ()))
       Err e => display e
       Ok _ => "the launch did not fail")
 
 test "a launch carries many arguments, many variables and a long argument" =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
   let opts = { options |
-    argv = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
-    env = map (i => ("V\{intToString i}", "y")) [0..300],
+    arguments = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
+    environment = map (i => ("V\{intToString i}", "y")) [0..300],
   }
   let result =
-    match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+    match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
       Ok (Started p) =>
-        let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+        let exited = run (waitUntil p deadline (newCancelToken ()))
         match dispose p
           Ok _ => debug exited
           Err e => "dispose failed: \{debug e}"
@@ -646,13 +638,14 @@ test "a drain stopped by its deadline or its token answers what it had read" =
 -- a pipe holds to both, so it finishes only if both are read at once.
 test "draining both streams in tasks of their own collects a child that fills both" =
   let opts = { options |
-    argv = ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
+    arguments =
+      ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
     stdout = Piped,
     stderr = Piped,
   }
-  let deadline = runAsync (after (millis 10000))
+  let deadline = run (after (millis 10000))
   let token = newCancelToken ()
-  let collected = match runAsync (startUntil "/bin/sh" opts deadline token)
+  let collected = match run (startUntil "/bin/sh" opts deadline token)
     Ok (Started p) =>
       let run = deferThen (spawnTask
         (drainUntil
@@ -671,7 +664,7 @@ test "draining both streams in tasks of their own collects a child that fills bo
         deadline
         token) (ended => deferThen (await outTask) (out => deferThen (await
         errTask) (err => deferPure (ended, out, err))))))
-      let answer = runAsync run
+      let answer = Async.run run
       bestEffort "the child is already collected" (dispose p)
       match answer
         (Ok (ChildExited (Exited 0)), Ok (Drained out), Ok (Drained err)) =>

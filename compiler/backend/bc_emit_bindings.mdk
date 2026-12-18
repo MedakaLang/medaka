@@ -56,9 +56,9 @@ members output node binds = start ()
         failure output "binding group frame count disagrees with its members"
       else
         collect slots values functions 0 binds
-    addBinding out (GroupSite index, [binding]) = M.set index binding out
+    addBinding out (GroupSite index, [binding]) = M.insert index binding out
     addBinding out _ = out
-    addValue out (GroupInitializer index, value) = M.set index value out
+    addValue out (GroupInitializer index, value) = M.insert index value out
     addValue out _ = out
     collect _ _ _ _ [] = Ok []
     collect slots values functions index ((CBind name clauses _ _) :: rest) =

@@ -1,9 +1,9 @@
 {- | A buffer for building byte arrays.
 
    A `Builder` collects bytes in emission order. Create one with
-   `newBuilder`, append with the emit functions, and take the result with
+   `new`, append with the emit functions, and take the result with
    `buildArray` or `buildBytes`. Each emit function writes the byte order
-   that `byteparser`'s matching reader expects, so a value written here and
+   that `byte_parser`'s matching reader expects, so a value written here and
    read there comes back unchanged. -}
 
 -- Representation: `Builder backing len` where `!backing` is a packed
@@ -16,9 +16,9 @@
 -- exactly `[0, len)`, in emission order, with no reverse pass.
 
 import array.{reverse as arrayReverse}
-import byteparser.{
-  runByteParser, beUint, beSint, leUint, leSint, takeBytes, beU16, beU32, beU64,
-  leU16, leU32, leU64
+import byte_parser.{
+  run, beUint, beSint, leUint, leSint, takeBytes, beU16, beU32, beU64, leU16,
+  leU32, leU64
 }
 import bytes.{
   Bytes, fromArrayAssumeByteDomain, fromByteBlockPrefix, lendByteBlockUnsafe,
@@ -33,13 +33,13 @@ import u64 as U64
 
 -- # The builder
 
--- | A byte buffer. Build one with `newBuilder`.
+-- | A byte buffer. Build one with `new`.
 export data Builder = Builder (Ref ByteBlock) (Ref Int)
 
 -- | A new, empty builder. The backing block grows on the first emit.
 export
-newBuilder : Unit -> Builder
-newBuilder _ = Builder (Ref (byteBlockMake 0)) (Ref 0)
+new : Unit -> Builder
+new _ = Builder (Ref (byteBlockMake 0)) (Ref 0)
 
 -- | The bytes emitted so far, as an array.
 export
@@ -54,13 +54,13 @@ buildArray (Builder backing len) =
    one byte each rather than one boxed machine word each. The result is a
    copy, so emitting more afterwards does not reach it.
 
-   > let buf = newBuilder () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
+   > let buf = new () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
    "Bytes \"0080ff\"" -}
 export
 buildBytes : Builder -> Bytes
 buildBytes (Builder backing len) = fromByteBlockPrefix !len !backing
 
--- > let buf = newBuilder () in let _ = emitU32BE 0x01020304 buf in debug (buildBytes buf) /= debug (buildArray buf)
+-- > let buf = new () in let _ = emitU32BE 0x01020304 buf in debug (buildBytes buf) /= debug (buildArray buf)
 -- True
 
 -- # Emitting
@@ -75,7 +75,7 @@ emitU8 v (Builder backing len) =
     len := !len + 1
   else
     -- Capacity doubles, so the blit cost amortizes to O(1) per byte, exactly
-    -- as `vector.push`'s does.
+    -- as `vector.pushInPlace`'s does.
     let oldBlock = !backing
     let oldLen = !len
     let newCap = if oldLen == 0 then 1 else oldLen * 2
@@ -109,9 +109,9 @@ growTo cap needed =
    The backing block grows at most once per call, so appending `n` bytes
    costs `O(n)` whatever the builder's current capacity.
 
-   > let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
+   > let buf = new () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
    "Bytes \"686921\""
-   > let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
+   > let buf = new () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
    "Bytes \"\"" -}
 export
 emitBytes : Bytes -> Builder -> Unit
@@ -137,14 +137,14 @@ emitBytes src (Builder backing len) =
    the builder: it cannot be compared, hashed or kept as a value.
    `buildBytes` is the copying form.
 
-   > let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = builderParts buf in n
+   > let buf = new () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = partsUnsafe buf in n
    3 -}
 export
-builderParts : Builder -> (MutBytes, Int)
-builderParts (Builder backing len) = (MB.adoptByteBlockUnsafe !backing, !len)
+partsUnsafe : Builder -> (MutBytes, Int)
+partsUnsafe (Builder backing len) = (MB.adoptByteBlockUnsafe !backing, !len)
 
 -- | Appends a `U16` as two bytes, most significant byte first. The inverse
--- of `byteparser.beU16`.
+-- of `byte_parser.beU16`.
 export
 emitU16BE : U16 -> Builder -> Unit
 emitU16BE v buf =
@@ -162,7 +162,7 @@ emitU24BE v buf =
   emitLowByte v buf
 
 -- | Appends a `U32` as four bytes, most significant byte first. The inverse
--- of `byteparser.beU32`.
+-- of `byte_parser.beU32`.
 export
 emitU32BE : U32 -> Builder -> Unit
 emitU32BE v buf =
@@ -173,7 +173,7 @@ emitU32BE v buf =
   emitLowByte n buf
 
 -- | Appends a `U64` as eight bytes, most significant byte first. The inverse
--- of `byteparser.beU64`.
+-- of `byte_parser.beU64`.
 export
 emitU64BE : U64 -> Builder -> Unit
 emitU64BE v buf =
@@ -183,11 +183,11 @@ emitU64BE v buf =
 {- | Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
    significant group first, with `0x80` set on every byte but the last. The
    encoding is the shortest one, one to ten bytes, and every `U64` has one.
-   The inverse of `byteparser.uvarint`.
+   The inverse of `byte_parser.uvarint`.
 
-   > let buf = newBuilder () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
+   > let buf = new () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
    "Bytes \"ac02\""
-   > let buf = newBuilder () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
+   > let buf = new () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
    "Bytes \"00\"" -}
 export
 emitUvarint : U64 -> Builder -> Unit
@@ -198,7 +198,7 @@ emitUvarint v buf
     emitUvarint (U64.shiftRight v 7) buf
 
 -- | Appends a `U16` as two bytes, least significant byte first. The inverse
--- of `byteparser.leU16`.
+-- of `byte_parser.leU16`.
 export
 emitU16LE : U16 -> Builder -> Unit
 emitU16LE v buf =
@@ -216,7 +216,7 @@ emitU24LE v buf =
   emitLowByte (shiftRight v 16) buf
 
 -- | Appends a `U32` as four bytes, least significant byte first. The inverse
--- of `byteparser.leU32`.
+-- of `byte_parser.leU32`.
 export
 emitU32LE : U32 -> Builder -> Unit
 emitU32LE v buf =
@@ -227,7 +227,7 @@ emitU32LE v buf =
   emitLowByte (shiftRight n 24) buf
 
 -- | Appends a `U64` as eight bytes, least significant byte first. The inverse
--- of `byteparser.leU64`.
+-- of `byte_parser.leU64`.
 export
 emitU64LE : U64 -> Builder -> Unit
 emitU64LE v buf =
@@ -302,189 +302,189 @@ emitLeUint n v buf =
 -- resulting `Bytes`.  Used in round-trip doctests below.
 build1 : (Builder -> Unit) -> Bytes
 build1 f =
-  let buf = newBuilder ()
+  let buf = new ()
   f buf
   buildBytes buf
 
 -- ---------------------------------------------------------------------------
--- Doctests — round-trip: emit → buildBytes → runByteParser decoder == value
+-- Doctests — round-trip: emit → buildBytes → run decoder == value
 -- ---------------------------------------------------------------------------
 
 -- emitU8 ↔ beUint 1
--- > runByteParser (beUint 1) (build1 (emitU8 0))
+-- > run (beUint 1) (build1 (emitU8 0))
 -- Ok 0
--- > runByteParser (beUint 1) (build1 (emitU8 255))
+-- > run (beUint 1) (build1 (emitU8 255))
 -- Ok 255
--- > runByteParser (beUint 1) (build1 (emitU8 127))
+-- > run (beUint 1) (build1 (emitU8 127))
 -- Ok 127
 
 -- emitU16BE ↔ beU16
--- > runByteParser beU16 (build1 (emitU16BE 0))
+-- > run beU16 (build1 (emitU16BE 0))
 -- Ok 0
--- > runByteParser beU16 (build1 (emitU16BE 256))
+-- > run beU16 (build1 (emitU16BE 256))
 -- Ok 256
--- > runByteParser beU16 (build1 (emitU16BE 65535))
+-- > run beU16 (build1 (emitU16BE 65535))
 -- Ok 65535
--- > runByteParser beU16 (build1 (emitU16BE 258))
+-- > run beU16 (build1 (emitU16BE 258))
 -- Ok 258
 
 -- emitU24BE ↔ beUint 3
--- > runByteParser (beUint 3) (build1 (emitU24BE 0))
+-- > run (beUint 3) (build1 (emitU24BE 0))
 -- Ok 0
--- > runByteParser (beUint 3) (build1 (emitU24BE 16777215))
+-- > run (beUint 3) (build1 (emitU24BE 16777215))
 -- Ok 16777215
--- > runByteParser (beUint 3) (build1 (emitU24BE 65536))
+-- > run (beUint 3) (build1 (emitU24BE 65536))
 -- Ok 65536
 
 -- emitU32BE ↔ beU32
--- > runByteParser beU32 (build1 (emitU32BE 0))
+-- > run beU32 (build1 (emitU32BE 0))
 -- Ok 0
--- > runByteParser beU32 (build1 (emitU32BE 4294967295))
+-- > run beU32 (build1 (emitU32BE 4294967295))
 -- Ok 4294967295
--- > runByteParser beU32 (build1 (emitU32BE 1048576))
+-- > run beU32 (build1 (emitU32BE 1048576))
 -- Ok 1048576
 
 -- emitU16LE ↔ leU16
--- > runByteParser leU16 (build1 (emitU16LE 0))
+-- > run leU16 (build1 (emitU16LE 0))
 -- Ok 0
--- > runByteParser leU16 (build1 (emitU16LE 256))
+-- > run leU16 (build1 (emitU16LE 256))
 -- Ok 256
--- > runByteParser leU16 (build1 (emitU16LE 65535))
+-- > run leU16 (build1 (emitU16LE 65535))
 -- Ok 65535
--- > runByteParser leU16 (build1 (emitU16LE 258))
+-- > run leU16 (build1 (emitU16LE 258))
 -- Ok 258
 
 -- emitU24LE ↔ leUint 3
--- > runByteParser (leUint 3) (build1 (emitU24LE 0))
+-- > run (leUint 3) (build1 (emitU24LE 0))
 -- Ok 0
--- > runByteParser (leUint 3) (build1 (emitU24LE 16777215))
+-- > run (leUint 3) (build1 (emitU24LE 16777215))
 -- Ok 16777215
--- > runByteParser (leUint 3) (build1 (emitU24LE 65536))
+-- > run (leUint 3) (build1 (emitU24LE 65536))
 -- Ok 65536
 
 -- emitU32LE ↔ leU32
--- > runByteParser leU32 (build1 (emitU32LE 0))
+-- > run leU32 (build1 (emitU32LE 0))
 -- Ok 0
--- > runByteParser leU32 (build1 (emitU32LE 4294967295))
+-- > run leU32 (build1 (emitU32LE 4294967295))
 -- Ok 4294967295
--- > runByteParser leU32 (build1 (emitU32LE 1048576))
+-- > run leU32 (build1 (emitU32LE 1048576))
 -- Ok 1048576
 
 -- LE emits the reverse byte sequence of the matching BE emit:
 -- emitU16LE 0x0102 -> [2, 1]; emitU16BE 0x0102 -> [1, 2].
--- > runByteParser (takeBytes 2) (build1 (emitU16LE 0x0102))
+-- > run (takeBytes 2) (build1 (emitU16LE 0x0102))
 -- Ok (Bytes "0201")
--- > runByteParser (takeBytes 2) (build1 (emitU16BE 0x0102))
+-- > run (takeBytes 2) (build1 (emitU16BE 0x0102))
 -- Ok (Bytes "0102")
--- > runByteParser (takeBytes 4) (build1 (emitU32LE 0x01020304))
+-- > run (takeBytes 4) (build1 (emitU32LE 0x01020304))
 -- Ok (Bytes "04030201")
--- > runByteParser (takeBytes 4) (build1 (emitU32BE 0x01020304))
+-- > run (takeBytes 4) (build1 (emitU32BE 0x01020304))
 -- Ok (Bytes "01020304")
--- > runByteParser (takeBytes 8) (build1 (emitU64LE 0x0102030405060708))
+-- > run (takeBytes 8) (build1 (emitU64LE 0x0102030405060708))
 -- Ok (Bytes "0807060504030201")
--- > runByteParser (takeBytes 8) (build1 (emitU64BE 0x0102030405060708))
+-- > run (takeBytes 8) (build1 (emitU64BE 0x0102030405060708))
 -- Ok (Bytes "0102030405060708")
 
 -- emitU64BE ↔ beU64 and emitU64LE ↔ leU64, at values above `Int`'s range
--- > runByteParser beU64 (build1 (emitU64BE 0x9E3779B97F4A7C15))
+-- > run beU64 (build1 (emitU64BE 0x9E3779B97F4A7C15))
 -- Ok 11400714819323198485
--- > runByteParser leU64 (build1 (emitU64LE 0xFFFFFFFFFFFFFFFF))
+-- > run leU64 (build1 (emitU64LE 0xFFFFFFFFFFFFFFFF))
 -- Ok 18446744073709551615
--- > runByteParser leU64 (build1 (emitU64LE 0x8000000000000001))
+-- > run leU64 (build1 (emitU64LE 0x8000000000000001))
 -- Ok 9223372036854775809
 
 -- emitBytes ↔ takeBytes
--- > runByteParser (takeBytes 3) (build1 (emitBytes (fromArrayAssumeByteDomain [|10, 20, 30|])))
+-- > run (takeBytes 3) (build1 (emitBytes (fromArrayAssumeByteDomain [|10, 20, 30|])))
 -- Ok (Bytes "0a141e")
--- > runByteParser (takeBytes 0) (build1 (emitBytes (fromArrayAssumeByteDomain [||])))
+-- > run (takeBytes 0) (build1 (emitBytes (fromArrayAssumeByteDomain [||])))
 -- Ok (Bytes "")
--- > runByteParser (takeBytes 4) (build1 (emitBytes (fromArrayAssumeByteDomain [|0, 128, 255, 1|])))
+-- > run (takeBytes 4) (build1 (emitBytes (fromArrayAssumeByteDomain [|0, 128, 255, 1|])))
 -- Ok (Bytes "0080ff01")
 
 -- emitBeSint ↔ beSint  (1-byte)
--- > runByteParser (beSint 1) (build1 (emitBeSint 1 127))
+-- > run (beSint 1) (build1 (emitBeSint 1 127))
 -- Ok 127
--- > runByteParser (beSint 1) (build1 (emitBeSint 1 (-1)))
+-- > run (beSint 1) (build1 (emitBeSint 1 (-1)))
 -- Ok (-1)
--- > runByteParser (beSint 1) (build1 (emitBeSint 1 (-128)))
+-- > run (beSint 1) (build1 (emitBeSint 1 (-128)))
 -- Ok (-128)
--- > runByteParser (beSint 1) (build1 (emitBeSint 1 0))
+-- > run (beSint 1) (build1 (emitBeSint 1 0))
 -- Ok 0
 
 -- emitBeSint ↔ beSint  (2-byte)
--- > runByteParser (beSint 2) (build1 (emitBeSint 2 32767))
+-- > run (beSint 2) (build1 (emitBeSint 2 32767))
 -- Ok 32767
--- > runByteParser (beSint 2) (build1 (emitBeSint 2 (-32768)))
+-- > run (beSint 2) (build1 (emitBeSint 2 (-32768)))
 -- Ok (-32768)
--- > runByteParser (beSint 2) (build1 (emitBeSint 2 (-1)))
+-- > run (beSint 2) (build1 (emitBeSint 2 (-1)))
 -- Ok (-1)
 
 -- emitBeSint ↔ beSint  (8-byte, the Int bounds) and emitLeSint ↔ leSint (9-byte)
--- > runByteParser (beSint 8) (build1 (emitBeSint 8 (-4611686018427387904)))
+-- > run (beSint 8) (build1 (emitBeSint 8 (-4611686018427387904)))
 -- Ok (-4611686018427387904)
--- > runByteParser (beSint 8) (build1 (emitBeSint 8 (-1)))
+-- > run (beSint 8) (build1 (emitBeSint 8 (-1)))
 -- Ok (-1)
--- > runByteParser (beSint 8) (build1 (emitBeSint 8 4611686018427387903))
+-- > run (beSint 8) (build1 (emitBeSint 8 4611686018427387903))
 -- Ok 4611686018427387903
--- > runByteParser (leSint 9) (build1 (emitLeSint 9 (-2)))
+-- > run (leSint 9) (build1 (emitLeSint 9 (-2)))
 -- Ok (-2)
 
 -- emitBeSint ↔ beSint  (4-byte)
--- > runByteParser (beSint 4) (build1 (emitBeSint 4 2147483647))
+-- > run (beSint 4) (build1 (emitBeSint 4 2147483647))
 -- Ok 2147483647
--- > runByteParser (beSint 4) (build1 (emitBeSint 4 (-2147483648)))
+-- > run (beSint 4) (build1 (emitBeSint 4 (-2147483648)))
 -- Ok (-2147483648)
--- > runByteParser (beSint 4) (build1 (emitBeSint 4 (-1)))
+-- > run (beSint 4) (build1 (emitBeSint 4 (-1)))
 -- Ok (-1)
 
 -- emitBeUint ↔ beUint  (variable-width unsigned)
--- > runByteParser (beUint 1) (build1 (emitBeUint 1 0))
+-- > run (beUint 1) (build1 (emitBeUint 1 0))
 -- Ok 0
--- > runByteParser (beUint 1) (build1 (emitBeUint 1 255))
+-- > run (beUint 1) (build1 (emitBeUint 1 255))
 -- Ok 255
--- > runByteParser (beUint 2) (build1 (emitBeUint 2 256))
+-- > run (beUint 2) (build1 (emitBeUint 2 256))
 -- Ok 256
--- > runByteParser (beUint 3) (build1 (emitBeUint 3 65536))
+-- > run (beUint 3) (build1 (emitBeUint 3 65536))
 -- Ok 65536
--- > runByteParser (beUint 4) (build1 (emitBeUint 4 4294967295))
+-- > run (beUint 4) (build1 (emitBeUint 4 4294967295))
 -- Ok 4294967295
 
 -- emitLeSint ↔ leSint  (1-byte)
--- > runByteParser (leSint 1) (build1 (emitLeSint 1 127))
+-- > run (leSint 1) (build1 (emitLeSint 1 127))
 -- Ok 127
--- > runByteParser (leSint 1) (build1 (emitLeSint 1 (-1)))
+-- > run (leSint 1) (build1 (emitLeSint 1 (-1)))
 -- Ok (-1)
--- > runByteParser (leSint 1) (build1 (emitLeSint 1 (-128)))
+-- > run (leSint 1) (build1 (emitLeSint 1 (-128)))
 -- Ok (-128)
--- > runByteParser (leSint 1) (build1 (emitLeSint 1 0))
+-- > run (leSint 1) (build1 (emitLeSint 1 0))
 -- Ok 0
 
 -- emitLeSint ↔ leSint  (2-byte)
--- > runByteParser (leSint 2) (build1 (emitLeSint 2 32767))
+-- > run (leSint 2) (build1 (emitLeSint 2 32767))
 -- Ok 32767
--- > runByteParser (leSint 2) (build1 (emitLeSint 2 (-32768)))
+-- > run (leSint 2) (build1 (emitLeSint 2 (-32768)))
 -- Ok (-32768)
--- > runByteParser (leSint 2) (build1 (emitLeSint 2 (-1)))
+-- > run (leSint 2) (build1 (emitLeSint 2 (-1)))
 -- Ok (-1)
 
 -- emitLeSint ↔ leSint  (4-byte)
--- > runByteParser (leSint 4) (build1 (emitLeSint 4 2147483647))
+-- > run (leSint 4) (build1 (emitLeSint 4 2147483647))
 -- Ok 2147483647
--- > runByteParser (leSint 4) (build1 (emitLeSint 4 (-2147483648)))
+-- > run (leSint 4) (build1 (emitLeSint 4 (-2147483648)))
 -- Ok (-2147483648)
--- > runByteParser (leSint 4) (build1 (emitLeSint 4 (-1)))
+-- > run (leSint 4) (build1 (emitLeSint 4 (-1)))
 -- Ok (-1)
 
 -- emitLeUint ↔ leUint  (variable-width unsigned)
--- > runByteParser (leUint 1) (build1 (emitLeUint 1 0))
+-- > run (leUint 1) (build1 (emitLeUint 1 0))
 -- Ok 0
--- > runByteParser (leUint 1) (build1 (emitLeUint 1 255))
+-- > run (leUint 1) (build1 (emitLeUint 1 255))
 -- Ok 255
--- > runByteParser (leUint 2) (build1 (emitLeUint 2 256))
+-- > run (leUint 2) (build1 (emitLeUint 2 256))
 -- Ok 256
--- > runByteParser (leUint 3) (build1 (emitLeUint 3 65536))
+-- > run (leUint 3) (build1 (emitLeUint 3 65536))
 -- Ok 65536
--- > runByteParser (leUint 4) (build1 (emitLeUint 4 4294967295))
+-- > run (leUint 4) (build1 (emitLeUint 4 4294967295))
 -- Ok 4294967295
 
 -- ---------------------------------------------------------------------------
@@ -497,14 +497,14 @@ build1 f =
 -- emitU16LE → leU16 recovers the original value.
 prop "emitU16LE/leU16 round-trip" (v : Int) =
   let w = U16.truncate v
-  match runByteParser leU16 (build1 (emitU16LE w))
+  match run leU16 (build1 (emitU16LE w))
     Ok got => got == w
     Err _ => False
 
 -- emitU32LE → leU32 recovers the original value.
 prop "emitU32LE/leU32 round-trip" (v : Int) =
   let w = U32.truncate v
-  match runByteParser leU32 (build1 (emitU32LE w))
+  match run leU32 (build1 (emitU32LE w))
     Ok got => got == w
     Err _ => False
 
@@ -512,13 +512,13 @@ prop "emitU32LE/leU32 round-trip" (v : Int) =
 -- spans all 64 bits: `v` and a shifted copy of it fill both halves.
 prop "emitU64LE/leU64 round-trip" (v : Int) =
   let w = U64.bitXor (U64.truncate v) (U64.shiftLeft (U64.truncate v) 33)
-  match runByteParser leU64 (build1 (emitU64LE w))
+  match run leU64 (build1 (emitU64LE w))
     Ok got => got == w
     Err _ => False
 
 prop "emitU64BE/beU64 round-trip" (v : Int) =
   let w = U64.bitXor (U64.truncate v) (U64.shiftLeft (U64.truncate v) 33)
-  match runByteParser beU64 (build1 (emitU64BE w))
+  match run beU64 (build1 (emitU64BE w))
     Ok got => got == w
     Err _ => False
 
@@ -526,7 +526,7 @@ prop "emitU64BE/beU64 round-trip" (v : Int) =
 -- two's-complement range.
 prop "emitLeSint 2/leSint 2 round-trip" (v : Int) =
   let w = bitAnd v 65535 - 32768
-  match runByteParser (leSint 2) (build1 (emitLeSint 2 w))
+  match run (leSint 2) (build1 (emitLeSint 2 w))
     Ok got => got == w
     Err _ => False
 
@@ -535,10 +535,10 @@ prop "emitLeSint 2/leSint 2 round-trip" (v : Int) =
 -- reproduces the original value (16-bit width).
 prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
   let w = U16.truncate v
-  match runByteParser (takeBytes 2) (build1 (emitU16BE w))
+  match run (takeBytes 2) (build1 (emitU16BE w))
     Err _ => False
     Ok bytes =>
       let reversed = fromArrayAssumeByteDomain (arrayReverse (toArray bytes))
-      match runByteParser leU16 reversed
+      match run leU16 reversed
         Ok got => got == w
         Err _ => False

@@ -58,7 +58,7 @@
 
 import array.{sliceClamped}
 import list.{reverse}
-import map.{Map(..), get, has, insertWith, set}
+import map.{Map(..), get, has, insertWith, insert}
 import string.{
   lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, replaceAll,
   trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii, isDigit
@@ -1033,7 +1033,7 @@ repeatReason headers entries = orElseWith (orElseWith (repeatedTable
 -- Each key with the line that defines it.
 keyLines : List Entry -> Map String Int -> Map String Int
 keyLines [] seen = seen
-keyLines ((ln, name, _) :: rest) seen = keyLines rest (set name ln seen)
+keyLines ((ln, name, _) :: rest) seen = keyLines rest (insert name ln seen)
 
 -- A header whose table, or a table that holds it, is also written as a key:
 -- `a = 1` with `[a]`, or with `[a.b]`, which makes `a` a table too.
@@ -1063,7 +1063,7 @@ firstRepeat : List Entry -> Map String Int -> Option String
 firstRepeat [] _ = None
 firstRepeat ((ln, name, _) :: rest) seen = match get name seen
   Some first => Some (keyTwice name ln first)
-  None => firstRepeat rest (set name ln seen)
+  None => firstRepeat rest (insert name ln seen)
 
 -- `tables` and `arrays` map the names opened so far with `[…]` and with
 -- `[[…]]` to the line of their first opening.  The top-level table (`[ ]`) is
@@ -1077,14 +1077,14 @@ repeatedTable ((HTable ln name) :: rest) tables arrays = match get name arrays
   Some first => Some (tableAndArray name ln first)
   None => match get name tables
     Some first => Some (tableTwice name (enclosingArray name arrays) ln first)
-    None => repeatedTable rest (set name ln tables) arrays
+    None => repeatedTable rest (insert name ln tables) arrays
 repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
   match get name tables
     Some first => Some (tableAndArray name ln first)
     None => repeatedTable rest tables (if has name arrays then
       arrays
     else
-      set name ln arrays)
+      insert name ln arrays)
 
 -- The array of tables whose element holds the table `name`: the shortest run
 -- of its leading segments that `[[…]]` opens.

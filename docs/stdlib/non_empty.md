@@ -1,4 +1,4 @@
-# nonempty
+# non_empty
 
 A list with at least one element.
 
@@ -7,7 +7,7 @@ makes `head`, `maximum`, and `minimum` total: they return the element
 itself rather than an `Option`. Build one with `singleton`, `fromList`,
 or the `NonEmpty` constructor.
 
-Import the module by name, `import nonempty`, and call `nonempty.head`
+Import the module by name, `import non_empty`, and call `non_empty.head`
 and the rest qualified, since the names overlap with `list`'s.
 
 ## `NonEmpty`

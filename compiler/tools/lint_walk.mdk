@@ -86,9 +86,9 @@ import support.util.{
   endsWith,
   dedup,
 }
-import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, nub, nubBy}
+import list.{take, drop, indexed, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
@@ -849,7 +849,7 @@ projectActiveWith declares only disable r =
 -- above it, so a run never indexes the working directory it happens to start
 -- in.
 projectRootsOf : String -> List String -> <IO> List String
-projectRootsOf sdir paths = nub (map (projectRootOfPath sdir) paths)
+projectRootsOf sdir paths = unique (map (projectRootOfPath sdir) paths)
 
 projectRootOfPath : String -> String -> <IO> String
 projectRootOfPath sdir path =
@@ -866,7 +866,7 @@ packageFaultsIn sdir paths =
   let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
   flatMap
     (rp => packageFaultOf sdir (snd rp))
-    (nubBy (a b => fst a == fst b) byRoot)
+    (uniqueBy (a b => fst a == fst b) byRoot)
 
 packageFaultOf : String -> String -> <IO> List StdlibIndexError
 packageFaultOf sdir path =
@@ -964,7 +964,7 @@ buildProjectIndexResultRootsIn sdir shardDir roots =
   let depRoots =
     filterList
       (d => not (contains d roots))
-      (nub (flatMap (rd => map snd (snd rd)) deps))
+      (unique (flatMap (rd => map snd (snd rd)) deps))
   let perRoot = map projectRowsOf roots
   let perDep = map projectRowsOf depRoots
   map
@@ -1772,7 +1772,7 @@ dirTableFill : HashMap String (List Directive) ->
   Unit
 dirTableFill _ [] = ()
 dirTableFill m ((p, ds) :: rest) =
-  let _ = if has p m then () else setInPlace p ds m
+  let _ = if has p m then () else insertInPlace p ds m
   dirTableFill m rest
 
 fileDirectivesOf : (String, String) -> (String, List Directive)

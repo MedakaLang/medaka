@@ -5,7 +5,7 @@ import test.{
   Expectation, expectAll, expectEqual, expectTrue, expectNotEqual,
   expectTextContainsAll, labelFail, fail
 }
-import json.{Json, parse, stringify, get, asArray, asString, asInt}
+import json.{Json, parse, render, get, asArray, asString, asInt}
 import string.{contains, endsWith, lines, replaceAll, unlines}
 
 withFixtures : List (String, String) ->
@@ -102,9 +102,9 @@ gradeReport expectedCode expected (Ok (code, report)) =
       (row => (field "engine" row, field "name" row, field "status" row))
       (propertyReports report)
   expectAll [
-    labelFail (stringify report) (expectEqual expectedCode code),
+    labelFail (render report) (expectEqual expectedCode code),
     labelFail
-      (stringify report)
+      (render report)
       (expectEqual
         (map
           ((engine, name, status) => (Some engine, Some name, Some status))
@@ -2340,7 +2340,7 @@ test "a failing property prints its witness as debug prints the value on every e
       Err message => fail message
       Ok (code, report) =>
         expectAll
-          ([labelFail (stringify report) (expectEqual 1 code)]
+          ([labelFail (render report) (expectEqual 1 code)]
             ++ flatMap
               (engine =>
                 gradeNegativeFloat report engine

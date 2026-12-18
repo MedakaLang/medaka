@@ -15,7 +15,7 @@
    a matching `check*` predicate, so a caller can test a limit without
    building a request that reaches it. -}
 
-import bytebuilder.{Builder, emitBytes, buildBytes, newBuilder}
+import byte_builder.{Builder, emitBytes, buildBytes, new}
 import bytes as B
 import bytes.{
   Bytes,
@@ -38,52 +38,52 @@ import u8 as U8
 
 {- | The ceiling on one raw request, request line and framing bytes included.
 
-   > maxHttpRequestBytes
+   > maxRequestBytes
    6291456 -}
 export
-maxHttpRequestBytes : Int
-maxHttpRequestBytes = 6291456
+maxRequestBytes : Int
+maxRequestBytes = 6291456
 
 -- | The ceiling on the combined header and trailer sections of one request or
 -- response.
 export
-maxHttpHeaderBytes : Int
-maxHttpHeaderBytes = 65536
+maxHeaderBytes : Int
+maxHeaderBytes = 65536
 
 -- | The ceiling on one decoded body, after chunked transfer coding is removed.
 export
-maxHttpBodyBytes : Int
-maxHttpBodyBytes = 5242880
+maxBodyBytes : Int
+maxBodyBytes = 5242880
 
 -- | The ceiling on one request line.
 export
-maxHttpRequestLineBytes : Int
-maxHttpRequestLineBytes = 8192
+maxRequestLineBytes : Int
+maxRequestLineBytes = 8192
 
 -- | The ceiling on one response status line.
 export
-maxHttpResponseStatusLineBytes : Int
-maxHttpResponseStatusLineBytes = 8192
+maxResponseStatusLineBytes : Int
+maxResponseStatusLineBytes = 8192
 
 -- | The ceiling on one response chunk's declared size.
 export
-maxHttpResponseChunkBytes : Int
-maxHttpResponseChunkBytes = 1048576
+maxResponseChunkBytes : Int
+maxResponseChunkBytes = 1048576
 
 -- | The ceiling on the number of header fields in one request or response.
 export
-maxHttpHeaderFields : Int
-maxHttpHeaderFields = 100
+maxHeaderFields : Int
+maxHeaderFields = 100
 
 -- | The ceiling on the number of trailer fields in one request.
 export
-maxHttpTrailerFields : Int
-maxHttpTrailerFields = 32
+maxTrailerFields : Int
+maxTrailerFields = 32
 
 -- | The ceiling on the number of chunks in one chunked body.
 export
-maxHttpChunks : Int
-maxHttpChunks = 65536
+maxChunks : Int
+maxChunks = 65536
 
 -- | The ceiling on a body decoded as JSON by `decodeRequestBody`.
 export
@@ -100,96 +100,96 @@ export
 maxRawBodyBytes : Int
 maxRawBodyBytes = 5242880
 
-{- | `Ok` when `size` is within `maxHttpRequestBytes`, `Err` with the
+{- | `Ok` when `size` is within `maxRequestBytes`, `Err` with the
    diagnostic the framer reports otherwise.
 
-   > isOk (checkHttpRequestBytes maxHttpRequestBytes)
+   > isOk (checkRequestBytes maxRequestBytes)
    True -}
 export
-checkHttpRequestBytes : Int -> Result String Unit
-checkHttpRequestBytes size =
-  if size > maxHttpRequestBytes then
+checkRequestBytes : Int -> Result String Unit
+checkRequestBytes size =
+  if size > maxRequestBytes then
     Err "http: request exceeds 6291456-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxHttpHeaderBytes`, `Err` with the
+-- | `Ok` when `size` is within `maxHeaderBytes`, `Err` with the
 -- diagnostic the framer reports otherwise.
 export
-checkHttpHeaderBytes : Int -> Result String Unit
-checkHttpHeaderBytes size =
-  if size > maxHttpHeaderBytes then
+checkHeaderBytes : Int -> Result String Unit
+checkHeaderBytes size =
+  if size > maxHeaderBytes then
     Err
       "http: combined header and trailer section exceeds 65536-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxHttpBodyBytes`, `Err` with the diagnostic
+-- | `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
 -- the framer reports otherwise.
 export
-checkHttpBodyBytes : Int -> Result String Unit
-checkHttpBodyBytes size =
-  if size > maxHttpBodyBytes then
+checkBodyBytes : Int -> Result String Unit
+checkBodyBytes size =
+  if size > maxBodyBytes then
     Err "http: decoded body exceeds 5242880-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxHttpRequestLineBytes`, `Err` with the
+-- | `Ok` when `size` is within `maxRequestLineBytes`, `Err` with the
 -- diagnostic the framer reports otherwise.
 export
-checkHttpRequestLineBytes : Int -> Result String Unit
-checkHttpRequestLineBytes size =
-  if size > maxHttpRequestLineBytes then
+checkRequestLineBytes : Int -> Result String Unit
+checkRequestLineBytes size =
+  if size > maxRequestLineBytes then
     Err "http: request line exceeds 8192-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxHttpResponseStatusLineBytes`, `Err` with
+-- | `Ok` when `size` is within `maxResponseStatusLineBytes`, `Err` with
 -- the diagnostic the framer reports otherwise.
 export
-checkHttpResponseStatusLineBytes : Int -> Result String Unit
-checkHttpResponseStatusLineBytes size =
-  if size > maxHttpResponseStatusLineBytes then
+checkResponseStatusLineBytes : Int -> Result String Unit
+checkResponseStatusLineBytes size =
+  if size > maxResponseStatusLineBytes then
     Err "http: status line exceeds 8192-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxHttpResponseChunkBytes`, `Err` with the
+-- | `Ok` when `size` is within `maxResponseChunkBytes`, `Err` with the
 -- diagnostic the framer reports otherwise.
 export
-checkHttpResponseChunkBytes : Int -> Result String Unit
-checkHttpResponseChunkBytes size =
-  if size > maxHttpResponseChunkBytes then
+checkResponseChunkBytes : Int -> Result String Unit
+checkResponseChunkBytes size =
+  if size > maxResponseChunkBytes then
     Err "http: chunk size exceeds 1048576-byte resource limit"
   else
     Ok ()
 
--- | `Ok` when `count` is within `maxHttpHeaderFields`, `Err` with the
+-- | `Ok` when `count` is within `maxHeaderFields`, `Err` with the
 -- diagnostic the framer reports otherwise.
 export
-checkHttpHeaderFields : Int -> Result String Unit
-checkHttpHeaderFields count =
-  if count > maxHttpHeaderFields then
+checkHeaderFields : Int -> Result String Unit
+checkHeaderFields count =
+  if count > maxHeaderFields then
     Err "http: header field count exceeds 100 resource limit"
   else
     Ok ()
 
--- | `Ok` when `count` is within `maxHttpTrailerFields`, `Err` with the
+-- | `Ok` when `count` is within `maxTrailerFields`, `Err` with the
 -- diagnostic the framer reports otherwise.
 export
-checkHttpTrailerFields : Int -> Result String Unit
-checkHttpTrailerFields count =
-  if count > maxHttpTrailerFields then
+checkTrailerFields : Int -> Result String Unit
+checkTrailerFields count =
+  if count > maxTrailerFields then
     Err "http: trailer field count exceeds 32 resource limit"
   else
     Ok ()
 
--- | `Ok` when `count` is within `maxHttpChunks`, `Err` with the diagnostic
+-- | `Ok` when `count` is within `maxChunks`, `Err` with the diagnostic
 -- the framer reports otherwise.
 export
-checkHttpChunks : Int -> Result String Unit
-checkHttpChunks count =
-  if count > maxHttpChunks then
+checkChunks : Int -> Result String Unit
+checkChunks count =
+  if count > maxChunks then
     Err "http: chunk count exceeds 65536 resource limit"
   else
     Ok ()
@@ -243,39 +243,37 @@ data HeaderBlock = HeaderBlock (List Header) Int Int
 data BodyMode = NoBody | FixedBody Int | ChunkedBody | UntilCloseBody
 data ParsedBody = ParsedBody Bytes (List Header) Int
 
--- | Why framing failed. `HttpMalformed` is a message the grammar rejects;
--- `HttpResourceExcess` is one that exceeds a `max*` ceiling. A server answers
+-- | Why framing failed. `Malformed` is a message the grammar rejects;
+-- `ResourceExcess` is one that exceeds a `max*` ceiling. A server answers
 -- the first with 400 and the second with 413. Both carry the diagnostic.
-public export data HttpParseFailure =
-  | HttpMalformed String
-  | HttpResourceExcess String
+public export data ParseFailure = Malformed String | ResourceExcess String
 
 -- Outcome of framing a byte buffer that may still be growing. `Incomplete`
 -- carries the diagnostic the one-shot parser reports for the same input, so a
 -- buffer that a stream could still complete stays distinguishable from one
 -- that no further byte can rescue without changing any existing message.
-data FrameError = Incomplete String | Fatal HttpParseFailure
+data FrameError = Incomplete String | Fatal ParseFailure
 
-settle : Result FrameError a -> Result HttpParseFailure a
+settle : Result FrameError a -> Result ParseFailure a
 settle (Ok value) = Ok value
-settle (Err (Incomplete message)) = Err (HttpMalformed message)
+settle (Err (Incomplete message)) = Err (Malformed message)
 settle (Err (Fatal failure)) = Err failure
 
 malformed : String -> Result FrameError a
-malformed message = Err (Fatal (HttpMalformed message))
+malformed message = Err (Fatal (Malformed message))
 
 incomplete : String -> Result FrameError a
 incomplete message = Err (Incomplete message)
 
 resourceExcess : Result String Unit -> Result FrameError Unit
 resourceExcess (Ok ()) = Ok ()
-resourceExcess (Err message) = Err (Fatal (HttpResourceExcess message))
+resourceExcess (Err message) = Err (Fatal (ResourceExcess message))
 
 -- | The diagnostic a framing failure carries, whichever class it is.
 export
-httpParseFailureMessage : HttpParseFailure -> String
-httpParseFailureMessage (HttpMalformed message) = message
-httpParseFailureMessage (HttpResourceExcess message) = message
+parseFailureMessage : ParseFailure -> String
+parseFailureMessage (Malformed message) = message
+parseFailureMessage (ResourceExcess message) = message
 
 -- | The field's name, in lowercase ASCII.
 export
@@ -477,9 +475,7 @@ findCrlfChecked label input avail start pos0 limit = go pos0
   where
     go pos =
       if pos - start > limit then
-        Err
-          (Fatal
-            (HttpResourceExcess "http: \{label} exceeds its resource limit"))
+        Err (Fatal (ResourceExcess "http: \{label} exceeds its resource limit"))
       else if pos >= avail then
         incomplete "http: truncated \{label}; expected CRLF"
       else if byteAt input pos == 10 then
@@ -506,8 +502,8 @@ parseRequestLine input avail start cursor = do
     avail
     start
     cursor
-    maxHttpRequestLineBytes
-  () <- resourceExcess (checkHttpRequestLineBytes (end - start))
+    maxRequestLineBytes
+  () <- resourceExcess (checkRequestLineBytes (end - start))
   firstSpace <- match elemIndexWithin start end 32 input
     None =>
       malformed
@@ -595,9 +591,9 @@ forbiddenTrailer (Header name _) =
 checkFieldCount : Bool -> Int -> Result FrameError Unit
 checkFieldCount trailer count =
   if trailer then
-    resourceExcess (checkHttpTrailerFields count)
+    resourceExcess (checkTrailerFields count)
   else
-    resourceExcess (checkHttpHeaderFields count)
+    resourceExcess (checkHeaderFields count)
 
 -- One field line of a header or trailer section. `FieldDone` reports the
 -- index past the section's blank line and the section's accumulated byte count.
@@ -623,10 +619,10 @@ fieldStep input avail pos cursor sectionStart priorBytes count trailer = do
     avail
     pos
     cursor
-    maxHttpHeaderBytes
+    maxHeaderBytes
   let next = end + 2
   let totalBytes = priorBytes + next - sectionStart
-  () <- resourceExcess (checkHttpHeaderBytes totalBytes)
+  () <- resourceExcess (checkHeaderBytes totalBytes)
   if end == pos then
     Ok (FieldDone next totalBytes)
   else do
@@ -662,7 +658,7 @@ parseFieldsChecked inp pos0 secBeg prior n0 trailer acc0 = go pos0 n0 acc0
    not appear in a trailer (`Content-Length`, `Transfer-Encoding`,
    `Trailer`, `Host`, `Connection`) are rejected. -}
 export
-parseFields : Bytes -> Int -> Bool -> Result HttpParseFailure (List Header, Int)
+parseFields : Bytes -> Int -> Bool -> Result ParseFailure (List Header, Int)
 parseFields input pos trailer =
   map
     ((HeaderBlock fields next _) => (fields, next))
@@ -715,7 +711,7 @@ parseContentLength value =
     malformed "http: empty Content-Length"
   else do
     size <- parseDecimalGo value 0 0
-    () <- resourceExcess (checkHttpBodyBytes size)
+    () <- resourceExcess (checkBodyBytes size)
     Ok size
 
 selectBodyMode : List Header -> Result FrameError BodyMode
@@ -975,11 +971,10 @@ parseHexSizeGo input pos0 end acc0 = go pos0 acc0
       else match hexDigit (byteAt input pos)
         None => malformed "http: invalid chunk size"
         Some digit =>
-          if acc > (maxHttpBodyBytes - digit) / 16 then
+          if acc > (maxBodyBytes - digit) / 16 then
             Err
               (Fatal
-                (HttpResourceExcess
-                  "http: chunk size exceeds decoded body limit"))
+                (ResourceExcess "http: chunk size exceeds decoded body limit"))
           else
             go (pos + 1) (acc * 16 + digit)
 
@@ -1099,11 +1094,11 @@ parseChunkedChecked inp pos0 hdrBytes out total0 count0 = go pos0 total0 count0
    Chunk size, chunk count, decoded body size, trailer count, and trailer
    section size are each checked against their `max*` ceiling. -}
 export
-parseChunked : Bytes -> Int -> Result HttpParseFailure (Bytes, List Header, Int)
+parseChunked : Bytes -> Int -> Result ParseFailure (Bytes, List Header, Int)
 parseChunked input pos =
   map
     ((ParsedBody body trailers next) => (body, trailers, next))
-    (settle (parseChunkedChecked input pos 0 (newBuilder ()) 0 0))
+    (settle (parseChunkedChecked input pos 0 (new ()) 0 0))
 
 -- The head of one chunk: either the terminating zero-size chunk, whose data
 -- position starts the trailer section, or a data chunk of that size.
@@ -1126,18 +1121,17 @@ chunkHeadStep input avail pos cursor total count = do
     avail
     pos
     cursor
-    maxHttpHeaderBytes
+    maxHeaderBytes
   size <- parseChunkSize input pos lineEnd
   let dataPos = lineEnd + 2
   if size == 0 then
     Ok (ChunkEnd dataPos)
   else do
-    () <- resourceExcess (checkHttpChunks (count + 1))
-    if size > maxHttpBodyBytes - total then
+    () <- resourceExcess (checkChunks (count + 1))
+    if size > maxBodyBytes - total then
       Err
         (Fatal
-          (HttpResourceExcess
-            "http: decoded chunked body exceeds resource limit"))
+          (ResourceExcess "http: decoded chunked body exceeds resource limit"))
     else
       Ok (ChunkBody dataPos size)
 
@@ -1166,7 +1160,7 @@ parseBody (FixedBody size) input pos _ = do
   (body, finalPos) <- readSliceAt input pos size
   Ok (ParsedBody body [] finalPos)
 parseBody ChunkedBody input pos headerBytes =
-  parseChunkedChecked input pos headerBytes (newBuilder ()) 0 0
+  parseChunkedChecked input pos headerBytes (new ()) 0 0
 parseBody UntilCloseBody input pos _ =
   Ok (ParsedBody (slice input pos (B.length input)) [] (B.length input))
 
@@ -1214,7 +1208,7 @@ data ScanPhase =
 -- depends on whether the scan was resumed.
 data ScanOutcome =
   | ScanSuspend String ScanPhase
-  | ScanFatal HttpParseFailure
+  | ScanFatal ParseFailure
   | ScanFramed FrameSpan
 
 -- Where an interrupted CRLF search resumes. A search only ever runs out of
@@ -1360,7 +1354,7 @@ frameRequestAt input start = do
 
 parseWholeBuffer : Bytes -> Result FrameError Request
 parseWholeBuffer input = do
-  () <- resourceExcess (checkHttpRequestBytes (B.length input))
+  () <- resourceExcess (checkRequestBytes (B.length input))
   (FramedRequest request mode finalPos) <- frameRequestAt input 0
   if finalPos /= B.length input then
     malformed (trailingMessage mode)
@@ -1370,49 +1364,46 @@ parseWholeBuffer input = do
 -- | The request framed by a buffer that holds exactly one complete request,
 -- or the failure with its class. Bytes after the request are an error.
 export
-parseRequestClassified : Bytes -> Result HttpParseFailure Request
+parseRequestClassified : Bytes -> Result ParseFailure Request
 parseRequestClassified input = settle (parseWholeBuffer input)
 
 -- # Incremental framing
 
--- | The verdict of a scan. `HttpNeedMore` means more bytes could still
--- complete the request. `HttpFramedAt n` means a complete request ends at
--- that offset, where the next one begins. `HttpFrameFailed` means no further byte
+-- | The verdict of a scan. `NeedMore` means more bytes could still
+-- complete the request. `FramedAt n` means a complete request ends at
+-- that offset, where the next one begins. `FrameFailed` means no further byte
 -- can help.
-public export data HttpFrame =
-  | HttpNeedMore
-  | HttpFramedAt Int
-  | HttpFrameFailed HttpParseFailure
+public export data Frame = NeedMore | FramedAt Int | FrameFailed ParseFailure
 
-requestBytesVerdict : Int -> HttpFrame -> HttpFrame
-requestBytesVerdict size framed = match checkHttpRequestBytes size
+requestBytesVerdict : Int -> Frame -> Frame
+requestBytesVerdict size framed = match checkRequestBytes size
   Ok () => framed
-  Err message => HttpFrameFailed (HttpResourceExcess message)
+  Err message => FrameFailed (ResourceExcess message)
 
 {- | The progress of a scan over a buffer that is still growing.
 
-   Begin with `httpScanStart`, pass the state to `scanRequestBoundaryFrom`
+   Begin with `scanStart`, pass the state to `scanRequestBoundaryFrom`
    or `scanRequestBoundaryWithin` with the same `start` and a buffer that
    has only grown at its end, and keep the returned state for the next read.
    A state describes one buffer prefix: for a different buffer, a different
-   `start`, or the next request, begin again from `httpScanStart`. Starting
+   `start`, or the next request, begin again from `scanStart`. Starting
    over reaches the same verdict as resuming; it only rescans. -}
-export data HttpScan = HttpScan ScanPhase
+export data Scan = Scan ScanPhase
 
 -- | A scan that has read nothing.
 export
-httpScanStart : HttpScan
-httpScanStart = HttpScan (PhaseLine 0)
+scanStart : Scan
+scanStart = Scan (PhaseLine 0)
 
 {- | Whether the scan is still inside the request line or the header fields.
 
    `False` once the blank line ending the header section has been read,
    including for a scan that has framed a whole request. -}
 export
-httpScanInHeaders : HttpScan -> Bool
-httpScanInHeaders (HttpScan (PhaseLine _)) = True
-httpScanInHeaders (HttpScan (PhaseFields _ _ _ _ _)) = True
-httpScanInHeaders (HttpScan (PhaseBody _ _)) = False
+scanInHeaders : Scan -> Bool
+scanInHeaders (Scan (PhaseLine _)) = True
+scanInHeaders (Scan (PhaseFields _ _ _ _ _)) = True
+scanInHeaders (Scan (PhaseBody _ _)) = False
 
 {- | How many bytes beyond the first `avail` the request still needs, or
    `None` when that is not yet known.
@@ -1422,18 +1413,18 @@ httpScanInHeaders (HttpScan (PhaseBody _ _)) = False
    header section, and for a chunked body, which declares its length one
    chunk at a time, the answer is `None`. -}
 export
-httpScanBodyRemaining : HttpScan -> Int -> Option Int
-httpScanBodyRemaining (HttpScan (PhaseBody _ (BodyUntil finalPos))) avail =
+scanBodyRemaining : Scan -> Int -> Option Int
+scanBodyRemaining (Scan (PhaseBody _ (BodyUntil finalPos))) avail =
   Some (max 0 (finalPos - avail))
-httpScanBodyRemaining _ _ = None
+scanBodyRemaining _ _ = None
 
-scanVerdict : Int -> Int -> HttpScan -> ScanOutcome -> (HttpFrame, HttpScan)
+scanVerdict : Int -> Int -> Scan -> ScanOutcome -> (Frame, Scan)
 scanVerdict _ start scanned (ScanFramed (FrameSpan _ finalPos)) =
-  (requestBytesVerdict (finalPos - start) (HttpFramedAt finalPos), scanned)
-scanVerdict _ _ scanned (ScanFatal failure) = (HttpFrameFailed failure, scanned)
+  (requestBytesVerdict (finalPos - start) (FramedAt finalPos), scanned)
+scanVerdict _ _ scanned (ScanFatal failure) = (FrameFailed failure, scanned)
 scanVerdict avail start _ (ScanSuspend _ phase) = (
-  requestBytesVerdict (avail - start) HttpNeedMore,
-  HttpScan phase,
+  requestBytesVerdict (avail - start) NeedMore,
+  Scan phase,
 )
 
 {- | The end of the first complete request at or after `start` within the
@@ -1442,21 +1433,17 @@ scanVerdict avail start _ (ScanSuspend _ phase) = (
 
    Bytes at or past `avail` are never read, so a caller can scan a buffer
    that is only partly filled. A pending request already larger than
-   `maxHttpRequestBytes` is reported as `HttpFrameFailed` rather than
-   `HttpNeedMore`. An `avail` outside the buffer, or a `start` outside
-   `[0, avail]`, fails as `HttpMalformed` and leaves the state unchanged.
+   `maxRequestBytes` is reported as `FrameFailed` rather than
+   `NeedMore`. An `avail` outside the buffer, or a `start` outside
+   `[0, avail]`, fails as `Malformed` and leaves the state unchanged.
    A resumed scan costs time proportional to the bytes that arrived since the
    state was produced.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.builderParts` hands out, and it is read in place: nothing the
+   `byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
    scan keeps refers to it. -}
 export
-scanRequestBoundaryWithin : MutBytes ->
-  Int ->
-  Int ->
-  HttpScan ->
-  (HttpFrame, HttpScan)
+scanRequestBoundaryWithin : MutBytes -> Int -> Int -> Scan -> (Frame, Scan)
 scanRequestBoundaryWithin input avail start scan =
   scanWithin (liveView input) avail start scan
 
@@ -1466,45 +1453,45 @@ scanRequestBoundaryWithin input avail start scan =
 liveView : MutBytes -> Bytes
 liveView input = adoptByteBlockUnsafe (MB.lendByteBlockUnsafe input)
 
-scanWithin : Bytes -> Int -> Int -> HttpScan -> (HttpFrame, HttpScan)
-scanWithin input avail start (HttpScan phase) =
+scanWithin : Bytes -> Int -> Int -> Scan -> (Frame, Scan)
+scanWithin input avail start (Scan phase) =
   -- A refused buffer leaves the scan where it was: the bytes it rejected were
   -- never accepted, so a later read must not skip over them.
-  let unchanged = HttpScan phase
+  let unchanged = Scan phase
   if avail < 0 || avail > B.length input then
     (
-      HttpFrameFailed (HttpMalformed "http: scan length outside buffer"),
+      FrameFailed (Malformed "http: scan length outside buffer"),
       unchanged,
     )
   else if start < 0 || start > avail then
     (
-      HttpFrameFailed (HttpMalformed "http: scan offset outside buffer"),
+      FrameFailed (Malformed "http: scan offset outside buffer"),
       unchanged,
     )
   else
-    scanVerdict avail start (HttpScan phase) (scanFrom input avail start phase)
+    scanVerdict avail start (Scan phase) (scanFrom input avail start phase)
 
 -- | `scanRequestBoundaryWithin` over every byte of `input`.
 export
-scanRequestBoundaryFrom : Bytes -> Int -> HttpScan -> (HttpFrame, HttpScan)
+scanRequestBoundaryFrom : Bytes -> Int -> Scan -> (Frame, Scan)
 scanRequestBoundaryFrom input start scan =
   scanWithin input (B.length input) start scan
 
--- | The verdict of `scanRequestBoundaryFrom` started from `httpScanStart`,
+-- | The verdict of `scanRequestBoundaryFrom` started from `scanStart`,
 -- without the state.
 export
-scanRequestBoundary : Bytes -> Int -> HttpFrame
+scanRequestBoundary : Bytes -> Int -> Frame
 scanRequestBoundary input start =
-  fst (scanRequestBoundaryFrom input start httpScanStart)
+  fst (scanRequestBoundaryFrom input start scanStart)
 
 -- | The request framed by `input[start, end)`, parsed as
 -- `parseRequestClassified` parses a copy of that slice on its own. Bounds
--- outside the buffer fail as `HttpMalformed`.
+-- outside the buffer fail as `Malformed`.
 export
-parseRequestAt : MutBytes -> Int -> Int -> Result HttpParseFailure Request
+parseRequestAt : MutBytes -> Int -> Int -> Result ParseFailure Request
 parseRequestAt input start end =
   if start < 0 || end < start || end > MB.length input then
-    Err (HttpMalformed "http: request frame bounds outside buffer")
+    Err (Malformed "http: request frame bounds outside buffer")
   else
     parseRequestClassified (slice (liveView input) start end)
 
@@ -1514,7 +1501,7 @@ export
 parseRequest : Bytes -> Result String Request
 parseRequest input = match parseRequestClassified input
   Ok request => Ok request
-  Err failure => Err (httpParseFailureMessage failure)
+  Err failure => Err (parseFailureMessage failure)
 
 -- # Response parsing
 
@@ -1564,11 +1551,11 @@ data ResponseFieldStep =
   | ResponseFieldMore Header Int
 
 responseMalformed : String -> Result FrameError a
-responseMalformed message = Err (Fatal (HttpMalformed message))
+responseMalformed message = Err (Fatal (Malformed message))
 
 responseResourceExcess : Result String Unit -> Result FrameError Unit
 responseResourceExcess (Ok ()) = Ok ()
-responseResourceExcess (Err message) = Err (Fatal (HttpResourceExcess message))
+responseResourceExcess (Err message) = Err (Fatal (ResourceExcess message))
 
 responseFindCrlf : String -> Bytes -> Int -> Int -> Int -> Result FrameError Int
 responseFindCrlf label input avail start limit =
@@ -1585,9 +1572,7 @@ responseFindCrlfGo label input avail start pos0 limit = go pos0
   where
     go pos =
       if pos - start > limit then
-        Err
-          (Fatal
-            (HttpResourceExcess "http: \{label} exceeds its resource limit"))
+        Err (Fatal (ResourceExcess "http: \{label} exceeds its resource limit"))
       else if pos >= avail then
         responseMalformed "http: truncated \{label}; expected CRLF"
       else if byteAt input pos == 10 then
@@ -1617,13 +1602,8 @@ responseParseDecimalGo value i acc =
 
 responseParseStatusLine : Bytes -> Int -> Result FrameError ResponseStatusLine
 responseParseStatusLine input avail = do
-  end <- responseFindCrlf
-    "status line"
-    input
-    avail
-    0
-    maxHttpResponseStatusLineBytes
-  () <- responseResourceExcess (checkHttpResponseStatusLineBytes end)
+  end <- responseFindCrlf "status line" input avail 0 maxResponseStatusLineBytes
+  () <- responseResourceExcess (checkResponseStatusLineBytes end)
   firstSpace <- match findByte input 0 end 32
     None =>
       responseMalformed
@@ -1683,21 +1663,20 @@ responseFieldStep : Bytes ->
   Int ->
   Result FrameError ResponseFieldStep
 responseFieldStep input avail pos sectionStart priorBytes count = do
-  end <- responseFindCrlf "header field" input avail pos maxHttpHeaderBytes
+  end <- responseFindCrlf "header field" input avail pos maxHeaderBytes
   let next = end + 2
   let totalBytes = priorBytes + next - sectionStart
-  if totalBytes > maxHttpHeaderBytes then
+  if totalBytes > maxHeaderBytes then
     Err
       (Fatal
-        (HttpResourceExcess
+        (ResourceExcess
           "http: combined header and trailer section exceeds 65536-byte resource limit"))
   else if end == pos then
     Ok (ResponseFieldDone next totalBytes)
-  else if count + 1 > maxHttpHeaderFields then
+  else if count + 1 > maxHeaderFields then
     Err
       (Fatal
-        (HttpResourceExcess
-          "http: header field count exceeds 100 resource limit"))
+        (ResourceExcess "http: header field count exceeds 100 resource limit"))
   else do
     field <- responseParseHeaderLine input pos end
     Ok (ResponseFieldMore field next)
@@ -1748,10 +1727,10 @@ responseSelectBodyMode status headers =
         responseMalformed "http: empty Content-Length"
       else do
         size <- responseParseDecimalGo value 0 0
-        if size > maxHttpBodyBytes then
+        if size > maxBodyBytes then
           Err
             (Fatal
-              (HttpResourceExcess
+              (ResourceExcess
                 "http: decoded body exceeds 5242880-byte resource limit"))
         else
           Ok (FixedBody size)
@@ -1765,10 +1744,9 @@ responseParseHexSizeGo input pos0 end acc0 = go pos0 acc0
       else match hexDigit (byteAt input pos)
         None => responseMalformed "http: invalid chunk size"
         Some digit =>
-          if acc > (maxHttpResponseChunkBytes - digit) / 16 then
+          if acc > (maxResponseChunkBytes - digit) / 16 then
             Err
-              (Fatal
-                (HttpResourceExcess "http: chunk size exceeds resource limit"))
+              (Fatal (ResourceExcess "http: chunk size exceeds resource limit"))
           else
             go (pos + 1) (acc * 16 + digit)
 
@@ -1790,21 +1768,15 @@ responseChunkHeadStep : Bytes ->
   Int ->
   Result FrameError ResponseChunkHead
 responseChunkHeadStep input avail pos count = do
-  lineEnd <- responseFindCrlf
-    "chunk-size line"
-    input
-    avail
-    pos
-    maxHttpHeaderBytes
+  lineEnd <- responseFindCrlf "chunk-size line" input avail pos maxHeaderBytes
   size <- responseParseChunkSize input pos lineEnd
-  () <- responseResourceExcess (checkHttpResponseChunkBytes size)
+  () <- responseResourceExcess (checkResponseChunkBytes size)
   let dataPos = lineEnd + 2
   if size == 0 then
     Ok (ResponseChunkEnd dataPos)
-  else if count + 1 > maxHttpChunks then
+  else if count + 1 > maxChunks then
     Err
-      (Fatal
-        (HttpResourceExcess "http: chunk count exceeds 65536 resource limit"))
+      (Fatal (ResourceExcess "http: chunk count exceeds 65536 resource limit"))
   else
     Ok (ResponseChunkBody dataPos size)
 
@@ -1855,10 +1827,10 @@ responseParseChunked input avail pos0 out total0 count0 = go pos0 total0 count0
             []
           Ok (buildBytes out, trailers, finalPos)
         ResponseChunkBody dataPos size => do
-          if total + size > maxHttpBodyBytes then
+          if total + size > maxBodyBytes then
             Err
               (Fatal
-                (HttpResourceExcess
+                (ResourceExcess
                   "http: decoded body exceeds 5242880-byte resource limit"))
           else do
             (chunk, _) <- responseReadSliceAt input avail dataPos size
@@ -1876,7 +1848,7 @@ responseParseBody (FixedBody size) input avail pos = do
   (body, finalPos) <- responseReadSliceAt input avail pos size
   Ok (body, [], finalPos)
 responseParseBody ChunkedBody input avail pos =
-  responseParseChunked input avail pos (newBuilder ()) 0 0
+  responseParseChunked input avail pos (new ()) 0 0
 responseParseBody UntilCloseBody input avail pos =
   Ok (slice input pos avail, [], avail)
 
@@ -1888,7 +1860,7 @@ responseParseBody UntilCloseBody input avail pos =
    `Content-Length` nor a chunked `Transfer-Encoding` runs to the end of the
    buffer, unless its status code (1xx, 204, or 304) forbids a body. -}
 export
-parseResponseClassified : Bytes -> Result HttpParseFailure ParsedResponse
+parseResponseClassified : Bytes -> Result ParseFailure ParsedResponse
 parseResponseClassified input = settle (parseResponseChecked input)
 
 parseResponseChecked : Bytes -> Result FrameError ParsedResponse
@@ -1920,11 +1892,11 @@ export
 parseResponse : Bytes -> Result String ParsedResponse
 parseResponse input = match parseResponseClassified input
   Ok response => Ok response
-  Err failure => Err (httpParseFailureMessage failure)
+  Err failure => Err (parseFailureMessage failure)
 
 test "response malformed diagnostics use the public http vocabulary" =
   match parseResponseClassified (encodeUtf8 "")
-    Err (HttpMalformed message) =>
+    Err (Malformed message) =>
       expectEqual "http: truncated status line; expected CRLF" message
     _ => expectTrue False
 
@@ -1932,7 +1904,7 @@ test "response resource diagnostics use the public http vocabulary" =
   let input =
     encodeUtf8 "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n100001\r\n"
   match parseResponseClassified input
-    Err (HttpResourceExcess message) =>
+    Err (ResourceExcess message) =>
       expectEqual "http: chunk size exceeds resource limit" message
     _ => expectTrue False
 
@@ -1998,7 +1970,7 @@ responseScanEnd input avail = do
    answers `None`.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.builderParts` hands out, and it is read in place, so a
+   `byte_builder.partsUnsafe` hands out, and it is read in place, so a
    response whose header declares its length costs the header, not the body.
 
    > responseBoundaryWithin (MB.thaw (encodeUtf8 "HTTP/1.1 204 No Content\r\n\r\nX")) 27
@@ -2117,7 +2089,7 @@ emitResponseHeaders ((Header name value) :: rest) out =
 export
 serializeResponse : Response -> Bytes
 serializeResponse (Response status reason headers body) =
-  let out = newBuilder ()
+  let out = new ()
   emitAscii "HTTP/1.1 " out
   emitAscii (intToString status) out
   emitAscii " " out

@@ -36,12 +36,12 @@
 
 import bytes.{Bytes, fromU8Array}
 import bytes as B
-import bytebuilder.{newBuilder, emitUvarint, buildBytes}
-import byteparser.{BResult(..), runBP, uvarint}
+import byte_builder.{new, emitUvarint, buildBytes}
+import byte_parser.{BResult(..), runFrom, uvarint}
 import u64 as U64
 import string.{stripPrefix}
 import lib.base58.{base58btcEncode, base58btcDecode}
-import base32.{base32Encode, base32Decode}
+import base32.{encode, decode}
 
 -- ── unsigned-varint (LEB128) ─────────────────────────────────────────────
 
@@ -79,7 +79,7 @@ uvarintEncode n =
     panic
       "uvarint: negative value \{intToString n} (unsigned-varint encodes non-negative values only)"
   else
-    let buf = newBuilder ()
+    let buf = new ()
     emitUvarint (U64.truncate n) buf
     buildBytes buf
 
@@ -103,7 +103,7 @@ uvarintDecode bytes =
   -- the input itself was shorter), anywhere earlier the final byte was a
   -- redundant `0x00`.
   let window = min uvarintMaxBytes (B.length bytes)
-  match runBP uvarint bytes 0 window
+  match runFrom uvarint bytes 0 window
     BOk value consumed => match U64.toInt value
       -- Only a ninth byte can carry a value past `Int`'s maximum (2^62-1).
       Some n => Ok (n, consumed)
@@ -193,13 +193,13 @@ multibaseBase58btcDecode s = match stripPrefix "z" s
 -- ── multibase base32 (`b` prefix, lowercase, unpadded) ─────────────────────
 
 {- | Bytes -> multibase-prefixed lowercase base32 string
-   (`"b" ++ base32Encode`), used by atproto CIDs.
+   (`"b" ++ encode`), used by atproto CIDs.
 
    > multibaseBase32Lower (fromU8Array [||])
    "b" -}
 export
 multibaseBase32Lower : Bytes -> String
-multibaseBase32Lower bytes = "b" ++ base32Encode bytes
+multibaseBase32Lower bytes = "b" ++ encode bytes
 
 {- | The exact inverse of `multibaseBase32Lower`. `Err` when the leading `b`
    is missing, or when the remainder is not canonical base32.
@@ -209,6 +209,6 @@ multibaseBase32Lower bytes = "b" ++ base32Encode bytes
 export
 multibaseBase32LowerDecode : String -> Result String Bytes
 multibaseBase32LowerDecode s = match stripPrefix "b" s
-  Some rest => base32Decode rest
+  Some rest => decode rest
   None =>
     Err "multibaseBase32LowerDecode: missing 'b' (base32) multibase prefix"

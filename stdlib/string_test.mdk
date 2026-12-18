@@ -8,12 +8,12 @@ import string.{
   isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
-  padLeft, padRight, replace, replaceAll, reverse, nextChar, sliceBetween,
+  padLeft, padRight, replaceFirst, replaceAll, reverse, nextChar, sliceBetween,
   startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
   stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
   toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
-  fromIntRadix, toIntRadix, capitalize
+  trimRight, unlines, unwords, words, equalsIgnoreCaseAscii, fromIntRadix,
+  toIntRadix, capitalize
 }
 import string as S
 import list as L
@@ -134,9 +134,6 @@ test "byteLength of a four-byte codepoint is 4" = expectEqual 4 (byteLength "�
 
 test "byteLength of ASCII equals its codepoint count" =
   expectEqual 5 (byteLength "hello")
-
-test "utf8ByteLength agrees with byteLength" =
-  expectEqual (byteLength "a→b日") (utf8ByteLength "a→b日")
 
 test "byteLength of a string that is a slice of a multibyte cell" =
   expectEqual 3 (byteLength (stringSlice 1 2 "é日本"))
@@ -281,19 +278,19 @@ test "center with a width at or below the length is unchanged" =
   expectEqual ("abc", "abc") (center 2 '.' "abc", center (0 - 1) '.' "abc")
 
 test "replace of an empty needle is unchanged" =
-  expectEqual "hi" (replace "" "x" "hi")
+  expectEqual "hi" (replaceFirst "" "x" "hi")
 
 test "replace of an absent needle is unchanged" =
-  expectEqual "hello" (replace "z" "y" "hello")
+  expectEqual "hello" (replaceFirst "z" "y" "hello")
 
 test "replace touches only the first occurrence" =
-  expectEqual "ba" (replace "aa" "b" "aaa")
+  expectEqual "ba" (replaceFirst "aa" "b" "aaa")
 
 test "replace counts codepoints around a multibyte hit" =
-  expectEqual "a-b日" (replace "日" "-" "a日b日")
+  expectEqual "a-b日" (replaceFirst "日" "-" "a日b日")
 
 test "replace can delete the first occurrence" =
-  expectEqual "xy" (replace "ab" "" "xaby")
+  expectEqual "xy" (replaceFirst "ab" "" "xaby")
 
 test "lines of the empty string is one empty line" = expectEqual [""] (lines "")
 
@@ -2261,3 +2258,73 @@ matchesAt n h ps =
   let m = stringLength n
   all (p => stringSlice p (p + m) h == n) ps
     && all (p => all (q => q <= p || q >= p + m) ps) ps
+
+-- # Effectful predicates
+
+-- The characters a walk handed to its predicate, in call order, with the
+-- walk's answer. The predicate sleeps for no time, which gives it an effect
+-- its type shows.
+askedBy : ((Char -> <Clock> Bool) -> <Clock> a) -> <Clock> (a, List Char)
+askedBy walk =
+  let asked : Ref (List Char) = Ref []
+  let isA c =
+    sleepMs 0
+    asked := c :: !asked
+    c == 'a'
+  let answer = walk isA
+  (answer, L.reverse !asked)
+
+test "a prefix walk stops asking at the first character that fails" = expectEach
+  [
+    (
+      "takeWhile",
+      expectEqual ("aa", ['a', 'a', 'b']) (askedBy (p => S.takeWhile p "aabab")),
+    ),
+    (
+      "dropWhile",
+      expectEqual
+        ("bab", ['a', 'a', 'b'])
+        (askedBy (p => S.dropWhile p "aabab")),
+    ),
+    (
+      "span",
+      expectEqual
+        (("aa", "bab"), ['a', 'a', 'b'])
+        (askedBy (p => S.span p "aabab")),
+    ),
+    (
+      "all",
+      expectEqual (False, ['a', 'a', 'b']) (askedBy (p => S.all p "aabab")),
+    ),
+  ]
+
+test "a search stops asking at the first character that satisfies" = expectEach
+  [
+    ("any", expectEqual (True, ['b', 'a']) (askedBy (p => S.any p "bab"))),
+    (
+      "find",
+      expectEqual (Some 'a', ['b', 'a']) (askedBy (p => S.find p "bab")),
+    ),
+    (
+      "findIndex",
+      expectEqual (Some 1, ['b', 'a']) (askedBy (p => S.findIndex p "bab")),
+    ),
+  ]
+
+test "a suffix walk and a count ask every character once, from the first" = expectEach
+  [
+    (
+      "takeWhileEnd",
+      expectEqual ("a", ['a', 'b', 'a']) (askedBy (p => S.takeWhileEnd p "aba")),
+    ),
+    (
+      "dropWhileEnd",
+      expectEqual
+        ("ab", ['a', 'b', 'a'])
+        (askedBy (p => S.dropWhileEnd p "aba")),
+    ),
+    (
+      "countWhere",
+      expectEqual (2, ['a', 'b', 'a']) (askedBy (p => S.countWhere p "aba")),
+    ),
+  ]

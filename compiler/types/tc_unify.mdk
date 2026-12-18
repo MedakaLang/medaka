@@ -314,7 +314,7 @@ performEffect mctx cur eff =
 -- Most performed rows carry no atom of their own (a pure call, a row that
 -- is one tail variable), and those cost nothing here: the key is built only
 -- for an atom that is present.  A row that is only a tail already solved
--- carries the atoms it was solved to, as `runAsync`'s row does once its
+-- carries the atoms it was solved to, as `async.run`'s row does once its
 -- argument has fixed it, and is followed.
 recordEffectSites : ModuleCtx -> EffRow -> Unit
 recordEffectSites _mctx (EffRow [] None) = ()
@@ -412,7 +412,7 @@ substituteIndexLinked mctx cell term =
     ()
   else
     mctx.mcCells.indexSubstitutedRef :=
-      IdMap.set (authvarId cell) () mctx.mcCells.indexSubstitutedRef.value
+      IdMap.insert (authvarId cell) () mctx.mcCells.indexSubstitutedRef.value
   linkAuthvar cell term
 
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
@@ -621,7 +621,7 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
     -- check downstream reports it), exactly as before.
     if isRigidCell dyn.dcModule v1 || isRigidCell dyn.dcModule v2 then
       dyn.dcModule.mcCells.rigidEffvarsRef :=
-        IdMap.set (effvarId v3) () dyn.dcModule.mcCells.rigidEffvarsRef.value
+        IdMap.insert (effvarId v3) () dyn.dcModule.mcCells.rigidEffvarsRef.value
     linkRow v1 (EffRow d21 (Some v3))
     linkRow v2 (EffRow d12 (Some v3))
     -- #839 2a: both diffs vanish into the shared fresh tail v3; record them
@@ -1919,12 +1919,12 @@ freshAuthSubstOpeningIn mctx ids cells =
     flatMap ((_, cell, isOpen) => if isOpen then [cell] else []) pairs
   mctx.mcCells.rigidAuthvarsRef :=
     fold
-      (m cell => IdMap.set (authvarId cell) () m)
+      (m cell => IdMap.insert (authvarId cell) () m)
       mctx.mcCells.rigidAuthvarsRef.value
       opened
   mctx.mcCells.openedAuthvarsRef :=
     fold
-      (m cell => IdMap.set (authvarId cell) () m)
+      (m cell => IdMap.insert (authvarId cell) () m)
       mctx.mcCells.openedAuthvarsRef.value
       opened
   (map ((id, cell, _) => (id, AVar cell)) pairs, opened)
@@ -2083,7 +2083,7 @@ freshAuthvarRanged mctx top pat name =
   let id = newEffvarId mctx.mcGraph ()
   if pat then
     mctx.mcGraph.graphRun.patternAuthIdsRef :=
-      IdMap.set id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
+      IdMap.insert id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
   Ref (AUnbound id mctx.mcCells.currentLevel.value top pat name)
 
 -- What [readSlots] reads off every registered head's argument list, given
@@ -3031,7 +3031,7 @@ distinctVariables values =
   let roots =
     fold
       (acc (_, value) => match normalize value
-        TVar cell => IdMap.set (tyvarId cell) () acc
+        TVar cell => IdMap.insert (tyvarId cell) () acc
         _ => acc)
       Tip
       values

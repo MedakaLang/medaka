@@ -166,6 +166,14 @@ test "an import at the prompt serves the inputs after it, and a session name sha
     (Ok (0, expected, "<repl>: unknown module: nosuchmodule\n"))
     (prompt source)
 
+test "an import at the prompt binds its module's qualifier, and `as` names its own" =
+  let source =
+    "import map\nMap.size (Map.singleton 1 2)\nimport hash_map.{fromList}\nHashMap.size (fromList [(1, 2), (3, 4)])\nimport set as S\nS.size (S.fromList [1, 2, 3])\nSet.size (S.fromList [1])\n"
+  let expected = "\{banner}> > 1 : Int\n> > 2 : Int\n> > 3 : Int\n> > "
+  expectEqual
+    (Ok (0, expected, "<repl>: unbound variable `Set`\n"))
+    (prompt source)
+
 test "a function prints its general type and a value of a polymorphic type renders" =
   let source =
     "max\n:type max\nf x = x + 1\nf\nit 2\n[]\nNone\n(None, 1)\n\"abc\"\n"

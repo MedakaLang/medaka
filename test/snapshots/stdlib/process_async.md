@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
    cannot stall, and the child is waited for meanwhile.
 
    ```medaka
-   import async.{runAsync, spawnTask, await, liftIO}
+   import async.{run, spawnTask, await, liftIO}
    import process.{
      spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
      dispose
@@ -37,12 +37,12 @@ stages=DESUGAR,MARK
 
    capture : String ->
      <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
-   capture script = runAsync (defer
+   capture script = run (defer
      deadline <- after (seconds 10)
      let token = newCancelToken ()
      let opts = {
        spawnOptions |
-       argv = ["-c", script],
+       arguments = ["-c", script],
        stdin = Null,
        stdout = Piped,
        stderr = Piped,

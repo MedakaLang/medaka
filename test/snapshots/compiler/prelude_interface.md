@@ -23,7 +23,7 @@ import types.invocation_basis.{publishInvocationView}
 -- (`InterfaceKey`) names what an on-disk copy was built from; the caller
 -- hashes the source texts and supplies the compiler identity.
 import frontend.ast.{Ty, TabKey, DataVis, Variant}
-import list.{mapAccumL, zip}
+import list.{mapAccum, zip}
 import map as M
 import map.{Map(..), entries}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromPairs}
@@ -79,7 +79,7 @@ public export data GraphRunSeed = GraphRunSeed {
 -- Every mono of a value rebuilt over fresh cells, one cell per id.  Frozen and
 -- thawed values both come out of this, so neither shares a cell with its source.
 zonkMonoList : ZState -> List Mono -> (ZState, List Mono)
-zonkMonoList = mapAccumL zonkMono
+zonkMonoList = mapAccum zonkMono
 
 export
 zonkSlot : PredicateSlot -> PredicateSlot
@@ -302,7 +302,7 @@ keysMatch a b
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" false) (mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
@@ -315,7 +315,7 @@ keysMatch a b
 (DData Public "PreludeInterface" () ((variant "PreludeInterface" (ConNamed (field "piMethodDispatchIdx" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "piDataCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))) (field "piCtorPop" (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))) (field "piRecordPop" (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))) (field "piBuiltinClasses" (TyCon "BuiltinClasses")) (field "piFunPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunConstraintDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))) (field "piFunConstraintDeclaredQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))) (field "piMethodPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piMethodPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "piAnyExistentials" (TyCon "Bool")) (field "piExternNames" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))) (field "piTyvarNext" (TyCon "Int")) (field "piEffvarNext" (TyCon "Int")) (field "piCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "piStandaloneNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piInvocationView" (TyCon "PublishedInvocationView")) (field "piInitOrder" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GraphRunSeed" () ((variant "GraphRunSeed" (ConNamed (field "grsCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "grsAnyExistentials" (TyCon "Bool")) (field "grsTyvarNext" (TyCon "Int")) (field "grsEffvarNext" (TyCon "Int"))))) ())
 (DTypeSig false "zonkMonoList" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "zonkMonoList" () (EApp (EVar "mapAccumL") (EVar "zonkMono")))
+(DFunDef false "zonkMonoList" () (EApp (EVar "mapAccum") (EVar "zonkMono")))
 (DTypeSig true "zonkSlot" (TyFun (TyCon "PredicateSlot") (TyCon "PredicateSlot")))
 (DFunDef false "zonkSlot" ((PRec "PredicateSlot" ((rf "psIface" (PVar "iface")) (rf "psArgs" (PCon "PSArgsKnown" (PVar "args"))) (rf "psBoundIds" (PVar "ids"))) false)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMonoList") (EVar "emptyZonk")) (EVar "args"))))) (fa "psBoundIds" (EVar "ids")))))
 (DFunDef false "zonkSlot" ((PVar "slot")) (EVar "slot"))
@@ -359,7 +359,7 @@ keysMatch a b
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" false) (mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
@@ -372,7 +372,7 @@ keysMatch a b
 (DData Public "PreludeInterface" () ((variant "PreludeInterface" (ConNamed (field "piMethodDispatchIdx" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "piDataCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))) (field "piCtorPop" (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))) (field "piRecordPop" (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))) (field "piBuiltinClasses" (TyCon "BuiltinClasses")) (field "piFunPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunConstraintDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))) (field "piFunConstraintDeclaredQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))) (field "piMethodPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piMethodPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "piAnyExistentials" (TyCon "Bool")) (field "piExternNames" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))) (field "piTyvarNext" (TyCon "Int")) (field "piEffvarNext" (TyCon "Int")) (field "piCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "piStandaloneNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piInvocationView" (TyCon "PublishedInvocationView")) (field "piInitOrder" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GraphRunSeed" () ((variant "GraphRunSeed" (ConNamed (field "grsCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "grsAnyExistentials" (TyCon "Bool")) (field "grsTyvarNext" (TyCon "Int")) (field "grsEffvarNext" (TyCon "Int"))))) ())
 (DTypeSig false "zonkMonoList" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "zonkMonoList" () (EApp (EVar "mapAccumL") (EVar "zonkMono")))
+(DFunDef false "zonkMonoList" () (EApp (EVar "mapAccum") (EVar "zonkMono")))
 (DTypeSig true "zonkSlot" (TyFun (TyCon "PredicateSlot") (TyCon "PredicateSlot")))
 (DFunDef false "zonkSlot" ((PRec "PredicateSlot" ((rf "psIface" (PVar "iface")) (rf "psArgs" (PCon "PSArgsKnown" (PVar "args"))) (rf "psBoundIds" (PVar "ids"))) false)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMonoList") (EVar "emptyZonk")) (EVar "args"))))) (fa "psBoundIds" (EVar "ids")))))
 (DFunDef false "zonkSlot" ((PVar "slot")) (EVar "slot"))

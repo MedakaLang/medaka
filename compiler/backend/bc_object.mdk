@@ -1,6 +1,6 @@
 import bytes as B
-import bytebuilder as BB
-import byteparser as BP
+import byte_builder as BB
+import byte_parser as BP
 import list.{reverse}
 
 -- Numeric payloads are source-value bits, never tagged runtime words. Float
@@ -126,7 +126,7 @@ readText = defer
 -- Each element consumes at least minimum bytes. Reject impossible counts before
 -- constructing a list, and never allocate storage from an unchecked input count.
 readList : Int -> BP.ByteParser a -> BP.ByteParser (List a)
-readList minimum parser = BP.ByteParserE (input at end => BP.onOk (BP.runBP
+readList minimum parser = BP.ByteParserE (input at end => BP.onOk (BP.runFrom
   readWord
   input
   at
@@ -149,7 +149,7 @@ readItems parser input end count at acc = go count at acc
       if count == 0 then
         BP.BOk (reverse acc) at
       else
-        BP.onOk (BP.runBP parser input at end) (value next =>
+        BP.onOk (BP.runFrom parser input at end) (value next =>
           go (count - 1) next (value :: acc))
 
 readSwitchArm : BP.ByteParser SwitchArm
@@ -351,7 +351,7 @@ readObject = defer
 -- validation and symbol resolution belong to the validator and linker consumers.
 export
 decodeObject : B.Bytes -> Result ObjectFault BytecodeObject
-decodeObject bytes = match BP.runBP readObject bytes 0 (B.length bytes)
+decodeObject bytes = match BP.runFrom readObject bytes 0 (B.length bytes)
   BP.BErr message at => Err (ObjectFault at message)
   BP.BOk object end =>
     if end == B.length bytes then
@@ -541,7 +541,7 @@ writePackage = writeTagged writeText
 export
 encodeObject : BytecodeObject -> Result ObjectFault B.Bytes
 encodeObject object = do
-  let builder = BB.newBuilder ()
+  let builder = BB.new ()
   let _ = BB.emitBytes (B.encodeUtf8 "MDKB") builder
   writeWord builder formatVersion
   writeWord builder object.isaVersion

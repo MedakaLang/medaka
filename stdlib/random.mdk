@@ -17,7 +17,7 @@
 
 import base64.{encodeUrlSafeUnpadded}
 import bytes.{Bytes, fromArrayAssumeByteDomain}
-import array.{swap}
+import array.{swapInPlace}
 import math.{isFinite}
 
 -- The smallest `2^k - 1` that is at least `d`.
@@ -172,7 +172,7 @@ shufflePrefix k xs =
   if m <= 0 then
     []
   else
-    eachIndex 0 m (i => swap i (intBetween i (n - 1)) arr)
+    eachIndex 0 m (i => swapInPlace i (intBetween i (n - 1)) arr)
     consRange arr 0 m []
 
 {- | The list in a uniformly random order (a forward Fisher-Yates shuffle),

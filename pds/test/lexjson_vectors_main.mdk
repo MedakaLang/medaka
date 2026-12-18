@@ -17,7 +17,7 @@
 import bytes.{Bytes}
 import hex.{decode}
 import io.{readLines}
-import json.{Json(..), jObject, parse, stringify}
+import json.{Json(..), jObject, parse, render}
 import string.{split, startsWith}
 import lib.dagcbor.{dagCborDecode, dagCborEncode}
 import lib.lexjson.{dagCborToLexJson, lexJsonToDagCbor}
@@ -31,7 +31,7 @@ checkForward name cborBytes jsonText = match dagCborDecode cborBytes
     let () = println "ROW \{name} FAIL forward-decode \{message}"
     False
   Ok dc =>
-    let rendered = stringify (dagCborToLexJson dc)
+    let rendered = render (dagCborToLexJson dc)
     if rendered == jsonText then
       True
     else

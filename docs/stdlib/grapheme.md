@@ -6,29 +6,29 @@ A grapheme is a user-perceived character, which can contain several
 Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
 `boundaries` returns codepoint offsets, including the start and end of
-the string. `split` returns all clusters as a list. `lazySplit`
+the string. `split` returns all clusters as a list. `toSeq`
 produces clusters on demand and retains the original string.
 Traversing the whole string takes O(n) time in its number of codepoints.
-`count` handles
+`length` handles
 ASCII directly and otherwise decodes the input into an array of
 codepoints. `fold`, `boundaries`, and `split` each decode the input into
-an array. `count` allocates no list of clusters, while `fold` constructs
+an array. `length` allocates no list of clusters, while `fold` constructs
 one string per cluster.
 
 `width` measures the terminal columns a string takes, and `padLeft` and
 `padRight` pad to a number of columns rather than codepoints.
 
-## `count`
+## `length`
 
 ```
-count : String -> Int
-count text
+length : String -> Int
+length text
 ```
 
 The number of extended grapheme clusters in a string.
 
 ```medaka
-> count "á🇺🇸"
+> length "á🇺🇸"
 2
 ```
 
@@ -138,11 +138,11 @@ The extended grapheme clusters of a string, in order.
 ["á", "b"]
 ```
 
-## `lazySplit`
+## `toSeq`
 
 ```
-lazySplit : String -> Seq.Seq String
-lazySplit text
+toSeq : String -> Seq.Seq String
+toSeq text
 ```
 
 Produces the extended grapheme clusters of a string on demand.
@@ -152,7 +152,7 @@ it. The sequence retains the source string and recomputes a step when it is
 requested again.
 
 ```medaka
-> Seq.toList (lazySplit "áb")
+> Seq.toList (toSeq "áb")
 ["á", "b"]
 ```
 

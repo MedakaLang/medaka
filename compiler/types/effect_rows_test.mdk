@@ -5,13 +5,13 @@ import types.effect_rows.{
   rowFlat, joinRows, effvarId, effrowNorm, isJoinCell, linkRow
 }
 import support.util.{listLen}
-import list.{nubBy}
+import list.{uniqueBy}
 import support.opcount.{setOpCounting, opSnap}
 
--- Keep the first cell for each stable identity (`list.nubBy`: the same keep-first
+-- Keep the first cell for each stable identity (`list.uniqueBy`: the same keep-first
 -- dedup).
 dedupCells : List (Ref Effvar) -> List (Ref Effvar)
-dedupCells cells = nubBy (a b => effvarId a == effvarId b) cells
+dedupCells cells = uniqueBy (a b => effvarId a == effvarId b) cells
 
 deepDiamond : Int -> Ref Effvar -> Ref Effvar
 deepDiamond 0 leaf = leaf

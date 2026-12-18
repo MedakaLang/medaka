@@ -33,8 +33,8 @@ import fs.{walkDir}
 import string.{
   lines, split, trim, contains, startsWith, endsWith, replaceAll, unlines
 }
-import list.{nub, sort, lookup, filter}
-import regex.{Regex, Match, mustCompile, isMatch, findAll}
+import list.{unique, sort, lookup, filter}
+import regex.{Regex, Match, compileOrPanic, isMatch, findAll}
 
 -- The live wrapper-family names. The keyed sibling `checkOneSchemeFullK`
 -- came with PR #2494 (`checkCoreMemoized` prelude key);
@@ -52,10 +52,10 @@ wrapNames = [
 ]
 
 importRe : Regex
-importRe = mustCompile "import\\s+types\\.typecheck\\."
+importRe = compileOrPanic "import\\s+types\\.typecheck\\."
 
 tokenRe : Regex
-tokenRe = mustCompile "[A-Za-z0-9_]+"
+tokenRe = compileOrPanic "[A-Za-z0-9_]+"
 
 homeRel : String
 homeRel = "compiler/types/typecheck.mdk"
@@ -108,7 +108,7 @@ ledgerRows (raw :: rest) =
 
 -- Ledger files that carry more than one row (the script's dict kept only one).
 dupFiles : List String -> List String
-dupFiles fs = filter (f => length (filter (== f) fs) > 1) (nub fs)
+dupFiles fs = filter (f => length (filter (== f) fs) > 1) (unique fs)
 
 -- Repo-relative path of a file under the repo root.
 relPath : String -> <IO> String
@@ -118,7 +118,7 @@ relPath path = replaceAll (medakaRoot () ++ "/") "" path
 scanOne : String -> <IO, FileRead> Result String (String, List String)
 scanOne path = match readFile path
   Err e => Err "could not read \{path}: \{e}"
-  Ok text => Ok (relPath path, nub (sort (importedNames (lines text))))
+  Ok text => Ok (relPath path, unique (sort (importedNames (lines text))))
 
 scanAll : List String ->
   <IO, FileRead> Result String (List (String, List String))
@@ -190,7 +190,7 @@ check () = match walkDir (underRoot "compiler")
           Ok ledgerText => match ledgerRows (lines ledgerText)
             Err e => fail "ledger: \{e}"
             Ok ledger =>
-              let files = nub (sort (map fst derived ++ map fst ledger))
+              let files = unique (sort (map fst derived ++ map fst ledger))
               let problems = flatMap (f => fileProblems derived ledger f) files
               expectAll
                 [

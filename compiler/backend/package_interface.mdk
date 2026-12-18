@@ -410,7 +410,7 @@ linkedInstancesOf instances methods =
   let byKey =
     fold
       (acc (m : PackageMethod) =>
-        M.set
+        M.insert
           m.pmKey
           (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
             :: optionOr [] (M.get m.pmKey acc))

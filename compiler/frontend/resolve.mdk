@@ -172,6 +172,7 @@ import frontend.visibility.{
   Spelling,
 }
 import frontend.desugar.{collectRecordNames, punImportedRecords}
+import frontend.import_qualifier.{moduleQualifier}
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
@@ -1871,7 +1872,8 @@ haskellValueAliases = [
 ]
 
 -- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
--- it.  The answer is the bare did-you-mean: no one language owns these names.
+-- it, or under the name `validation` gives its own conversion of that shape.
+-- The answer is the bare did-you-mean: no one language owns these names.
 foreignValueAliases : List (String, String)
 foreignValueAliases = [
   ("len", "length"),
@@ -1890,6 +1892,8 @@ foreignValueAliases = [
   ("unwrap_or", "optionOr"),
   ("getOrElse", "optionOr"),
   ("withDefault", "optionOr"),
+  ("toResult", "okOr"),
+  ("fromResult", "toOption"),
   ("true", "True"),
   ("false", "False"),
 ]
@@ -1970,15 +1974,21 @@ libraryRenames = [
   ("imap", ("mapWithIndex", ["array", "list"])),
   ("sorted", ("sort", ["array", "list"])),
   ("reversed", ("reverse", ["array", "list", "string"])),
-  ("uniq", ("nub", ["list"])),
-  ("unique", ("nub", ["list"])),
-  ("distinct", ("nub", ["list"])),
-  ("dedup", ("nub", ["list"])),
+  ("uniq", ("unique", ["list"])),
+  ("nub", ("unique", ["list"])),
+  ("nubBy", ("uniqueBy", ["list"])),
+  ("distinct", ("unique", ["list"])),
+  ("dedup", ("unique", ["list"])),
   ("catMaybes", ("somes", ["list"])),
   ("mapMaybe", ("filterMap", ["list"])),
   ("lefts", ("errs", ["list"])),
   ("rights", ("oks", ["list"])),
-  ("scanl", ("scanLeft", ["list"])),
+  ("scanl", ("scan", ["list", "seq"])),
+  ("scanLeft", ("scan", ["list", "seq"])),
+  ("mapAccumL", ("mapAccum", ["list"])),
+  ("mapAccumR", ("mapAccumRight", ["list"])),
+  ("foldlWithKey", ("foldWithKey", ["map"])),
+  ("foldrWithKey", ("foldRightWithKey", ["map"])),
   ("scanr", ("scanRight", ["list"])),
   ("chunksOf", ("chunks", ["list"])),
   ("mod", ("floorMod", ["math"])),
@@ -2132,14 +2142,13 @@ nearestAmong names n =
 -- What other languages call a container's operations, beside what this
 -- library calls them.  A row answers only for a module that exports its
 -- right-hand name, so one foreign name can have a row per spelling the
--- library uses: `add` is `insert` where a module has `insert`, and `set`
--- where it has that.
+-- library uses: `len` is `size` where a module has `size`, and `length` where
+-- it has that.
 memberAliases : List (String, String)
 memberAliases = [
-  ("insert", "set"),
-  ("put", "set"),
+  ("put", "insert"),
   ("add", "insert"),
-  ("add", "set"),
+  ("set", "insert"),
   ("lookup", "get"),
   ("find", "get"),
   ("findWithDefault", "getOr"),
@@ -2172,9 +2181,10 @@ memberAliases = [
   ("loads", "parse"),
   ("fromString", "parse"),
   ("decode", "parse"),
-  ("dumps", "stringify"),
-  ("toString", "stringify"),
-  ("encode", "stringify"),
+  ("dumps", "render"),
+  ("stringify", "render"),
+  ("toString", "render"),
+  ("encode", "render"),
   ("prettyPrint", "pretty"),
   ("field", "get"),
   ("mkdir", "mkdirAll"),
@@ -2195,11 +2205,12 @@ memberAliases = [
   ("spawn", "start"),
   ("popen", "start"),
   ("kill", "signal"),
-  ("join", "joinPath"),
   ("ext", "extname"),
   ("isabs", "isAbsolute"),
   ("parent", "dirname"),
   ("name", "basename"),
+  ("replace", "replaceFirst"),
+  ("mustCompile", "compileOrPanic"),
 ]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
@@ -4024,12 +4035,12 @@ ppResError (UnboundVariable n _ s) = match s
 ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableIsModule n _) =
-  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`"
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
 ppResError (UnboundVariableIsUnimportedModule n ms _) =
   let valueNote = match ms
     [] => ""
     _ => "; for a value named `\{n}`, add \{importChoices n ms}"
-  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}.{name}` to bind a name of it, or `import \{n} as M` and `M.name`\{valueNote}"
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{moduleQualifier n}.name`, or `import \{n}.{name}` to bind a name of it\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ _) =

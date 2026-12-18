@@ -102,7 +102,7 @@ packet whose §5 names a test file should name the verb from here too — see th
 | a check returning `Result String (List String)` that must be clean | `expectNoFindings "<check>"` | `expectOk`, which passes on a check that ran and found violations |
 | …and its mutation control | `expectFindings "<check>"` | no control at all, so a check that can never fire reads as clean |
 | an `Expectation` to inspect rather than return | `expectationTag` / `expectationMessage` / `expectationExpected` / `expectationActual` | matching on `Pass`/`Fail`, which a module declaring its own cannot do |
-| named tests run from an ordinary program | `runTests` | a hand-rolled loop printing its own summary |
+| named tests run from an ordinary program | `test.run` | a hand-rolled loop printing its own summary |
 | output compared against a committed golden file | `expectGolden` | `readFile` plus `expectEqualText`, with a separate branch for "no golden yet" |
 
 ### `stdlib/test_process.mdk`

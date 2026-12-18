@@ -64,7 +64,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub, lookup, dropWhileEnd}
+import list.{partitionResults, unique, lookup, dropWhileEnd}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -1003,7 +1003,7 @@ export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
-  let placed = nub (wanted programOrder)
+  let placed = unique (wanted programOrder)
   let isPlaced m = elem m placed
   let packaged = wanted libs
   let throughLastPlaced = dropWhileEnd (m => not (isPlaced m)) packaged

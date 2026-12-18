@@ -1,7 +1,7 @@
--- Tests for `byteparser.uvarint` and `bytebuilder.emitUvarint`.
+-- Tests for `byte_parser.uvarint` and `byte_builder.emitUvarint`.
 --
--- The round trip lives here rather than in `byteparser.mdk` because
--- `bytebuilder` imports `byteparser`. Byte strings compare as arrays, so a
+-- The round trip lives here rather than in `byte_parser.mdk` because
+-- `byte_builder` imports `byte_parser`. Byte strings compare as arrays, so a
 -- test does not depend on how `Bytes` equality is spelled under each engine.
 --
 -- The varint examples are the ones in the multiformats unsigned-varint
@@ -10,17 +10,17 @@
 -- https://raw.githubusercontent.com/multiformats/unsigned-varint/dd184f1ce89c81808503bb719b5fcb13844d08f3/README.md
 -- which also gives `81 00` as the non-minimal encoding of 1.
 
-import byteparser.{
+import byte_parser.{
   anyByte,
   many,
-  runByteParser,
-  runByteParserWithin,
+  run,
+  runWithin,
   uvarint,
 }
 -- `orElse` is read qualified: the prelude's `Alternative` method has the same
 -- name, and the unqualified import does not take precedence over it.
-import byteparser as BP
-import bytebuilder.{buildBytes, emitUvarint, newBuilder}
+import byte_parser as BP
+import byte_builder.{buildBytes, emitUvarint, new}
 import bytes.{
   Bytes,
   fromArrayAssumeByteDomain,
@@ -38,7 +38,7 @@ import u64 as U64
 -- The encoding of `v`, as the bytes `emitUvarint` writes.
 encode : U64 -> Bytes
 encode v =
-  let buf = newBuilder ()
+  let buf = new ()
   emitUvarint v buf
   buildBytes buf
 
@@ -46,11 +46,11 @@ encodedArray : U64 -> Array Int
 encodedArray v = toArray (encode v)
 
 decodeArray : Array U8 -> Result String U64
-decodeArray xs = runByteParser uvarint (fromU8Array xs)
+decodeArray xs = run uvarint (fromU8Array xs)
 
 -- `v` written and read back.
 roundTrip : U64 -> Result String U64
-roundTrip v = runByteParser uvarint (encode v)
+roundTrip v = run uvarint (encode v)
 
 -- Ten bytes, each `0xff` but the last, which is `last`.
 tenBytes : U8 -> Array U8
@@ -112,23 +112,21 @@ test "each width boundary changes the byte count" = expectAll [
 -- # Reading
 
 test "bytes after the encoding are left alone" =
-  expectEqual (Ok 300) (runByteParser uvarint (fromU8Array [|172, 2, 99|]))
+  expectEqual (Ok 300) (run uvarint (fromU8Array [|172, 2, 99|]))
 
 test "a sequence of varints reads in order and stops at a refusal" =
   expectEqual
     (Ok [1, 300, 128])
-    (runByteParser (many uvarint) (fromU8Array [|1, 172, 2, 128, 1, 128|]))
+    (run (many uvarint) (fromU8Array [|1, 172, 2, 128, 1, 128|]))
 
 test "uvarint reads from a sub-range, with positions absolute" = expectAll [
-  expectEqual
-    (Ok 300)
-    (runByteParserWithin 1 3 uvarint (fromU8Array [|9, 172, 2, 9|])),
+  expectEqual (Ok 300) (runWithin 1 3 uvarint (fromU8Array [|9, 172, 2, 9|])),
   expectEqual
     (Err "uvarint: truncated at byte 2")
-    (runByteParserWithin 1 2 uvarint (fromU8Array [|9, 172, 2, 9|])),
+    (runWithin 1 2 uvarint (fromU8Array [|9, 172, 2, 9|])),
   expectEqual
     (Err "uvarint: non-minimal at byte 2")
-    (runByteParserWithin 1 3 uvarint (fromU8Array [|9, 129, 0, 9|])),
+    (runWithin 1 3 uvarint (fromU8Array [|9, 129, 0, 9|])),
 ]
 
 -- # Refusals
@@ -176,13 +174,13 @@ test "a failed uvarint inside orElse leaves the position unmoved" =
   expectAll [
     expectEqual
       (Ok 128)
-      (runByteParser (BP.orElse uvarint fallback) (fromU8Array [|128|])),
+      (run (BP.orElse uvarint fallback) (fromU8Array [|128|])),
     expectEqual
       (Ok 129)
-      (runByteParser (BP.orElse uvarint fallback) (fromU8Array [|129, 0|])),
+      (run (BP.orElse uvarint fallback) (fromU8Array [|129, 0|])),
     expectEqual
       (Ok 255)
-      (runByteParser (BP.orElse uvarint fallback) (fromU8Array (tenBytes 2))),
+      (run (BP.orElse uvarint fallback) (fromU8Array (tenBytes 2))),
   ]
 
 -- # Properties
@@ -209,7 +207,7 @@ prop "a small value is its own single byte" (v : Int) =
 
 prop "every byte string either decodes to a prefix of itself or is refused" (xs : List Int) =
   let bytes = map (b => floorMod b 256) xs
-  match runByteParser uvarint (fromArrayAssumeByteDomain (arrayFromList bytes))
+  match run uvarint (fromArrayAssumeByteDomain (arrayFromList bytes))
     Ok v =>
       let minimal = toList (encodedArray v)
       take (length minimal) bytes == minimal

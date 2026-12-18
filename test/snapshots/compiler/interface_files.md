@@ -1,5 +1,5 @@
 # META
-source_lines=1148
+source_lines=1152
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -487,7 +487,7 @@ export
 stdlibModulePaths : String -> <IO> List String
 stdlibModulePaths root =
   map
-    (mid => "\{root}/\{S.replace "." "/" mid}.mdk")
+    (mid => "\{root}/\{S.replaceFirst "." "/" mid}.mdk")
     (["core", "runtime"] ++ availableModuleIds root)
 
 -- The nearest directory at or above the one holding [modulePath] that holds the
@@ -517,7 +517,11 @@ moduleIdUnder : String -> String -> Option String
 moduleIdUnder root modulePath =
   let below = "\{root}/"
   if S.startsWith below modulePath then
-    Some (S.replace "/" "." (stripMdk (S.drop (S.byteLength below) modulePath)))
+    Some
+      (S.replaceFirst
+        "/"
+        "."
+        (stripMdk (S.drop (S.byteLength below) modulePath)))
   else
     None
 
@@ -557,12 +561,12 @@ savedSyntax : (String -> <IO> Unit) ->
   String ->
   <IO> Option (List Decl)
 savedSyntax notice root compiler path src = do
-  file <- fromResult (canonicalizePath path)
+  file <- toOption (canonicalizePath path)
   mid <- moduleIdUnder root file
   if mid == "core" then
     None
   else do
-    text <- fromResult (readFile (file ++ "d"))
+    text <- toOption (readFile (file ++ "d"))
     match (readModuleDecls
       (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
       text)
@@ -570,7 +574,7 @@ savedSyntax notice root compiler path src = do
       Err (StaleKey "sources") => None
       Err fault =>
         notice
-          "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
+          "stdlib/\{S.replaceFirst "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
         None
 
 -- One module of a load: its id, path and source text, and the ids it imports
@@ -1148,7 +1152,7 @@ moduleStaleLine verdicts = match filterMap staleModule verdicts
 
 staleModule : (String, FileVerdict) -> Option String
 staleModule (mid, FileStale component) =
-  Some "stdlib/\{S.replace "." "/" mid}.mdk (\{component})"
+  Some "stdlib/\{S.replaceFirst "." "/" mid}.mdk (\{component})"
 staleModule _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -1265,7 +1269,7 @@ staleModule _ = None
 (DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
 (DTypeSig true "stdlibModulePaths" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
+(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
 (DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
 (DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -1273,13 +1277,13 @@ staleModule _ = None
 (DTypeSig false "holdsPrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "holdsPrelude" ((PVar "dir")) (EMatch (ETuple (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runtime.mdk")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "core.mdk"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
+(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
 (DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
 (DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
 (DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
 (DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
+(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EVar "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
@@ -1362,7 +1366,7 @@ staleModule _ = None
 (DTypeSig false "moduleStaleLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "moduleStaleLine" ((PVar "verdicts")) (EMatch (EApp (EApp (EVar "filterMap") (EVar "staleModule")) (EVar "verdicts")) (arm (PList) () (EVar "None")) (arm (PVar "stale") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib module interfaces stale: checking ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "stale")))) (ELit (LString "")))))))
 (DTypeSig false "staleModule" (TyFun (TyTuple (TyCon "String") (TyCon "FileVerdict")) (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "staleModule" ((PTuple (PVar "mid") (PCon "FileStale" (PVar "component")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk ("))) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ")")))))
+(DFunDef false "staleModule" ((PTuple (PVar "mid") (PCon "FileStale" (PVar "component")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk ("))) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ")")))))
 (DFunDef false "staleModule" (PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -1479,7 +1483,7 @@ staleModule _ = None
 (DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
 (DTypeSig true "stdlibModulePaths" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
+(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
 (DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
 (DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -1487,13 +1491,13 @@ staleModule _ = None
 (DTypeSig false "holdsPrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "holdsPrelude" ((PVar "dir")) (EMatch (ETuple (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runtime.mdk")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "core.mdk"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
+(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
 (DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
 (DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
 (DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
 (DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
+(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EMethodRef "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
@@ -1576,5 +1580,5 @@ staleModule _ = None
 (DTypeSig false "moduleStaleLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "moduleStaleLine" ((PVar "verdicts")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "staleModule")) (EVar "verdicts")) (arm (PList) () (EVar "None")) (arm (PVar "stale") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib module interfaces stale: checking ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "stale")))) (ELit (LString "")))))))
 (DTypeSig false "staleModule" (TyFun (TyTuple (TyCon "String") (TyCon "FileVerdict")) (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "staleModule" ((PTuple (PVar "mid") (PCon "FileStale" (PVar "component")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk ("))) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ")")))))
+(DFunDef false "staleModule" ((PTuple (PVar "mid") (PCon "FileStale" (PVar "component")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk ("))) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ")")))))
 (DFunDef false "staleModule" (PWild) (EVar "None"))

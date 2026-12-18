@@ -57,12 +57,12 @@ writer is by construction the inverse of the reader. Gated by `sqlite/test/overf
   reassembling a 100 KB payload from a 25-page chain is O(25 × 100 000) rather than O(100 000).
 - **Notes:** **this is the second independent hit of the same gap in this one library.**
   `sqlite/lib/recordenc.mdk:71-78` already carries a comment saying exactly this — it hand-rolls a
-  pure `beSintBytes` rather than use `bytebuilder.emitBeSint`, "because there is no `runMut`
+  pure `beSintBytes` rather than use `byte_builder.emitBeSint`, "because there is no `runMut`
   scoping combinator, so using it would propagate `<Mut>` through `encodeRecord` and all callers."
   Two unrelated authors reached for a mutable buffer, hit the same wall, and paid the same tax.
   The pattern (allocate → fill → freeze → return immutable) is the single most common shape in
   binary-format code, and today Medaka makes you choose between an effect that infects your whole
-  public API and a slower pure rewrite. `bytebuilder.buildArray` is a *special-case* freeze for one
+  public API and a slower pure rewrite. `byte_builder.buildArray` is a *special-case* freeze for one
   blessed type; the general combinator is missing.
 
 ## F2 — No bounds-checked `slice`: the only slice silently truncates

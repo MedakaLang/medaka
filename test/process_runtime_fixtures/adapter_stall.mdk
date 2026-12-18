@@ -1,4 +1,4 @@
-import async.{runAsync, spawn, sleep, liftIO}
+import async.{run, spawn, sleep, liftIO}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), LaunchProgress(..), abortStart
 }
@@ -9,9 +9,9 @@ import time.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -34,19 +34,19 @@ cleanup (LaunchCleanupFailed _) = False
 
 timeout : Unit -> <Clock, Exec "/bin/true"> Bool
 timeout () =
-  let deadline = runAsync (after (millis 50))
-  match runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (after (millis 50))
+  match run (startUntil "/bin/true" options deadline (newCancelToken ()))
     Ok (StartTimedOut stop) => cleanup stop
     _ => False
 
 cancellation : Unit -> <Clock, Exec "/bin/true"> Bool
 cancellation () =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let token = newCancelToken ()
   let task = deferThen (spawn
     (deferThen (sleep (millis 50)) (_ => liftIO (_ => cancel token)))) (_ =>
     startUntil "/bin/true" options deadline token)
-  match runAsync task
+  match run task
     Ok (StartCancelled stop) => cleanup stop
     _ => False
 

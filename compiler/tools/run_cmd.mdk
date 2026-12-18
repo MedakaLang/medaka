@@ -547,7 +547,7 @@ prepareInvocation invocation sourcesMatch argv =
             [m] => frontNamedFile m
             _ => FrontGraph modsWithPath modsD
           let executionDriver =
-            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+            EntryKey { moduleId = "async", binding = "runMain" }
           let frontOf drove =
             frontEnd
               (cliStdlibExports stdlibDir)

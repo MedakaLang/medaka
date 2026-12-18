@@ -23,7 +23,7 @@
    Byte strings compare lexicographically and can key a `hash_map.HashMap`
    or a `hash_set.HashSet`. `b1 ++ b2` joins two.
 
-   Several names here (`length`, `isEmpty`, `fold`, `map`, `forEach`,
+   Several names here (`length`, `isEmpty`, `fold`, `map`, `each`,
    `any`, `all`) are also prelude names, and others are exported by `list`
    (`take`, `drop`, `splitAt`, `startsWith`, `endsWith`) or by `string` and
    `array` (`concat`). Import the module qualified, as `import bytes as B`,
@@ -42,7 +42,7 @@
 -- A builtin type head would also claim the identifier `Bytes` in every
 -- program at once, and could be neither imported by name nor matched on.
 --
--- No growable buffer lives here.  `bytebuilder` is the byte accumulator, and
+-- No growable buffer lives here.  `byte_builder` is the byte accumulator, and
 -- a `Bytes`-producing one belongs beside it rather than beside the immutable
 -- type.
 --
@@ -512,21 +512,21 @@ export
 fold : (b -> U8 -> <e> b) -> b -> Bytes -> <e> b
 fold f init (Bytes bb) = foldGo f init bb 0 (byteBlockLength bb)
 
-forEachGo : (U8 -> <e> Unit) -> ByteBlock -> Int -> Int -> <e> Unit
-forEachGo f bb i n =
+eachGo : (U8 -> <e> Unit) -> ByteBlock -> Int -> Int -> <e> Unit
+eachGo f bb i n =
   if i >= n then
     ()
   else
     let _ = f (byteAt i bb)
-    forEachGo f bb (i + 1) n
+    eachGo f bb (i + 1) n
 
 {- | Runs `f` on each byte of `b` in order, for its effect.
 
-   > let acc = Ref [] in let _ = forEach (x => acc := U8.toInt x :: !acc) (fromArrayAssumeByteDomain [|7, 8, 9|]) in !acc
+   > let acc = Ref [] in let _ = each (x => acc := U8.toInt x :: !acc) (fromArrayAssumeByteDomain [|7, 8, 9|]) in !acc
    [9, 8, 7] -}
 export
-forEach : (U8 -> <e> Unit) -> Bytes -> <e> Unit
-forEach f (Bytes bb) = forEachGo f bb 0 (byteBlockLength bb)
+each : (U8 -> <e> Unit) -> Bytes -> <e> Unit
+each f (Bytes bb) = eachGo f bb 0 (byteBlockLength bb)
 
 -- `any` and `all` stop at the byte that settles the answer, where the
 -- prelude's `fold`-built versions visit the whole container.  A predicate
@@ -1000,8 +1000,8 @@ propBytes x n
    program's output as a string, so there bytes that are not UTF-8 are
    captured as U+FFFD. -}
 export
-writeStdoutBytes : Bytes -> <Stdout> Unit
-writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
+writeStdout : Bytes -> <Stdout> Unit
+writeStdout (Bytes bb) = byteBlockWriteStdout bb
 
 {- | Writes the bytes of `b` to standard error, unchanged.
 
@@ -1014,8 +1014,8 @@ writeStdoutBytes (Bytes bb) = byteBlockWriteStdout bb
    (`medaka run --engine eval`) holds the text a program printed until it
    ends, so there the bytes come first, as `ePutStr`'s do. -}
 export
-writeStderrBytes : Bytes -> <Stderr> Unit
-writeStderrBytes (Bytes bb) = byteBlockWriteStderr bb
+writeStderr : Bytes -> <Stderr> Unit
+writeStderr (Bytes bb) = byteBlockWriteStderr bb
 
 -- # Runtime interop
 

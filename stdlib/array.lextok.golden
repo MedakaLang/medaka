@@ -1407,7 +1407,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 COLON
 UPPER "Int"
 ARROW
@@ -1418,7 +1418,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 IDENT "i"
 IDENT "j"
 IDENT "arr"
@@ -1452,7 +1452,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "fill"
+IDENT "fillInPlace"
 COLON
 IDENT "a"
 ARROW
@@ -1461,7 +1461,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "fill"
+IDENT "fillInPlace"
 IDENT "x"
 IDENT "arr"
 EQUAL
@@ -1471,7 +1471,7 @@ IDENT "arr"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "blit"
+IDENT "blitInPlace"
 COLON
 UPPER "Array"
 IDENT "a"
@@ -1487,7 +1487,7 @@ UPPER "Int"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "blit"
+IDENT "blitInPlace"
 IDENT "src"
 IDENT "srcOff"
 IDENT "dst"
@@ -1502,7 +1502,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative length"
+STRING "Array.blitInPlace: negative length"
 NEWLINE
 DEDENT
 ELSE
@@ -1513,7 +1513,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative srcOff"
+STRING "Array.blitInPlace: negative srcOff"
 NEWLINE
 DEDENT
 ELSE
@@ -1524,7 +1524,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative dstOff"
+STRING "Array.blitInPlace: negative dstOff"
 NEWLINE
 DEDENT
 ELSE
@@ -1538,7 +1538,7 @@ IDENT "srcOff"
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: source out of bounds"
+STRING "Array.blitInPlace: source out of bounds"
 NEWLINE
 DEDENT
 ELSE
@@ -1552,7 +1552,7 @@ IDENT "dstOff"
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: destination out of bounds"
+STRING "Array.blitInPlace: destination out of bounds"
 NEWLINE
 DEDENT
 ELSE
@@ -3258,7 +3258,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 COLON
 LPAREN
 UPPER "Int"
@@ -3279,11 +3279,11 @@ IDENT "e"
 GT
 UPPER "Unit"
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 IDENT "f"
 IDENT "arr"
 EQUAL
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 IDENT "f"
 IDENT "arr"
 INT 0
@@ -3292,7 +3292,7 @@ IDENT "arrayLength"
 IDENT "arr"
 RPAREN
 NEWLINE
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 COLON
 LPAREN
 UPPER "Int"
@@ -3317,7 +3317,7 @@ IDENT "e"
 GT
 UPPER "Unit"
 NEWLINE
-IDENT "forEachWithIndexGo"
+IDENT "eachWithIndexGo"
 IDENT "f"
 IDENT "arr"
 IDENT "i0"
@@ -3793,7 +3793,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "forEachWithIndex visits every index once, in order, matching zip with range"
+STRING "eachWithIndex visits every index once, in order, matching zip with range"
 LPAREN
 IDENT "xs"
 COLON
@@ -3815,7 +3815,7 @@ UPPER "Ref"
 LBRACKET
 RBRACKET
 NEWLINE
-IDENT "forEachWithIndex"
+IDENT "eachWithIndex"
 LPAREN
 IDENT "i"
 IDENT "x"

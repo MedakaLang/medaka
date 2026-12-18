@@ -164,7 +164,7 @@ fromList xs =
   if n == length xs then fst (buildAscending n xs) else fromUnsorted xs
 
 -- Stable-sorts by key, keeps the last pair of each run of keys that `compare`
--- calls equal (the later pair wins, as `set` decides it), and builds the tree
+-- calls equal (the later pair wins, as `insert` decides it), and builds the tree
 -- in one linear pass.
 fromUnsorted : Ord k => List (k, v) -> Map k v
 fromUnsorted xs =
@@ -291,16 +291,16 @@ getOr d k m = go m
 
 {- | The map with `v` stored at `k`, replacing any existing value.
 
-   > getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+   > getOr 0 2 (insert 2 99 (fromList [(1, 10), (2, 20)]))
    99 -}
 export
-set : Ord k => k -> v -> Map k v -> Map k v
+insert : Ord k => k -> v -> Map k v -> Map k v
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-set k v Tip = singleton k v
-set k v (Bin s k2 v2 l r) = match compare k k2
-  Lt => balanceL k2 v2 (set k v l) r
-  Gt => balanceR k2 v2 l (set k v r)
+insert k v Tip = singleton k v
+insert k v (Bin s k2 v2 l r) = match compare k k2
+  Lt => balanceL k2 v2 (insert k v l) r
+  Gt => balanceR k2 v2 l (insert k v r)
   Eq => Bin s k v l r
 
 {- | The map with `v` stored at `k`, combining with an existing value.
@@ -311,7 +311,7 @@ set k v (Bin s k2 v2 l r) = match compare k k2
    > getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
    15 -}
 export
-insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+insertWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 insertWith _f k v Tip = singleton k v
@@ -327,7 +327,7 @@ insertWith f k v (Bin s k2 v2 l r) = match compare k k2
    > getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
    50 -}
 export
-adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
+adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v
 adjust f k m = go m
   where
     go Tip = Tip
@@ -456,21 +456,22 @@ deleteMax (Bin _ k v l r) = balanceL k v l (deleteMax r)
 
 {- | A right fold over the entries in ascending key order.
 
-   > foldrWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
+   > foldRightWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
    [1, 2] -}
 export
-foldrWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
-foldrWithKey _f z Tip = z
-foldrWithKey f z (Bin _ k v l r) = foldrWithKey f (f k v (foldrWithKey f z r)) l
+foldRightWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
+foldRightWithKey _f z Tip = z
+foldRightWithKey f z (Bin _ k v l r) =
+  foldRightWithKey f (f k v (foldRightWithKey f z r)) l
 
 {- | A left fold over the entries in ascending key order.
 
-   > foldlWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
+   > foldWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
    30 -}
 export
-foldlWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
-foldlWithKey _f z Tip = z
-foldlWithKey f z (Bin _ k v l r) = foldlWithKey f (f (foldlWithKey f z l) k v) r
+foldWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
+foldWithKey _f z Tip = z
+foldWithKey f z (Bin _ k v l r) = foldWithKey f (f (foldWithKey f z l) k v) r
 
 {- | The entries as pairs, in ascending key order.
 
@@ -760,8 +761,8 @@ union Tip b = b
 union a Tip = a
 -- A side at most a sixteenth the size of the other is cheaper to insert entry by entry.
 union a b
-  | size b * 16 <= size a = foldlWithKey (acc k v => insertAbsent k v acc) a b
-  | size a * 16 <= size b = foldlWithKey (acc k v => set k v acc) b a
+  | size b * 16 <= size a = foldWithKey (acc k v => insertAbsent k v acc) a b
+  | size a * 16 <= size b = foldWithKey (acc k v => insert k v acc) b a
   | otherwise = unionSplit a b
 
 -- `insertAbsent` adds `k` only when it is missing; an existing entry is kept.
@@ -812,21 +813,23 @@ unionsChunk k acc (m :: rest) = unionsChunk (k - 1) (union acc m) rest
 
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
+   `f` runs once for each shared key, in ascending key order.
+
    > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
    3 -}
 export
-unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWith : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWith _f Tip b = b
 unionWith _f a Tip = a
 unionWith f a b
   | size b * 16 <= size a =
-    foldlWithKey (acc k w => insertWith (x y => f y x) k w acc) a b
-  | size a * 16 <= size b = foldlWithKey (acc k v => setWith f k v acc) b a
+    foldWithKey (acc k w => insertWith (x y => f y x) k w acc) a b
+  | size a * 16 <= size b = foldWithKey (acc k v => setWith f k v acc) b a
   | otherwise = unionWithSplit f a b
 
 -- `insertWith` that stores the given key on a collision, so a key of the first
 -- map survives a union even when `Eq`-equal keys are distinguishable.
-setWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+setWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 setWith f k v x0 = go x0
   where
     go Tip = singleton k v
@@ -835,15 +838,19 @@ setWith f k v x0 = go x0
       Gt => balanceR k2 v2 l (go r)
       Eq => Bin s k (f v v2) l r
 
-unionWithSplit : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWithSplit : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWithSplit _f Tip b = b
 unionWithSplit _f a Tip = a
 unionWithSplit f (Bin _ k v l r) b =
   let (bl, found, br) = splitLookup k b
+  -- The `let` chain runs `f` in ascending key order: left subtree, this
+  -- entry, right subtree.
+  let l2 = unionWithSplit f l bl
   let v2 = match found
     None => v
     Some w => f v w
-  link k v2 (unionWithSplit f l bl) (unionWithSplit f r br)
+  let r2 = unionWithSplit f r br
+  link k v2 l2 r2
 
 {- | The entries of the first map whose keys are absent from the second.
 
@@ -860,19 +867,27 @@ difference a (Bin _ k _ l r) =
 
 {- | The keys present in both maps, each with the value `f left right`.
 
+   `f` runs once for each shared key, in ascending key order.
+
    > entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
    [(2, 22)] -}
 export
-intersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
+intersectionWith : Ord k =>
+  (v -> w -> <e> x) ->
+  Map k v ->
+  Map k w ->
+  <e> Map k x
 intersectionWith _f Tip _b = Tip
 intersectionWith _f _a Tip = Tip
 intersectionWith f (Bin _ k v l r) b =
   let (bl, found, br) = splitLookup k b
+  -- `f` runs in ascending key order: left subtree, this entry, right subtree.
   let l2 = intersectionWith f l bl
-  let r2 = intersectionWith f r br
   match found
-    None => link2 l2 r2
-    Some w => link k (f v w) l2 r2
+    None => link2 l2 (intersectionWith f r br)
+    Some w =>
+      let x = f v w
+      link k x l2 (intersectionWith f r br)
 
 {- | The keys present in both maps, each with the first map's value.
 
@@ -952,8 +967,8 @@ foldUntilTree f z0 t0 = go z0 t0
    > sum (fromList [(1, 10), (2, 20)])
    30 -}
 export impl Foldable (Map k) where
-  fold f z m = foldlWithKey (acc _ v => f acc v) z m
-  foldRight f z m = foldrWithKey (_ v acc => f v acc) z m
+  fold f z m = foldWithKey (acc _ v => f acc v) z m
+  foldRight f z m = foldRightWithKey (_ v acc => f v acc) z m
   foldUntil f z m = match foldUntilTree f z m
     Continue r => r
     Break r => r
@@ -1029,27 +1044,28 @@ export impl Monoid (Map k v) requires Ord k where
 
    Only keys that occur are present.
 
-   > countBy (x => x % 2) [1, 2, 3, 5]
+   > countOn (x => x % 2) [1, 2, 3, 5]
    fromList [(0, 1), (1, 3)]
-   > countBy (x => x) ([] : List Int)
+   > countOn (x => x) ([] : List Int)
    fromList [] -}
 export
-countBy : Ord k => (a -> k) -> List a -> Map k Int
-countBy key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
+countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
+countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
 
 {- | The elements of the list collected under the key each maps to.
 
    Within a group the elements keep their order in the input.
 
-   > groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+   > groupOn (x => x % 2) [1, 2, 3, 4, 5]
    fromList [(0, [2, 4]), (1, [1, 3, 5])]
-   > groupByKey (x => x) ([] : List Int)
+   > groupOn (x => x) ([] : List Int)
    fromList [] -}
 export
-groupByKey : Ord k => (a -> k) -> List a -> Map k (List a)
-groupByKey key xs =
-  let reversed = fold (m x => insertWith (++) (key x) [x] m) Tip xs
-  map reverse reversed
+groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
+-- The fold is an argument, not a `let`: bound by a `let` here, the row of
+-- `insertWith`'s pure callback stays unsolved and the definition is rejected.
+groupOn key xs =
+  map reverse (fold (m x => insertWith (++) (key x) [x] m) Tip xs)
 
 -- # Invariants
 
@@ -1148,10 +1164,10 @@ prop "keys come out strictly ascending" (xs : List (Int, Int)) =
   isSortedBy (<) (keys (fromList xs))
 
 prop "insert then lookup returns the inserted value" (k : Int) (v : Int) (xs : List (Int, Int)) =
-  eq (get k (set k v (fromList xs))) (Some v)
+  eq (get k (insert k v (fromList xs))) (Some v)
 
 prop "insert preserves well-formedness" (k : Int) (v : Int) (xs : List (Int, Int)) =
-  wellFormed (set k v (fromList xs))
+  wellFormed (insert k v (fromList xs))
 
 prop "delete removes the key and preserves well-formedness" (k : Int) (xs : List (Int, Int)) =
   let m = delete k (fromList xs)
@@ -1161,8 +1177,8 @@ prop "union preserves well-formedness" (xs : List (Int, Int)) (ys : List (Int, I
   wellFormed (union (fromList xs) (fromList ys))
 
 prop "union is left-biased on shared keys" (k : Int) (xs : List (Int, Int)) =
-  let l = set k 1 (fromList xs)
-  let r = set k 2 (fromList xs)
+  let l = insert k 1 (fromList xs)
+  let r = insert k 2 (fromList xs)
   eq (get k (union l r)) (Some 1)
 
 {- The naive fold-insert bodies the join-based combining operations replaced.
@@ -1173,16 +1189,16 @@ prop "union is left-biased on shared keys" (k : Int) (xs : List (Int, Int)) =
    doctest correctly, so `wellFormed` is asserted alongside each one. -}
 
 naiveUnion : Ord k => Map k v -> Map k v -> Map k v
-naiveUnion a b = foldrWithKey (k v acc => set k v acc) b a
+naiveUnion a b = foldRightWithKey (k v acc => insert k v acc) b a
 
 naiveUnionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
-naiveUnionWith f a b = foldrWithKey (k v acc => insertWith f k v acc) b a
+naiveUnionWith f a b = foldRightWithKey (k v acc => insertWith f k v acc) b a
 
 naiveDifference : Ord k => Map k v -> Map k w -> Map k v
-naiveDifference a b = foldrWithKey (k _ acc => delete k acc) a b
+naiveDifference a b = foldRightWithKey (k _ acc => delete k acc) a b
 
 naiveIntersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
-naiveIntersectionWith f a b = foldrWithKey (naiveIntersectStep f b) Tip a
+naiveIntersectionWith f a b = foldRightWithKey (naiveIntersectStep f b) Tip a
 
 naiveIntersectStep : Ord k =>
   (v -> w -> x) ->
@@ -1193,13 +1209,13 @@ naiveIntersectStep : Ord k =>
   Map k x
 naiveIntersectStep f b k v acc = match get k b
   None => acc
-  Some w => set k (f v w) acc
+  Some w => insert k (f v w) acc
 
 naiveFilterWithKey : Ord k => (k -> v -> Bool) -> Map k v -> Map k v
-naiveFilterWithKey p m = foldrWithKey (naiveFilterStep p) Tip m
+naiveFilterWithKey p m = foldRightWithKey (naiveFilterStep p) Tip m
 
 naiveFilterStep : Ord k => (k -> v -> Bool) -> k -> v -> Map k v -> Map k v
-naiveFilterStep p k v acc = if p k v then set k v acc else acc
+naiveFilterStep p k v acc = if p k v then insert k v acc else acc
 
 -- Reference bodies built on `balance` alone, for the shape props below, which
 -- compare node for node.
@@ -1314,13 +1330,13 @@ fstKeys : List (Int, Int) -> List Int
 fstKeys [] = []
 fstKeys ((k, _) :: rest) = k :: fstKeys rest
 
-prop "set builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
-  let got = foldInserts set xs Tip
+prop "insert builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
+  let got = foldInserts insert xs Tip
   sameShape got (foldInserts setOld xs Tip) && wellFormed got
 
-prop "set on duplicate keys builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
+prop "insert on duplicate keys builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
   let ys = modKeys xs
-  let got = foldInserts set ys Tip
+  let got = foldInserts insert ys Tip
   sameShape got (foldInserts setOld ys Tip) && wellFormed got
 
 prop "insertWith builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
@@ -1337,7 +1353,7 @@ prop "insertMin and insertMax match the balance-only body shape" (xs : List (Int
 
 prop "delete matches the balance-only body shape" (xs : List (Int, Int)) (ks : List Int) =
   let ys = modKeys xs
-  let base = foldInserts set ys Tip
+  let base = foldInserts insert ys Tip
   let got = foldDeletes delete ks (foldDeletes delete (fstKeys ys) base)
   sameShape
       got
@@ -1390,28 +1406,28 @@ maxViewAgrees m = match maxView m
       && wellFormed rest
 
 prop "deleteMin matches the balance-only body shape at every step" (xs : List (Int, Int)) =
-  let m = foldInserts set xs Tip
+  let m = foldInserts insert xs Tip
   minChainOk m m
 
 prop "deleteMax matches the balance-only body shape at every step" (xs : List (Int, Int)) =
-  let m = foldInserts set xs Tip
+  let m = foldInserts insert xs Tip
   maxChainOk m m
 
 prop "getMin, getMax, minView and maxView agree with the balance-only bodies" (xs : List (Int, Int)) =
-  let m = foldInserts set xs Tip
+  let m = foldInserts insert xs Tip
   eq (getMin m) (getMinOld m)
     && eq (getMax m) (getMaxOld m)
     && minViewAgrees m
     && maxViewAgrees m
 
 prop "glue matches the balance-only body shape at every node" (xs : List (Int, Int)) =
-  glueAgrees (foldInserts set xs Tip) && glueAgrees (fromList xs)
+  glueAgrees (foldInserts insert xs Tip) && glueAgrees (fromList xs)
 
 prop "glue on duplicate-heavy inserts matches the balance-only body shape" (xs : List (Int, Int)) =
-  glueAgrees (foldInserts set (modKeys xs) Tip)
+  glueAgrees (foldInserts insert (modKeys xs) Tip)
 
 naiveFromList : Ord k => List (k, v) -> Map k v
-naiveFromList xs = fold (m (k, v) => set k v m) Tip xs
+naiveFromList xs = fold (m (k, v) => insert k v m) Tip xs
 
 prop "fromList agrees with naive fold-insert" (xs : List (Int, Int)) =
   eq (entries (fromList xs)) (entries (naiveFromList xs))

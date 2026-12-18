@@ -19,7 +19,7 @@
    source files, neither of which the interpreter binds. -}
 
 import fs.{expectUnitCount, fixtureFiles}
-import list.{dropWhile, nub, takeWhile}
+import list.{dropWhile, unique, takeWhile}
 import string.{contains, endsWith, lines, startsWith, unlines}
 import compiler_cli_test_support.{inFreshDirOf, wasmBuildArgv}
 import test.{Expectation, expectAll, fail, pass}
@@ -298,7 +298,7 @@ allDistinctDraws : String -> List (Result String String) -> Expectation
 allDistinctDraws tag runs = match allOk runs
   Err e => fail e
   Ok outs =>
-    if length (nub outs) == length outs then
+    if length (unique outs) == length outs then
       pass
     else
       fail "\{tag}: unseeded runs repeated a draw: \{debug outs}"

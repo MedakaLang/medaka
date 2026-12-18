@@ -1,11 +1,11 @@
-# bytebuilder
+# byte_builder
 
 A buffer for building byte arrays.
 
 A `Builder` collects bytes in emission order. Create one with
-`newBuilder`, append with the emit functions, and take the result with
+`new`, append with the emit functions, and take the result with
 `buildArray` or `buildBytes`. Each emit function writes the byte order
-that `byteparser`'s matching reader expects, so a value written here and
+that `byte_parser`'s matching reader expects, so a value written here and
 read there comes back unchanged.
 
 ## The builder
@@ -16,12 +16,12 @@ read there comes back unchanged.
 data Builder  -- abstract: the constructors are not exported
 ```
 
-A byte buffer. Build one with `newBuilder`.
+A byte buffer. Build one with `new`.
 
-### `newBuilder`
+### `new`
 
 ```
-newBuilder : Unit -> Builder
+new : Unit -> Builder
 ```
 
 A new, empty builder. The backing block grows on the first emit.
@@ -47,7 +47,7 @@ one byte each rather than one boxed machine word each. The result is a
 copy, so emitting more afterwards does not reach it.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
 "Bytes \"0080ff\""
 ```
 
@@ -75,16 +75,16 @@ The backing block grows at most once per call, so appending `n` bytes
 costs `O(n)` whatever the builder's current capacity.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
 "Bytes \"686921\""
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
 "Bytes \"\""
 ```
 
-### `builderParts`
+### `partsUnsafe`
 
 ```
-builderParts : Builder -> (MutBytes, Int)
+partsUnsafe : Builder -> (MutBytes, Int)
 ```
 
 The builder's backing block, and the number of bytes emitted so far,
@@ -98,7 +98,7 @@ the builder: it cannot be compared, hashed or kept as a value.
 `buildBytes` is the copying form.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = builderParts buf in n
+> let buf = new () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = partsUnsafe buf in n
 3
 ```
 
@@ -110,7 +110,7 @@ emitU16BE v buf
 ```
 
 Appends a `U16` as two bytes, most significant byte first. The inverse
-of `byteparser.beU16`.
+of `byte_parser.beU16`.
 
 ### `emitU24BE`
 
@@ -130,7 +130,7 @@ emitU32BE v buf
 ```
 
 Appends a `U32` as four bytes, most significant byte first. The inverse
-of `byteparser.beU32`.
+of `byte_parser.beU32`.
 
 ### `emitU64BE`
 
@@ -140,7 +140,7 @@ emitU64BE v buf
 ```
 
 Appends a `U64` as eight bytes, most significant byte first. The inverse
-of `byteparser.beU64`.
+of `byte_parser.beU64`.
 
 ### `emitUvarint`
 
@@ -152,12 +152,12 @@ emitUvarint v buf
 Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
 significant group first, with `0x80` set on every byte but the last. The
 encoding is the shortest one, one to ten bytes, and every `U64` has one.
-The inverse of `byteparser.uvarint`.
+The inverse of `byte_parser.uvarint`.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
 "Bytes \"ac02\""
-> let buf = newBuilder () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
 "Bytes \"00\""
 ```
 
@@ -169,7 +169,7 @@ emitU16LE v buf
 ```
 
 Appends a `U16` as two bytes, least significant byte first. The inverse
-of `byteparser.leU16`.
+of `byte_parser.leU16`.
 
 ### `emitU24LE`
 
@@ -189,7 +189,7 @@ emitU32LE v buf
 ```
 
 Appends a `U32` as four bytes, least significant byte first. The inverse
-of `byteparser.leU32`.
+of `byte_parser.leU32`.
 
 ### `emitU64LE`
 
@@ -199,7 +199,7 @@ emitU64LE v buf
 ```
 
 Appends a `U64` as eight bytes, least significant byte first. The inverse
-of `byteparser.leU64`.
+of `byte_parser.leU64`.
 
 ### `emitBeSint`
 

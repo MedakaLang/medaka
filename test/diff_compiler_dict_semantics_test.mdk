@@ -73,7 +73,7 @@ import fs.{expectUnitCount, fixtureDirs}
 import json.{Json(..), get, parse}
 import list.{indexed, lookup, somes, sort, zip}
 import path.{basename}
-import regex.{Regex, compile, find, findAll, isMatch, mustCompile}
+import regex.{Regex, compile, find, findAll, isMatch, compileOrPanic}
 import string.{
   contains, endsWith, lines, padRight, replaceAll, stripSuffix, unwords
 }
@@ -7966,7 +7966,7 @@ verbSweep () =
 -- # Section 6 grading
 
 spanRe : Regex
-spanRe = mustCompile "\\.mdk:([0-9]+):([0-9]+):"
+spanRe = compileOrPanic "\\.mdk:([0-9]+):([0-9]+):"
 
 firstSpan : String -> String
 firstSpan out = match find spanRe out

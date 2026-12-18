@@ -20,9 +20,7 @@
    terabyte to believe. -}
 
 import base64.{decode, encode}
-import bytebuilder.{
-  Builder, buildBytes, emitBeUint, emitBytes, emitU8, newBuilder
-}
+import byte_builder.{Builder, buildBytes, emitBeUint, emitBytes, emitU8, new}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import list.{reverse}
@@ -399,7 +397,7 @@ encodeWith maskKey (Frame fin opcode payload) =
     let maskBytes = match maskKey
       None => 0
       Some _ => 4
-    let out = newBuilder ()
+    let out = new ()
     emitU8
       (U8.truncate (bitOr (if fin then 0x80 else 0) (opcodeBits opcode)))
       out
@@ -455,7 +453,7 @@ closeCodeOnWire code =
 export
 closeFrame : Int -> String -> Frame
 closeFrame code reason =
-  let out = newBuilder ()
+  let out = new ()
   emitBeUint 2 code out
   emitBytes (encodeUtf8 reason) out
   Frame True Close (buildBytes out)

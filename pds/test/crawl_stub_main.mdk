@@ -33,7 +33,7 @@ import http.{
   requestTarget,
   serializeResponse,
 }
-import json.{Json(..), get, jObject, parse, stringify}
+import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
 import net.{
   Connection, Listener, accept, close, listen, listenPort, recv, sendAll
@@ -108,7 +108,7 @@ answerBytes : Int -> String -> String -> Bytes
 answerBytes status hostname authorization =
   let body =
     encodeUtf8
-      (stringify
+      (render
         (jObject [
           ("relay", JString "stub"),
           ("hostname", JString hostname),

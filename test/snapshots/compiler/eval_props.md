@@ -30,7 +30,7 @@ stages=DESUGAR,MARK
 -- child per request. An abort before the marker gives every request the abort
 -- detail and re-runs nothing.
 
-import json.{Json(..), jObject, parse, stringify, get, asInt, asString}
+import json.{Json(..), jObject, parse, render, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
 import tools.doctest.{ExResult(..), exResultJsonFields}
 import tools.probe_transcript.{
@@ -131,7 +131,7 @@ emitRowJson : String -> Int -> Json -> <IO> Unit
 emitRowJson nonce i json = do
   let prefix = noncedPrefix sentinelBase nonce
   let _ = putStrLn (sentinelLine prefix (rowTag i))
-  let _ = putStrLn (stringify json)
+  let _ = putStrLn (render json)
   let _ = putStrLn (sentinelLine prefix rowEndTag)
   flushStdout ()
 
@@ -379,7 +379,7 @@ validateFailure _ _ =
   Err "interpreter property worker row has an invalid status/failureKind pair"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "stringify" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "render" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
@@ -408,7 +408,7 @@ validateFailure _ _ =
 (DTypeSig true "emitEvalTestRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "emitEvalTestRow" ((PVar "nonce") (PVar "i") (PVar "name") (PVar "line") (PVar "result")) (EApp (EApp (EApp (EVar "emitRowJson") (EVar "nonce")) (EVar "i")) (EApp (EApp (EApp (EVar "testResultJson") (EVar "name")) (EVar "line")) (EVar "result"))))
 (DTypeSig false "emitRowJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitRowJson" ((PVar "nonce") (PVar "i") (PVar "json")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EVar "json"))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
+(DFunDef false "emitRowJson" ((PVar "nonce") (PVar "i") (PVar "json")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "render") (EVar "json"))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
 (DTypeSig true "emitEvalPropEnd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropEnd" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -496,7 +496,7 @@ validateFailure _ _ =
 (DFunDef false "validateFailure" (PWild PWild) (EApp (EVar "Err") (ELit (LString "interpreter property worker row has an invalid status/failureKind pair"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "stringify" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "render" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
@@ -525,7 +525,7 @@ validateFailure _ _ =
 (DTypeSig true "emitEvalTestRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "emitEvalTestRow" ((PVar "nonce") (PVar "i") (PVar "name") (PVar "line") (PVar "result")) (EApp (EApp (EApp (EVar "emitRowJson") (EVar "nonce")) (EVar "i")) (EApp (EApp (EApp (EVar "testResultJson") (EVar "name")) (EVar "line")) (EVar "result"))))
 (DTypeSig false "emitRowJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitRowJson" ((PVar "nonce") (PVar "i") (PVar "json")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EVar "json"))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
+(DFunDef false "emitRowJson" ((PVar "nonce") (PVar "i") (PVar "json")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "render") (EVar "json"))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
 (DTypeSig true "emitEvalPropEnd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropEnd" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit")))))

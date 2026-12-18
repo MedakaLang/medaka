@@ -19,20 +19,20 @@ import regex.{
   fullMatch,
   isFullMatch,
   isMatch,
-  mustCompile,
+  compileOrPanic,
   replaceAll,
   source,
   split,
 }
 
 dateRe : Regex
-dateRe = mustCompile "^(\\d{4})-(\\d{2})-(\\d{2})$"
+dateRe = compileOrPanic "^(\\d{4})-(\\d{2})-(\\d{2})$"
 
 wordRe : Regex
-wordRe = mustCompile "(?i)\\b[a-z]+\\b"
+wordRe = compileOrPanic "(?i)\\b[a-z]+\\b"
 
 altRe : Regex
-altRe = mustCompile "(a|ab)(c|bcd)(d*)"
+altRe = compileOrPanic "(a|ab)(c|bcd)(d*)"
 
 spanOf : Match -> (Int, Int)
 spanOf m = (m.start, m.end)
@@ -63,32 +63,32 @@ main = debug
       isFullMatch dateRe "2026-09-11",
       isFullMatch dateRe "2026-9-11",
       isMatch wordRe "  Hello  ",
-      isMatch (mustCompile "\\d") "abc",
-      isFullMatch (mustCompile (escape "a.b*c")) "a.b*c",
-      isFullMatch (mustCompile (escape "a.b*c")) "axbbc",
-      isMatch (mustCompile "(a*)*b") "aaaaaaaaaaaaaaaaaaaa",
+      isMatch (compileOrPanic "\\d") "abc",
+      isFullMatch (compileOrPanic (escape "a.b*c")) "a.b*c",
+      isFullMatch (compileOrPanic (escape "a.b*c")) "axbbc",
+      isMatch (compileOrPanic "(a*)*b") "aaaaaaaaaaaaaaaaaaaa",
     ],
     -- Captures: whole match then one text per group, "-" for a group that
     -- did not participate.
     (
       optTexts (find dateRe "2026-09-11"),
       optTexts (find altRe "abcd"),
-      optTexts (find (mustCompile "(x)|b") "abc"),
-      optTexts (find (mustCompile "z") "abc"),
-      optTexts (fullMatch (mustCompile "a|ab") "ab"),
+      optTexts (find (compileOrPanic "(x)|b") "abc"),
+      optTexts (find (compileOrPanic "z") "abc"),
+      optTexts (fullMatch (compileOrPanic "a|ab") "ab"),
     ),
     -- findAll: spans and texts, including the empty-match advance rule.
     (
-      map spanOf (findAll (mustCompile "a*") "baaab"),
-      map textOf (findAll (mustCompile "\\d+") "a1b22c333"),
+      map spanOf (findAll (compileOrPanic "a*") "baaab"),
+      map textOf (findAll (compileOrPanic "\\d+") "a1b22c333"),
       map spanOf (findAll wordRe "Go regexp RE2"),
     ),
     -- Replacement and splitting.
     (
-      replaceAll (mustCompile "(\\w+)@(\\w+)") "$2/$1" "a@b and c@d",
-      replaceAll (mustCompile "a*") "-" "abc",
-      split (mustCompile ",\\s*") "a, b,c",
-      split (mustCompile "a*") "abaabaccadaaae",
+      replaceAll (compileOrPanic "(\\w+)@(\\w+)") "$2/$1" "a@b and c@d",
+      replaceAll (compileOrPanic "a*") "-" "abc",
+      split (compileOrPanic ",\\s*") "a, b,c",
+      split (compileOrPanic "a*") "abaabaccadaaae",
     ),
     -- A rejected pattern is an Err naming what is missing, not a panic and
     -- not a pattern that quietly means something else.

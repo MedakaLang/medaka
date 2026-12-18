@@ -29,7 +29,7 @@ import tools.test_pins_report.{
 import support.ordmap.{omEmpty}
 import tools.native_probe.{NativeArmResults(..)}
 import tools.probe_backend.{ProbeBackend(..)}
-import args.{parseArgs}
+import args as Args
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveGraph}
@@ -94,7 +94,7 @@ test "a target with props reads the trees, even native-only" =
 -- The engine names `medaka test` selects for [argv].
 enginesOf : List String -> Result String (List String)
 enginesOf argv = do
-  a <- parseArgs testArgSpec argv
+  a <- Args.parse testArgSpec argv
   map (map engineName) (parseTestEngines a)
 
 test "--engines takes wasm alone and beside the other engines" = expectAll [
@@ -2583,7 +2583,7 @@ test "an abort before the marker, or after every row, errors every request and r
 
 quietOf : List String -> Result String Report
 quietOf argv = do
-  a <- parseArgs testArgSpec argv
+  a <- Args.parse testArgSpec argv
   parseTestQuiet a
 
 test "--quiet is off unless given, takes no short form, and refuses --json" = expectAll

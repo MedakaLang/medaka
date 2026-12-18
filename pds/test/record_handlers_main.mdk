@@ -20,7 +20,7 @@
    `validationStatus: "valid"`. -}
 
 import bytes.{Bytes, decodeUtf8}
-import json.{Json(..), jObject, parse, stringify}
+import json.{Json(..), jObject, parse, render}
 import hex.{decode}
 import io.{readLines}
 import string.{split, startsWith}
@@ -282,7 +282,7 @@ rejectCell label expectedCode did nsid server store body =
 
 swapCommitBody : String -> String -> Json -> String
 swapCommitBody did rkey record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collectionText),
@@ -296,7 +296,7 @@ swapCommitBody did rkey record =
 
 validateBody : String -> String -> Json -> String
 validateBody did rkey record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collectionText),
@@ -307,7 +307,7 @@ validateBody did rkey record =
 
 unknownCollectionBody : String -> String -> Json -> String
 unknownCollectionBody did rkey record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString "not-an-nsid"),

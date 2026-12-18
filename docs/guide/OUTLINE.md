@@ -67,7 +67,7 @@ scope below is the authority, not the slug).*
 - Introduce: `List` vs `Array` (when to reach for which); `Map`/`Set` + literals;
   strings + **interpolation `\{ }` tied to `Display`**; workhorse combinators
   (`map`/`filter`/`fold`) idiomatically with pipes; ranges. A "how do I..." cluster.
-- Defer: `hash_map`/`vector`/`json`/`byteparser` etc. (link out); Foldable theory.
+- Defer: `hash_map`/`vector`/`json`/`byte_parser` etc. (link out); Foldable theory.
 
 ## 7. Effects & IO — "Doing things in the world" *(the signature chapter)*
 Lead with the surprise.
@@ -103,7 +103,7 @@ verbatim.
 - Introduce: running a script (`#!/usr/bin/env -S medaka run`, `medaka run -`,
   `MEDAKA_SEED`); one worked example per task class (file edit, repo census,
   run-and-compare, JSON report); the first-round-trip facts (plain block, `Result`
-  statements, effect rows, imports, floats, regex, `replace`, `lines`); what
+  statements, effect rows, imports, floats, regex, `replaceFirst`, `lines`); what
   `medaka run` cannot do (no tail calls, no `runCommand`); a Python/shell → Medaka
   cheat sheet of the thirty most frequent idioms.
 - Defer: the exec policy for `run`, and the standard library reference (link).

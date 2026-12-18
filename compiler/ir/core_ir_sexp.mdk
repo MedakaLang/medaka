@@ -537,7 +537,7 @@ denseIds ((bid@(BinderId _ n)) :: rest) seen next occ firsts
     None =>
       denseIds
         rest
-        (BM.set n next seen)
+        (BM.insert n next seen)
         (next + 1)
         (next :: occ)
         ((next, bid) :: firsts)

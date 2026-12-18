@@ -11,7 +11,7 @@ import backend.llvm_symbols.{
 }
 import support.diag_codes.{codeText}
 import support.symbol_origin.{SymbolOrigin(..)}
-import string.{replace, repeat, contains}
+import string.{replaceFirst, repeat, contains}
 import test.{
   Expectation, expectAll, expectEqual, expectEach, expectErrContains,
   expectOkThen, expectLessThan, expectGreaterThan, expectFalse, fail, pass
@@ -177,10 +177,10 @@ test "LLVM forged, changed, nested and outside-modifier receipts refuse" = withC
                 (moduleText ("  %r = " ++ changed)))),
         ))
         [
-          ("changed operand", replace "%x" "%y" fragment),
-          ("changed callee", replace "@f" "@g" fragment),
-          ("forged id", replace "L0:" "L99:" fragment),
-          ("nested", replace "call" fragment fragment),
+          ("changed operand", replaceFirst "%x" "%y" fragment),
+          ("changed callee", replaceFirst "@f" "@g" fragment),
+          ("forged id", replaceFirst "L0:" "L99:" fragment),
+          ("nested", replaceFirst "call" fragment fragment),
           ("truncated", stringSlice 0 (stringLength fragment - 1) fragment),
           ("outer musttail", "musttail " ++ fragment),
           ("token splice", "not" ++ fragment),
@@ -224,7 +224,10 @@ test "LLVM quoted escaped identifiers, multiline operands and comment lookalikes
               ++ "\n  ret i64 %x\n}\n"
           let expected =
             before
-              ++ replace fragment "call i64 @\"f\\20space\"(i64 \n%x)" source
+              ++ replaceFirst
+                fragment
+                "call i64 @\"f\\20space\"(i64 \n%x)"
+                source
           expectEqual
             (Ok expected)
             (codes
@@ -799,7 +802,7 @@ test "LLVM tailcc receipts and headers preserve the registered convention" =
                   ClosedOutput
                   registered
                   coverage
-                  (replace "define tailcc" "define" module))),
+                  (replaceFirst "define tailcc" "define" module))),
             expectErrContains
               "E-PHYS-SHAPE"
               (codes
@@ -807,7 +810,7 @@ test "LLVM tailcc receipts and headers preserve the registered convention" =
                   ClosedOutput
                   registered
                   coverage
-                  (replace "define tailcc" "define fastcc" module))),
+                  (replaceFirst "define tailcc" "define fastcc" module))),
             expectErrContains
               "E-PHYS-UNCHECKED"
               (codes
@@ -815,7 +818,7 @@ test "LLVM tailcc receipts and headers preserve the registered convention" =
                   ClosedOutput
                   registered
                   coverage
-                  (replace "call tailcc" "call" module))),
+                  (replaceFirst "call tailcc" "call" module))),
           ])
         (checkedCallWithConvention
           reg
@@ -854,7 +857,7 @@ test "LLVM closure tail calls retain checked modifiers and native convention" =
                   ClosedOutput
                   reg
                   coverage
-                  (wrap (replace "tailcc" "ccc" fragment)))),
+                  (wrap (replaceFirst "tailcc" "ccc" fragment)))),
             expectErrContains
               "E-PHYS-UNCHECKED"
               (codes
@@ -862,7 +865,7 @@ test "LLVM closure tail calls retain checked modifiers and native convention" =
                   ClosedOutput
                   reg
                   coverage
-                  (wrap (replace "musttail " "" fragment)))),
+                  (wrap (replaceFirst "musttail " "" fragment)))),
           ])
         (checkedClosureCall MustTailCall "%fn" ["%x"] at emptyCoverage))
     (defineSymbol

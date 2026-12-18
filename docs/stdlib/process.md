@@ -15,7 +15,7 @@ import. Each carries the program's path, the one its `Exec` effect names.
 
 The child inherits nothing. The program is an absolute path, run directly
 with no shell and no search of `PATH`. Its environment is exactly the
-`env` list, and each of its standard streams is either a pipe to this
+`environment` list, and each of its standard streams is either a pipe to this
 program or the null device.
 
 To run a command and collect its output in one call, `runCommand` and
@@ -84,17 +84,17 @@ Instances: `Eq`, `Debug`
 
 ```
 data SpawnOptions
-  = SpawnOptions { argv : List String, cwd : String, env : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }
+  = SpawnOptions { arguments : List String, workDir : String, environment : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }
 ```
 
 How to start a child.
 
-`argv` holds the arguments after the program name. `cwd` is the child's
-working directory, an absolute path. `env` is its whole environment, so
-an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
+`arguments` holds the arguments after the program name. `workDir` is the
+child's working directory, an absolute path. `environment` is its whole
+environment, so an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
 choose each stream's connection, and `group` its process group.
 
-The options are refused with `InvalidSpawn` when the program or `cwd` is
+The options are refused with `InvalidSpawn` when the program or `workDir` is
 not an absolute path, when any string holds a NUL character, or when the
 strings together pass the system's limit on a program's arguments and
 environment (`ARG_MAX`, commonly 2 MiB). Every way of starting a child
@@ -113,12 +113,12 @@ an empty environment, this program's own three streams, and this
 program's process group.
 
 Update the fields a launch needs:
-`{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+`{ spawnOptions | arguments = ["-l"], stdout = Piped }`.
 
 ```medaka
-> spawnOptions.cwd
+> spawnOptions.workDir
 "/"
-> spawnOptions.argv
+> spawnOptions.arguments
 []
 ```
 
@@ -273,7 +273,7 @@ Any other error is answered as it is.
 came from `checkStart`, which does not hold the options.
 
 ```medaka
-> display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
+> display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
 "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory"
 ```
 
@@ -491,8 +491,8 @@ data RunOptions
 What `run` is asked to do, read from `runOptions` and changed field by
 field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 
-`arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
-mean in `SpawnOptions`: the arguments after the program name, the child's
+`arguments`, `workDir` and `environment` are the fields of the same names
+in `SpawnOptions`: the arguments after the program name, the child's
 working directory as an absolute path, and its whole environment, so an
 empty list starts it with no variables. `input` is the bytes written to
 the child's standard input, after which the input is closed, so text is

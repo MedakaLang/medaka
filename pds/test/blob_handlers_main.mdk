@@ -22,7 +22,7 @@ import hex.{decode}
 import io.{readLines}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
-import json.{Json(..), get, stringify}
+import json.{Json(..), get, render}
 import list.{sort}
 import string.{split}
 import lib.handlers.{pdsServer, serverLinksEmpty}
@@ -138,7 +138,7 @@ send store bytes = handleBytes server testContext store bytes
 blobRefJsonText : Bytes -> String
 blobRefJsonText bytes = match jsonBody bytes
   Some body => match get "blob" body
-    Some blob => stringify blob
+    Some blob => render blob
     None => "<missing:blob>"
   None => "<unparsable>"
 

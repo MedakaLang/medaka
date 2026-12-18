@@ -25,7 +25,7 @@ listLoopCandidates verdict units implementations =
     fold
       (table unit =>
         if isTrmcFn verdict (unit : FunctionUnit).name then
-          M.set unit.name (SelfByVar unit.name) table
+          M.insert unit.name (SelfByVar unit.name) table
         else
           table)
       empty
@@ -35,7 +35,7 @@ listLoopCandidates verdict units implementations =
       let method = entryMethod (info : ImplFrame).entry
       let key = entryKey info.entry
       if isTrmcImpl verdict method key then
-        M.set info.owner (methodSelf method key info.patterns) table
+        M.insert info.owner (methodSelf method key info.patterns) table
       else
         table)
     functions

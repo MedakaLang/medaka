@@ -8,7 +8,7 @@
 import fs.{
   errCode, isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
 }
-import path.{basename, joinPath}
+import path.{basename, join}
 import string.{startsWith}
 import test.{
   Expectation,
@@ -30,19 +30,19 @@ codeOf (Err e) = errCode e
 -- `a.txt`, `sub/b.txt` and `locked/c.txt`, with `locked` at mode 0.
 buildMessyTree : String -> <FileRead, FileWrite> Result String Unit
 buildMessyTree root = do
-  () <- mkdirAll (joinPath root "sub")
-  () <- mkdirAll (joinPath root "locked")
-  () <- writeFile (joinPath root "a.txt") "a"
-  () <- writeFile (joinPath root "sub/b.txt") "b"
-  () <- writeFile (joinPath root "locked/c.txt") "c"
-  setFileMode (joinPath root "locked") 0
+  () <- mkdirAll (join root "sub")
+  () <- mkdirAll (join root "locked")
+  () <- writeFile (join root "a.txt") "a"
+  () <- writeFile (join root "sub/b.txt") "b"
+  () <- writeFile (join root "locked/c.txt") "c"
+  setFileMode (join root "locked") 0
 
 -- How each message about `buildMessyTree`'s `locked` opens: a run that may
 -- search a directory at mode 0 (root) gets no message, any other run the
 -- denial. The text after the code and the path is the host's own.
 lockedNotes : String -> <FileRead> List String
 lockedNotes root =
-  let locked = joinPath root "locked"
+  let locked = join root "locked"
   match listDir locked
     Err _ => ["EACCES: \{locked}: "]
     Ok _ => []
@@ -50,7 +50,7 @@ lockedNotes root =
 -- The files below `locked` that the same run finds.
 lockedFiles : String -> <FileRead> List String
 lockedFiles root = match lockedNotes root
-  [] => [joinPath root "locked/c.txt"]
+  [] => [join root "locked/c.txt"]
   _ => []
 
 test "walkFilesLenient lists files in walkFiles order and reports a directory it cannot read" = withScratchDir
@@ -60,9 +60,7 @@ test "walkFilesLenient lists files in walkFiles order and reports a directory it
       let (files, messages) = walkFilesLenient dir
       expectAll [
         expectEqual
-          ([joinPath dir "a.txt"]
-            ++ lockedFiles dir
-            ++ [joinPath dir "sub/b.txt"])
+          ([join dir "a.txt"] ++ lockedFiles dir ++ [join dir "sub/b.txt"])
           files,
         eachOpensWith (lockedNotes dir) messages,
       ])
@@ -80,11 +78,11 @@ eachOpensWith openings messages =
     "the messages \{debug messages} are not one for each of \{debug openings}"
 
 test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" = withScratchDir
-  (dir => match mkdirAll (joinPath dir "sub/deep")
+  (dir => match mkdirAll (join dir "sub/deep")
     Err e => fail "setup failed: \{e}"
-    Ok _ => match writeFile (joinPath dir "sub/deep/c.txt") "c"
+    Ok _ => match writeFile (join dir "sub/deep/c.txt") "c"
       Err e => fail "setup failed: \{e}"
-      Ok _ => match writeFile (joinPath dir "z.txt") "z"
+      Ok _ => match writeFile (join dir "z.txt") "z"
         Err e => fail "setup failed: \{e}"
         Ok _ =>
           expectEqual
@@ -93,8 +91,8 @@ test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" 
 
 test "walkFilesLenient of a root it cannot read gives no files and one message" = withScratchDir
   (dir =>
-    let missing = joinPath dir "absent"
-    let plain = joinPath dir "plain"
+    let missing = join dir "absent"
+    let plain = join dir "plain"
     match writeFile plain "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -117,7 +115,7 @@ test "walkFilesLenient of an empty directory finds nothing" =
 
 test "removeTree removes a tree that holds a directory at mode 0 and is Ok for a path already gone" = withScratchDir
   (dir =>
-    let tree = joinPath dir "tree"
+    let tree = join dir "tree"
     match mkdirAll tree
       Err e => fail "setup failed: \{e}"
       Ok _ => match buildMessyTree tree
@@ -126,13 +124,13 @@ test "removeTree removes a tree that holds a directory at mode 0 and is Ok for a
           expectEqual (Ok ()) (removeTree tree),
           expectFalse (pathEntryExists tree),
           expectEqual (Ok ()) (removeTree tree),
-          expectEqual (Ok ()) (removeTree (joinPath dir "never-made")),
+          expectEqual (Ok ()) (removeTree (join dir "never-made")),
         ])
 
 test "removeTree removes a plain file and an empty directory" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
-    let empty = joinPath dir "empty"
+    let file = join dir "f.txt"
+    let empty = join dir "empty"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => match makeDir empty
@@ -145,7 +143,7 @@ test "removeTree removes a plain file and an empty directory" = withScratchDir
 
 test "removeTree refuses an empty, a root, a relative and a dotted path and removes nothing" = withScratchDir
   (dir =>
-    let file = joinPath dir "keep.txt"
+    let file = join dir "keep.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -173,8 +171,8 @@ test "withTempDir gives the function a new directory and removes it afterwards" 
     (
       startsWith "medaka-fs-test-" (basename dir),
       isDir dir,
-      writeFile (joinPath dir "f.txt") "x",
-      readFile (joinPath dir "f.txt"),
+      writeFile (join dir "f.txt") "x",
+      readFile (join dir "f.txt"),
     ))
   expectAll [
     expectEqual (Ok (True, Ok True, Ok (), Ok "x")) outcome,
@@ -215,13 +213,13 @@ test "withTempDir with a prefix holding a slash is an Err and runs nothing" =
 
 test "isSymlink is Ok False for a file and a directory and an Err for a missing path" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
         expectEqual (Ok False) (isSymlink file),
         expectEqual (Ok False) (isSymlink dir),
-        expectEqual "ENOENT" (codeOf (isSymlink (joinPath dir "absent"))),
+        expectEqual "ENOENT" (codeOf (isSymlink (join dir "absent"))),
         expectEqual "ENOENT" (codeOf (isSymlink "")),
         expectEqual "EINVAL" (codeOf (isSymlink (file ++ "\0"))),
       ])
@@ -248,7 +246,7 @@ test "makeTempDir refuses a prefix with a slash or a NUL" = expectAll [
 
 test "setFileMode sets the permission bits of a file and of a directory" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -265,14 +263,12 @@ test "setFileMode sets the permission bits of a file and of a directory" = withS
 
 test "setFileMode refuses a mode outside 0 to 4095 and a path that is not there" = withScratchDir
   (dir =>
-    let file = joinPath dir "f.txt"
+    let file = join dir "f.txt"
     match writeFile file "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
         expectEqual "EINVAL" (codeOf (setFileMode file 4096)),
         expectEqual "EINVAL" (codeOf (setFileMode file (-1))),
-        expectEqual
-          "ENOENT"
-          (codeOf (setFileMode (joinPath dir "absent") 0o600)),
+        expectEqual "ENOENT" (codeOf (setFileMode (join dir "absent") 0o600)),
         expectEqual "EINVAL" (codeOf (setFileMode (file ++ "\0") 0o600)),
       ])

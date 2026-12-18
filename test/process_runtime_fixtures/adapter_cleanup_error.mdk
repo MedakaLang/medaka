@@ -1,4 +1,4 @@
-import async.{runAsync}
+import async.{run}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), LaunchProgress(..),
   abortStart
@@ -10,9 +10,9 @@ import time.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -33,9 +33,9 @@ drain ticket failed n = match abortStart ticket
   _ => False
 
 main =
-  let deadline = runAsync (after (millis 200))
+  let deadline = run (after (millis 200))
   let result =
-    runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+    run (startUntil "/bin/true" options deadline (newCancelToken ()))
   let passed = match result
     Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed 13 _)))) =>
       drain ticket True 400

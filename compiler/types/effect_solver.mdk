@@ -174,7 +174,7 @@ newSummary solver id =
   let scope = currentScope solver
   let cell = Ref (ESummary id scope.essLevel scope.essOwner)
   scope.essNodes :=
-    M.set
+    M.insert
       id
       SummaryNode {
         esnCell = cell,
@@ -197,7 +197,7 @@ registerExistential : SummarySolver c -> Ref Effvar -> Unit
 registerExistential solver cell = match solver.essStack.value
   scope :: _ =>
     scope.essExistentials :=
-      M.set (effvarId cell) cell scope.essExistentials.value
+      M.insert (effvarId cell) cell scope.essExistentials.value
   [] => ()
 
 -- A positive value envelope is an inference choice whose least solution is
@@ -208,7 +208,8 @@ registerValueAllowance : SummarySolver c -> Ref Effvar -> Unit
 registerValueAllowance solver cell = match solver.essStack.value
   scope :: _ =>
     registerExistential solver cell
-    scope.essAllowances := M.set (effvarId cell) cell scope.essAllowances.value
+    scope.essAllowances :=
+      M.insert (effvarId cell) cell scope.essAllowances.value
   [] => ()
 
 export
@@ -327,7 +328,10 @@ relationNodes scope protected xs0 nodes0 = go xs0 nodes0
       let nodes2 = match candidates
         [cell] => match !cell
           EUnbound id _ =>
-            if M.has id nodes then nodes else M.set id (newWorkNode cell) nodes
+            if M.has id nodes then
+              nodes
+            else
+              M.insert id (newWorkNode cell) nodes
           _ => nodes
         _ => nodes
       go rest nodes2
@@ -335,7 +339,7 @@ relationNodes scope protected xs0 nodes0 = go xs0 nodes0
 enqueue : SolveWork -> Int -> Unit
 enqueue work id =
   if not (M.has id work.eswQueued.value) then
-    work.eswQueued := M.set id () work.eswQueued.value
+    work.eswQueued := M.insert id () work.eswQueued.value
     work.eswQueue := id :: work.eswQueue.value
 
 grow : SolveWork -> Int -> List Atom -> Map Int (Ref Effvar) -> Unit
@@ -344,9 +348,9 @@ grow work id atoms leaves = match M.get id work.eswNodes
   Some node =>
     let newAtoms = atomsDiff atoms node.ewnAtoms.value
     let newLeaves =
-      M.foldlWithKey
+      M.foldWithKey
         (acc key cell =>
-          if M.has key node.ewnLeaves.value then acc else M.set key cell acc)
+          if M.has key node.ewnLeaves.value then acc else M.insert key cell acc)
         Tip
         leaves
     if isNonEmptyL newAtoms then
@@ -356,13 +360,13 @@ grow work id atoms leaves = match M.get id work.eswNodes
       Tip => False
       _ =>
         node.ewnLeaves :=
-          M.foldlWithKey
-            (acc key cell => M.set key cell acc)
+          M.foldWithKey
+            (acc key cell => M.insert key cell acc)
             node.ewnLeaves.value
             newLeaves
         node.ewnPendingLeaves :=
-          M.foldlWithKey
-            (acc key cell => M.set key cell acc)
+          M.foldWithKey
+            (acc key cell => M.insert key cell acc)
             node.ewnPendingLeaves.value
             newLeaves
         True
@@ -409,7 +413,7 @@ addEdges work target xs0 coverAtoms coverLeaves exact leaves0 = go xs0 leaves0
                 }
                 :: node.ewnEdges.value
             leaves
-          None => M.set id cell leaves
+          None => M.insert id cell leaves
       go rest leaves2
 
 addBodyEquations : SolveWork -> List SummaryNode -> Unit
@@ -431,7 +435,7 @@ leafSet cells = leafSetGo cells Tip
 
 leafSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 leafSetGo [] acc = acc
-leafSetGo (cell :: rest) acc = leafSetGo rest (M.set (effvarId cell) () acc)
+leafSetGo (cell :: rest) acc = leafSetGo rest (M.insert (effvarId cell) () acc)
 
 addRelationEquations : SolveWork -> List (RowRelation c) -> Unit
 addRelationEquations _ [] = ()
@@ -444,9 +448,10 @@ addRelationEquations work (rel :: rest) =
         let fixed = filter (c => effvarId c /= id) upperCells
         addEquation work id rel.esrLower upperAtoms (leafSet fixed) rel.esrExact
         if rel.esrExact then
-          work.eswExactTargets := M.set id () work.eswExactTargets.value
+          work.eswExactTargets := M.insert id () work.eswExactTargets.value
         else
-          work.eswOrdinaryTargets := M.set id () work.eswOrdinaryTargets.value
+          work.eswOrdinaryTargets :=
+            M.insert id () work.eswOrdinaryTargets.value
       _ => ()
     -- No arbitrary decomposition of a join between two unknown tails. Such a
     -- constraint remains a check after the body equations have been solved.
@@ -481,9 +486,9 @@ propagate work atoms delta xs0 = go xs0
     go [] = ()
     go (edge :: rest) =
       let leaves =
-        M.foldlWithKey
+        M.foldWithKey
           (acc id cell =>
-            if M.has id edge.eseCoverLeaves then acc else M.set id cell acc)
+            if M.has id edge.eseCoverLeaves then acc else M.insert id cell acc)
           Tip
           delta
       grow
@@ -683,7 +688,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let relationRoots =
     fold
       (acc rel =>
-        M.foldlWithKey (roots id _ => M.set id () roots) acc rel.esrProtected)
+        M.foldWithKey (roots id _ => M.insert id () roots) acc rel.esrProtected)
       protected
       untransferred
   let frozen = relationRoots
@@ -708,7 +713,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
           && (not (M.has (effvarId cell) retained2)
             || M.has (effvarId cell) allowanceRoots
               && not (M.has (effvarId cell) inputRoots)) then
-          M.set (effvarId cell) (newWorkNode cell) nodes
+          M.insert (effvarId cell) (newWorkNode cell) nodes
         else
           nodes)
       summaryNodes
@@ -717,7 +722,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- zero-information vertices. Otherwise S = input, S <= input would erase
   -- the input by solving both vertices from bottom.
   let leastFrozen =
-    M.foldlWithKey (acc id _ => M.set id () acc) frozen retained2
+    M.foldWithKey (acc id _ => M.insert id () acc) frozen retained2
   let nodes = relationNodes scope leastFrozen relations initial
   solveEquations
     scope.essOwner
@@ -845,8 +850,8 @@ solveOwnedAuthorities scope rigid outward held internal widen =
 -- which decides every obligation over it.
 withoutRigid : Map Int Unit -> Map Int Unit -> Map Int Unit
 withoutRigid rigid outward =
-  M.foldlWithKey
-    (acc id _ => if M.has id rigid then acc else M.set id () acc)
+  M.foldWithKey
+    (acc id _ => if M.has id rigid then acc else M.insert id () acc)
     Tip
     outward
 
@@ -931,7 +936,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
     fold
       (acc w =>
         fold
-          (m c => M.set (authvarId c) c m)
+          (m c => M.insert (authvarId c) c m)
           acc
           (authVars w.awLower ++ authVars w.awUpper))
       Tip
@@ -940,7 +945,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
     fold
       (acc w =>
         if authIsTop w.awLower then
-          fold (m c => M.set (authvarId c) () m) acc (authVars w.awUpper)
+          fold (m c => M.insert (authvarId c) () m) acc (authVars w.awUpper)
         else
           acc)
       Tip
@@ -958,19 +963,19 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
       wanteds
   -- every component is walked once, eligible or not
   snd
-    (M.foldlWithKey
+    (M.foldWithKey
       ((seen, acc) id _ =>
         if M.has id seen then
           (seen, acc)
         else
           let comp = componentOf edges [id] Tip
-          let seen2 = M.foldlWithKey (m k _ => M.set k () m) seen comp
+          let seen2 = M.foldWithKey (m k _ => M.insert k () m) seen comp
           let ids = M.keys comp
           match componentMember quantifiable rigid outside forced mentions ids
             Some member => (
               seen2,
               fold
-                (m k => if M.has k quantifiable then M.set k member m else m)
+                (m k => if M.has k quantifiable then M.insert k member m else m)
                 acc
                 ids,
             )
@@ -985,10 +990,10 @@ wantedVarIds w = map authvarId (authVars w.awLower ++ authVars w.awUpper)
 -- component.
 linkIds : List Int -> Map Int (List Int) -> Map Int (List Int)
 linkIds [] edges = edges
-linkIds [a] edges = M.set a (optionOr [] (M.get a edges)) edges
+linkIds [a] edges = M.insert a (optionOr [] (M.get a edges)) edges
 linkIds (a :: b :: rest) edges =
-  let e1 = M.set a (b :: optionOr [] (M.get a edges)) edges
-  let e2 = M.set b (a :: optionOr [] (M.get b e1)) e1
+  let e1 = M.insert a (b :: optionOr [] (M.get a edges)) edges
+  let e2 = M.insert b (a :: optionOr [] (M.get b e1)) e1
   linkIds (b :: rest) e2
 
 componentOf : Map Int (List Int) -> List Int -> Map Int Unit -> Map Int Unit
@@ -997,7 +1002,10 @@ componentOf edges (id :: rest) seen =
   if M.has id seen then
     componentOf edges rest seen
   else
-    componentOf edges (optionOr [] (M.get id edges) ++ rest) (M.set id () seen)
+    componentOf
+      edges
+      (optionOr [] (M.get id edges) ++ rest)
+      (M.insert id () seen)
 
 -- The one member quantifying every local variable of a component, when the
 -- rest lie outside the scope, none is forced to top, and no other member's
@@ -1014,7 +1022,7 @@ componentMember quantifiable rigid outside forced mentions ids =
   let quantifying =
     fold
       (acc id => match M.get id quantifiable
-        Some member => M.set member () acc
+        Some member => M.insert member () acc
         None => acc)
       Tip
       ids
@@ -1040,7 +1048,7 @@ mentioningMembers (auths :: rest) ids index acc = mentioningMembers
   rest
   ids
   (index + 1)
-  (if anyList (id => M.has id auths) ids then M.set index () acc else acc)
+  (if anyList (id => M.has id auths) ids then M.insert index () acc else acc)
 
 solveAuthorities : (Ref Authvar -> Bool) ->
   (Ref Authvar -> Bool) ->
@@ -1053,7 +1061,7 @@ solveAuthorities owned defaultable widen wanteds =
       (acc w => match authNorm w.awUpper
         AVar cell =>
           if owned cell then
-            M.set
+            M.insert
               (authvarId cell)
               (cell, w.awLower :: lowersOf (authvarId cell) acc)
               acc
@@ -1066,11 +1074,11 @@ solveAuthorities owned defaultable widen wanteds =
     [] => bottomUnbounded defaultable wanteds
     ids =>
       let names = map intToString ids
-      let idOfName = fold (acc id => M.set (intToString id) id acc) Tip ids
+      let idOfName = fold (acc id => M.insert (intToString id) id acc) Tip ids
       let edges =
         fold
           (acc id =>
-            M.set
+            M.insert
               (intToString id)
               (map
                 intToString
@@ -1216,7 +1224,7 @@ keptResidual outside eligible w =
   let members =
     fold
       (acc c => match M.get (authvarId c) eligible
-        Some member => M.set member () acc
+        Some member => M.insert member () acc
         None => acc)
       Tip
       cells
@@ -1327,7 +1335,7 @@ distinctFailuresGo (f :: rest) seen = match f.esfAuthority
     if M.has key seen then
       distinctFailuresGo rest seen
     else
-      f :: distinctFailuresGo rest (M.set key () seen)
+      f :: distinctFailuresGo rest (M.insert key () seen)
   None => f :: distinctFailuresGo rest seen
 
 -- Once every binding of the module is inferred, the variables no binding
@@ -1406,7 +1414,7 @@ outerLeavesInto _ [] acc = acc
 outerLeavesInto scope (cell :: rest) acc = outerLeavesInto
   scope
   rest
-  (if outerLeaf scope cell then M.set (effvarId cell) () acc else acc)
+  (if outerLeaf scope cell then M.insert (effvarId cell) () acc else acc)
 
 -- Moving one obligation also moves its flexible endpoints. Follow the connected
 -- constraint component before solving anything locally, so a sibling bound on
@@ -1436,11 +1444,11 @@ indexTransferRelations [] _ rows users = TransferWork {
 indexTransferRelations (rel :: rest) id rows users =
   let roots = relationRoots rel
   let users2 =
-    M.foldlWithKey
-      (acc root _ => M.set root (id :: optionOr [] (M.get root acc)) acc)
+    M.foldWithKey
+      (acc root _ => M.insert root (id :: optionOr [] (M.get root acc)) acc)
       users
       roots
-  indexTransferRelations rest (id + 1) (M.set id roots rows) users2
+  indexTransferRelations rest (id + 1) (M.insert id roots rows) users2
 
 selectTransferRows : TransferWork -> List Int -> Unit
 selectTransferRows _ [] = ()
@@ -1448,15 +1456,15 @@ selectTransferRows work (root :: rest) =
   if M.has root work.etwSeen.value then
     selectTransferRows work rest
   else
-    work.etwSeen := M.set root () work.etwSeen.value
+    work.etwSeen := M.insert root () work.etwSeen.value
     let next =
       fold
         (pending id =>
           if M.has id work.etwSelected.value then
             pending
           else
-            work.etwSelected := M.set id () work.etwSelected.value
-            M.foldlWithKey
+            work.etwSelected := M.insert id () work.etwSelected.value
+            M.foldWithKey
               (acc key _ => key :: acc)
               pending
               (optionOr Tip (M.get id work.etwRows)))
@@ -1514,8 +1522,9 @@ transferAllowances solver cells = match solver.essStack.value
       (_ cell => match !cell
         EUnbound id level =>
           if level <= parent.essLevel then
-            parent.essExistentials := M.set id cell parent.essExistentials.value
-            parent.essAllowances := M.set id cell parent.essAllowances.value
+            parent.essExistentials :=
+              M.insert id cell parent.essExistentials.value
+            parent.essAllowances := M.insert id cell parent.essAllowances.value
         _ => ())
       ()
       cells
@@ -1531,10 +1540,11 @@ transferAllowances solver cells = match solver.essStack.value
 transferOutwardChoices : SummarySolver c -> Map Int Unit -> Unit
 transferOutwardChoices solver outward = match solver.essStack.value
   scope :: parent :: _ =>
-    M.foldlWithKey
+    M.foldWithKey
       (_ id cell =>
         if M.has id outward then
-          parent.essExistentials := M.set id cell parent.essExistentials.value)
+          parent.essExistentials :=
+            M.insert id cell parent.essExistentials.value)
       ()
       scope.essExistentials.value
   _ => ()
@@ -1563,7 +1573,7 @@ solveEquations owner nodes summaries relations borrowed escape makeJoin makeResi
   }
   addBodyEquations work summaries
   addRelationEquations work relations
-  M.foldlWithKey
+  M.foldWithKey
     (_ id node => seedBorrowedResidual work borrowed makeResidual id node)
     ()
     nodes
@@ -1584,7 +1594,7 @@ seedBorrowedResidual work borrowed makeResidual id node =
     && M.has id work.eswOrdinaryTargets.value
     && not (M.has id work.eswExactTargets.value) then
     let residual = makeResidual (inclusionLevel node.ewnCell)
-    grow work id [] (M.set (effvarId residual) residual Tip)
+    grow work id [] (M.insert (effvarId residual) residual Tip)
 
 -- Mutual reachability of unfiltered singleton inclusions proves equality.
 -- Collapse precisely those classes before least solving; an unconstrained
@@ -1602,15 +1612,15 @@ collapseInclusionCycles scope rigid retained relations =
     _ =>
       let cells =
         fold
-          (acc (a, b) => M.set (effvarId a) a (M.set (effvarId b) b acc))
+          (acc (a, b) => M.insert (effvarId a) a (M.insert (effvarId b) b acc))
           Tip
           pairs
       -- Allocate each string key once for the existing SCC service. Edges
       -- reuse those keys; the hot row/worklist maps remain integer-keyed.
       let names = M.mapWithKey (id _ => intToString id) cells
       let byName =
-        M.foldlWithKey
-          (acc id cell => M.set (inclusionName names id) cell acc)
+        M.foldWithKey
+          (acc id cell => M.insert (inclusionName names id) cell acc)
           Tip
           cells
       let edges =
@@ -1618,7 +1628,7 @@ collapseInclusionCycles scope rigid retained relations =
           (acc (a, b) =>
             let from = inclusionName names (effvarId a)
             let to = inclusionName names (effvarId b)
-            M.set from (to :: optionOr [] (M.get from acc)) acc)
+            M.insert from (to :: optionOr [] (M.get from acc)) acc)
           Tip
           pairs
       fold
@@ -1682,7 +1692,7 @@ collapseInclusionClass cells retained (first :: rest) =
         linkRow cell (EffRow [] (Some representative)))
     ()
     members
-  if keep then M.set id () retained else retained
+  if keep then M.insert id () retained else retained
 
 -- Reflexivity and known widening impose no lower bound on an unknown tail.
 -- In particular, pure <= e must not turn an observable e into a pure row.

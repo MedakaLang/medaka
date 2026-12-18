@@ -39,7 +39,7 @@ main =
   driveModulesLocated
     (runEmitWith
       RawUnchecked
-      EntryKey { moduleId = "async", binding = "runAsyncMain" }
+      EntryKey { moduleId = "async", binding = "runMain" }
       emitTail)
 
 -- The llvm_emit_modules_main emitTail with `putStr (emitProgram …)` swapped for

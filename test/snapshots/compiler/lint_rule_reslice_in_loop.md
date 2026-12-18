@@ -16,7 +16,7 @@ import frontend.ast_walk.{
   declBodies,
 }
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, nubBy}
+import list.{findMap, get, uniqueBy}
 import string.{contains}
 import tools.lint_calls.{lastSegment}
 import tools.lint_core.{
@@ -271,7 +271,7 @@ formApplies types Polymorphic i = match types i
 
 -- One finding per span.
 dedupe : List Finding -> List Finding
-dedupe = nubBy sameSpan
+dedupe = uniqueBy sameSpan
 
 sameSpan : Finding -> Finding -> Bool
 sameSpan (Finding { loc = a, ... }) (Finding { loc = b, ... }) = a == b
@@ -317,7 +317,7 @@ stringFix =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true) (mem "orElseLoc" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "nubBy" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "mkVisitorRule" false) (mem "noFix" false))))
@@ -400,7 +400,7 @@ stringFix =
 (DFunDef false "formApplies" (PWild (PCon "Extern") PWild) (EVar "True"))
 (DFunDef false "formApplies" ((PVar "types") (PCon "Polymorphic") (PVar "i")) (EMatch (EApp (EVar "types") (EVar "i")) (arm (PCon "Some" (PLit (LString "String"))) () (EVar "True")) (arm (PCon "Some" (PLit (LString "Array"))) () (EVar "True")) (arm (PCon "Some" (PLit (LString "Bytes"))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "dedupe" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "dedupe" () (EApp (EVar "nubBy") (EVar "sameSpan")))
+(DFunDef false "dedupe" () (EApp (EVar "uniqueBy") (EVar "sameSpan")))
 (DTypeSig false "sameSpan" (TyFun (TyCon "Finding") (TyFun (TyCon "Finding") (TyCon "Bool"))))
 (DFunDef false "sameSpan" ((PRec "Finding" ((rf "loc" (PVar "a"))) true) (PRec "Finding" ((rf "loc" (PVar "b"))) true)) (EBinOp "==" (EVar "a") (EVar "b")))
 (DTypeSig false "report" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
@@ -425,7 +425,7 @@ stringFix =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true) (mem "orElseLoc" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "nubBy" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "mkVisitorRule" false) (mem "noFix" false))))
@@ -508,7 +508,7 @@ stringFix =
 (DFunDef false "formApplies" (PWild (PCon "Extern") PWild) (EVar "True"))
 (DFunDef false "formApplies" ((PVar "types") (PCon "Polymorphic") (PVar "i")) (EMatch (EApp (EVar "types") (EVar "i")) (arm (PCon "Some" (PLit (LString "String"))) () (EVar "True")) (arm (PCon "Some" (PLit (LString "Array"))) () (EVar "True")) (arm (PCon "Some" (PLit (LString "Bytes"))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "dedupe" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "dedupe" () (EApp (EVar "nubBy") (EVar "sameSpan")))
+(DFunDef false "dedupe" () (EApp (EVar "uniqueBy") (EVar "sameSpan")))
 (DTypeSig false "sameSpan" (TyFun (TyCon "Finding") (TyFun (TyCon "Finding") (TyCon "Bool"))))
 (DFunDef false "sameSpan" ((PRec "Finding" ((rf "loc" (PVar "a"))) true) (PRec "Finding" ((rf "loc" (PVar "b"))) true)) (EBinOp "==" (EVar "a") (EVar "b")))
 (DTypeSig false "report" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))

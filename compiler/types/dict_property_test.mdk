@@ -7,7 +7,7 @@
 -- checker is observed only through its verdicts, error codes and rendered
 -- schemes. Which dictionary a goal selects is not observed.
 
-import list.{filter, lookup, nub, sort}
+import list.{filter, lookup, uniqueBy, sort}
 import string.{join}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
@@ -254,7 +254,7 @@ schemesKept before after =
    declaration order. Duplicate heads are removed, so every pair of distinct
    instances has heads that are not alpha-equal. -}
 prop "instance selection follows the most-specific model and survives permuting the instances" (heads : List Head) (goal : Goal) (perm : Perm) =
-  let hs = nub heads
+  let hs = uniqueBy (==) heads
   let (codes, schemes) = graphCodesAndSchemes [("law", c1Program plain hs goal)]
   let (codes2, schemes2) =
     graphCodesAndSchemes [("law", c1Program plain (permute perm hs) goal)]
@@ -278,7 +278,7 @@ duplicateReached others dup goal =
    elements and the program is rejected, and not as a missing instance. A
    goal the duplicate does not reach as a minimum is not asserted. -}
 prop "a twice-declared head that is minimal at the goal is rejected and not as missing" (heads : List Head) (dup : Head) (goal : Goal) =
-  let others = filter (/= dup) (nub heads)
+  let others = filter (/= dup) (uniqueBy (==) heads)
   if duplicateReached others dup goal then
     let twice = tagImpl (++ "2") dup
     let codes = codesFlat (c1Program plain (others ++ [dup]) goal ++ twice)
@@ -306,7 +306,7 @@ spellWith SpReserved _ = "w"
    declared type. Under any respelling of the head variables, the reserved
    tag included, the verdict stays the C1 model's, which knows no spellings. -}
 prop "an instance-head variable is a variable under every spelling" (heads : List Head) (goal : Goal) (sp : Spelling) =
-  let hs = nub heads
+  let hs = uniqueBy (==) heads
   selectionAgrees
     (c1Model hs goal)
     (codesFlat (c1Program (spellWith sp) hs goal))
@@ -366,7 +366,7 @@ determinationProgram heads ctx = join "" [
 ]
 
 prop "an open goal is determined by its one unifying instance and rejected otherwise" (heads : List Head) (ctx : Ctx) =
-  let hs = nub heads
+  let hs = uniqueBy (==) heads
   determinationAgrees
     (determinationModel hs ctx)
     (codesFlat (determinationProgram hs ctx))
@@ -517,7 +517,7 @@ defaultingProgram heads = join "" [
 -- §6.3 D1 and D2: determination runs before defaulting, and defaulting
 -- substitutes and never discharges.
 prop "a defaulted literal's other predicates are still checked, after determination" (heads : List DHead) =
-  let hs = nub heads
+  let hs = uniqueBy (==) heads
   fst (checkFlat (defaultingProgram hs)) == defaultingModel hs
 
 -- Where the literal sits relative to the channels of §6.3 D3.
@@ -611,8 +611,8 @@ i5Modules imported other goal place =
    is an orphan (§8 I5.1), rejected where it is declared, so that code is
    present exactly when the module declares one. -}
 prop "instance candidacy ranges over the entry's import closure" (imported : List Head) (other : List Head) (goal : Goal) (place : Place5) =
-  let hs = nub imported
-  let os = filter (h => not (any (== h) hs)) (nub other)
+  let hs = uniqueBy (==) imported
+  let os = filter (h => not (any (== h) hs)) (uniqueBy (==) other)
   let (codes, _) = graphCodesAndSchemes (i5Modules hs os goal place)
   selectionAgrees (c1Model hs goal) (filter (/= orphanCode) codes)
     && hasCode orphanCode codes == not (isEmpty os)

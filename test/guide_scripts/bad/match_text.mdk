@@ -1,5 +1,5 @@
-import regex.{find, mustCompile}
+import regex.{find, compileOrPanic}
 
 textOf m = m.text
 
-main = println (debug (map textOf (find (mustCompile r"\d+") "ab12")))
+main = println (debug (map textOf (find (compileOrPanic r"\d+") "ab12")))

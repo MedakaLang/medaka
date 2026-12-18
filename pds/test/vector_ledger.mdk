@@ -23,7 +23,7 @@
 
 import array.{foldWithIndex}
 import io.{runVerb}
-import list.{lookup, nub, reverse, sort}
+import list.{lookup, unique, reverse, sort}
 import string.{
   endsWith, isAlphaAscii, isDigit, lines, startsWith, stripPrefix, toChars,
   trim, words
@@ -388,7 +388,7 @@ unknownFindings : String -> List String -> Section -> List String
 unknownFindings what known s =
   map
     (k => "\{stanzaAt what s}: unknown key \"\{k}\"")
-    (filter (k => not (elem k known)) (nub (map fst s.fields)))
+    (filter (k => not (elem k known)) (unique (map fst s.fields)))
 
 -- `YYYY-MM-DD`, digits only; the calendar is not checked.
 isDate : String -> Bool

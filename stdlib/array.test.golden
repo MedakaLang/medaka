@@ -20,9 +20,9 @@ running doctests in stdlib/array.mdk
   ok   stdlib/array.mdk:274: let (xs, ys) = unzip (fromList [(1, 2), (3, 4)]) in (toList xs, toList ys)
   ok   stdlib/array.mdk:288: toList (filter isEven (fromList [1, 2, 3, 4]))
   ok   stdlib/array.mdk:368: let arr = fromList [1, 2, 3] in let _ = setInPlace 1 9 arr in toList arr
-  ok   stdlib/array.mdk:382: let arr = fromList [1, 2, 3] in let _ = swap 0 2 arr in toList arr
-  ok   stdlib/array.mdk:394: let arr = fromList [1, 2, 3] in let _ = fill 0 arr in toList arr
-  ok   stdlib/array.mdk:406: let dst = make 4 0 in let _ = blit (fromList [1, 2]) 0 dst 1 2 in toList dst
+  ok   stdlib/array.mdk:382: let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
+  ok   stdlib/array.mdk:394: let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
+  ok   stdlib/array.mdk:406: let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
   ok   stdlib/array.mdk:433: let arr = fromList [3, 1, 2] in let _ = sortInPlaceBy compare arr in toList arr
   ok   stdlib/array.mdk:445: let arr = fromList [3, 1, 2] in let _ = sortInPlace arr in toList arr
   ok   stdlib/array.mdk:456: toList (sortBy (x y => compare y x) (fromList [3, 1, 2]))
@@ -40,7 +40,7 @@ running doctests in stdlib/array.mdk
   ok   stdlib/array.mdk:747: minimum (fromList [3, 1, 2])
   ok   stdlib/array.mdk:762: foldWithIndex (acc i x => acc + i * x) 0 (fromList [10, 20, 30])
   ok   stdlib/array.mdk:768: foldWithIndex (acc i x => (i, x) :: acc) [] (fromList ([] : List Int))
-  ok   stdlib/array.mdk:784: let acc = Ref [] in let _ = forEachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+  ok   stdlib/array.mdk:784: let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
   ok   stdlib/array.mdk:802: toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
   ok   stdlib/array.mdk:809: toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
 
@@ -51,7 +51,7 @@ Testing "sortBy stable: equal keys preserve original order" [eval] ... OK (100 t
 Testing "makeWith length" [eval] ... OK (100 tests passed)
 Testing "makeWith element at index 0" [eval] ... OK (100 tests passed)
 Testing "foldWithIndex matches fold over zip with range" [eval] ... OK (100 tests passed)
-Testing "forEachWithIndex visits every index once, in order, matching zip with range" [eval] ... OK (100 tests passed)
+Testing "eachWithIndex visits every index once, in order, matching zip with range" [eval] ... OK (100 tests passed)
 Testing "mapWithIndex with an index-ignoring callback is map" [eval] ... OK (100 tests passed)
 Testing "mapWithIndex hands the callback 0..n-1 in order" [eval] ... OK (100 tests passed)
 Testing "mapWithIndex agrees with zipWith over range" [eval] ... OK (100 tests passed)

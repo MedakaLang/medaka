@@ -1011,7 +1011,7 @@ ieScopeFor mid envs =
   ScopeReach
     (fold
       (acc m => match omLookup m envs.deOrdIndex
-        Some o => ScopeMap.set o () acc
+        Some o => ScopeMap.insert o () acc
         None => acc)
       (ScopeMap.fromList [(0, ()), (declEnvsOrdOf mid envs, ())])
       (omKeys reach))

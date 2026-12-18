@@ -8,11 +8,11 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:114: first (fromList [10, 20, 30])
   ok   stdlib/vector.mdk:122: last (fromList [10, 20, 30])
   ok   stdlib/vector.mdk:141: arrayLength (toArray (fromList [1, 2, 3]))
-  ok   stdlib/vector.mdk:155: let v = fromList [1, 2] in let _ = push 3 v in toList v
-  ok   stdlib/vector.mdk:177: pop (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:155: let v = fromList [1, 2] in let _ = pushInPlace 3 v in toList v
+  ok   stdlib/vector.mdk:177: popInPlace (fromList [1, 2, 3])
   ok   stdlib/vector.mdk:193: let v = fromList [1, 2, 3] in let _ = setInPlace 1 9 v in toList v
-  ok   stdlib/vector.mdk:216: let v = fromList [1, 2, 3] in let _ = swap 0 2 v in toList v
-  ok   stdlib/vector.mdk:231: let v = fromList [1, 2, 3] in let _ = clear v in length v
+  ok   stdlib/vector.mdk:216: let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
+  ok   stdlib/vector.mdk:231: let v = fromList [1, 2, 3] in let _ = clearInPlace v in length v
   ok   stdlib/vector.mdk:248: let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
   ok   stdlib/vector.mdk:293: let v = fromList [1, 2, 3] in let _ = insertAtInPlace 1 9 v in toList v
   ok   stdlib/vector.mdk:305: let v = fromList [1, 2] in let _ = insertAtInPlace 7 9 v in toList v

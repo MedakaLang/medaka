@@ -63,7 +63,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import crypto.hmac.{ctEq}
-import json.{Json, Json(..), asInt, asString, get, jObject, stringify}
+import json.{Json, Json(..), asInt, asString, get, jObject, render}
 import crypto.sha256.{sha256}
 import lib.atsyntax.{stripDidFragment}
 import lib.hmac_sha256.{hmacSha256FixedKey}
@@ -176,8 +176,8 @@ mintToken (SessionKey secret) sub aud jti issuedAt expiresAt =
     nbf = issuedAt,
     exp = expiresAt,
   }
-  let headerSeg = b64uEncodeText (stringify headerJson)
-  let claimsSeg = b64uEncodeText (stringify (claimsJson claims))
+  let headerSeg = b64uEncodeText (render headerJson)
+  let claimsSeg = b64uEncodeText (render (claimsJson claims))
   let signingInput = "\{headerSeg}.\{claimsSeg}"
   "\{signingInput}.\{hs256Signature secret signingInput}"
 
@@ -408,7 +408,7 @@ mintServiceToken : SecretKey ->
   ServiceAuthRequest ->
   <Sign "service-auth"> Result String String
 mintServiceToken key request =
-  let headerSeg = b64uEncodeText (stringify serviceHeaderJson)
-  let claimsSeg = b64uEncodeText (stringify (serviceClaimsJson request))
+  let headerSeg = b64uEncodeText (render serviceHeaderJson)
+  let claimsSeg = b64uEncodeText (render (serviceClaimsJson request))
   let signingInput = "\{headerSeg}.\{claimsSeg}"
   map (sigSeg => "\{signingInput}.\{sigSeg}") (es256kSignature key signingInput)

@@ -194,7 +194,7 @@ mintGrantOnly : ModuleCtx -> String -> NameRef -> Expr
 mintGrantOnly mctx n r =
   let ev = freshEvId mctx ()
   let st = mctx.mcGraph.graphRun.grants
-  st.gsGrantOnly := IdMap.set (evOrdinal ev) () st.gsGrantOnly.value
+  st.gsGrantOnly := IdMap.insert (evOrdinal ev) () st.gsGrantOnly.value
   EDictAt n r ev
 
 -- A grant-only use that became a dictionary application (a recursive use of a

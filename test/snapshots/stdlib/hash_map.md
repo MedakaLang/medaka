@@ -1,11 +1,11 @@
 # META
-source_lines=593
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
 
    `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-   writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+   writing operations, `insertInPlace`, `deleteInPlace`, `insertWithInPlace`,
    and `adjustInPlace`, change the table in place and return `Unit`; every
    other operation reads it. Iteration order is unspecified. Use `map`
    instead when you want an immutable value or ordered keys.
@@ -83,7 +83,7 @@ fromList pairs =
 insertAll : (Eq k, Hashable k) => List (k, v) -> HashMap k v -> Unit
 insertAll [] _ = ()
 insertAll ((k, v) :: rest) m =
-  setInPlace k v m
+  insertInPlace k v m
   insertAll rest m
 
 {- | A table holding the one entry `key => val`.
@@ -168,8 +168,8 @@ bucketRemove key ((k, v) :: rest)
 
    The table is changed in place and grows as needed. -}
 export
-setInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
-setInPlace key val (HashMap buckets count) =
+insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
+insertInPlace key val (HashMap buckets count) =
   let arr = !buckets
   let idx = slotOf key (arrayLength arr)
   insertAt key val arr idx buckets count
@@ -248,23 +248,27 @@ putRaw key val buckets count =
    answers `Some 710`. -}
 export
 insertWithInPlace : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   k ->
   v ->
   HashMap k v ->
-  Unit
+  <e> Unit
 insertWithInPlace f key val m = match get key m
-  Some old => setInPlace key (f val old) m
-  None => setInPlace key val m
+  Some old => insertInPlace key (f val old) m
+  None => insertInPlace key val m
 
 {- | Replaces the value at `key` with `f` of it, in place.
 
    Nothing happens when the key is absent. With `m` holding `1 => 10`, after
    `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`. -}
 export
-adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace : (Eq k, Hashable k) =>
+  (v -> <e> v) ->
+  k ->
+  HashMap k v ->
+  <e> Unit
 adjustInPlace f key m = match get key m
-  Some old => setInPlace key (f old) m
+  Some old => insertInPlace key (f old) m
   None => ()
 
 -- # Deletion
@@ -313,20 +317,20 @@ union a b = unionWith const a b
    Some 7 -}
 export
 unionWith : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   HashMap k v ->
   HashMap k v ->
-  HashMap k v
+  <e> HashMap k v
 unionWith f a b =
   let m = fromList (entries b)
   insertAllWith f (entries a) m
   m
 
 insertAllWith : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   List (k, v) ->
   HashMap k v ->
-  Unit
+  <e> Unit
 insertAllWith f xs0 m = go xs0
   where
     go [] = ()
@@ -354,17 +358,17 @@ difference a b = fromList (filter ((k, _) => not (has k b)) (entries a))
    [(1, 7)] -}
 export
 intersectionWith : (Eq k, Hashable k) =>
-  (v -> w -> x) ->
+  (v -> w -> <e> x) ->
   HashMap k v ->
   HashMap k w ->
-  HashMap k x
+  <e> HashMap k x
 intersectionWith f a b = fromList (intersectEntries f (entries a) b)
 
 intersectEntries : (Eq k, Hashable k) =>
-  (v -> w -> x) ->
+  (v -> w -> <e> x) ->
   List (k, v) ->
   HashMap k w ->
-  List (k, x)
+  <e> List (k, x)
 intersectEntries f xs b =
   filterMap ((k, v) => map (w => (k, f v w)) (get k b)) xs
 
@@ -610,7 +614,7 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "fromList" ((PVar "pairs")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertAll") (EVar "pairs")) (EVar "m"))) (DoExpr (EVar "m"))))
 (DTypeSig false "insertAll" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertAll" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertAll") (EVar "rest")) (EVar "m")))))
+(DFunDef false "insertAll" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertAll") (EVar "rest")) (EVar "m")))))
 (DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "singleton" ((PVar "key") (PVar "val")) (EApp (EVar "fromList") (EListLit (ETuple (EVar "key") (EVar "val")))))
 (DTypeSig true "size" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Int")))
@@ -632,8 +636,8 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DTypeSig false "bucketRemove" (TyConstrained ((cstr "Eq" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))))))
 (DFunDef false "bucketRemove" (PWild (PList)) (EListLit))
 (DFunDef false "bucketRemove" ((PVar "key") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "key") (EVar "k")) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "bucketRemove") (EVar "key")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "setInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
-(DFunDef false "setInPlace" ((PVar "key") (PVar "val") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "insertAt") (EVar "key")) (EVar "val")) (EVar "arr")) (EVar "idx")) (EVar "buckets")) (EVar "count")))))
+(DTypeSig true "insertInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
+(DFunDef false "insertInPlace" ((PVar "key") (PVar "val") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "insertAt") (EVar "key")) (EVar "val")) (EVar "arr")) (EVar "idx")) (EVar "buckets")) (EVar "count")))))
 (DTypeSig false "insertAt" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))))
 (DFunDef false "insertAt" ((PVar "key") (PVar "val") (PVar "arr") (PVar "idx") (PVar "buckets") (PVar "count")) (EIf (EApp (EApp (EVar "bucketHas") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EApp (EVar "bucketReplace") (EVar "key")) (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "count")) (EBinOp "+" (EUnOp "!" (EVar "count")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "maybeResize") (EVar "buckets")) (EVar "count")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "maybeResize" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))
@@ -646,25 +650,25 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "reinsertBucket" ((PVar "xs0") (PVar "buckets") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "putRaw") (EVar "k")) (EVar "v")) (EVar "buckets")) (EVar "count"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "putRaw" (TyConstrained ((cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "putRaw" ((PVar "key") (PVar "val") (PVar "buckets") (PVar "count")) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "count")) (EBinOp "+" (EUnOp "!" (EVar "count")) (ELit (LInt 1)))))))
-(DTypeSig true "insertWithInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))))
-(DFunDef false "insertWithInPlace" ((PVar "f") (PVar "key") (PVar "val") (PVar "m")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (EApp (EApp (EVar "f") (EVar "val")) (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (EVar "val")) (EVar "m")))))
-(DTypeSig true "adjustInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyVar "v")) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
-(DFunDef false "adjustInPlace" ((PVar "f") (PVar "key") (PVar "m")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (EApp (EVar "f") (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig true "insertWithInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit"))))))))
+(DFunDef false "insertWithInPlace" ((PVar "f") (PVar "key") (PVar "val") (PVar "m")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EApp (EApp (EVar "f") (EVar "val")) (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EVar "val")) (EVar "m")))))
+(DTypeSig true "adjustInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit")))))))
+(DFunDef false "adjustInPlace" ((PVar "f") (PVar "key") (PVar "m")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EApp (EVar "f") (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "deleteInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))
 (DFunDef false "deleteInPlace" ((PVar "key") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deleteAt") (EVar "key")) (EVar "arr")) (EVar "idx")) (EVar "count")))))
 (DTypeSig false "deleteAt" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "deleteAt" ((PVar "key") (PVar "arr") (PVar "idx") (PVar "count")) (EIf (EApp (EApp (EVar "bucketHas") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EVar "bucketRemove") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "count")) (EBinOp "-" (EUnOp "!" (EVar "count")) (ELit (LInt 1)))))) (ELit LUnit)))
 (DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "union" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "unionWith") (EVar "const")) (EVar "a")) (EVar "b")))
-(DTypeSig true "unionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")))))))
+(DTypeSig true "unionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "unionWith" ((PVar "f") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "fromList") (EApp (EVar "entries") (EVar "b")))) (DoExpr (EApp (EApp (EApp (EVar "insertAllWith") (EVar "f")) (EApp (EVar "entries") (EVar "a"))) (EVar "m"))) (DoExpr (EVar "m"))))
-(DTypeSig false "insertAllWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
+(DTypeSig false "insertAllWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit")))))))
 (DFunDef false "insertAllWith" ((PVar "f") (PVar "xs0") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "insertWithInPlace") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "k")) (EVar "b"))))) (EApp (EVar "entries") (EVar "a")))))
-(DTypeSig true "intersectionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyVar "x"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "x")))))))
+(DTypeSig true "intersectionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "x"))))))))
 (DFunDef false "intersectionWith" ((PVar "f") (PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EApp (EVar "intersectEntries") (EVar "f")) (EApp (EVar "entries") (EVar "a"))) (EVar "b"))))
-(DTypeSig false "intersectEntries" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyVar "x"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "x"))))))))
+(DTypeSig false "intersectEntries" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "x")))))))))
 (DFunDef false "intersectEntries" ((PVar "f") (PVar "xs") (PVar "b")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EVar "map") (ELam ((PVar "w")) (ETuple (EVar "k") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (EApp (EApp (EVar "get") (EVar "k")) (EVar "b"))))) (EVar "xs")))
 (DTypeSig true "filterWithKey" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "filterWithKey" ((PVar "p") (PCon "HashMap" (PVar "buckets") PWild)) (EBlock (DoLet false false (PVar "snapshot") (EApp (EVar "arrayCopy") (EUnOp "!" (EVar "buckets")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "snapshot"))) (ELam ((PVar "i")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EVar "p") (EVar "k")) (EVar "v")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "snapshot")))))) (DoExpr (EApp (EApp (EVar "HashMap") (EApp (EVar "Ref") (EVar "out"))) (EApp (EVar "Ref") (EApp (EVar "countEntries") (EVar "out")))))))
@@ -717,7 +721,7 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "fromList" ((PVar "pairs")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EVar "pairs")) (EVar "m"))) (DoExpr (EVar "m"))))
 (DTypeSig false "insertAll" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertAll" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EDictApp "setInPlace") (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EVar "rest")) (EVar "m")))))
+(DFunDef false "insertAll" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EDictApp "insertInPlace") (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EVar "rest")) (EVar "m")))))
 (DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "singleton" ((PVar "key") (PVar "val")) (EApp (EDictApp "fromList") (EListLit (ETuple (EVar "key") (EVar "val")))))
 (DTypeSig true "size" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Int")))
@@ -739,8 +743,8 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DTypeSig false "bucketRemove" (TyConstrained ((cstr "Eq" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))))))
 (DFunDef false "bucketRemove" (PWild (PList)) (EListLit))
 (DFunDef false "bucketRemove" ((PVar "key") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "key") (EVar "k")) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EDictApp "bucketRemove") (EVar "key")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "setInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
-(DFunDef false "setInPlace" ((PVar "key") (PVar "val") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EDictApp "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EDictApp "insertAt") (EVar "key")) (EVar "val")) (EVar "arr")) (EVar "idx")) (EVar "buckets")) (EDictApp "count")))))
+(DTypeSig true "insertInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
+(DFunDef false "insertInPlace" ((PVar "key") (PVar "val") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EDictApp "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EDictApp "insertAt") (EVar "key")) (EVar "val")) (EVar "arr")) (EVar "idx")) (EVar "buckets")) (EDictApp "count")))))
 (DTypeSig false "insertAt" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))))
 (DFunDef false "insertAt" ((PVar "key") (PVar "val") (PVar "arr") (PVar "idx") (PVar "buckets") (PVar "count")) (EIf (EApp (EApp (EDictApp "bucketHas") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EApp (EDictApp "bucketReplace") (EVar "key")) (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EDictApp "count")) (EBinOp "+" (EUnOp "!" (EDictApp "count")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EDictApp "maybeResize") (EVar "buckets")) (EDictApp "count")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "maybeResize" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))
@@ -753,25 +757,25 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DFunDef false "reinsertBucket" ((PVar "xs0") (PVar "buckets") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EDictApp "putRaw") (EVar "k")) (EVar "v")) (EVar "buckets")) (EDictApp "count"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "putRaw" (TyConstrained ((cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "putRaw" ((PVar "key") (PVar "val") (PVar "buckets") (PVar "count")) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EDictApp "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EDictApp "count")) (EBinOp "+" (EUnOp "!" (EDictApp "count")) (ELit (LInt 1)))))))
-(DTypeSig true "insertWithInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))))
-(DFunDef false "insertWithInPlace" ((PVar "f") (PVar "key") (PVar "val") (PVar "m")) (EMatch (EApp (EApp (EDictApp "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EDictApp "setInPlace") (EVar "key")) (EApp (EApp (EVar "f") (EVar "val")) (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EApp (EDictApp "setInPlace") (EVar "key")) (EVar "val")) (EVar "m")))))
-(DTypeSig true "adjustInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyVar "v")) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
-(DFunDef false "adjustInPlace" ((PVar "f") (PVar "key") (PVar "m")) (EMatch (EApp (EApp (EDictApp "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EDictApp "setInPlace") (EVar "key")) (EApp (EVar "f") (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig true "insertWithInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit"))))))))
+(DFunDef false "insertWithInPlace" ((PVar "f") (PVar "key") (PVar "val") (PVar "m")) (EMatch (EApp (EApp (EDictApp "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EDictApp "insertInPlace") (EVar "key")) (EApp (EApp (EVar "f") (EVar "val")) (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EApp (EDictApp "insertInPlace") (EVar "key")) (EVar "val")) (EVar "m")))))
+(DTypeSig true "adjustInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit")))))))
+(DFunDef false "adjustInPlace" ((PVar "f") (PVar "key") (PVar "m")) (EMatch (EApp (EApp (EDictApp "get") (EVar "key")) (EVar "m")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EDictApp "insertInPlace") (EVar "key")) (EApp (EVar "f") (EVar "old"))) (EVar "m"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "deleteInPlace" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit")))))
 (DFunDef false "deleteInPlace" ((PVar "key") (PCon "HashMap" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EDictApp "slotOf") (EVar "key")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "deleteAt") (EVar "key")) (EVar "arr")) (EVar "idx")) (EDictApp "count")))))
 (DTypeSig false "deleteAt" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "deleteAt" ((PVar "key") (PVar "arr") (PVar "idx") (PVar "count")) (EIf (EApp (EApp (EDictApp "bucketHas") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EDictApp "bucketRemove") (EVar "key")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EDictApp "count")) (EBinOp "-" (EUnOp "!" (EDictApp "count")) (ELit (LInt 1)))))) (ELit LUnit)))
 (DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "union" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EDictApp "unionWith") (EVar "const")) (EVar "a")) (EVar "b")))
-(DTypeSig true "unionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")))))))
+(DTypeSig true "unionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "unionWith" ((PVar "f") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "m") (EApp (EDictApp "fromList") (EApp (EVar "entries") (EVar "b")))) (DoExpr (EApp (EApp (EApp (EDictApp "insertAllWith") (EVar "f")) (EApp (EVar "entries") (EVar "a"))) (EVar "m"))) (DoExpr (EVar "m"))))
-(DTypeSig false "insertAllWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyCon "Unit"))))))
+(DTypeSig false "insertAllWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyCon "Unit")))))))
 (DFunDef false "insertAllWith" ((PVar "f") (PVar "xs0") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EDictApp "insertWithInPlace") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EVar "not") (EApp (EApp (EDictApp "has") (EVar "k")) (EVar "b"))))) (EApp (EVar "entries") (EVar "a")))))
-(DTypeSig true "intersectionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyVar "x"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "x")))))))
+(DTypeSig true "intersectionWith" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "x"))))))))
 (DFunDef false "intersectionWith" ((PVar "f") (PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EApp (EDictApp "intersectEntries") (EVar "f")) (EApp (EVar "entries") (EVar "a"))) (EVar "b"))))
-(DTypeSig false "intersectEntries" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyVar "x"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "x"))))))))
+(DTypeSig false "intersectEntries" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "x")))))))))
 (DFunDef false "intersectEntries" ((PVar "f") (PVar "xs") (PVar "b")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (ETuple (EVar "k") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (EApp (EApp (EDictApp "get") (EVar "k")) (EVar "b"))))) (EVar "xs")))
 (DTypeSig true "filterWithKey" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "filterWithKey" ((PVar "p") (PCon "HashMap" (PVar "buckets") PWild)) (EBlock (DoLet false false (PVar "snapshot") (EApp (EVar "arrayCopy") (EUnOp "!" (EVar "buckets")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "snapshot"))) (ELam ((PVar "i")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EVar "p") (EVar "k")) (EVar "v")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "snapshot")))))) (DoExpr (EApp (EApp (EVar "HashMap") (EApp (EVar "Ref") (EVar "out"))) (EApp (EVar "Ref") (EApp (EVar "countEntries") (EVar "out")))))))

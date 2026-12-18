@@ -16,7 +16,7 @@
 import core.{Eq, Debug}
 import list.{reverse, take, groupBy}
 import string.{split, concat, endsWith}
-import map.{Map, fromList, get, getOr, set, size}
+import map.{Map, fromList, get, getOr, insert, size}
 
 -- # Edit scripts
 
@@ -416,7 +416,7 @@ numbering : List String -> Map String Int -> Map String Int
 numbering [] seen = seen
 numbering (line :: rest) seen = match get line seen
   Some _ => numbering rest seen
-  None => numbering rest (set line (size seen) seen)
+  None => numbering rest (insert line (size seen) seen)
 
 numberOf : String -> Map String Int -> Int
 numberOf line numbers = getOr 0 line numbers

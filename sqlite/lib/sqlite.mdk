@@ -16,7 +16,7 @@
 -- the page size AND the *usable* size (`pageSize - reservedPerPage`), which
 -- `usableOf` derives from the parsed file header.
 
-import byteparser.{runByteParser}
+import byte_parser.{run}
 import bytes.{Bytes, fromArray}
 import lib.header.{
   DbHeader,
@@ -87,7 +87,7 @@ fromBytes rawBytes =
     optionOrPanic
       "sqlite.fromBytes: every element must be a byte in 0..255"
       (fromArray rawBytes)
-  match runByteParser parseHeader bytes
+  match run parseHeader bytes
     Err e => Err "header: \{e}"
     Ok h =>
       if headerReadVersion h == 2 then

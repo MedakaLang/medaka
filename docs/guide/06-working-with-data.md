@@ -35,10 +35,10 @@ main =
   println arr
   println (toList arr)
   let v = V.new ()
-  V.push "a" v
-  V.push "b" v
+  V.pushInPlace "a" v
+  V.pushInPlace "b" v
   println (length v)
-  println (V.pop v)
+  println (V.popInPlace v)
 ```
 
 ```medaka-expect
@@ -157,8 +157,8 @@ array.
 ## `Map` and `Set`
 
 `Map k v` and `Set a` are immutable ordered trees, so their keys need `Ord`. Both
-have literal syntax. Both need the module and the type imported by name, since a bare
-`import map` binds nothing.
+have literal syntax. Both need the type imported by name, since a literal is written with
+the type's own name and a bare `import map` binds only the qualifier `Map.`.
 
 ```medaka
 import map.{Map, get}
@@ -327,7 +327,7 @@ statement throw away a non-`Unit` value silently.
 | combine into one value | `fold f start xs` |
 | find the first match | `list.findMap`, `array.find`, `list.findIndex` |
 | sort | `list.sort`, `list.sortOn f`, `array.sortInPlace` |
-| remove duplicates | `list.nub`, or `set.fromList` |
+| remove duplicates | `list.unique`, or `set.fromList` |
 | pair two sequences | `list.zip`, `list.zipWith f` |
 | chop into pieces | `list.chunks n`, `list.split`, `string.split` |
 | drop the `None`s from a `List (Option a)` | `list.somes` |
@@ -336,7 +336,7 @@ statement throw away a non-`Unit` value silently.
 | count occurrences | `list.tally` |
 
 The [stdlib reference](../stdlib/index.md) lists every module and function. Before
-you hand-roll a parser, look at `json`, `byteparser`, and `bytebuilder` there.
+you hand-roll a parser, look at `json`, `byte_parser`, and `byte_builder` there.
 
 ---
 

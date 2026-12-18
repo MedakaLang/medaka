@@ -37,7 +37,7 @@
 import core.{Result(..)}
 import file_mode.{ownerOnlyMode}
 import list.{last, sort, sortOn}
-import path.{basename, dirname, joinPath, matchGlob, segments}
+import path.{basename, dirname, join, matchGlob, segments}
 import string.{
   contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf, split,
   startsWith, stripPrefix, stripSuffix, take, toChars
@@ -170,7 +170,7 @@ firstProgram name (dir :: rest) = match programIn dir name
 programIn : String -> String -> <Env, FileRead> Option String
 programIn dir name = do
   base <- absoluteDir dir
-  let candidate = joinPath base name
+  let candidate = join base name
   if isProgramFile candidate then Some candidate else None
 
 -- A `PATH` entry made absolute: empty and `.` mean the current directory, which
@@ -181,8 +181,7 @@ absoluteDir dir =
     Some dir
   else match currentDir ()
     Err _ => None
-    Ok here =>
-      Some (if dir == "" || dir == "." then here else joinPath here dir)
+    Ok here => Some (if dir == "" || dir == "." then here else join here dir)
 
 -- # Operations
 
@@ -294,7 +293,7 @@ copyEntries prefix dst entries0 = go entries0
       let rel = optionOr entry (stripPrefix prefix entry)
       -- Bound: a `do` bind on the copy result adds one frame for every entry of the tree.
       -- lint-disable-next-line rule-passthrough-arm
-      match copyEntry entry (joinPath dst rel)
+      match copyEntry entry (join dst rel)
         Err e => Err e
         Ok _ => go rest
 
@@ -555,7 +554,7 @@ walkEntries : String -> List String -> <FileRead> Result String (List String)
 walkEntries _ [] = Ok []
 -- lint-disable-next-line rule-bind-chain-to-do
 walkEntries root (name :: rest) =
-  let full = joinPath root name
+  let full = join root name
   -- Bound: a `do` chain costs more frames per entry on the widest directory `run` can walk.
   match stat full
     Err e => Err (namePath full e)
@@ -656,7 +655,7 @@ collectEntries kind levels skip root names0 = go names0
     -- A `do` chain would cost more frames per entry than the explicit `match` chain, as walkDirSorted notes.
     -- lint-disable-next-line rule-bind-chain-to-do
     go (name :: rest) =
-      let full = joinPath root name
+      let full = join root name
       match stat full
         Err e => Err (entryError full e)
         Ok st =>
@@ -785,7 +784,7 @@ lenientCollect skip root names = go names
   where
     go [] = []
     go (name :: rest) =
-      let full = joinPath root name
+      let full = join root name
       match lenientKind full
         LenientSkip => go rest
         LenientDir =>
@@ -897,7 +896,7 @@ treeCollect keep root names = go names
   where
     go [] = []
     go (name :: rest) =
-      let full = joinPath root name
+      let full = join root name
       if not (keep full) then
         go rest
       else match entryKind full
@@ -1001,7 +1000,7 @@ leftBehind : String -> List String -> String -> String
 leftBehind path names e = match filter (contains "\u{fffd}") names
   name :: _ =>
     if errCode e == "ENOTEMPTY" || errCode e == "EEXIST" then
-      "EILSEQ: \{joinPath path name}: the name of this entry is not UTF-8, so no path names it and it is left in place"
+      "EILSEQ: \{join path name}: the name of this entry is not UTF-8, so no path names it and it is left in place"
     else
       namePath path e
   [] => namePath path e
@@ -1011,7 +1010,7 @@ removeEntries : String ->
   <FileRead, FileWrite> Result String Unit
 removeEntries _ [] = Ok ()
 removeEntries dir (name :: rest) = do
-  () <- removeEntry (joinPath dir name)
+  () <- removeEntry (join dir name)
   removeEntries dir rest
 
 -- The owner needs read, write and search on a directory to empty it.
@@ -1199,7 +1198,7 @@ export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
   names <- mapErr (namePath root) (listDir root)
-  nonEmptyFiles root (sort (map (joinPath root) names))
+  nonEmptyFiles root (sort (map (join root) names))
 
 dirsOnly : List String -> <FileRead> Result String (List String)
 dirsOnly [] = Ok []
@@ -1223,7 +1222,7 @@ export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do
   names <- mapErr (namePath root) (listDir root)
-  match dirsOnly (map (joinPath root) names)
+  match dirsOnly (map (join root) names)
     Err e => Err e
     Ok [] => Err "ENOENT: \{root}: no fixture directories found"
     Ok ds => Ok ds

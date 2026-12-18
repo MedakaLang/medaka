@@ -649,7 +649,7 @@ originOwners rows =
     (acc (owner, names) =>
       let old = optionOr omEmpty (omLookup owner acc)
       let merged =
-        BM.foldlWithKey
+        BM.foldWithKey
           (next name origin => match omLookup name next
             None => omInsert name origin next
             Some prior =>

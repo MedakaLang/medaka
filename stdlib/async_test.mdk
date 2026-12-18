@@ -9,7 +9,7 @@ import async.{
   expiredNow,
   liftIO,
   newSemaphore,
-  runAsync,
+  run,
   sleep,
   spawnTask,
   waitFlag,
@@ -24,8 +24,8 @@ import test.{
 }
 
 test "expiredNow checks the carried timer without yielding" =
-  let wait = runAsync (deadlineAfter (millis 5))
-  let _ = runAsync (sleep (millis 20))
+  let wait = run (deadlineAfter (millis 5))
+  let _ = run (sleep (millis 20))
   expectTrue (expiredNow wait)
 
 test "expiredNow does not expire a flag wait" =
@@ -76,7 +76,7 @@ poolRun limit n =
   let peak = Ref 0
   let events = Ref []
   let tasks = map (k => tracked inside peak events k) [0..=n - 1]
-  let values = runAsync (concurrentAtMost limit tasks)
+  let values = run (concurrentAtMost limit tasks)
   (values, !peak, reverse !events)
 
 peakOf : (List Int, Int, List Event) -> Int
@@ -109,11 +109,11 @@ startedTooEarly limit finished ((Event Begin k) :: rest) =
 
 test "concurrentAtMost answers values in input order when the tasks finish in reverse" =
   let tasks = map (k => deferThen (yieldTimes (5 - k)) (_ => Done k)) [0..=4]
-  expectEqual [0, 1, 2, 3, 4] (runAsync (concurrentAtMost 5 tasks))
+  expectEqual [0, 1, 2, 3, 4] (run (concurrentAtMost 5 tasks))
 
 test "concurrentAtMost answers values in input order when a limited pool finishes them out of order" =
   let tasks = map (k => deferThen (yieldTimes (5 - k)) (_ => Done k)) [0..=4]
-  expectEqual [0, 1, 2, 3, 4] (runAsync (concurrentAtMost 2 tasks))
+  expectEqual [0, 1, 2, 3, 4] (run (concurrentAtMost 2 tasks))
 
 test "with limit 1 at most one task is inside at once" =
   expectEqual 1 (peakOf (poolRun 1 6))
@@ -170,41 +170,38 @@ test "a negative limit runs the tasks one at a time" =
   ]
 
 test "the empty list answers the empty list" =
-  expectEqual ([] : List Int) (runAsync (concurrentAtMost 3 []))
+  expectEqual ([] : List Int) (run (concurrentAtMost 3 []))
 
 test "one task answers its value" =
-  expectEqual [7] (runAsync (concurrentAtMost 3 [Done 7]))
+  expectEqual [7] (run (concurrentAtMost 3 [Done 7]))
 
 test "a task that finishes at once does not hold up the rest" =
   expectEqual
     [1, 2, 3]
-    (runAsync
-      (concurrentAtMost 1 [Done 1, deferThen yield (_ => Done 2), Done 3]))
+    (run (concurrentAtMost 1 [Done 1, deferThen yield (_ => Done 2), Done 3]))
 
 test "the same pool value run twice answers the same values" =
   let pool =
     concurrentAtMost 2 (map (k => deferThen yield (_ => Done (k * k))) [1..=5])
-  expectEqual (runAsync pool) (runAsync pool)
+  expectEqual (run pool) (run pool)
 
 test "1,000 tasks with a limit of 8 answer their values in input order" =
   let tasks = map (k => deferThen yield (_ => Done k)) [0..=999]
-  expectEqual [0..=999] (runAsync (concurrentAtMost 8 tasks))
+  expectEqual [0..=999] (run (concurrentAtMost 8 tasks))
 
 test "a pooled run agrees with concurrent" =
   let tasks =
     map (k => deferThen (yieldTimes (k % 3)) (_ => Done (k * 2))) [0..=9]
-  expectEqual
-    (runAsync (concurrent tasks))
-    (runAsync (concurrentAtMost 4 tasks))
+  expectEqual (run (concurrent tasks)) (run (concurrentAtMost 4 tasks))
 
 prop "concurrentAtMost of finished tasks answers the values of the list for any limit" (xs : List Int) (k : Int) =
   let limit = abs k % 13 - 2
-  runAsync (concurrentAtMost limit (map (x => Done x) xs)) == xs
+  run (concurrentAtMost limit (map (x => Done x) xs)) == xs
 
 prop "concurrentAtMost keeps input order for tasks of uneven length under any limit" (xs : List Int) (k : Int) =
   let limit = abs k % 13 - 2
   let tasks = map (x => deferThen (yieldTimes (abs x % 4)) (_ => Done x)) xs
-  runAsync (concurrentAtMost limit tasks) == xs
+  run (concurrentAtMost limit tasks) == xs
 
 -- Permits: `withPermit` on a `Semaphore` made by `newSemaphore`.
 
@@ -219,7 +216,7 @@ semRun n k =
   let prog : Async <> (List Int) = deferThen (newSemaphore n) (sem =>
     concurrent
       (map (j => withPermit sem (tracked inside peak events j)) [0..=k - 1]))
-  let values = runAsync prog
+  let values = run prog
   (values, !peak, reverse !events)
 
 test "with one permit at most one task is inside at once" =
@@ -263,7 +260,7 @@ visitsOf specs =
   let entered = Ref []
   let prog : Async <> (List Unit) = deferThen (newSemaphore 1) (sem =>
     concurrent (map (s => arrivingSpec sem arrived entered s) specs))
-  let _ = runAsync prog
+  let _ = run prog
   Visits (reverse !arrived) (reverse !entered)
 
 arrivingSpec : Semaphore ->
@@ -314,7 +311,7 @@ test "two semaphores do not share permits" =
   let prog : Async <> (List Int) = deferThen (newSemaphore
     1) (a => deferThen (newSemaphore 1) (b =>
     concurrent (map (work (a, b)) [0..=5])))
-  let values = runAsync prog
+  let values = run prog
   expectAll [expectEqual [0..=5] values, expectEqual 2 !peak]
 
 test "one Async value that makes a semaphore behaves the same each time it runs" =
@@ -324,10 +321,10 @@ test "one Async value that makes a semaphore behaves the same each time it runs"
   let prog = deferThen (newSemaphore 2) (sem =>
     concurrent
       (map (j => withPermit sem (tracked inside peak events j)) [0..=5]))
-  let first = (runAsync prog, !peak, reverse !events)
+  let first = (run prog, !peak, reverse !events)
   peak := 0
   events := []
-  let second = (runAsync prog, !peak, reverse !events)
+  let second = (run prog, !peak, reverse !events)
   expectEqual first second
 
 -- Jobs that wait for each other, written as a script would: every job is a
@@ -361,7 +358,7 @@ startJobs sem tracker jobs0 = go (M.fromList []) jobs0
     go tasks [] = Done tasks
     go tasks ((job, needs) :: rest) = deferThen (spawnTask
       (runJob sem tracker tasks job needs)) (t =>
-      go (M.set job t tasks) rest)
+      go (M.insert job t tasks) rest)
 
 -- Starts every job, then answers each job's value in the order of the list.
 runJobs : Tracker -> List (Int, List Int) -> Semaphore -> Async e (List Int)
@@ -373,7 +370,7 @@ jobRun permits jobs =
   let tracker = Tracker (Ref 0) (Ref 0) (Ref [])
   let prog : Async <> (List Int) =
     deferThen (newSemaphore permits) (runJobs tracker jobs)
-  let values = runAsync prog
+  let values = run prog
   (values, trackerPeak tracker, reverse (trackerEvents tracker))
 
 awaitJob : M.Map Int (Task Int) -> Int -> Async e Int
@@ -440,10 +437,10 @@ test "500 tasks that each yield inside one of 8 permits answer their values in i
   let prog : Async <> (List Int) = deferThen (newSemaphore 8) (sem =>
     concurrent
       (map (k => withPermit sem (deferThen yield (_ => Done k))) [0..=499]))
-  expectEqual [0..=499] (runAsync prog)
+  expectEqual [0..=499] (run prog)
 
 prop "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" (xs : List Int) (k : Int) =
   let n = abs k % 13 - 2
   let prog = deferThen (newSemaphore n) (sem =>
     concurrent (map (x => withPermit sem (Done x)) xs))
-  runAsync prog == xs
+  run prog == xs

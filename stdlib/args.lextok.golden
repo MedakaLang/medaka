@@ -1410,7 +1410,7 @@ INT 1
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "parseArgs"
+IDENT "parse"
 COLON
 UPPER "ArgSpec"
 ARROW
@@ -1421,7 +1421,7 @@ UPPER "Result"
 UPPER "String"
 UPPER "Args"
 NEWLINE
-IDENT "parseArgs"
+IDENT "parse"
 IDENT "sp"
 IDENT "argv"
 EQUAL
@@ -2806,7 +2806,7 @@ NEWLINE
 DEDENT
 ELSE
 MATCH
-IDENT "parseArgs"
+IDENT "parse"
 IDENT "sp"
 IDENT "argv"
 INDENT

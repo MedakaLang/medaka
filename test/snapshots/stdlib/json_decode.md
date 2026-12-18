@@ -21,7 +21,7 @@ stages=DESUGAR,MARK
    Each field lookup scans an object's members from the start. Array elements
    and composed decoders run from left to right and stop at the first error. -}
 
-import json.{Json(..), get, stringify}
+import json.{Json(..), get, render}
 import array.{setInPlace}
 import string.{join}
 
@@ -52,12 +52,12 @@ errorMessage (DecodeError path problem) =
   "$\{location}: \{renderProblem problem}"
 
 renderSegment : PathSegment -> String
-renderSegment (Field name) = "[" ++ stringify (JString name) ++ "]"
+renderSegment (Field name) = "[" ++ render (JString name) ++ "]"
 renderSegment (Index i) = "[" ++ intToString i ++ "]"
 
 renderProblem : DecodeProblem -> String
 renderProblem (Expected wanted found) = "expected \{wanted}, found \{found}"
-renderProblem (MissingField name) = "missing field " ++ stringify (JString name)
+renderProblem (MissingField name) = "missing field " ++ render (JString name)
 renderProblem (MissingIndex i) =
   "index " ++ intToString i ++ " is out of bounds"
 renderProblem (CustomFailure message) = message
@@ -298,7 +298,7 @@ failWith : String -> DecoderE e a
 failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "render" false))))
 (DUse false (UseGroup ("array") ((mem "setInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DData Public "PathSegment" () ((variant "Field" (ConPos (TyCon "String"))) (variant "Index" (ConPos (TyCon "Int")))) ())
@@ -313,11 +313,11 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DTypeSig true "errorMessage" (TyFun (TyCon "DecodeError") (TyCon "String")))
 (DFunDef false "errorMessage" ((PCon "DecodeError" (PVar "path") (PVar "problem"))) (EBlock (DoLet false false (PVar "location") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "renderSegment")) (EVar "path")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$")) (EApp (EVar "$core.display") (EVar "location"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "renderProblem") (EVar "problem")))) (ELit (LString ""))))))
 (DTypeSig false "renderSegment" (TyFun (TyCon "PathSegment") (TyCon "String")))
-(DFunDef false "renderSegment" ((PCon "Field" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name")))) (ELit (LString "]"))))
+(DFunDef false "renderSegment" ((PCon "Field" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "name")))) (ELit (LString "]"))))
 (DFunDef false "renderSegment" ((PCon "Index" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "]"))))
 (DTypeSig false "renderProblem" (TyFun (TyCon "DecodeProblem") (TyCon "String")))
 (DFunDef false "renderProblem" ((PCon "Expected" (PVar "wanted") (PVar "found"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", found "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))))
-(DFunDef false "renderProblem" ((PCon "MissingField" (PVar "name"))) (EBinOp "++" (ELit (LString "missing field ")) (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name")))))
+(DFunDef false "renderProblem" ((PCon "MissingField" (PVar "name"))) (EBinOp "++" (ELit (LString "missing field ")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "name")))))
 (DFunDef false "renderProblem" ((PCon "MissingIndex" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "index ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString " is out of bounds"))))
 (DFunDef false "renderProblem" ((PCon "CustomFailure" (PVar "message"))) (EVar "message"))
 (DFunDef false "renderProblem" ((PCon "NoAlternatives")) (ELit (LString "no alternatives")))
@@ -412,7 +412,7 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DFunDef false "failWith" ((PVar "message")) (EApp (EVar "DecoderE") (ELam (PWild) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (EVar "message")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "render" false))))
 (DUse false (UseGroup ("array") ((mem "setInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DData Public "PathSegment" () ((variant "Field" (ConPos (TyCon "String"))) (variant "Index" (ConPos (TyCon "Int")))) ())
@@ -427,11 +427,11 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DTypeSig true "errorMessage" (TyFun (TyCon "DecodeError") (TyCon "String")))
 (DFunDef false "errorMessage" ((PCon "DecodeError" (PVar "path") (PVar "problem"))) (EBlock (DoLet false false (PVar "location") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "renderSegment")) (EVar "path")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$")) (EApp (EVar "$core.display") (EVar "location"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "renderProblem") (EVar "problem")))) (ELit (LString ""))))))
 (DTypeSig false "renderSegment" (TyFun (TyCon "PathSegment") (TyCon "String")))
-(DFunDef false "renderSegment" ((PCon "Field" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name")))) (ELit (LString "]"))))
+(DFunDef false "renderSegment" ((PCon "Field" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "name")))) (ELit (LString "]"))))
 (DFunDef false "renderSegment" ((PCon "Index" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "]"))))
 (DTypeSig false "renderProblem" (TyFun (TyCon "DecodeProblem") (TyCon "String")))
 (DFunDef false "renderProblem" ((PCon "Expected" (PVar "wanted") (PVar "found"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", found "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))))
-(DFunDef false "renderProblem" ((PCon "MissingField" (PVar "name"))) (EBinOp "++" (ELit (LString "missing field ")) (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name")))))
+(DFunDef false "renderProblem" ((PCon "MissingField" (PVar "name"))) (EBinOp "++" (ELit (LString "missing field ")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "name")))))
 (DFunDef false "renderProblem" ((PCon "MissingIndex" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "index ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString " is out of bounds"))))
 (DFunDef false "renderProblem" ((PCon "CustomFailure" (PVar "message"))) (EVar "message"))
 (DFunDef false "renderProblem" ((PCon "NoAlternatives")) (ELit (LString "no alternatives")))

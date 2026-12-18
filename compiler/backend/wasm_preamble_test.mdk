@@ -37,7 +37,7 @@ import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omKeys, omFromPairs, omLookup, omInsert
 }
 import support.symbol_origin.{SymbolOrigin(..)}
-import string.{replace, trimAscii}
+import string.{replaceFirst, trimAscii}
 import support.util.{contains, joinWith, reverseL}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFindings, labelFail
@@ -580,7 +580,7 @@ manifestUseMutation plan name from to =
       plan
       [[97, 46, 109]]
       name
-  expectFindings name (Ok (usesDrift uses (map (replace from to) text)))
+  expectFindings name (Ok (usesDrift uses (map (replaceFirst from to) text)))
 
 test "helper Uses manifests detect independent RNG, array, string, U64 and codety drift" =
   let plan = planOf helperOrder intNames True

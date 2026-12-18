@@ -1,4 +1,4 @@
-import async.{runAsync, spawn, sleep, liftIO, yield}
+import async.{run, spawn, sleep, liftIO, yield}
 import array.{fromList}
 import bytes as B
 import time.{millis}
@@ -20,10 +20,10 @@ relay lease deadline remaining = go remaining
     go left =
       if left <= 0 then
         ()
-      else match (runAsync
+      else match (run
         (readUntil lease (min 4096 left) deadline (newCancelToken ())))
         Ok (Read chunk) =>
-          match runAsync (writeUntil lease chunk deadline (newCancelToken ()))
+          match run (writeUntil lease chunk deadline (newCancelToken ()))
             Ok (Written n) =>
               require (n == B.length chunk) "short echo"
               go (left - n)
@@ -34,26 +34,25 @@ main = match acquire ()
   Err _ => panic "acquire failed"
   Ok lease =>
     let token = newCancelToken ()
-    let future = runAsync (after (millis 5000))
-    let past = runAsync (after (millis (-1)))
+    let future = run (after (millis 5000))
+    let past = run (after (millis (-1)))
     cancel token
-    match runAsync (readUntil lease 16 past token)
+    match run (readUntil lease 16 past token)
       Ok ReadCancelled => ()
       _ => panic "cancel precedence"
-    match runAsync (readUntil lease 16 past (newCancelToken ()))
+    match run (readUntil lease 16 past (newCancelToken ()))
       Ok ReadTimedOut => ()
       _ => panic "expired read"
-    match runAsync (writeUntil lease (B.fromU8Array [|1|]) past token)
+    match run (writeUntil lease (B.fromU8Array [|1|]) past token)
       Ok (WriteCancelled 0) => ()
       _ => panic "write cancel precedence"
-    match (runAsync
-      (writeUntil lease (B.fromU8Array [|1|]) past (newCancelToken ())))
+    match run (writeUntil lease (B.fromU8Array [|1|]) past (newCancelToken ()))
       Ok (WriteTimedOut 0) => ()
       _ => panic "expired write"
     let parkedToken = newCancelToken ()
     let canceller =
       deferThen (sleep (millis 20)) (_ => liftIO (_ => cancel parkedToken))
-    match (runAsync
+    match (run
       (deferThen (spawn canceller) (_ =>
         readUntil lease 16 future parkedToken)))
       Ok ReadCancelled => ()
@@ -62,10 +61,10 @@ main = match acquire ()
     let reader = readUntil lease 16 future (newCancelToken ())
     let peer =
       deferThen (sleep (millis 20)) (_ => liftIO (_ => transportStageRaw 11))
-    let result = runAsync (deferThen (spawn peer) (_ => reader))
+    let result = run (deferThen (spawn peer) (_ => reader))
     match result
       Ok (Read chunk) =>
-        match runAsync (writeUntil lease chunk future (newCancelToken ()))
+        match run (writeUntil lease chunk future (newCancelToken ()))
           Ok (Written n) =>
             require (n == B.length chunk) "short echo"
             relay lease future (200000 - n)
@@ -74,8 +73,8 @@ main = match acquire ()
     transportStageRaw 19
     let bytes =
       B.fromArrayAssumeByteDomain (fromList (map (x => x % 251) [0..=199999]))
-    let short = runAsync (after (millis 100))
-    match runAsync (writeUntil lease bytes short (newCancelToken ()))
+    let short = run (after (millis 100))
+    match run (writeUntil lease bytes short (newCancelToken ()))
       Ok (WriteTimedOut count) =>
         require (count > 0 && count < B.length bytes) "missing backpressure"
         transportStageRaw (100000 + count)
@@ -83,7 +82,7 @@ main = match acquire ()
         let peerWrite = deferThen (sleep
           (millis 0)) (_ => deferThen yield (_ => liftIO (_ =>
           transportStageRaw 13)))
-        match (runAsync
+        match (run
           (deferThen (spawn peerWrite) (_ =>
             writeUntil lease suffix future (newCancelToken ()))))
           Ok (Written n) => require (n == B.length suffix) "short resume"
@@ -93,7 +92,7 @@ main = match acquire ()
     let writeToken = newCancelToken ()
     let stopWriter =
       deferThen (sleep (millis 20)) (_ => liftIO (_ => cancel writeToken))
-    match (runAsync
+    match (run
       (deferThen (spawn stopWriter) (_ =>
         writeUntil lease bytes future writeToken)))
       Ok (WriteCancelled count) =>
@@ -102,7 +101,7 @@ main = match acquire ()
           "missing parked write cancel"
         transportStageRaw (200000 + count)
         let suffix = B.drop count bytes
-        match runAsync (writeUntil lease suffix future (newCancelToken ()))
+        match run (writeUntil lease suffix future (newCancelToken ()))
           Ok (Written n) =>
             require (n == B.length suffix) "short cancelled resume"
           _ => panic "cancelled resume failed"
@@ -112,7 +111,7 @@ main = match acquire ()
       (millis 0)) (_ => deferThen yield (_ => liftIO (_ =>
       transportStageRaw 15)))
     let failedCount =
-      match (runAsync
+      match (run
         (deferThen (spawn closePeer) (_ =>
           writeUntil lease bytes future (newCancelToken ()))))
         Err (_, count) =>
@@ -120,10 +119,10 @@ main = match acquire ()
           count
         _ => panic "partial EPIPE missing"
     transportStageRaw 12
-    match runAsync (readUntil lease 16 future (newCancelToken ()))
+    match run (readUntil lease 16 future (newCancelToken ()))
       Ok EndOfStream => ()
       _ => panic "EOF missing"
-    match (runAsync
+    match (run
       (writeUntil lease (B.fromU8Array [|7|]) future (newCancelToken ())))
       Err (_, 0) => ()
       _ => panic "EPIPE missing"
@@ -133,7 +132,7 @@ main = match acquire ()
       Err _ => panic "replacement acquire failed"
       Ok next =>
         let suffix = B.drop failedCount bytes
-        match runAsync (writeUntil next suffix future (newCancelToken ()))
+        match run (writeUntil next suffix future (newCancelToken ()))
           Ok (Written n) => require (n == B.length suffix) "error resume failed"
           _ => panic "error resume failed"
         require (isOk (release next)) "replacement release failed"

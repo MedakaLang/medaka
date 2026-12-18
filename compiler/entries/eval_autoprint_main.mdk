@@ -38,14 +38,14 @@ runElab inputs resolved =
     elaborateModulesWithReport
       inputs
       (valueMainCandidate coreDecls modules)
-      (Some "runAsyncMain")
+      (Some "runMain")
       resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let executed =
     executedTrees
       outputs.doEntryOutcome
-      EntryKey { moduleId = "async", binding = "runAsyncMain" }
+      EntryKey { moduleId = "async", binding = "runMain" }
       (coreDecls, modules)
       (coreE, modulesE)
   match executed

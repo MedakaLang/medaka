@@ -1,4 +1,4 @@
--- lint rule rule-regex-literal: a string literal passed to `compile`/`mustCompile` that fails to compile as a regex.
+-- lint rule rule-regex-literal: a string literal passed to `compile`/`compileOrPanic` that fails to compile as a regex.
 
 import frontend.ast.{
   Loc(..), Lit(..), UsePath(..), qualifiedLocal, Expr(..), Decl(..)
@@ -38,9 +38,9 @@ rule =
     RuleMeta {
       name = ruleNameRegexLiteral,
       summary =
-        "a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern",
+        "a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern",
       doc =
-        "A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  mustCompile \"(unclosed\"\nAfter:\n  mustCompile \"(closed)\"",
+        "A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  compileOrPanic \"(unclosed\"\nAfter:\n  compileOrPanic \"(closed)\"",
       category = Correctness,
       scope = Universal,
       ratchet = Gated,
@@ -52,27 +52,27 @@ rule =
     None
 
 -- ── rule: regex-literal ────────────────────────────────────────────────────────
--- A string literal passed directly to `compile`/`mustCompile` (bare, or
+-- A string literal passed directly to `compile`/`compileOrPanic` (bare, or
 -- reached through any of THIS FILE's own `import regex` forms -- a module
 -- alias's dotted spelling, or a group import's renamed member) is run through
 -- `regex.compile` at lint time; a bad pattern becomes one located finding
--- instead of a `mustCompile` panic the FIRST time the line runs.
+-- instead of a `compileOrPanic` panic the FIRST time the line runs.
 regexLiteralCallNames : List String
-regexLiteralCallNames = ["compile", "mustCompile"]
+regexLiteralCallNames = ["compile", "compileOrPanic"]
 
 -- The extra call spellings THIS FILE's own `import regex` decls bind for
--- `compile`/`mustCompile`: a module alias (`import regex as Re` ->
--- `Re.compile`), a group-import rename (`import regex.{mustCompile as mc}`
+-- `compile`/`compileOrPanic`: a module alias (`import regex as Re` ->
+-- `Re.compile`), a group-import rename (`import regex.{compileOrPanic as mc}`
 -- -> `mc`), or a group import's own unrenamed member.  Read straight off the
 -- raw `DUse` decls (lint has no resolver, [P-DESUGAR-FIRST]) and across
 -- EVERY such decl in the file, not just the first -- a file may import the
 -- same module more than once under different forms.  An unaliased dotted
--- `regex.mustCompile` is never produced here -- a bare `import regex` binds
+-- `regex.compileOrPanic` is never produced here -- a bare `import regex` binds
 -- no names at all ([P-IMPORT-BINDS]), so that spelling is not a call real
 -- code can make.
 regexImportedCallNames : List Decl -> List String
 regexImportedCallNames prog =
-  flatMap (regexImportedCallNamesFor prog) ["compile", "mustCompile"]
+  flatMap (regexImportedCallNamesFor prog) ["compile", "compileOrPanic"]
 
 regexImportedCallNamesFor : List Decl -> String -> List String
 regexImportedCallNamesFor prog stdName =

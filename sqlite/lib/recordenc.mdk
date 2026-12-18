@@ -51,8 +51,8 @@
 --   - If len(serial_bytes)+1 < 128: header_len = len(serial_bytes)+1 (1-byte varint)
 --   - Else:                         header_len = len(serial_bytes)+2 (2-byte varint)
 
-import byteparser.{runByteParser}
-import bytebuilder.{newBuilder, emitBeSint, buildArray}
+import byte_parser.{run}
+import byte_builder.{new, emitBeSint, buildArray}
 import bytes.{fromArrayAssumeByteDomain}
 import lib.varint.{sqVarintBytes, sqVarintSize}
 import lib.wideint as W
@@ -61,7 +61,7 @@ import lib.recordfmt.{
   parseRecord,
   showCells,
 }
-import string.{toUtf8, utf8ByteLength}
+import string.{toUtf8, byteLength}
 import list.{reverse}
 import array
 
@@ -70,10 +70,10 @@ import array
 -- ---------------------------------------------------------------------------
 
 -- | Encode an nbytes-wide big-endian two's-complement signed integer as a
---   forward `List Int`, via the canonical stdlib `bytebuilder.emitBeSint`.
+--   forward `List Int`, via the canonical stdlib `byte_builder.emitBeSint`.
 beSintBytes : Int -> Int -> List Int
 beSintBytes nbytes v =
-  let buf = newBuilder ()
+  let buf = new ()
   emitBeSint nbytes v buf
   toList (buildArray buf)
 
@@ -86,7 +86,7 @@ cellSerial : Cell -> Result String Int
 cellSerial CNull = Ok 0
 cellSerial (CFloat _) = Ok 7
 cellSerial (CBlob a) = Ok (2 * arrayLength a + 12)
-cellSerial (CText s) = Ok (2 * utf8ByteLength s + 13)
+cellSerial (CText s) = Ok (2 * byteLength s + 13)
 cellSerial (CTextRaw b) = Ok (2 * arrayLength b + 13)
 cellSerial (CInt 0) = Ok 8
 cellSerial (CInt 1) = Ok 9
@@ -135,7 +135,7 @@ cellBodyBytes (CFloat f) = toList (floatToBytes64 f)
 
 -- | Encode a list of Cell values into a SQLite on-disk record byte array.
 --
--- Round-trip: `runByteParser parseRecord (encodeRecord cells) == Ok cells`
+-- Round-trip: `run parseRecord (encodeRecord cells) == Ok cells`
 -- holds for all cell lists including CFloat.
 export
 encodeRecord : List Cell -> Result String (Array Int)
@@ -181,7 +181,7 @@ encodeToList cells = map toList (encodeRecord cells)
 roundTripShow : List Cell -> String
 roundTripShow cells = match encodeRecord cells
   Err e => "Err: " ++ e
-  Ok bs => showCells (runByteParser parseRecord (fromArrayAssumeByteDomain bs))
+  Ok bs => showCells (run parseRecord (fromArrayAssumeByteDomain bs))
 
 -- ---------------------------------------------------------------------------
 -- Doctests

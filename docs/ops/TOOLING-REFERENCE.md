@@ -69,6 +69,19 @@ which takes its own settings:
   across the per-file children it runs at once. `test/run_gates.sh` gives a set
   value to each gate unchanged and divides the cores between the gates only
   when it is unset.
+- `MEDAKA_TEST_GROUP_SIZE=<n>` is the most files one group probe holds; the
+  default is 16. A `medaka test` run over several files compiles the files of
+  one directory that hold only `test "…"` declarations (no doctest, no
+  property) as members of one probe, so their shared imports are compiled
+  once. Each file is still loaded, judged and reported by its own child, which
+  uses the group's probe only when the group compiled exactly the source the
+  child would. The members of a group start in one process, so a file whose
+  tests do not all pass in the group's probe is built and run again on its
+  own, and reports from that run. A value under 2 turns grouping off. Grouping applies to the
+  native engine alone and not under `--filter`.
+- `MEDAKA_TEST_GROUP_NOTES=1` prints a note, with the build's report, for each
+  group probe that did not build. Without it such a group is silent: its files
+  build their own probes, as they do with grouping off.
 
 ## The run cache
 

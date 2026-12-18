@@ -5,7 +5,7 @@
 
 import fs.{errCode, isDir}
 import io.{runVerb}
-import path.{joinPath}
+import path.{join}
 import test.{Expectation, expectEqual, fail}
 import test_process.{withScratchDir}
 import shell.datadir.{ensureDirIn}
@@ -19,9 +19,9 @@ codeOf (Err e) = errCode e
 buildDataDirFixtures : String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 buildDataDirFixtures root = do
-  () <- writeFile (joinPath root "file.txt") "x"
-  () <- makeDir (joinPath root "adir")
-  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  () <- writeFile (join root "file.txt") "x"
+  () <- makeDir (join root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", join root "dangling"]
   Ok ()
 
 withDataDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
@@ -31,15 +31,15 @@ withDataDir check = withScratchDir (dir => match buildDataDirFixtures dir
   Ok _ => check dir)
 
 test "ensureDirIn of a regular file is an EEXIST Err" = withDataDir (dir =>
-  expectEqual "EEXIST" (codeOf (ensureDirIn dir (joinPath dir "file.txt"))))
+  expectEqual "EEXIST" (codeOf (ensureDirIn dir (join dir "file.txt"))))
 
 test "ensureDirIn of a dangling link is an EEXIST Err" = withDataDir (dir =>
-  expectEqual "EEXIST" (codeOf (ensureDirIn dir (joinPath dir "dangling"))))
+  expectEqual "EEXIST" (codeOf (ensureDirIn dir (join dir "dangling"))))
 
-test "ensureDirIn of a directory that exists is Ok" = withDataDir (dir =>
-  expectEqual (Ok ()) (ensureDirIn dir (joinPath dir "adir")))
+test "ensureDirIn of a directory that exists is Ok" =
+  withDataDir (dir => expectEqual (Ok ()) (ensureDirIn dir (join dir "adir")))
 
 test "ensureDirIn of a fresh path is Ok and creates the directory" = withDataDir
   (dir =>
-    let fresh = joinPath dir "fresh"
+    let fresh = join dir "fresh"
     expectEqual (Ok (), Ok True) (ensureDirIn dir fresh, isDir fresh))

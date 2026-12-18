@@ -368,15 +368,14 @@ findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
 -- What to add to "unknown module: [mid]" when the import that named it is
--- `import a.b` and one of [roots] holds a directory `a`: that form takes the
--- name `b` from the module `a`, and the modules under `a/` are named by the
--- other forms.
+-- `import a.b` and one of [roots] holds a directory `a`: the form reads the
+-- module `a.b` first, so the miss is of a module under `a/`.
 export
 nestedImportNote : List String -> String -> List Decl -> <IO> String
 nestedImportNote roots mid decls = match dottedImportOf mid decls
   Some ns if holdsModules mid roots =>
     let whole = joinDot ns
-    "; `import \{whole}` takes the name `\{lastOr "" ns}` from a module `\{mid}`, and `\{mid}` is a directory of modules: to import the module `\{whole}`, write `import \{whole}.{name}`, `import \{whole}.*` or `import \{whole} as M`"
+    "; `import \{whole}` reads the module `\{whole}`, or else the name `\{lastOr "" ns}` from a module `\{mid}`, and there is neither: `\{mid}` is a directory of modules"
   _ => ""
 
 -- The segments of the first `import a.b` whose module is [mid].
@@ -1981,7 +1980,11 @@ siblingSubjectName file =
 -- the imported member list / wildcard / alias / single name.  (For UseName the
 -- imported NAME is the last segment; the module path is the prefix — so appending
 -- the original last segment onto `splitDot c` makes `useModId` recover `c`.)
+-- A one-segment `UseName` is the module itself and names no member, so it
+-- becomes the one segment `c`, dots included: `useModId` reads a single
+-- segment whole.
 rewriteUsePath : String -> UsePath -> UsePath
+rewriteUsePath c (UseName [_]) = UseName [c]
 rewriteUsePath c (UseName ns) = UseName (splitDot c ++ [lastOr "" ns])
 rewriteUsePath c (UseGroup _ ms) = UseGroup (splitDot c) ms
 rewriteUsePath c (UseWild _) = UseWild (splitDot c)
@@ -1993,15 +1996,28 @@ rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 -- `import core.{…}` is a no-op the loader must skip (else it duplicates).
 -- Only top-level imports load a module: an attributed one is inert here and in
 -- resolve, so this walk does not look through `DAttrib`.
-directImports : List Decl -> List String
+directImports : List Decl -> List ImportSpelling
 directImports [] = []
 directImports ((DUse _ path _) :: rest) =
   let m = useModId path
-  if m == "core" then directImports rest else m :: directImports rest
+  if m == "core" then
+    directImports rest
+  else
+    importSpelling m path :: directImports rest
 directImports (_ :: rest) = directImports rest
 
+-- The module an import may read.  `import a.b` reads the module `a.b` when
+-- there is one, and otherwise takes the name `b` from the module `a`; every
+-- other form names its one module.
+data ImportSpelling = ReadsModule String | ModuleElseName String String
+
+importSpelling : String -> UsePath -> ImportSpelling
+importSpelling m (UseName (ns@(_ :: _ :: _))) = ModuleElseName (joinDot ns) m
+importSpelling m _ = ReadsModule m
+
 -- One import of a module as the walk carries it, with the spelling it was
--- written with: the module it resolved to, with its id, its file, the root
+-- written with and whether that spelling is the whole of an `import a.b`
+-- ([nested]): the module it resolved to, with its id, its file, the root
 -- whose package's context the module's own imports resolve in
 -- (`contextRootOf`) and the root of its home, which trust judges; or what it
 -- resolved to instead, with the root of the importing module, which says
@@ -2009,6 +2025,7 @@ directImports (_ :: rest) = directImports rest
 data ImportEdge =
   | EdgeTo {
     written : String,
+    nested : Bool,
     id : ModuleId,
     file : String,
     contextRoot : String,
@@ -2027,28 +2044,34 @@ importEdges : MintScope ->
   <IO> List ImportEdge
 importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
   where
-    edgeOf m = match resolveImport ctx m
-      Found file found =>
-        let (id, homeRoot) = mintImported scope file found
-        EdgeTo {
-          written = m,
-          id = id,
-          file = file,
-          contextRoot = contextRootOf graph roots file found homeRoot,
-          homeRoot = homeRoot,
-        }
-      target => EdgeMissing m ownRoot target
+    edgeOf (ReadsModule m) = edgeTo False m (resolveImport ctx m)
+    edgeOf (ModuleElseName whole m) = match resolveImport ctx whole
+      target@(Found _ _) => edgeTo True whole target
+      _ => edgeTo False m (resolveImport ctx m)
+    edgeTo nested m (Found file found) =
+      let (id, homeRoot) = mintImported scope file found
+      EdgeTo {
+        written = m,
+        nested = nested,
+        id = id,
+        file = file,
+        contextRoot = contextRootOf graph roots file found homeRoot,
+        homeRoot = homeRoot,
+      }
+    edgeTo _ m target = EdgeMissing m ownRoot target
 
 -- [prog] with each top-level `DUse` rewritten to the key of the module its
 -- edge resolved to, unchanged when the key is its own spelling or the import
--- resolved to nothing.  [edges] are `importEdges` of [prog], so they pair with
--- its `DUse`s in order.
+-- resolved to nothing.  An `import a.b` that read the module `a.b` becomes
+-- the one-segment import of that module, the form `useModId` reads whole.
+-- [edges] are `importEdges` of [prog], so they pair with its `DUse`s in order.
 rewriteDecls : List ImportEdge -> List Decl -> List Decl
 rewriteDecls edges prog =
   if any importKeyChanged edges then rewriteImports edges prog else prog
 
 importKeyChanged : ImportEdge -> Bool
-importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
+importKeyChanged (EdgeTo { written, nested, id }) =
+  nested || moduleKey id /= written
 importKeyChanged (EdgeMissing _ _ _) = False
 
 rewriteImports : List ImportEdge -> List Decl -> List Decl
@@ -2062,6 +2085,7 @@ rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
 rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
 
 rewrittenPath : ImportEdge -> UsePath -> UsePath
+rewrittenPath (EdgeTo { nested = True, id }) _ = UseName [moduleKey id]
 rewrittenPath (EdgeTo { written, id }) path =
   let key = moduleKey id
   if key == written then path else rewriteUsePath key path
@@ -2324,6 +2348,26 @@ scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
     Some (entryId, _) =>
       if standsForStdlib then (True, entryId :: owned) else (flat, owned)
     None => (flat, owned)
+
+-- The ownership of a graph that holds scratch copies besides its entry: each of
+-- [copies] (a module id, the file it stands for) is the stdlib's exactly when
+-- that file is, as `scratchOwnership` says of an entry.
+export
+standInOwnership : String ->
+  List (String, String) ->
+  (Bool, List String) ->
+  <IO> (Bool, List String)
+standInOwnership _ [] ownership = ownership
+standInOwnership stdlibRoot copies (flat, owned) =
+  let below = canonicalOrSelf stdlibRoot ++ "/"
+  (
+    flat,
+    filterMap
+        ((mid, real) =>
+          if startsWith below (canonicalOrSelf real) then Some mid else None)
+        copies
+      ++ owned,
+  )
 
 entryModIdOf : List (String, List Decl) -> String
 entryModIdOf [] = ""
@@ -3197,6 +3241,7 @@ walkGraph parseFn read roots entry graph =
   let edge = match target
     Found path root => EdgeTo {
       written = spelled,
+      nested = False,
       id = mintEntry scope roots entry path,
       file = path,
       contextRoot = root,

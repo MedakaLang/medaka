@@ -1,7 +1,7 @@
 import fs.{glob, mkdirAll, walkFiles}
 import io.{readLines}
 import list.{Down(..), sortOn}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{extname}
 import string.{groupThousands, padLeft, padRight, repeat, toFixed}
 
@@ -29,7 +29,7 @@ main =
   makeTree ()
   let files = resultOrPanic "walk" (walkFiles "tree")
   let ranked =
-    sortOn (kv => (Down (snd kv), fst kv)) (entries (countBy extname files))
+    sortOn (kv => (Down (snd kv), fst kv)) (entries (countOn extname files))
   println "ext         files   share"
   each println (map (row (length files)) ranked)
   let total = fold (n p => n + lineCount p) 0 files

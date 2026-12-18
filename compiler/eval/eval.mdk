@@ -297,7 +297,7 @@ ppField : (Bool -> String) -> (String, Value e) -> String
 ppField boolText (k, v) = "\{k} = \{renderValue boolText v}"
 
 -- Parenthesize a nested constructor argument the way the stdlib's `Display`
--- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
+-- (`derivedDisplayWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
 -- applications, records, and negative numbers get parens; bracketed renderings
 -- (tuples, lists) do not.
 ppValueAtom : (Bool -> String) -> Value e -> String
@@ -3057,7 +3057,7 @@ appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 -- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
 -- no canonical form.
 resolvePath : String -> <FileRead | e> Option String
-resolvePath p = if fileExists p then fromResult (canonicalizePath p) else None
+resolvePath p = if fileExists p then toOption (canonicalizePath p) else None
 
 -- The path the operating system sees: a C string ends at its first NUL, so the
 -- checker must judge that prefix, as `mdk_canon_path` does, and not the whole

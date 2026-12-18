@@ -85,7 +85,7 @@ import list.{dropWhile, findMap, reverse, somes, sort}
 import path.{basename, dirname, stem}
 import probe_runner.{stderrTail}
 import string.{contains, endsWith, join, lines, split, startsWith, unlines}
-import regex.{escape, mustCompile, isFullMatch}
+import regex.{escape, compileOrPanic, isFullMatch}
 import test.{Expectation, fail, pass}
 import test_process.{
   boundedVerb, medakaBin, medakaRoot, scratchDir, spawnTimeoutSeconds
@@ -370,7 +370,7 @@ entryIn spec d = match listDir d
    False -}
 matchesSpec : String -> String -> Bool
 matchesSpec spec name =
-  isFullMatch (mustCompile (join ".*" (map escape (split "*" spec)))) name
+  isFullMatch (compileOrPanic (join ".*" (map escape (split "*" spec)))) name
 
 -- | The expected value for one fixture, read from its committed golden.
 goldenOf : Row -> String -> <FileRead, IO> Result String String

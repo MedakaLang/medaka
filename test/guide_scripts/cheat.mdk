@@ -3,7 +3,7 @@ import fs.{copyFile, mkdirAll}
 import io.{getEnvOr, readLines}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{basename}
 import regex as R
 import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
@@ -12,7 +12,7 @@ matchText : R.Match -> String
 matchText m = m.text
 
 main =
-  let digits = R.mustCompile r"\d+"
+  let digits = R.compileOrPanic r"\d+"
   let doc = resultOrPanic "json" (parse "{\"a\": {\"b\": 1}}")
   let text = "alpha beta\nbeta gamma\ngamma\n"
   let s = "  banana split  "
@@ -31,7 +31,7 @@ main =
   println (debug (map last (readLines "notes.txt")))
   println (debug (take 2 (lines text)))
   resultOrPanic "mkdir" (mkdirAll "a/b/c")
-  println (R.replaceAll (R.mustCompile r"b+") "B" "abba")
+  println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")
   resultOrPanic "rm" (removeFile "out.txt")
   println (debug (args ()))
   println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))
@@ -42,7 +42,7 @@ main =
   println (debug (map length (readLines "notes.txt")))
   resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")
   println (basename "src/lib/main.mdk")
-  println (debug (entries (countBy (x => x) ["a", "b", "a"])))
+  println (debug (entries (countOn (x => x) ["a", "b", "a"])))
   println (debug (atPath ["a", "b"] doc))
   print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))
   resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")

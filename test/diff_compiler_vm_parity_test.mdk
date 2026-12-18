@@ -39,7 +39,7 @@ import string.{
   stripPrefix
 }
 import json as J
-import list.{sort, nub, lookup, head, indexed, oks, errs}
+import list.{sort, unique, lookup, head, indexed, oks, errs}
 
 -- The policy the VM side runs under: the linked path or nothing.
 vmLinkPolicy : String
@@ -391,7 +391,7 @@ ledgerProblems text keys =
           ["\{key}: more than one ledger row"]
         else
           [])
-      (nub (sort rowKeys))
+      (unique (sort rowKeys))
     ++ flatMap
       (key =>
         if elem key keys then
@@ -539,7 +539,7 @@ loweringCounts reports =
         Some how => [how]
         None => [])
       reports
-  join ", " (map (how => "\{how} \{count (== how) named}") (nub (sort named)))
+  join ", " (map (how => "\{how} \{count (== how) named}") (unique (sort named)))
 
 paritySweep : String -> <Exec, IO, FileRead> Expectation
 paritySweep scratch = match (

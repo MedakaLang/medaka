@@ -146,24 +146,24 @@ The value at `k`, or `d` when the key is absent.
 
 ## Insertion
 
-### `set`
+### `insert`
 
 ```
-set : Ord k => k -> v -> Map k v -> Map k v
-set k v _
+insert : Ord k => k -> v -> Map k v -> Map k v
+insert k v _
 ```
 
 The map with `v` stored at `k`, replacing any existing value.
 
 ```medaka
-> getOr 0 2 (set 2 99 (fromList [(1, 10), (2, 20)]))
+> getOr 0 2 (insert 2 99 (fromList [(1, 10), (2, 20)]))
 99
 ```
 
 ### `insertWith`
 
 ```
-insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+insertWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 insertWith _f k v _
 ```
 
@@ -180,7 +180,7 @@ is absent, `v` is stored as it is.
 ### `adjust`
 
 ```
-adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
+adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v
 adjust f k m
 ```
 
@@ -301,31 +301,31 @@ Unchanged when the map is empty.
 
 ## Folds and traversal
 
-### `foldrWithKey`
+### `foldRightWithKey`
 
 ```
-foldrWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
-foldrWithKey _f z _
+foldRightWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
+foldRightWithKey _f z _
 ```
 
 A right fold over the entries in ascending key order.
 
 ```medaka
-> foldrWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
+> foldRightWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
 [1, 2]
 ```
 
-### `foldlWithKey`
+### `foldWithKey`
 
 ```
-foldlWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
-foldlWithKey _f z _
+foldWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
+foldWithKey _f z _
 ```
 
 A left fold over the entries in ascending key order.
 
 ```medaka
-> foldlWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
+> foldWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
 30
 ```
 
@@ -502,11 +502,13 @@ earliest map's value wins, so `unions [a, b]` is `union a b`.
 ### `unionWith`
 
 ```
-unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWith : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWith _f a b
 ```
 
 The entries of both maps. On a shared key, the value is `f left right`.
+
+`f` runs once for each shared key, in ascending key order.
 
 ```medaka
 > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
@@ -530,11 +532,13 @@ The entries of the first map whose keys are absent from the second.
 ### `intersectionWith`
 
 ```
-intersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
+intersectionWith : Ord k => (v -> w -> <e> x) -> Map k v -> Map k w -> <e> Map k x
 intersectionWith _f _a _b
 ```
 
 The keys present in both maps, each with the value `f left right`.
+
+`f` runs once for each shared key, in ascending key order.
 
 ```medaka
 > entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
@@ -557,11 +561,11 @@ The keys present in both maps, each with the first map's value.
 
 ## Grouping
 
-### `countBy`
+### `countOn`
 
 ```
-countBy : Ord k => (a -> k) -> List a -> Map k Int
-countBy key xs
+countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
+countOn key xs
 ```
 
 How many elements of the list map to each key.
@@ -569,17 +573,17 @@ How many elements of the list map to each key.
 Only keys that occur are present.
 
 ```medaka
-> countBy (x => x % 2) [1, 2, 3, 5]
+> countOn (x => x % 2) [1, 2, 3, 5]
 fromList [(0, 1), (1, 3)]
-> countBy (x => x) ([] : List Int)
+> countOn (x => x) ([] : List Int)
 fromList []
 ```
 
-### `groupByKey`
+### `groupOn`
 
 ```
-groupByKey : Ord k => (a -> k) -> List a -> Map k (List a)
-groupByKey key xs
+groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
+groupOn key xs
 ```
 
 The elements of the list collected under the key each maps to.
@@ -587,9 +591,9 @@ The elements of the list collected under the key each maps to.
 Within a group the elements keep their order in the input.
 
 ```medaka
-> groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+> groupOn (x => x % 2) [1, 2, 3, 4, 5]
 fromList [(0, [2, 4]), (1, [1, 3, 5])]
-> groupByKey (x => x) ([] : List Int)
+> groupOn (x => x) ([] : List Int)
 fromList []
 ```
 

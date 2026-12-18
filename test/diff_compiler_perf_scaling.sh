@@ -5043,7 +5043,7 @@ gen_findall() {
     printf 'import regex as R\nimport time as T\nimport string.{repeat}\n\n'
     printf 'main =\n'
     printf '  let s = repeat %s "let foo = bar E1234 baz\\n"\n' "$1"
-    printf '  let re = R.mustCompile "E[0-9]+"\n'
+    printf '  let re = R.compileOrPanic "E[0-9]+"\n'
     printf '  let a0 = allocBytes ()\n'
     printf '  let t0 = T.monotonic ()\n'
     printf '  let n = length (R.findAll re s)\n'

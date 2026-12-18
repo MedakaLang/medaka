@@ -168,7 +168,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
 (issue #2306, leg 9). The sentences below are the durable record.
 
 1. **A total peer of a partial prelude name is licensed exactly when the
-   type makes it total.** `nonempty.head : NonEmpty a -> a` beside
+   type makes it total.** `non_empty.head : NonEmpty a -> a` beside
    `list.head : List a -> Option a` is correct — a non-empty type discharges
    the partiality the `Option` exists to signal, so this is not "varying a
    return shape" in the sense rule 5 forbids.
@@ -179,8 +179,8 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    convenience alias.
 3. **Data-last is the default, with a stated exception for resource handles
    and run/parse subjects.** A resource handle (`net`'s `Connection`), the
-   subject of a `run`/`parse` verb (`byteparser.runBP`, `args.parseArgs`),
-   or a `memmove`-shaped bulk copy (`array.blit`) takes its principal
+   subject of a `run`/`parse` verb (`byte_parser.runFrom`, `args.parse`),
+   or a `memmove`-shaped bulk copy (`array.blitInPlace`) takes its principal
    argument first — the pipeline idiom data-last serves does not fit any of
    the three.
 4. **A `runtime` extern returning a raw tuple should have a typed library
@@ -196,10 +196,10 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    `isSubsetOf`. Every operation that builds a table or set returns a fresh
    one. `elems` is not added: `values` and `keys` already read a table.
    `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax` and any
-   order-promising `foldlWithKey`/`foldrWithKey` are not added either — they
+   order-promising `foldWithKey`/`foldRightWithKey` are not added either — they
    are meaningless without an order.
 6. **`toml` has no renderer, deferred behind #2240, on the record.** The
-   asymmetry with `json` (parse + stringify) is real and acknowledged;
+   asymmetry with `json` (parse + render) is real and acknowledged;
    `impl Display Toml` is a debug rendering, not TOML syntax, and not a
    substitute.
 7. **`isEmpty` is a `Foldable` method, not a per-module function.** A
@@ -224,12 +224,15 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    collector, not a reintroduction of the removed export. A module
    re-introducing two family names with an identical signature is the
    synonym drift that ruling closed.
-10. **A `*InPlace` suffix is the mutation contract on a container that also
-    has a persistent name.** `hash_map`/`hash_set`/`array`/`vector`'s
-    mutating writers are `insertInPlace`/`setInPlace`/`deleteInPlace`;
-    persistent containers keep the bare `insert`/`set`/`delete`. The suffix
-    is what tells a reader "this mutates the receiver" without reading the
-    signature.
+10. **Every function that mutates its argument ends in `InPlace`.**
+    `vector.pushInPlace`, `array.swapInPlace`, `hash_map.insertInPlace`. A
+    bare name never mutates: `heap.push` and `map.insert` return a new
+    container. Mutation carries no effect label, so the name is the
+    reader's only signal. There is no exception for a container whose whole
+    purpose is mutation. Two names are still owed, `mut_bytes.fill` and
+    `mut_bytes.blit`: `fill` is called from a file that
+    `pds/test/constant_time_signing.sh` compares byte for byte, and the
+    module's names move together.
 11. **`repeat` and `replicate` are a ratified same-English-word exception,
     not drift.** `string.repeat` (concatenation) and `<container>.replicate`
     (element repetition into a container) are different operations that
@@ -237,7 +240,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     pair.
 12. **Index-callback argument order: the index immediately precedes the
     element; an accumulator, when present, precedes the index.** E.g.
-    `array.mapWithIndex`, `list.foldWithIndex`/`forEachWithIndex`. This is
+    `array.mapWithIndex`, `list.foldWithIndex`/`eachWithIndex`. This is
     the shape every `WithIndex`/`WithKey` callback in the surface follows.
 13. **`core.flat` is a ratified exception to the "no same-shaped synonym"
     sweep — no rename.** It collides in spelling only with `string.join`
@@ -254,3 +257,20 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     context string is the only enforcement available, because the linter has
     no type environment and so cannot tell a reachable panic from an
     unreachable one.
+15. **An unmarked name works left to right; `Right` is the only direction
+    suffix.** `fold`/`foldRight`, `scan`/`scanRight`,
+    `mapAccum`/`mapAccumRight`, `map.foldWithKey`/`foldRightWithKey`. No
+    name carries `Left`, `L` or `l`, and none spells right as `R` or `r`.
+16. **`By` takes the caller's binary function; `On` takes a key
+    projection.** `sortBy`, `maximumBy` and `groupBy` take a comparator or a
+    relation. `sortOn`, `map.countOn` and `map.groupOn` take an `a -> k`.
+17. **A name never repeats its module.** A name is read with its module's
+    qualifier, so `Path.join`, `Base32.encode` and `Args.parse` already say
+    which module they come from. The prelude's names and a module's own type
+    names (`map.Map`, `regex.RegexError`) are outside the rule.
+18. **A function that runs its callback lets the callback have effects.**
+    It writes one row on both arrows:
+    `adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v`. A
+    callback that a structure keeps and runs later stays pure, because the
+    structure's type has no place for the row: `seq`'s producers, `heap`'s
+    comparator, a `byte_parser` predicate.

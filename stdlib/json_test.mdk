@@ -14,8 +14,8 @@ import json.{
   parse,
   parseLines,
   pretty,
-  stringify,
-  stringifyLines,
+  render,
+  renderLines,
 }
 import list.{replicate, reverse}
 import string.{join, repeat}
@@ -179,13 +179,13 @@ test "parse reads back what pretty writes" = withDoc (j => expectAll [
   expectEqual (Ok j) (parse (pretty 8 j)),
 ])
 
-test "stringify and pretty write non-finite floats as null, and parse reads them back" =
+test "render and pretty write non-finite floats as null, and parse reads them back" =
   let doc =
     jArray [JFloat (1.0 / 0.0), JFloat (0.0 - 1.0 / 0.0), JFloat (0.0 / 0.0)]
   expectAll [
-    expectEqual "[null,null,null]" (stringify doc),
+    expectEqual "[null,null,null]" (render doc),
     expectEqual "[\n  null,\n  null,\n  null\n]" (pretty 2 doc),
-    expectEqual (Ok (jArray [JNull, JNull, JNull])) (parse (stringify doc)),
+    expectEqual (Ok (jArray [JNull, JNull, JNull])) (parse (render doc)),
   ]
 
 test "parseLines numbers lines over the input, blank lines included" =
@@ -229,12 +229,12 @@ test "parseLines of nothing is empty" = expectAll [
 test "parseLines keeps a last line without a newline" =
   expectEqual [Ok (JInt 1), Ok (JInt 2)] (parseLines "1\n2")
 
-test "stringifyLines ends each value with a newline" = expectAll [
-  expectEqual "" (stringifyLines []),
-  expectEqual "1\n\"a\"\n" (stringifyLines [JInt 1, JString "a"]),
+test "renderLines ends each value with a newline" = expectAll [
+  expectEqual "" (renderLines []),
+  expectEqual "1\n\"a\"\n" (renderLines [JInt 1, JString "a"]),
 ]
 
-test "stringifyLines round-trips through parseLines" =
+test "renderLines round-trips through parseLines" =
   let js = [
     JNull,
     JInt 3,
@@ -242,7 +242,7 @@ test "stringifyLines round-trips through parseLines" =
     jArray [JBool True],
     jObject [("k", JFloat 2.5)],
   ]
-  expectEqual (map Ok js) (parseLines (stringifyLines js))
+  expectEqual (map Ok js) (parseLines (renderLines js))
 
 test "parse rejects a leading zero before a digit" = expectAll [
   expectErrContains "leading zero" (parse "01"),
@@ -331,7 +331,7 @@ tooDeepAt column =
     ])
 
 readsBack : String -> Expectation
-readsBack s = expectOkThen (j => expectEqualText s (stringify j)) (parse s)
+readsBack s = expectOkThen (j => expectEqualText s (render j)) (parse s)
 
 test "parse accepts an array nested exactly 2048 deep" =
   readsBack (nestedArrays 2048)
@@ -406,7 +406,7 @@ test "parseLines refuses only the line nested over 2048 deep" =
       Ok "[2]",
     ]
     (map
-      (map stringify)
+      (map render)
       (parseLines
         (stringConcat [nestedArrays 2048, "\n\n", nestedArrays 2049, "\n[2]"])))
 
@@ -588,26 +588,26 @@ test "parseLines skips 30000 blank lines and a blank line of 60000 spaces" = exp
     expectEqual 0 (rowCount (parseLines (repeat 60000 " "))),
   ]
 
-test "stringify writes an array of 30000 elements and parse reads it back" =
-  let text = stringify (ones 30000)
+test "render writes an array of 30000 elements and parse reads it back" =
+  let text = render (ones 30000)
   expectAll [
     expectEqual 60001 (stringLength text),
     expectEqual (Ok (ones 30000)) (parse text),
   ]
 
-test "stringify writes an object of 4000 members and parse reads it back" =
-  let text = stringify (keyed 4000)
+test "render writes an object of 4000 members and parse reads it back" =
+  let text = render (keyed 4000)
   expectAll [
     expectEqualText "{\"k0\":0,\"k1\":1" (stringSlice 0 14 text),
     expectEqual (Ok (keyed 4000)) (parse text),
   ]
 
-test "stringify writes a string of 30000 characters" = expectAll [
-  expectEqual 30002 (stringLength (stringify (JString (repeat 30000 "a")))),
-  expectEqual 60002 (stringLength (stringify (JString (repeat 30000 "\n")))),
+test "render writes a string of 30000 characters" = expectAll [
+  expectEqual 30002 (stringLength (render (JString (repeat 30000 "a")))),
+  expectEqual 60002 (stringLength (render (JString (repeat 30000 "\n")))),
   expectEqual
     (Ok (JString (repeat 30000 "\n")))
-    (parse (stringify (JString (repeat 30000 "\n")))),
+    (parse (render (JString (repeat 30000 "\n")))),
 ]
 
 test "pretty writes an array of 30000 elements and parse reads it back" =
@@ -620,8 +620,8 @@ test "pretty writes an array of 30000 elements and parse reads it back" =
 test "pretty writes an object of 4000 members and parse reads it back" =
   expectEqual (Ok (keyed 4000)) (parse (pretty 2 (keyed 4000)))
 
-test "stringifyLines writes 30000 values and parseLines reads them back" =
-  let text = stringifyLines (replicate 30000 (JInt 1))
+test "renderLines writes 30000 values and parseLines reads them back" =
+  let text = renderLines (replicate 30000 (JInt 1))
   expectAll [
     expectEqual 60000 (stringLength text),
     expectEqual 30000 (rowCount (parseLines text)),
@@ -737,7 +737,7 @@ wideParseRowAt depth text down =
 
 wideWriteRow : String -> String -> Json -> Expectation
 wideWriteRow compact spread j = expectAll [
-  expectEqualLines compact (stringify j),
+  expectEqualLines compact (render j),
   expectEqualLines spread (pretty 0 j),
 ]
 
@@ -791,61 +791,61 @@ test "parse refuses an array and an object 2049 deep with 31 scalars before each
       (parse (wideObjectText (wideDepth + 1) 31)),
   ]
 
-test "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" =
+test "render and pretty write an array 2048 deep with 5 scalars before each bracket" =
   wideWriteRow
     (wideArrayText wideDepth 5)
     (wideArrayPretty wideDepth 5)
     (wideArrayValue wideDepth 5)
 
-test "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" =
+test "render and pretty write an array 2048 deep with 20 scalars before each bracket" =
   wideWriteRow
     (wideArrayText wideDepth 20)
     (wideArrayPretty wideDepth 20)
     (wideArrayValue wideDepth 20)
 
-test "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" =
+test "render and pretty write an array 2048 deep with 31 scalars before each bracket" =
   wideWriteRow
     (wideArrayText wideDepth 31)
     (wideArrayPretty wideDepth 31)
     (wideArrayValue wideDepth 31)
 
-test "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" =
+test "render and pretty write an array 2048 deep with 64 scalars before each bracket" =
   wideWriteRow
     (wideArrayText wideDepth 64)
     (wideArrayPretty wideDepth 64)
     (wideArrayValue wideDepth 64)
 
-test "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" =
+test "render and pretty write an array 2048 deep with 200 scalars before each bracket" =
   wideWriteRow
     (wideArrayText wideDepth 200)
     (wideArrayPretty wideDepth 200)
     (wideArrayValue wideDepth 200)
 
-test "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" =
+test "render and pretty write an object 2048 deep with 5 scalar members before each bracket" =
   wideWriteRow
     (wideObjectText wideDepth 5)
     (wideObjectPretty wideDepth 5)
     (wideObjectValue wideDepth 5)
 
-test "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" =
+test "render and pretty write an object 2048 deep with 20 scalar members before each bracket" =
   wideWriteRow
     (wideObjectText wideDepth 20)
     (wideObjectPretty wideDepth 20)
     (wideObjectValue wideDepth 20)
 
-test "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" =
+test "render and pretty write an object 2048 deep with 31 scalar members before each bracket" =
   wideWriteRow
     (wideObjectText wideDepth 31)
     (wideObjectPretty wideDepth 31)
     (wideObjectValue wideDepth 31)
 
-test "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" =
+test "render and pretty write an object 2048 deep with 64 scalar members before each bracket" =
   wideWriteRow
     (wideObjectText wideDepth 64)
     (wideObjectPretty wideDepth 64)
     (wideObjectValue wideDepth 64)
 
-test "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" =
+test "render and pretty write an object 2048 deep with 80 scalar members before each bracket" =
   wideWriteRow
     (wideObjectText wideDepth 80)
     (wideObjectPretty wideDepth 80)
@@ -979,13 +979,13 @@ test "parse reads an object 2047 deep with 16 object members before each bracket
       (parse (objectsObjectText wideDepth 16)),
   ]
 
-test "stringify and pretty write an array 2048 deep with 16 objects before each bracket" =
+test "render and pretty write an array 2048 deep with 16 objects before each bracket" =
   wideWriteRow
     (objectsArrayText wideDepth 16)
     (objectsArrayPretty wideDepth 16)
     (objectsArrayValue wideDepth 16)
 
-test "stringify and pretty write an object 2048 deep with 16 object members before each bracket" =
+test "render and pretty write an object 2048 deep with 16 object members before each bracket" =
   wideWriteRow
     (objectsObjectText wideDepth 16)
     (objectsObjectPretty wideDepth 16)

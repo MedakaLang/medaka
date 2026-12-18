@@ -4,7 +4,7 @@ Operations on `Array a`.
 
 An array is a fixed-size sequence with `O(1)` indexing, written
 `[|1, 2, 3|]`. The functions here return new arrays, except those whose
-names say they work in place (`setInPlace`, `swap`, `fill`, `blit`,
+names say they work in place (`setInPlace`, `swapInPlace`, `fillInPlace`, `blitInPlace`,
 `sortInPlace`), which change the array they are given and return `Unit`.
 For an array that grows, see `vector`.
 
@@ -295,11 +295,11 @@ Panics when `i` is out of range.
 [1, 9, 3]
 ```
 
-### `swap`
+### `swapInPlace`
 
 ```
-swap : Int -> Int -> Array a -> Unit
-swap i j arr
+swapInPlace : Int -> Int -> Array a -> Unit
+swapInPlace i j arr
 ```
 
 Exchanges the elements at indices `i` and `j`.
@@ -307,29 +307,29 @@ Exchanges the elements at indices `i` and `j`.
 Both indices must be in range.
 
 ```medaka
-> let arr = fromList [1, 2, 3] in let _ = swap 0 2 arr in toList arr
+> let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
 [3, 2, 1]
 ```
 
-### `fill`
+### `fillInPlace`
 
 ```
-fill : a -> Array a -> Unit
-fill x arr
+fillInPlace : a -> Array a -> Unit
+fillInPlace x arr
 ```
 
 Replaces every element with `x`.
 
 ```medaka
-> let arr = fromList [1, 2, 3] in let _ = fill 0 arr in toList arr
+> let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
 [0, 0, 0]
 ```
 
-### `blit`
+### `blitInPlace`
 
 ```
-blit : Array a -> Int -> Array a -> Int -> Int -> Unit
-blit src srcOff dst dstOff len
+blitInPlace : Array a -> Int -> Array a -> Int -> Int -> Unit
+blitInPlace src srcOff dst dstOff len
 ```
 
 Copies `len` elements from `src`, starting at `srcOff`, into `dst`,
@@ -339,7 +339,7 @@ Panics when any argument is negative or the copy would run past either
 array's end.
 
 ```medaka
-> let dst = make 4 0 in let _ = blit (fromList [1, 2]) 0 dst 1 2 in toList dst
+> let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
 [0, 1, 2, 0]
 ```
 
@@ -496,17 +496,17 @@ A left fold whose step also receives each element's index.
 80
 ```
 
-### `forEachWithIndex`
+### `eachWithIndex`
 
 ```
-forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
-forEachWithIndex f arr
+eachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
+eachWithIndex f arr
 ```
 
 Runs `f` on each index and element in order, for its effect.
 
 ```medaka
-> let acc = Ref [] in let _ = forEachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+> let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
 [(2, 9), (1, 8), (0, 7)]
 ```
 

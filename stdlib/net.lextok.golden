@@ -29,7 +29,7 @@ UPPER "Vector"
 COMMA
 IDENT "new"
 COMMA
-IDENT "push"
+IDENT "pushInPlace"
 COMMA
 IDENT "toArray"
 RBRACE
@@ -1095,7 +1095,7 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "push"
+IDENT "pushInPlace"
 IDENT "b"
 IDENT "buf"
 NEWLINE
@@ -1419,7 +1419,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "serveLoop"
+IDENT "serve"
 COLON
 UPPER "Listener"
 IDENT "a"
@@ -1452,7 +1452,7 @@ UPPER "Unit"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "serveLoop"
+IDENT "serve"
 IDENT "lis"
 IDENT "handle"
 EQUAL

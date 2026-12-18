@@ -40,18 +40,18 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import core as C
 import grapheme as G
-import json.{Json(..), get, stringify}
+import json.{Json(..), get, render}
 import list.{dropWhile, reverse}
 import map as M
 import map.{Map}
 import percent as Percent
 import set as S
 import set.{Set}
-import regex.{Regex, isFullMatch, mustCompile}
+import regex.{Regex, isFullMatch, compileOrPanic}
 import string.{
   contains, endsWith, indexOf, join, split, startsWith, toInt, toLowerAscii
 }
-import string.{utf8ByteLength}
+import string.{byteLength}
 import lib.atsyntax.{
   validateAtIdentifier,
   validateAtUri,
@@ -225,7 +225,7 @@ templateText (JInt n) = intToString n
 templateText (JString s) = s
 templateText (JArray values) = join "," (map arrayElementText (toList values))
 templateText (JObject _) = "[object Object]"
-templateText value = stringify value
+templateText value = render value
 
 -- `Array.prototype.toString` renders a null element as nothing.
 arrayElementText : Json -> String
@@ -403,7 +403,7 @@ checkByteBounds : String -> LexString -> String -> Check
 checkByteBounds path rules text = match (rules.minLength, rules.maxLength)
   (None, None) => Ok ()
   (least, most) =>
-    let size = utf8ByteLength text
+    let size = byteLength text
     match least
       Some bound if size < bound =>
         Err
@@ -417,7 +417,7 @@ checkByteBounds path rules text = match (rules.minLength, rules.maxLength)
 checkGraphemes : String -> Option Int -> String -> Check
 checkGraphemes _ None _ = Ok ()
 checkGraphemes path (Some most) text =
-  let graphemes = G.count text
+  let graphemes = G.length text
   if graphemes <= most then
     Ok ()
   else
@@ -682,7 +682,7 @@ varintsAt bytes offset count acc =
 -- matches and then fails to parse as a date.
 datetimeRe : Regex
 datetimeRe =
-  mustCompile
+  compileOrPanic
     "[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])"
 
 {- | Format `datetime`: RFC 3339 with `Z` or a numeric offset other than
@@ -881,7 +881,7 @@ jsSpace =
 -- | Format `uri`: a scheme, then a non-space run that does not begin with a
 -- third `/`.
 uriRe : Regex
-uriRe = mustCompile "\\w+:(//)?[^/\{jsSpace}][^\{jsSpace}]*"
+uriRe = compileOrPanic "\\w+:(//)?[^/\{jsSpace}][^\{jsSpace}]*"
 
 {- | Format `at-uri`: `lib.atsyntax`'s AT-URI, optionally followed by a
    fragment that is a JSON pointer (`#/…`) whose percent-escapes decode to
@@ -896,7 +896,7 @@ atUriValid text =
           && jsonPointerValid (stringSlice (at + 1) (stringLength text) text))
 
 jsonPointerRe : Regex
-jsonPointerRe = mustCompile "/[a-zA-Z0-9._~:@!$&')(*+,;=%\\[\\]/-]*"
+jsonPointerRe = compileOrPanic "/[a-zA-Z0-9._~:@!$&')(*+,;=%\\[\\]/-]*"
 
 jsonPointerValid : String -> Bool
 jsonPointerValid pointer =

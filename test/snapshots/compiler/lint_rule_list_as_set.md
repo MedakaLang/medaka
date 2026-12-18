@@ -50,7 +50,7 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{ExprKind(..), childExprs, stmtExprs}
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, indexed, last, nub}
+import list.{findMap, get, indexed, last, unique}
 import map as M
 import string.{contains, endsWith}
 import tools.lint_calls.{lastSegment}
@@ -185,14 +185,14 @@ helperEntry (rd@(Reader scopes _)) searches (name, ds) =
     (Helper _ k _ _) <- M.get name searches
     k
   let tested =
-    nub
+    unique
       (flatMap
         ((Def _ ps _ calls) =>
           map
             ((Probe _ callee _ _, j) => (j, callee))
             (paramProbes rd (Some name) ps calls))
         ds)
-  let grown = nub (flatMap (clauseReturnsGrown scopes) ds)
+  let grown = unique (flatMap (clauseReturnsGrown scopes) ds)
   match (search, tested, grown)
     (None, [], []) => []
     _ => [(name, Helper (arityOf ds) search tested grown)]
@@ -248,7 +248,7 @@ searchPos scopes name ds = match flatMap (defSelfCalls scopes name) ds
   calls =>
     findMap
       (k => if all (walksAt scopes k) calls then Some k else None)
-      (nub (flatMap consPositions ds))
+      (unique (flatMap consPositions ds))
 
 defSelfCalls : FileScopes -> String -> Def -> List (List Pat, SelfCall)
 defSelfCalls scopes name (Def _ ps body _) =
@@ -656,7 +656,7 @@ lookupFix =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "GuardArm" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "unique" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
@@ -686,7 +686,7 @@ lookupFix =
 (DFunDef false "sigOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "sigOf") (EVar "d")))
 (DFunDef false "sigOf" (PWild) (EListLit))
 (DTypeSig false "helperEntry" (TyFun (TyCon "Reader") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Helper")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Def"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Helper")))))))
-(DFunDef false "helperEntry" ((PAs "rd" (PCon "Reader" (PVar "scopes") PWild)) (PVar "searches") (PTuple (PVar "name") (PVar "ds"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "searches"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Helper" PWild (PVar "k") PWild PWild) () (EVar "k")))))) (DoLet false false (PVar "tested") (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (ELam ((PCon "Def" PWild (PVar "ps") PWild (PVar "calls"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PCon "Probe" PWild (PVar "callee") PWild PWild) (PVar "j"))) (ETuple (EVar "j") (EVar "callee")))) (EApp (EApp (EApp (EApp (EVar "paramProbes") (EVar "rd")) (EApp (EVar "Some") (EVar "name"))) (EVar "ps")) (EVar "calls"))))) (EVar "ds")))) (DoLet false false (PVar "grown") (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (EApp (EVar "clauseReturnsGrown") (EVar "scopes"))) (EVar "ds")))) (DoExpr (EMatch (ETuple (EVar "search") (EVar "tested") (EVar "grown")) (arm (PTuple (PCon "None") (PList) (PList)) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "Helper") (EApp (EVar "arityOf") (EVar "ds"))) (EVar "search")) (EVar "tested")) (EVar "grown")))))))))
+(DFunDef false "helperEntry" ((PAs "rd" (PCon "Reader" (PVar "scopes") PWild)) (PVar "searches") (PTuple (PVar "name") (PVar "ds"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "searches"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Helper" PWild (PVar "k") PWild PWild) () (EVar "k")))))) (DoLet false false (PVar "tested") (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (ELam ((PCon "Def" PWild (PVar "ps") PWild (PVar "calls"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PCon "Probe" PWild (PVar "callee") PWild PWild) (PVar "j"))) (ETuple (EVar "j") (EVar "callee")))) (EApp (EApp (EApp (EApp (EVar "paramProbes") (EVar "rd")) (EApp (EVar "Some") (EVar "name"))) (EVar "ps")) (EVar "calls"))))) (EVar "ds")))) (DoLet false false (PVar "grown") (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (EApp (EVar "clauseReturnsGrown") (EVar "scopes"))) (EVar "ds")))) (DoExpr (EMatch (ETuple (EVar "search") (EVar "tested") (EVar "grown")) (arm (PTuple (PCon "None") (PList) (PList)) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "Helper") (EApp (EVar "arityOf") (EVar "ds"))) (EVar "search")) (EVar "tested")) (EVar "grown")))))))))
 (DTypeSig false "arityOf" (TyFun (TyApp (TyCon "List") (TyCon "Def")) (TyCon "Int")))
 (DFunDef false "arityOf" ((PCons (PCon "Def" PWild (PVar "ps") PWild PWild) PWild)) (EApp (EVar "length") (EVar "ps")))
 (DFunDef false "arityOf" ((PList)) (ELit (LInt 0)))
@@ -701,7 +701,7 @@ lookupFix =
 (DTypeSig false "compares" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "compares" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EApp (EVar "isMembership") (EApp (EVar "lastSegment") (EVar "n")))) (arm (PVar "e2") () (EApp (EApp (EVar "any") (EVar "compares")) (EApp (EVar "childExprs") (EVar "e2"))))))
 (DTypeSig false "searchPos" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Def")) (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "searchPos" ((PVar "scopes") (PVar "name") (PVar "ds")) (EMatch (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "defSelfCalls") (EVar "scopes")) (EVar "name"))) (EVar "ds")) (arm (PList) () (EVar "None")) (arm (PVar "calls") () (EApp (EApp (EVar "findMap") (ELam ((PVar "k")) (EIf (EApp (EApp (EVar "all") (EApp (EApp (EVar "walksAt") (EVar "scopes")) (EVar "k"))) (EVar "calls")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (EVar "consPositions")) (EVar "ds")))))))
+(DFunDef false "searchPos" ((PVar "scopes") (PVar "name") (PVar "ds")) (EMatch (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "defSelfCalls") (EVar "scopes")) (EVar "name"))) (EVar "ds")) (arm (PList) () (EVar "None")) (arm (PVar "calls") () (EApp (EApp (EVar "findMap") (ELam ((PVar "k")) (EIf (EApp (EApp (EVar "all") (EApp (EApp (EVar "walksAt") (EVar "scopes")) (EVar "k"))) (EVar "calls")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (EVar "consPositions")) (EVar "ds")))))))
 (DTypeSig false "defSelfCalls" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Def") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "SelfCall")))))))
 (DFunDef false "defSelfCalls" ((PVar "scopes") (PVar "name") (PCon "Def" PWild (PVar "ps") (PVar "body") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "ps") (EVar "c")))) (EApp (EApp (EApp (EVar "selfCalls") (EVar "scopes")) (EApp (EApp (EApp (EVar "Owner") (EVar "name")) (EVar "ps")) (EVar "None"))) (EVar "body"))))
 (DTypeSig false "consPositions" (TyFun (TyCon "Def") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -812,7 +812,7 @@ lookupFix =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "GuardArm" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false) (mem "stmtExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "unique" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
@@ -842,7 +842,7 @@ lookupFix =
 (DFunDef false "sigOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "sigOf") (EVar "d")))
 (DFunDef false "sigOf" (PWild) (EListLit))
 (DTypeSig false "helperEntry" (TyFun (TyCon "Reader") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Helper")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Def"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Helper")))))))
-(DFunDef false "helperEntry" ((PAs "rd" (PCon "Reader" (PVar "scopes") PWild)) (PVar "searches") (PTuple (PVar "name") (PVar "ds"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "searches"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Helper" PWild (PVar "k") PWild PWild) () (EVar "k")))))) (DoLet false false (PVar "tested") (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "Def" PWild (PVar "ps") PWild (PVar "calls"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PCon "Probe" PWild (PVar "callee") PWild PWild) (PVar "j"))) (ETuple (EVar "j") (EVar "callee")))) (EApp (EApp (EApp (EApp (EVar "paramProbes") (EVar "rd")) (EApp (EVar "Some") (EVar "name"))) (EVar "ps")) (EVar "calls"))))) (EVar "ds")))) (DoLet false false (PVar "grown") (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "clauseReturnsGrown") (EVar "scopes"))) (EVar "ds")))) (DoExpr (EMatch (ETuple (EVar "search") (EVar "tested") (EVar "grown")) (arm (PTuple (PCon "None") (PList) (PList)) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "Helper") (EApp (EVar "arityOf") (EVar "ds"))) (EVar "search")) (EVar "tested")) (EVar "grown")))))))))
+(DFunDef false "helperEntry" ((PAs "rd" (PCon "Reader" (PVar "scopes") PWild)) (PVar "searches") (PTuple (PVar "name") (PVar "ds"))) (EBlock (DoLet false false (PVar "search") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "searches"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Helper" PWild (PVar "k") PWild PWild) () (EVar "k")))))) (DoLet false false (PVar "tested") (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "Def" PWild (PVar "ps") PWild (PVar "calls"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PCon "Probe" PWild (PVar "callee") PWild PWild) (PVar "j"))) (ETuple (EVar "j") (EVar "callee")))) (EApp (EApp (EApp (EApp (EVar "paramProbes") (EVar "rd")) (EApp (EVar "Some") (EVar "name"))) (EVar "ps")) (EVar "calls"))))) (EVar "ds")))) (DoLet false false (PVar "grown") (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "clauseReturnsGrown") (EVar "scopes"))) (EVar "ds")))) (DoExpr (EMatch (ETuple (EVar "search") (EVar "tested") (EVar "grown")) (arm (PTuple (PCon "None") (PList) (PList)) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "Helper") (EApp (EVar "arityOf") (EVar "ds"))) (EVar "search")) (EVar "tested")) (EVar "grown")))))))))
 (DTypeSig false "arityOf" (TyFun (TyApp (TyCon "List") (TyCon "Def")) (TyCon "Int")))
 (DFunDef false "arityOf" ((PCons (PCon "Def" PWild (PVar "ps") PWild PWild) PWild)) (EApp (EMethodRef "length") (EVar "ps")))
 (DFunDef false "arityOf" ((PList)) (ELit (LInt 0)))
@@ -857,7 +857,7 @@ lookupFix =
 (DTypeSig false "compares" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "compares" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EApp (EVar "isMembership") (EApp (EVar "lastSegment") (EVar "n")))) (arm (PVar "e2") () (EApp (EApp (EDictApp "any") (EVar "compares")) (EApp (EVar "childExprs") (EVar "e2"))))))
 (DTypeSig false "searchPos" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Def")) (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "searchPos" ((PVar "scopes") (PVar "name") (PVar "ds")) (EMatch (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "defSelfCalls") (EVar "scopes")) (EVar "name"))) (EVar "ds")) (arm (PList) () (EVar "None")) (arm (PVar "calls") () (EApp (EApp (EVar "findMap") (ELam ((PVar "k")) (EIf (EApp (EApp (EDictApp "all") (EApp (EApp (EVar "walksAt") (EVar "scopes")) (EVar "k"))) (EVar "calls")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (EVar "consPositions")) (EVar "ds")))))))
+(DFunDef false "searchPos" ((PVar "scopes") (PVar "name") (PVar "ds")) (EMatch (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "defSelfCalls") (EVar "scopes")) (EVar "name"))) (EVar "ds")) (arm (PList) () (EVar "None")) (arm (PVar "calls") () (EApp (EApp (EVar "findMap") (ELam ((PVar "k")) (EIf (EApp (EApp (EDictApp "all") (EApp (EApp (EVar "walksAt") (EVar "scopes")) (EVar "k"))) (EVar "calls")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (EVar "consPositions")) (EVar "ds")))))))
 (DTypeSig false "defSelfCalls" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Def") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "SelfCall")))))))
 (DFunDef false "defSelfCalls" ((PVar "scopes") (PVar "name") (PCon "Def" PWild (PVar "ps") (PVar "body") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "ps") (EVar "c")))) (EApp (EApp (EApp (EVar "selfCalls") (EVar "scopes")) (EApp (EApp (EApp (EVar "Owner") (EVar "name")) (EVar "ps")) (EVar "None"))) (EVar "body"))))
 (DTypeSig false "consPositions" (TyFun (TyCon "Def") (TyApp (TyCon "List") (TyCon "Int"))))

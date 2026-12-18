@@ -100,7 +100,7 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{isSortedBy, mapAccumL, reverse, sortOn}
+import list.{isSortedBy, mapAccum, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -477,7 +477,7 @@ zonkSlotArgs : PredicateSlot -> PredicateSlot
 zonkSlotArgs s = match s.psArgs
   PSArgsUnknown => s
   PSArgsKnown args =>
-    { s | psArgs = PSArgsKnown (snd (mapAccumL zonkMono emptyZonk args)) }
+    { s | psArgs = PSArgsKnown (snd (mapAccum zonkMono emptyZonk args)) }
 
 surfaceTySExp : Ty -> SExp
 surfaceTySExp = surfaceNode
@@ -500,8 +500,8 @@ export
 recordInfoSExp : RecordInfo -> SExp
 recordInfoSExp (RecordInfo ids authIds result fields index) =
   let (z1, result1) = zonkMono emptyZonk result
-  let (z2, fields1) = mapAccumL zonkNamed z1 fields
-  let (_, index1) = mapAccumL zonkNamed z2 (IdMap.entries index)
+  let (z2, fields1) = mapAccum zonkNamed z1 fields
+  let (_, index1) = mapAccum zonkNamed z2 (IdMap.entries index)
   recordNode (RecordInfo ids authIds result1 fields1 (IdMap.fromList index1))
 
 export
@@ -702,7 +702,7 @@ decAuth z path (node@(SList [SAtom "av", i, l, top, pat, name])) = do
     Some c => same path node (authNode (AVar c)) (z, AVar c)
     None =>
       let c = Ref (AUnbound id lvl domain patterned binder)
-      Ok ({ z | zAuths = IdMap.set id c z.zAuths }, AVar c)
+      Ok ({ z | zAuths = IdMap.insert id c z.zAuths }, AVar c)
 decAuth z path (SList [SAtom "ajoin", members]) =
   map
     (r => (fst r, AJoin (snd r)))
@@ -755,7 +755,7 @@ memoEff z path node id build = match IdMap.get id z.zEffs
   None => do
     (z1, v) <- build z
     let c = Ref v
-    Ok ({ z1 | zEffs = IdMap.set id c z1.zEffs }, c)
+    Ok ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
 
 effvarHeads : List (String, Int)
 effvarHeads = [("closed", 0), ("ev", 2), ("ej", 3), ("el", 2)]
@@ -801,7 +801,7 @@ decMono z path (node@(SList [SAtom "tv", i, l])) = do
     Some c => same path node (monoNode (TVar c)) (z, TVar c)
     None =>
       let c = Ref (Unbound id lvl)
-      Ok ({ z | zTys = IdMap.set id c z.zTys }, TVar c)
+      Ok ({ z | zTys = IdMap.insert id c z.zTys }, TVar c)
 decMono z path (SList [SAtom "con", n, o]) = do
   name <- expectAtom (at path "con" 1) n
   origin <- decOrigin (at path "con" 2) o

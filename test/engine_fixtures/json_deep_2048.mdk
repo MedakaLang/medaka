@@ -3,7 +3,7 @@
 -- stack on Wasm and under the 25000-frame limit on eval. A digest of lengths
 -- and equalities is printed, not the megabyte-sized text itself.
 import json.{
-  Json(..), parse, parseLines, stringify, stringifyLines, pretty, get, atPath
+  Json(..), parse, parseLines, render, renderLines, pretty, get, atPath
 }
 import list.{replicate}
 import string.{repeat}
@@ -38,7 +38,7 @@ digest label steps text = match (parse text, parse text)
   (Ok j, Ok k) => stringConcat [
     label,
     " stringify=",
-    intToString (stringLength (stringify j)),
+    intToString (stringLength (render j)),
     " pretty2=",
     intToString (stringLength (pretty 2 j)),
     " pretty0=",
@@ -50,11 +50,11 @@ digest label steps text = match (parse text, parse text)
     " get=",
     debug (map (_ => ()) (get "a" j)),
     " atPath=",
-    debug (map (_ => ()) (fromResult (atPath steps j))),
+    debug (map (_ => ()) (toOption (atPath steps j))),
     " lines=",
     intToString (length (parseLines (stringConcat [text, "\n", text]))),
     " out=",
-    intToString (stringLength (stringifyLines [j, k])),
+    intToString (stringLength (renderLines [j, k])),
   ]
   _ => stringConcat [label, " parse failed"]
 

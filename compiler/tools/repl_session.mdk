@@ -3,6 +3,7 @@ import frontend.ast.{
   DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
 }
 import frontend.desugar.{desugarIn}
+import frontend.import_qualifier.{qualifierImport}
 import frontend.resolve.{
   ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
   resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
@@ -602,7 +603,7 @@ bareImport _ = False
 export
 sessionBindings : ReplSession -> List (String, PubScheme)
 sessionBindings state =
-  M.foldrWithKey
+  M.foldRightWithKey
     (name b acc => (name, (b : Binding).scheme) :: acc)
     []
     state.scope
@@ -724,12 +725,20 @@ importing : ReplSession -> Decl -> ReplSession
 importing state (DUse _ path _) =
   let bare = DUse False (UseName (importedPath path)) noDeclLoc
   let opened = opening state bare
+  let spelled = DUse False path noDeclLoc
   match path
     UseGroup modulePath members =>
-      fold (bindingMember modulePath) opened members
-    UseName _ => opened
-    UseWild _ | UseAlias _ _ => opening opened (DUse False path noDeclLoc)
+      fold (bindingMember modulePath) (qualifying opened modulePath) members
+    UseName modulePath => qualifying opened modulePath
+    UseWild modulePath => qualifying (opening opened spelled) modulePath
+    UseAlias _ _ => opening opened spelled
 importing state _ = state
+
+-- [state] with the module at [path] under its own qualifier, which every
+-- import but `as` binds.  The session holds it as the alias import it stands
+-- for, so each later input reads it with the session's written aliases.
+qualifying : ReplSession -> List String -> ReplSession
+qualifying state path = opening state (qualifierImport path noDeclLoc)
 
 isImport : Decl -> Bool
 isImport (DUse _ _ _) = True
@@ -753,14 +762,14 @@ inputDecls state local =
         [UseMember origin False noDeclLoc alias]
         grouped
   let grouped =
-    M.foldrWithKey (name b acc => add acc name b) omEmpty state.scope
+    M.foldRightWithKey (name b acc => add acc name b) omEmpty state.scope
   let ownTypes = flatMap (declaredTypes "") local
   let ownCtors = flatMap ((_, d) => (d : Declared).declaredCtors) ownTypes
   let visible name d =
     not (any (t => fst t == name) ownTypes)
       && not (any (c => elem c ownCtors) (d : Declared).declaredCtors)
   let typed =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name d acc =>
         if visible name d then
           M.insertWith (++) (d : Declared).declaredIn [d.declaredMember] acc
@@ -769,7 +778,7 @@ inputDecls state local =
       grouped
       state.sessionTypes
   let named =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name owner acc =>
         if omHasKey name values || omHasKey name methods then
           acc
@@ -778,7 +787,7 @@ inputDecls state local =
       typed
       state.sessionMethods
   let imported =
-    M.foldrWithKey
+    M.foldRightWithKey
       (owner members ds =>
         DUse False (UseGroup [owner] members) noDeclLoc :: ds)
       []
@@ -797,7 +806,7 @@ inputDecls state local =
   let opened =
     filter (d => not (any (sameImport d) ownImports)) state.importedModules
   let carried =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name (path, member) acc =>
         if omHasKey name values
           || omHasKey name methods

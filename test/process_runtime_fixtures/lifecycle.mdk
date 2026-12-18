@@ -1,4 +1,4 @@
-import async.{runAsync}
+import async.{run}
 import bytes.{encodeUtf8, decodeUtf8Lossy}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
@@ -19,22 +19,22 @@ import io.{runVerb}
 
 spawnSh script argv group =
   let opts = SpawnOptions {
-    argv = ["-c", script, "sh"] ++ argv,
-    cwd = "/tmp",
-    env = [],
+    arguments = ["-c", script, "sh"] ++ argv,
+    workDir = "/tmp",
+    environment = [],
     stdin = Piped,
     stdout = Piped,
     stderr = Null,
     group = group,
   }
-  let deadline = runAsync (after (millis 5000))
-  match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
     Ok (Started p) => Some p
     _ => None
 
 stop p graceMs =
-  let deadline = runAsync (after (millis 5000))
-  runAsync (terminateUntil p (millis graceMs) deadline)
+  let deadline = run (after (millis 5000))
+  run (terminateUntil p (millis graceMs) deadline)
 
 readPid path tries = match readFile path
   Ok s => match toInt (trim s)
@@ -103,18 +103,18 @@ caseGrace dir =
       None => report 2 False
 
 echoes p =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let token = newCancelToken ()
-  match runAsync (writeUntil p (encodeUtf8 "ping\n") deadline token)
-    Ok (Written _) => match runAsync (readUntil p ChildStdout 64 deadline token)
+  match run (writeUntil p (encodeUtf8 "ping\n") deadline token)
+    Ok (Written _) => match run (readUntil p ChildStdout 64 deadline token)
       Ok (Read b) => contains "ping" (decodeUtf8Lossy b)
       _ => False
     _ => False
 
 finish p =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = run (after (millis 5000))
   let closed = closeStdin p
-  let waited = runAsync (waitUntil p deadline (newCancelToken ()))
+  let waited = run (waitUntil p deadline (newCancelToken ()))
   match (closed, waited, dispose p)
     (Ok _, Ok (ChildExited _), Ok _) => True
     _ => False

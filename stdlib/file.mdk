@@ -34,7 +34,7 @@
    rejects programs that reach them.
    -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, newBuilder}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import list.{reverse}
@@ -183,7 +183,7 @@ readUntil (Reader path token buffer) delimiter = do
         buffer := (available, i + 1)
         Ok (Some (B.sliceClamped start (i + 1) available))
       None => do
-        let out = newBuilder ()
+        let out = new ()
         let remaining =
           if start == 0 then
             available

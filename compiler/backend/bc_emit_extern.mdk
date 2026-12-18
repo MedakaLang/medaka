@@ -65,7 +65,7 @@ makeWrapper state key arity lowering = do
   let _ = state.nextFunction := index + 1
   let _ =
     state.functions :=
-      M.set
+      M.insert
         index
         (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
         !state.functions
@@ -76,7 +76,7 @@ makeWrapper state key arity lowering = do
   let _ = match lowering
     VmOpcode opcode => match inlineShape key opcode arity
       Ok (row, []) if row.flow == Next =>
-        state.inlineOpcodes := M.set target opcode !state.inlineOpcodes
+        state.inlineOpcodes := M.insert target opcode !state.inlineOpcodes
       _ => ()
     _ => ()
   Ok target
@@ -93,7 +93,7 @@ reserveConstant state symbol key (VmOpcode opcode) = do
   else
     Ok
       (state.runtimeConstants :=
-        M.set symbol (opcode, operands) !state.runtimeConstants)
+        M.insert symbol (opcode, operands) !state.runtimeConstants)
 reserveConstant _ _ key _ =
   Err (EmitFault key "runtime constant has no inline value opcode")
 
@@ -121,7 +121,7 @@ reserveRuntimeExterns state requirements = go empty requirements.rows
           let arity = shape.loweredCoreArity
           let _ =
             state.runtimeResults :=
-              M.set symbol (arity, shape.resultHead) !state.runtimeResults
+              M.insert symbol (arity, shape.resultHead) !state.runtimeResults
           if arity == 0 then do
             reserveConstant state symbol key lowering
             go cache rest
@@ -130,7 +130,8 @@ reserveRuntimeExterns state requirements = go empty requirements.rows
               Some (index, previous) if previous == arity => Ok index
               Some _ => Err (EmitFault key "runtime aliases disagree on arity")
               None => makeWrapper state key arity lowering
-            let _ = state.globals := M.set symbol (index, arity) !state.globals
-            go (M.set key (index, arity) cache) rest
+            let _ =
+              state.globals := M.insert symbol (index, arity) !state.globals
+            go (M.insert key (index, arity) cache) rest
         _ =>
           Err (EmitFault symbol "runtime extern has no supported ABI selection")

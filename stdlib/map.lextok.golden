@@ -1591,7 +1591,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "set"
+IDENT "insert"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -1608,7 +1608,7 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 NEWLINE
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 UPPER "Tip"
@@ -1617,7 +1617,7 @@ IDENT "singleton"
 IDENT "k"
 IDENT "v"
 NEWLINE
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -1640,7 +1640,7 @@ IDENT "balanceL"
 IDENT "k2"
 IDENT "v2"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "l"
@@ -1654,7 +1654,7 @@ IDENT "k2"
 IDENT "v2"
 IDENT "l"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "r"
@@ -1683,6 +1683,9 @@ IDENT "v"
 ARROW
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "v"
 RPAREN
 ARROW
@@ -1694,6 +1697,9 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "v"
@@ -1779,6 +1785,9 @@ FAT_ARROW
 LPAREN
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "v"
 RPAREN
 ARROW
@@ -1788,6 +1797,9 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "v"
@@ -2379,7 +2391,7 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 COLON
 LPAREN
 IDENT "k"
@@ -2405,14 +2417,14 @@ IDENT "e"
 GT
 IDENT "b"
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "_f"
 IDENT "z"
 UPPER "Tip"
 EQUAL
 IDENT "z"
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "f"
 IDENT "z"
 LPAREN
@@ -2424,24 +2436,27 @@ IDENT "l"
 IDENT "r"
 RPAREN
 EQUAL
-IDENT "foldrWithKey"
+INDENT
+IDENT "foldRightWithKey"
 IDENT "f"
 LPAREN
 IDENT "f"
 IDENT "k"
 IDENT "v"
 LPAREN
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "f"
 IDENT "z"
 IDENT "r"
 RPAREN
 RPAREN
 IDENT "l"
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 COLON
 LPAREN
 IDENT "b"
@@ -2467,14 +2482,14 @@ IDENT "e"
 GT
 IDENT "b"
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "_f"
 IDENT "z"
 UPPER "Tip"
 EQUAL
 IDENT "z"
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 IDENT "z"
 LPAREN
@@ -2486,12 +2501,12 @@ IDENT "l"
 IDENT "r"
 RPAREN
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 LPAREN
 IDENT "f"
 LPAREN
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 IDENT "z"
 IDENT "l"
@@ -4020,7 +4035,7 @@ LEQ
 IDENT "size"
 IDENT "a"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4043,13 +4058,13 @@ LEQ
 IDENT "size"
 IDENT "b"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
 IDENT "v"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -4388,6 +4403,9 @@ IDENT "v"
 ARROW
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "v"
 RPAREN
 ARROW
@@ -4399,6 +4417,9 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "v"
@@ -4432,7 +4453,7 @@ IDENT "size"
 IDENT "a"
 EQUAL
 INDENT
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4465,7 +4486,7 @@ LEQ
 IDENT "size"
 IDENT "b"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4500,6 +4521,9 @@ IDENT "v"
 ARROW
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "v"
 RPAREN
 ARROW
@@ -4511,6 +4535,9 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "v"
@@ -4599,6 +4626,9 @@ IDENT "v"
 ARROW
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "v"
 RPAREN
 ARROW
@@ -4610,6 +4640,9 @@ UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "v"
@@ -4655,6 +4688,14 @@ IDENT "k"
 IDENT "b"
 NEWLINE
 LET
+IDENT "l2"
+EQUAL
+IDENT "unionWithSplit"
+IDENT "f"
+IDENT "l"
+IDENT "bl"
+NEWLINE
+LET
 IDENT "v2"
 EQUAL
 MATCH
@@ -4673,21 +4714,19 @@ IDENT "w"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "link"
-IDENT "k"
-IDENT "v2"
-LPAREN
-IDENT "unionWithSplit"
-IDENT "f"
-IDENT "l"
-IDENT "bl"
-RPAREN
-LPAREN
+LET
+IDENT "r2"
+EQUAL
 IDENT "unionWithSplit"
 IDENT "f"
 IDENT "r"
 IDENT "br"
-RPAREN
+NEWLINE
+IDENT "link"
+IDENT "k"
+IDENT "v2"
+IDENT "l2"
+IDENT "r2"
 NEWLINE
 DEDENT
 NEWLINE
@@ -4766,25 +4805,36 @@ COLON
 UPPER "Ord"
 IDENT "k"
 FAT_ARROW
+INDENT
 LPAREN
 IDENT "v"
 ARROW
 IDENT "w"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "x"
 RPAREN
 ARROW
+NEWLINE
 UPPER "Map"
 IDENT "k"
 IDENT "v"
 ARROW
+NEWLINE
 UPPER "Map"
 IDENT "k"
 IDENT "w"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 IDENT "x"
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "intersectionWith"
 IDENT "_f"
@@ -4834,14 +4884,6 @@ IDENT "f"
 IDENT "l"
 IDENT "bl"
 NEWLINE
-LET
-IDENT "r2"
-EQUAL
-IDENT "intersectionWith"
-IDENT "f"
-IDENT "r"
-IDENT "br"
-NEWLINE
 MATCH
 IDENT "found"
 INDENT
@@ -4849,20 +4891,36 @@ UPPER "None"
 FAT_ARROW
 IDENT "link2"
 IDENT "l2"
-IDENT "r2"
+LPAREN
+IDENT "intersectionWith"
+IDENT "f"
+IDENT "r"
+IDENT "br"
+RPAREN
 NEWLINE
 UPPER "Some"
 IDENT "w"
 FAT_ARROW
-IDENT "link"
-IDENT "k"
-LPAREN
+INDENT
+LET
+IDENT "x"
+EQUAL
 IDENT "f"
 IDENT "v"
 IDENT "w"
-RPAREN
+NEWLINE
+IDENT "link"
+IDENT "k"
+IDENT "x"
 IDENT "l2"
-IDENT "r2"
+LPAREN
+IDENT "intersectionWith"
+IDENT "f"
+IDENT "r"
+IDENT "br"
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -5192,7 +5250,7 @@ IDENT "f"
 IDENT "z"
 IDENT "m"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 UNDERSCORE
@@ -5210,7 +5268,7 @@ IDENT "f"
 IDENT "z"
 IDENT "m"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 UNDERSCORE
 IDENT "v"
@@ -5555,7 +5613,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "countBy"
+IDENT "countOn"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -5563,17 +5621,23 @@ FAT_ARROW
 LPAREN
 IDENT "a"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "k"
 RPAREN
 ARROW
 UPPER "List"
 IDENT "a"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 UPPER "Int"
 NEWLINE
-IDENT "countBy"
+IDENT "countOn"
 IDENT "key"
 IDENT "xs"
 EQUAL
@@ -5598,7 +5662,7 @@ IDENT "xs"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "groupByKey"
+IDENT "groupOn"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -5606,12 +5670,18 @@ FAT_ARROW
 LPAREN
 IDENT "a"
 ARROW
+LT
+IDENT "e"
+GT
 IDENT "k"
 RPAREN
 ARROW
 UPPER "List"
 IDENT "a"
 ARROW
+LT
+IDENT "e"
+GT
 UPPER "Map"
 IDENT "k"
 LPAREN
@@ -5619,14 +5689,14 @@ UPPER "List"
 IDENT "a"
 RPAREN
 NEWLINE
-IDENT "groupByKey"
+IDENT "groupOn"
 IDENT "key"
 IDENT "xs"
 EQUAL
 INDENT
-LET
-IDENT "reversed"
-EQUAL
+IDENT "map"
+IDENT "reverse"
+LPAREN
 IDENT "fold"
 LPAREN
 IDENT "m"
@@ -5647,10 +5717,7 @@ IDENT "m"
 RPAREN
 UPPER "Tip"
 IDENT "xs"
-NEWLINE
-IDENT "map"
-IDENT "reverse"
-IDENT "reversed"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -6371,7 +6438,7 @@ LPAREN
 IDENT "get"
 IDENT "k"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -6413,7 +6480,7 @@ EQUAL
 INDENT
 IDENT "wellFormed"
 LPAREN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 LPAREN
@@ -6526,7 +6593,7 @@ INDENT
 LET
 IDENT "l"
 EQUAL
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 INT 1
 LPAREN
@@ -6537,7 +6604,7 @@ NEWLINE
 LET
 IDENT "r"
 EQUAL
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 INT 2
 LPAREN
@@ -6583,13 +6650,13 @@ IDENT "naiveUnion"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 IDENT "v"
 IDENT "acc"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -6627,7 +6694,7 @@ IDENT "f"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 IDENT "v"
@@ -6663,7 +6730,7 @@ IDENT "naiveDifference"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 UNDERSCORE
@@ -6706,7 +6773,7 @@ IDENT "f"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "naiveIntersectStep"
 IDENT "f"
@@ -6771,7 +6838,7 @@ NEWLINE
 UPPER "Some"
 IDENT "w"
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 LPAREN
 IDENT "f"
@@ -6807,7 +6874,7 @@ IDENT "naiveFilterWithKey"
 IDENT "p"
 IDENT "m"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "naiveFilterStep"
 IDENT "p"
@@ -6851,7 +6918,7 @@ IDENT "p"
 IDENT "k"
 IDENT "v"
 THEN
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "acc"
@@ -7912,7 +7979,7 @@ IDENT "fstKeys"
 IDENT "rest"
 NEWLINE
 PROP
-STRING "set builds the same tree shape as the balance-only body"
+STRING "insert builds the same tree shape as the balance-only body"
 LPAREN
 IDENT "xs"
 COLON
@@ -7929,7 +7996,7 @@ LET
 IDENT "got"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -7948,7 +8015,7 @@ NEWLINE
 DEDENT
 NEWLINE
 PROP
-STRING "set on duplicate keys builds the same tree shape as the balance-only body"
+STRING "insert on duplicate keys builds the same tree shape as the balance-only body"
 LPAREN
 IDENT "xs"
 COLON
@@ -7971,7 +8038,7 @@ LET
 IDENT "got"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "ys"
 UPPER "Tip"
 NEWLINE
@@ -8171,7 +8238,7 @@ LET
 IDENT "base"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "ys"
 UPPER "Tip"
 NEWLINE
@@ -8496,7 +8563,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8524,7 +8591,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8552,7 +8619,7 @@ LET
 IDENT "m"
 EQUAL
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 NEWLINE
@@ -8601,7 +8668,7 @@ INDENT
 IDENT "glueAgrees"
 LPAREN
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 IDENT "xs"
 UPPER "Tip"
 RPAREN
@@ -8631,7 +8698,7 @@ INDENT
 IDENT "glueAgrees"
 LPAREN
 IDENT "foldInserts"
-IDENT "set"
+IDENT "insert"
 LPAREN
 IDENT "modKeys"
 IDENT "xs"
@@ -8669,7 +8736,7 @@ COMMA
 IDENT "v"
 RPAREN
 FAT_ARROW
-IDENT "set"
+IDENT "insert"
 IDENT "k"
 IDENT "v"
 IDENT "m"

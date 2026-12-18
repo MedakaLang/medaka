@@ -19,80 +19,80 @@ building a request that reaches it.
 
 ## Resource limits
 
-### `maxHttpRequestBytes`
+### `maxRequestBytes`
 
 ```
-maxHttpRequestBytes : Int
+maxRequestBytes : Int
 ```
 
 The ceiling on one raw request, request line and framing bytes included.
 
 ```medaka
-> maxHttpRequestBytes
+> maxRequestBytes
 6291456
 ```
 
-### `maxHttpHeaderBytes`
+### `maxHeaderBytes`
 
 ```
-maxHttpHeaderBytes : Int
+maxHeaderBytes : Int
 ```
 
 The ceiling on the combined header and trailer sections of one request or
 response.
 
-### `maxHttpBodyBytes`
+### `maxBodyBytes`
 
 ```
-maxHttpBodyBytes : Int
+maxBodyBytes : Int
 ```
 
 The ceiling on one decoded body, after chunked transfer coding is removed.
 
-### `maxHttpRequestLineBytes`
+### `maxRequestLineBytes`
 
 ```
-maxHttpRequestLineBytes : Int
+maxRequestLineBytes : Int
 ```
 
 The ceiling on one request line.
 
-### `maxHttpResponseStatusLineBytes`
+### `maxResponseStatusLineBytes`
 
 ```
-maxHttpResponseStatusLineBytes : Int
+maxResponseStatusLineBytes : Int
 ```
 
 The ceiling on one response status line.
 
-### `maxHttpResponseChunkBytes`
+### `maxResponseChunkBytes`
 
 ```
-maxHttpResponseChunkBytes : Int
+maxResponseChunkBytes : Int
 ```
 
 The ceiling on one response chunk's declared size.
 
-### `maxHttpHeaderFields`
+### `maxHeaderFields`
 
 ```
-maxHttpHeaderFields : Int
+maxHeaderFields : Int
 ```
 
 The ceiling on the number of header fields in one request or response.
 
-### `maxHttpTrailerFields`
+### `maxTrailerFields`
 
 ```
-maxHttpTrailerFields : Int
+maxTrailerFields : Int
 ```
 
 The ceiling on the number of trailer fields in one request.
 
-### `maxHttpChunks`
+### `maxChunks`
 
 ```
-maxHttpChunks : Int
+maxChunks : Int
 ```
 
 The ceiling on the number of chunks in one chunked body.
@@ -121,99 +121,99 @@ maxRawBodyBytes : Int
 
 The ceiling on a body kept as raw bytes by `decodeRequestBody`.
 
-### `checkHttpRequestBytes`
+### `checkRequestBytes`
 
 ```
-checkHttpRequestBytes : Int -> Result String Unit
-checkHttpRequestBytes size
+checkRequestBytes : Int -> Result String Unit
+checkRequestBytes size
 ```
 
-`Ok` when `size` is within `maxHttpRequestBytes`, `Err` with the
+`Ok` when `size` is within `maxRequestBytes`, `Err` with the
 diagnostic the framer reports otherwise.
 
 ```medaka
-> isOk (checkHttpRequestBytes maxHttpRequestBytes)
+> isOk (checkRequestBytes maxRequestBytes)
 True
 ```
 
-### `checkHttpHeaderBytes`
+### `checkHeaderBytes`
 
 ```
-checkHttpHeaderBytes : Int -> Result String Unit
-checkHttpHeaderBytes size
+checkHeaderBytes : Int -> Result String Unit
+checkHeaderBytes size
 ```
 
-`Ok` when `size` is within `maxHttpHeaderBytes`, `Err` with the
+`Ok` when `size` is within `maxHeaderBytes`, `Err` with the
 diagnostic the framer reports otherwise.
 
-### `checkHttpBodyBytes`
+### `checkBodyBytes`
 
 ```
-checkHttpBodyBytes : Int -> Result String Unit
-checkHttpBodyBytes size
+checkBodyBytes : Int -> Result String Unit
+checkBodyBytes size
 ```
 
-`Ok` when `size` is within `maxHttpBodyBytes`, `Err` with the diagnostic
+`Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
 the framer reports otherwise.
 
-### `checkHttpRequestLineBytes`
+### `checkRequestLineBytes`
 
 ```
-checkHttpRequestLineBytes : Int -> Result String Unit
-checkHttpRequestLineBytes size
+checkRequestLineBytes : Int -> Result String Unit
+checkRequestLineBytes size
 ```
 
-`Ok` when `size` is within `maxHttpRequestLineBytes`, `Err` with the
+`Ok` when `size` is within `maxRequestLineBytes`, `Err` with the
 diagnostic the framer reports otherwise.
 
-### `checkHttpResponseStatusLineBytes`
+### `checkResponseStatusLineBytes`
 
 ```
-checkHttpResponseStatusLineBytes : Int -> Result String Unit
-checkHttpResponseStatusLineBytes size
+checkResponseStatusLineBytes : Int -> Result String Unit
+checkResponseStatusLineBytes size
 ```
 
-`Ok` when `size` is within `maxHttpResponseStatusLineBytes`, `Err` with
+`Ok` when `size` is within `maxResponseStatusLineBytes`, `Err` with
 the diagnostic the framer reports otherwise.
 
-### `checkHttpResponseChunkBytes`
+### `checkResponseChunkBytes`
 
 ```
-checkHttpResponseChunkBytes : Int -> Result String Unit
-checkHttpResponseChunkBytes size
+checkResponseChunkBytes : Int -> Result String Unit
+checkResponseChunkBytes size
 ```
 
-`Ok` when `size` is within `maxHttpResponseChunkBytes`, `Err` with the
+`Ok` when `size` is within `maxResponseChunkBytes`, `Err` with the
 diagnostic the framer reports otherwise.
 
-### `checkHttpHeaderFields`
+### `checkHeaderFields`
 
 ```
-checkHttpHeaderFields : Int -> Result String Unit
-checkHttpHeaderFields count
+checkHeaderFields : Int -> Result String Unit
+checkHeaderFields count
 ```
 
-`Ok` when `count` is within `maxHttpHeaderFields`, `Err` with the
+`Ok` when `count` is within `maxHeaderFields`, `Err` with the
 diagnostic the framer reports otherwise.
 
-### `checkHttpTrailerFields`
+### `checkTrailerFields`
 
 ```
-checkHttpTrailerFields : Int -> Result String Unit
-checkHttpTrailerFields count
+checkTrailerFields : Int -> Result String Unit
+checkTrailerFields count
 ```
 
-`Ok` when `count` is within `maxHttpTrailerFields`, `Err` with the
+`Ok` when `count` is within `maxTrailerFields`, `Err` with the
 diagnostic the framer reports otherwise.
 
-### `checkHttpChunks`
+### `checkChunks`
 
 ```
-checkHttpChunks : Int -> Result String Unit
-checkHttpChunks count
+checkChunks : Int -> Result String Unit
+checkChunks count
 ```
 
-`Ok` when `count` is within `maxHttpChunks`, `Err` with the diagnostic
+`Ok` when `count` is within `maxChunks`, `Err` with the diagnostic
 the framer reports otherwise.
 
 ### `checkJsonBodyBytes`
@@ -271,22 +271,22 @@ data Request  -- abstract: the constructors are not exported
 A framed HTTP/1.1 request. Values come only from the parsers in this
 module; the `request*` accessors read its parts.
 
-### `HttpParseFailure`
+### `ParseFailure`
 
 ```
-data HttpParseFailure
-  = HttpMalformed String
-  | HttpResourceExcess String
+data ParseFailure
+  = Malformed String
+  | ResourceExcess String
 ```
 
-Why framing failed. `HttpMalformed` is a message the grammar rejects;
-`HttpResourceExcess` is one that exceeds a `max*` ceiling. A server answers
+Why framing failed. `Malformed` is a message the grammar rejects;
+`ResourceExcess` is one that exceeds a `max*` ceiling. A server answers
 the first with 400 and the second with 413. Both carry the diagnostic.
 
-### `httpParseFailureMessage`
+### `parseFailureMessage`
 
 ```
-httpParseFailureMessage : HttpParseFailure -> String
+parseFailureMessage : ParseFailure -> String
 ```
 
 The diagnostic a framing failure carries, whichever class it is.
@@ -410,7 +410,7 @@ space or a tab, or `start` when they all are.
 ### `parseFields`
 
 ```
-parseFields : Bytes -> Int -> Bool -> Result HttpParseFailure (List Header, Int)
+parseFields : Bytes -> Int -> Bool -> Result ParseFailure (List Header, Int)
 parseFields input pos trailer
 ```
 
@@ -445,7 +445,7 @@ a tab, or `end` when they all are. The same as `trimLeftOws`.
 ### `parseChunked`
 
 ```
-parseChunked : Bytes -> Int -> Result HttpParseFailure (Bytes, List Header, Int)
+parseChunked : Bytes -> Int -> Result ParseFailure (Bytes, List Header, Int)
 parseChunked input pos
 ```
 
@@ -458,7 +458,7 @@ section size are each checked against their `max*` ceiling.
 ### `parseRequestClassified`
 
 ```
-parseRequestClassified : Bytes -> Result HttpParseFailure Request
+parseRequestClassified : Bytes -> Result ParseFailure Request
 parseRequestClassified input
 ```
 
@@ -467,47 +467,47 @@ or the failure with its class. Bytes after the request are an error.
 
 ## Incremental framing
 
-### `HttpFrame`
+### `Frame`
 
 ```
-data HttpFrame
-  = HttpNeedMore
-  | HttpFramedAt Int
-  | HttpFrameFailed HttpParseFailure
+data Frame
+  = NeedMore
+  | FramedAt Int
+  | FrameFailed ParseFailure
 ```
 
-The verdict of a scan. `HttpNeedMore` means more bytes could still
-complete the request. `HttpFramedAt n` means a complete request ends at
-that offset, where the next one begins. `HttpFrameFailed` means no further byte
+The verdict of a scan. `NeedMore` means more bytes could still
+complete the request. `FramedAt n` means a complete request ends at
+that offset, where the next one begins. `FrameFailed` means no further byte
 can help.
 
-### `HttpScan`
+### `Scan`
 
 ```
-data HttpScan  -- abstract: the constructors are not exported
+data Scan  -- abstract: the constructors are not exported
 ```
 
 The progress of a scan over a buffer that is still growing.
 
-Begin with `httpScanStart`, pass the state to `scanRequestBoundaryFrom`
+Begin with `scanStart`, pass the state to `scanRequestBoundaryFrom`
 or `scanRequestBoundaryWithin` with the same `start` and a buffer that
 has only grown at its end, and keep the returned state for the next read.
 A state describes one buffer prefix: for a different buffer, a different
-`start`, or the next request, begin again from `httpScanStart`. Starting
+`start`, or the next request, begin again from `scanStart`. Starting
 over reaches the same verdict as resuming; it only rescans.
 
-### `httpScanStart`
+### `scanStart`
 
 ```
-httpScanStart : HttpScan
+scanStart : Scan
 ```
 
 A scan that has read nothing.
 
-### `httpScanInHeaders`
+### `scanInHeaders`
 
 ```
-httpScanInHeaders : HttpScan -> Bool
+scanInHeaders : Scan -> Bool
 ```
 
 Whether the scan is still inside the request line or the header fields.
@@ -515,11 +515,11 @@ Whether the scan is still inside the request line or the header fields.
 `False` once the blank line ending the header section has been read,
 including for a scan that has framed a whole request.
 
-### `httpScanBodyRemaining`
+### `scanBodyRemaining`
 
 ```
-httpScanBodyRemaining : HttpScan -> Int -> Option Int
-httpScanBodyRemaining _ avail
+scanBodyRemaining : Scan -> Int -> Option Int
+scanBodyRemaining _ avail
 ```
 
 How many bytes beyond the first `avail` the request still needs, or
@@ -533,7 +533,7 @@ chunk at a time, the answer is `None`.
 ### `scanRequestBoundaryWithin`
 
 ```
-scanRequestBoundaryWithin : MutBytes -> Int -> Int -> HttpScan -> (HttpFrame, HttpScan)
+scanRequestBoundaryWithin : MutBytes -> Int -> Int -> Scan -> (Frame, Scan)
 scanRequestBoundaryWithin input avail start scan
 ```
 
@@ -543,20 +543,20 @@ with the state to resume from next time.
 
 Bytes at or past `avail` are never read, so a caller can scan a buffer
 that is only partly filled. A pending request already larger than
-`maxHttpRequestBytes` is reported as `HttpFrameFailed` rather than
-`HttpNeedMore`. An `avail` outside the buffer, or a `start` outside
-`[0, avail]`, fails as `HttpMalformed` and leaves the state unchanged.
+`maxRequestBytes` is reported as `FrameFailed` rather than
+`NeedMore`. An `avail` outside the buffer, or a `start` outside
+`[0, avail]`, fails as `Malformed` and leaves the state unchanged.
 A resumed scan costs time proportional to the bytes that arrived since the
 state was produced.
 
 `input` is a buffer still being written, such as the block
-`bytebuilder.builderParts` hands out, and it is read in place: nothing the
+`byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
 scan keeps refers to it.
 
 ### `scanRequestBoundaryFrom`
 
 ```
-scanRequestBoundaryFrom : Bytes -> Int -> HttpScan -> (HttpFrame, HttpScan)
+scanRequestBoundaryFrom : Bytes -> Int -> Scan -> (Frame, Scan)
 scanRequestBoundaryFrom input start scan
 ```
 
@@ -565,23 +565,23 @@ scanRequestBoundaryFrom input start scan
 ### `scanRequestBoundary`
 
 ```
-scanRequestBoundary : Bytes -> Int -> HttpFrame
+scanRequestBoundary : Bytes -> Int -> Frame
 scanRequestBoundary input start
 ```
 
-The verdict of `scanRequestBoundaryFrom` started from `httpScanStart`,
+The verdict of `scanRequestBoundaryFrom` started from `scanStart`,
 without the state.
 
 ### `parseRequestAt`
 
 ```
-parseRequestAt : MutBytes -> Int -> Int -> Result HttpParseFailure Request
+parseRequestAt : MutBytes -> Int -> Int -> Result ParseFailure Request
 parseRequestAt input start end
 ```
 
 The request framed by `input[start, end)`, parsed as
 `parseRequestClassified` parses a copy of that slice on its own. Bounds
-outside the buffer fail as `HttpMalformed`.
+outside the buffer fail as `Malformed`.
 
 ### `parseRequest`
 
@@ -660,7 +660,7 @@ The byte length of the decoded body.
 ### `parseResponseClassified`
 
 ```
-parseResponseClassified : Bytes -> Result HttpParseFailure ParsedResponse
+parseResponseClassified : Bytes -> Result ParseFailure ParsedResponse
 parseResponseClassified input
 ```
 
@@ -702,7 +702,7 @@ when another message follows the response. An `avail` outside the buffer
 answers `None`.
 
 `input` is a buffer still being written, such as the block
-`bytebuilder.builderParts` hands out, and it is read in place, so a
+`byte_builder.partsUnsafe` hands out, and it is read in place, so a
 response whose header declares its length costs the header, not the body.
 
 ```medaka

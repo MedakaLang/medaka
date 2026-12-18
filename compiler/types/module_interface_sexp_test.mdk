@@ -397,7 +397,9 @@ test "a standalone alternative with an unknown head is refused with the heads th
         let good =
           fileOf (withStandalone lib "total" total (Some total.feScheme))
         let sane =
-          withSectionText good (S.replace " same " " sane " (sectionsText good))
+          withSectionText
+            good
+            (S.replaceFirst " same " " sane " (sectionsText good))
         expectEqual
           "malformed file/0/section.2/module-interface.2/0/1/export.2: sane: unknown head; expected one of none, same, some"
           (verdict (readAny lib.miKey sane))
@@ -606,7 +608,7 @@ withFields f good = match parseSExp ("(" ++ sectionsText good ++ ")")
 
 -- The file's text with the digest changed to one that is a lie.
 lyingDigest : String -> String
-lyingDigest good = S.replace "(digest " "(digest 0" good
+lyingDigest good = S.replaceFirst "(digest " "(digest 0" good
 
 test "a reader refuses every file that is not whole and true" =
   match recorded ()
@@ -624,14 +626,14 @@ test "a reader refuses every file that is not whole and true" =
         expectEqual
           "format 7"
           (verdict
-            (readFor mi (S.replace tagAndVersion "(medaka-module 7" good))),
+            (readFor mi (S.replaceFirst tagAndVersion "(medaka-module 7" good))),
       ),
       (
         "another foreign format version",
         expectEqual
           "format 2"
           (verdict
-            (readFor mi (S.replace tagAndVersion "(medaka-module 2" good))),
+            (readFor mi (S.replaceFirst tagAndVersion "(medaka-module 2" good))),
       ),
       (
         "an unknown section tag",
@@ -642,7 +644,7 @@ test "a reader refuses every file that is not whole and true" =
               mi
               (withSectionText
                 good
-                (S.replace "(section " "(sectionx " (sectionsText good))))),
+                (S.replaceFirst "(section " "(sectionx " (sectionsText good))))),
       ),
       (
         "an unknown interface tag",
@@ -653,7 +655,7 @@ test "a reader refuses every file that is not whole and true" =
               mi
               (withSectionText
                 good
-                (S.replace
+                (S.replaceFirst
                   "(module-interface "
                   "(module-interfacx "
                   (sectionsText good))))),
@@ -674,7 +676,8 @@ test "a reader refuses every file that is not whole and true" =
         "a section count that is not the sections present",
         expectEqual
           "malformed header/sections.1: header counts 2 section(s), the index lists 1"
-          (verdict (readFor mi (S.replace "(sections 1)" "(sections 2)" good))),
+          (verdict
+            (readFor mi (S.replaceFirst "(sections 1)" "(sections 2)" good))),
       ),
       (
         "a header missing the high-water",
@@ -683,7 +686,7 @@ test "a reader refuses every file that is not whole and true" =
           (verdict
             (readFor
               mi
-              (S.replace "(high \{intToString writerHigh}) " "" good))),
+              (S.replaceFirst "(high \{intToString writerHigh}) " "" good))),
       ),
     ]
 
@@ -717,7 +720,7 @@ test "an index entry that is wrong is refused at its path" = match recorded ()
 -- The header's high-water edited to [other], the rest of the file as written.
 withHeaderHigh : Int -> String -> String
 withHeaderHigh other good =
-  S.replace
+  S.replaceFirst
     "(high \{intToString writerHigh})"
     "(high \{intToString other})"
     good
@@ -728,7 +731,7 @@ withIndexHigh : Int -> String -> String
 withIndexHigh other good =
   withIndexText
     good
-    (S.replace
+    (S.replaceFirst
       " \{intToString writerHigh} "
       " \{intToString other} "
       (indexText good))
@@ -773,14 +776,14 @@ test "a high-water the digest does not cover is refused before any section is de
             (verdict
               (readFor
                 mi
-                (S.replace
+                (S.replaceFirst
                   " \{intToString writerHigh} "
                   " \{intToString (writerHigh + 1)} "
                   good))),
         ),
         (
           "the file as written reads its high-water",
-          expectEqual (Some writerHigh) (map fst (fromResult (readFor mi good))),
+          expectEqual (Some writerHigh) (map fst (toOption (readFor mi good))),
         ),
       ]
 
@@ -929,7 +932,7 @@ test "a stale key is named before the digest and the body are read" =
           "the header-only reader names the key and reads no body",
           expectEqual
             (Some (fileKeyText (fileKeyOf "mf_mid")))
-            (map fileKeyText (fromResult (readModuleFileKey garbage))),
+            (map fileKeyText (toOption (readModuleFileKey garbage))),
         ),
       ]
 
@@ -938,7 +941,9 @@ test "a stale key is named before the digest and the body are read" =
 withCodeText : ModuleInterface -> String -> String
 withCodeText mi text =
   let good = fileOf (withExtras mi)
-  withSectionText good (S.replace "T-TYPE-MISMATCH" text (sectionsText good))
+  withSectionText
+    good
+    (S.replaceFirst "T-TYPE-MISMATCH" text (sectionsText good))
 
 -- What a reader says of a diagnostic whose code text is [code].
 notLive : String -> String
@@ -1058,7 +1063,7 @@ test "a lying index is refused by the header's digest before any section is read
   match twoSections ()
     None => fail "the chain recorded no interface"
     Some (mid, good) =>
-      let lying = S.replace "(index 2" "(index 3" good
+      let lying = S.replaceFirst "(index 2" "(index 3" good
       let withGarbage =
         S.take (S.length good - S.length (sectionsText good)) lying
           ++ "))) not a section ((\n"
@@ -1192,14 +1197,14 @@ test "a foreign version, an unknown tag and joins the index misstates are refuse
   match twoSections ()
     None => fail "the chain recorded no interface"
     Some (mid, good) =>
-      let version8 = S.replace tagAndVersion "(medaka-module 8" good
+      let version8 = S.replaceFirst tagAndVersion "(medaka-module 8" good
       let wrongTag =
-        S.replace
+        S.replaceFirst
           tagAndVersion
           "(medaka-modulx \{intToString moduleFormatVersion}"
           good
       let wrongJoins =
-        withIndexText good (S.replace "Clock" "Env" (indexText good))
+        withIndexText good (S.replaceFirst "Clock" "Env" (indexText good))
       expectEach [
         (
           "version 8, served",
@@ -1243,7 +1248,7 @@ test "the served reader names a stale key before it hashes anything" =
           "a lying frame digest",
           expectEqual
             "stale source"
-            (read (S.replace "(digest " "(digest 0" good)),
+            (read (S.replaceFirst "(digest " "(digest 0" good)),
         ),
         (
           "garbage after the header",
@@ -1320,10 +1325,10 @@ test "a carried block is read back as written, with the section it is stored bes
       expectAll [
         expectEqual
           (Some (rowTexts carriedRows))
-          (map rowTexts (fromResult (carriedOfFile mi text))),
+          (map rowTexts (toOption (carriedOfFile mi text))),
         expectEqual
           (Some [])
-          (map rowTexts (fromResult (carriedOfFile mi plain))),
+          (map rowTexts (toOption (carriedOfFile mi plain))),
         expectEqual plain (carryingFile mi []),
         expectEqual "ok" (fullVerdict mi text),
       ]
@@ -1340,7 +1345,7 @@ test "a carried block that does not match its index is refused" =
       let lying =
         withIndexText
           text
-          (S.replace
+          (S.replaceFirst
             "(carried \{S.byteLength block}"
             "(carried 1\{S.byteLength block}"
             (indexText text))
@@ -1350,7 +1355,9 @@ test "a carried block that does not match its index is refused" =
           expectEqual
             "malformed file/carried: the carried block does not match its digest"
             (verdict
-              (carriedOfFile mi (S.replace "guards may" "guards MAY" text))),
+              (carriedOfFile
+                mi
+                (S.replaceFirst "guards may" "guards MAY" text))),
         ),
         (
           "a changed byte, whole-file reader",
@@ -1360,7 +1367,7 @@ test "a carried block that does not match its index is refused" =
               (decodeModuleFileGated
                 noGate
                 mi.miKey
-                (S.replace "guards may" "guards MAY" text))),
+                (S.replaceFirst "guards may" "guards MAY" text))),
         ),
         (
           "a length the file does not have",
@@ -1404,7 +1411,7 @@ withBadCarriedRow text =
   let block = carriedBlockOf text
   let at = optionOr 0 (S.indexOf " 2 " block)
   let bad = "\{S.take (at + 1) block}x\{S.drop (at + 2) block}"
-  let changed = S.replace block bad text
+  let changed = S.replaceFirst block bad text
   match parseSExp (indexText changed)
     Ok (SList (i :: n :: h :: (SList [c, len, _]) :: entries)) =>
       withIndexText

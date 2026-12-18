@@ -145,7 +145,7 @@ notProvenLine _ _ = []
 variablesInto : FrozenAuthority ->
   Map Int FrozenVariable ->
   Map Int FrozenVariable
-variablesInto (FrozenVar v) vars = M.set v.localId v vars
+variablesInto (FrozenVar v) vars = M.insert v.localId v vars
 variablesInto (FrozenJoin members) vars =
   fold (acc m => variablesInto m acc) vars members
 variablesInto (FrozenProduct axes) vars =

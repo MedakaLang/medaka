@@ -6,7 +6,7 @@ An assertion produces an `Expectation`, `Pass` or `Fail`, carrying the
 rendered operands it compared, so a report shows the values and not only
 a verdict. Write a test as `test "name" = expectEqual expected actual`
 and run the file with `medaka test`, which also runs the file's doctests
-and `prop` declarations. `runTests` runs a list of tests from an ordinary
+and `prop` declarations. `run` runs a list of tests from an ordinary
 program instead.
 
 ## `Expectation`
@@ -634,11 +634,11 @@ The actual operand as the assertion rendered it.
 
 ## Running tests
 
-### `runTests`
+### `run`
 
 ```
-runTests : List (String, Unit -> Expectation) -> <Stdout> Bool
-runTests tests
+run : List (String, Unit -> Expectation) -> <Stdout> Bool
+run tests
 ```
 
 Runs a list of named tests, printing each result and a summary.

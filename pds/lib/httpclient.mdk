@@ -3,13 +3,13 @@
    inbound response parser. Response framing, chunk decoding, and decoded
    resource ceilings all live in that shared owner. -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, newBuilder}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import http as H
 import http.{
   Header,
-  HttpParseFailure(..),
+  ParseFailure(..),
   ParsedResponse,
   headerName,
   headerValue,
@@ -179,7 +179,7 @@ serializeRequest method target host headers body =
   else if hasReservedRequestField headers then
     Err "httpclient: request framing fields are reserved"
   else
-    let out = newBuilder ()
+    let out = new ()
     emitRequestText method out
     emitRequestText " " out
     emitRequestText target out
@@ -238,9 +238,9 @@ export
 parseResponseClassified : Bytes -> Result HttpClientParseFailure Response
 parseResponseClassified input = match H.parseResponseClassified input
   Ok response => Ok response
-  Err (HttpMalformed message) =>
+  Err (Malformed message) =>
     Err (HttpClientMalformed (legacyResponseMessage message))
-  Err (HttpResourceExcess message) =>
+  Err (ResourceExcess message) =>
     Err (HttpClientResourceExcess (legacyResponseMessage message))
 
 -- | `parseResponseClassified` collapsed to its diagnostic string.

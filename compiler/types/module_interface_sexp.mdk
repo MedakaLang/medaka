@@ -63,7 +63,7 @@
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
 import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
-import list.{mapAccumL, zipWith}
+import list.{mapAccum, zipWith}
 import string as S
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
@@ -729,7 +729,7 @@ readIndex high count prefix = do
             "header high-water \{high}, the index (which the digest covers) says \{indexHigh}",
         }
       else
-        Ok (carried, snd (mapAccumL placeEntry (0, carried.ceLength) rows))
+        Ok (carried, snd (mapAccum placeEntry (0, carried.ceLength) rows))
     _ => misfit "index" [("index", 3)] node
 
 -- [e] placed after the sections before it: [state] is their count and length.

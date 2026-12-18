@@ -3,4 +3,4 @@ import set as S
 
 main =
   let s = S.insert 3 (S.fromList [])
-  println (debug (M.size (M.insert 1 2 (M.fromList [])) + S.size s))
+  println (debug (M.size (M.put 1 2 (M.fromList [])) + S.size s))

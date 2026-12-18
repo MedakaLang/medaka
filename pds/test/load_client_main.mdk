@@ -28,7 +28,7 @@
 import array.{fromList, sortInPlace}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
-import json.{Json(..), get, jObject, parse, stringify}
+import json.{Json(..), get, jObject, parse, render}
 import lib.blob.{blobCid}
 import lib.cid.{cidToString}
 import lib.resource_limits.{maxWritesPerWindow, rateLimitWindowSeconds}
@@ -327,7 +327,7 @@ postJsonRequest xff authorization nsid bodyText =
 
 loginBody : String -> String -> String
 loginBody did password =
-  stringify
+  render
     (jObject [
       ("identifier", JString did),
       ("password", JString password),
@@ -344,7 +344,7 @@ accessTokenFrom body = match map parse (decodeUtf8 body)
 
 recordWriteBody : String -> String -> String -> String
 recordWriteBody did collection rkey =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),

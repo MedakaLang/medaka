@@ -1,8 +1,8 @@
 -- | sqlite.lib.varint — the SQLite variable-length integer codec (1–9 bytes).
 --
 -- This is SQLite-specific (not a generic binary primitive), so it lives in the
--- `sqlite` package rather than in `byteparser`/`bytebuilder`.  It is built on
--- byteparser's GENERIC primitives (`ByteParser`, `BResult`, `BOk`, `BErr`); the
+-- `sqlite` package rather than in `byte_parser`/`byte_builder`.  It is built on
+-- byte_parser's GENERIC primitives (`ByteParser`, `BResult`, `BOk`, `BErr`); the
 -- generic libs carry no SQLite knowledge.
 --
 -- Format (SQLITE-DESIGN.md §4): bytes 1–8 each carry 7 payload bits with a
@@ -15,7 +15,7 @@
 -- The encoder (`sqVarintBytes`) is the exact inverse of the decoder
 -- (`sqVarint`): a round-trip `sqVarintBytes → sqVarint` reproduces the value.
 
-import byteparser.{ByteParser, ByteParserE(..), BResult(..), runByteParser}
+import byte_parser.{ByteParser, ByteParserE(..), BResult(..), run}
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array}
 import u8 as U8
 import u64 as U64
@@ -42,17 +42,17 @@ groupMask = 127
 
 -- | Read a SQLite variable-length integer (1–9 bytes) off the input.
 --
--- > runByteParser sqVarint (fromU8Array [|0|])
+-- > run sqVarint (fromU8Array [|0|])
 -- Ok 0
--- > runByteParser sqVarint (fromU8Array [|127|])
+-- > run sqVarint (fromU8Array [|127|])
 -- Ok 127
--- > runByteParser sqVarint (fromU8Array [|129, 0|])
+-- > run sqVarint (fromU8Array [|129, 0|])
 -- Ok 128
--- > runByteParser sqVarint (fromU8Array [|0x81, 0x80, 0x01|])
+-- > run sqVarint (fromU8Array [|0x81, 0x80, 0x01|])
 -- Ok 16385
--- > runByteParser sqVarint (fromU8Array [|0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF|])
+-- > run sqVarint (fromU8Array [|0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF|])
 -- Ok (-1)
--- > runByteParser sqVarint (fromU8Array [|0xA0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00|])
+-- > run sqVarint (fromU8Array [|0xA0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00|])
 -- Err "varint: value does not fit Int at byte 8"
 export
 sqVarint : ByteParser Int
@@ -144,15 +144,13 @@ ninthFormGroup x k =
   contBit + U64.toIntTruncating (U64.bitAnd (U64.shiftRight x (8 + 7 * k)) 127)
 
 -- ---------------------------------------------------------------------------
--- Round-trip doctests (moved from byteparser/bytebuilder)
+-- Round-trip doctests (moved from byte_parser/byte_builder)
 -- ---------------------------------------------------------------------------
 
 -- | Decode a freshly-encoded value: sqVarintBytes → sqVarint == value.
 roundTrip : Int -> Result String Int
 roundTrip v =
-  runByteParser
-    sqVarint
-    (fromArrayAssumeByteDomain (arrayFromList (sqVarintBytes v)))
+  run sqVarint (fromArrayAssumeByteDomain (arrayFromList (sqVarintBytes v)))
 
 -- 9-byte: at and past 2^56, Int's largest value, and negative values
 -- > roundTrip 72057594037927936

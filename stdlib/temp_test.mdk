@@ -1,6 +1,6 @@
 import fs as FS
 import io.{ownerOnlyMode}
-import path.{dirname, joinPath}
+import path.{dirname, join}
 import temp as T
 import test.{
   Expectation, expectAll, expectEqual, expectErr, expectFalse, expectNotEqual,
@@ -16,7 +16,7 @@ ownerDirectoryPermissions = 448
 
 privateFileChecks : String -> <IO> Expectation
 privateFileChecks scratch =
-  let dir = joinPath scratch "parent with spaces"
+  let dir = join scratch "parent with spaces"
   match makeDir dir
     Err e => fail e
     Ok _ => match (T.createFileIn dir, T.createFileIn dir)
@@ -44,7 +44,7 @@ privateFileChecks scratch =
 
 privateDirChecks : String -> <IO> Expectation
 privateDirChecks scratch =
-  let dir = joinPath scratch "parent with spaces"
+  let dir = join scratch "parent with spaces"
   match makeDir dir
     Err e => fail e
     Ok _ => match (T.createDirIn dir, T.createDirIn dir)
@@ -72,8 +72,8 @@ privateDirChecks scratch =
 
 invalidParentChecks : String -> <IO> Expectation
 invalidParentChecks scratch =
-  let absent = joinPath scratch "absent"
-  let regular = joinPath scratch "regular"
+  let absent = join scratch "absent"
+  let regular = join scratch "regular"
   match writeFile regular "intact"
     Err e => fail e
     Ok _ => expectAll [

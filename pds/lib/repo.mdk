@@ -7,8 +7,8 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex.{encode}
 import list.{reverse}
-import map.{Map, delete, fromList, get, set, size}
-import regex.{Regex, isFullMatchBytes, mustCompile}
+import map.{Map, delete, fromList, get, size}
+import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import set.{Set(..), has, insert}
 import string.{startsWith}
 import lib.blockstore.{
@@ -102,14 +102,14 @@ public export data RepoWrite =
 -- `%` is admitted only as a percent-escape, which is what separates this
 -- identifier grammar from `lib.atsyntax`'s (that one admits a bare `%`).
 didIdentifierRe : Regex
-didIdentifierRe = mustCompile "(?:%[0-9a-fA-F]{2}|[a-zA-Z0-9._:-])*"
+didIdentifierRe = compileOrPanic "(?:%[0-9a-fA-F]{2}|[a-zA-Z0-9._:-])*"
 
 rkeyRe : Regex
-rkeyRe = mustCompile "[a-zA-Z0-9._:~-]*"
+rkeyRe = compileOrPanic "[a-zA-Z0-9._:~-]*"
 
 -- A normalized collection authority holds no uppercase ASCII.
 notUpperRe : Regex
-notUpperRe = mustCompile "[^A-Z]*"
+notUpperRe = compileOrPanic "[^A-Z]*"
 
 lowerByte : Int -> Bool
 lowerByte byte = byte >= 97 && byte <= 122
@@ -157,7 +157,7 @@ validateDid did =
     Some end =>
       if end == 4
         || end + 1 >= len
-        || not (isFullMatchBytes didIdentifierRe bytes (end + 1) len)
+        || not (isFullMatchBytes (end + 1) len didIdentifierRe bytes)
         || not (validDidLastByte (byteAt bytes (len - 1))) then
         Err "repo: invalid DID identifier"
       else
@@ -191,7 +191,7 @@ lastDotBefore bytes i0 end last0 = go i0 last0
 
 normalizedAuthority : Bytes -> Int -> Bool
 normalizedAuthority path end =
-  isFullMatchBytes notUpperRe path 0 (lastDotBefore path 0 end (-1))
+  isFullMatchBytes 0 (lastDotBefore path 0 end (-1)) notUpperRe path
 
 -- | Validate the collection NSID prefix of a repository path (bytes
 -- `0..end`); exported so `pds/test/atsyntax_vectors_main.mdk` can grade it
@@ -221,7 +221,7 @@ validateRkey path start =
     && byteAt path start == 46
     && byteAt path (start + 1) == 46 then
     Err "repo: record key must not be . or .."
-  else if not (isFullMatchBytes rkeyRe path start (B.length path)) then
+  else if not (isFullMatchBytes start (B.length path) rkeyRe path) then
     Err "repo: invalid record key characters"
   else
     Ok ()
@@ -961,7 +961,7 @@ addRecords store (cid :: rest) (RepoFootprint nodes nodeBytes records recordByte
         (RepoFootprint
           nodes
           nodeBytes
-          (set key (paths + 1, section) records)
+          (Map.insert key (paths + 1, section) records)
           recordBytes)
     None => match blockStoreGet cid store
       None => Err "repo: missing graph record block"
@@ -973,7 +973,7 @@ addRecords store (cid :: rest) (RepoFootprint nodes nodeBytes records recordByte
           (RepoFootprint
             nodes
             nodeBytes
-            (set key (1, section) records)
+            (Map.insert key (1, section) records)
             (recordBytes + section))
 
 dropRecords : List Cid -> RepoFootprint -> Result String RepoFootprint
@@ -997,7 +997,7 @@ dropRecords (cid :: rest) (RepoFootprint nodes nodeBytes records recordBytes) =
           (RepoFootprint
             nodes
             nodeBytes
-            (set key (paths - 1, section) records)
+            (Map.insert key (paths - 1, section) records)
             recordBytes)
 
 -- The footprint of a whole graph: its MST nodes and every path's record.

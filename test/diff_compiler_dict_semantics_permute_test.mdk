@@ -48,7 +48,7 @@ import compiler_cli_test_support.{
 }
 import fs.{fixtureFiles}
 import io.{runVerb}
-import list.{chunks, dropWhile, nub, somes, takeWhile}
+import list.{chunks, dropWhile, unique, somes, takeWhile}
 import string.{contains, endsWith, lines, replaceAll, split, startsWith, trim}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, fail, pass
@@ -166,7 +166,7 @@ qualifyingIn : List String -> List String
 qualifyingIn ls =
   filter
     (n => length (filter (l => implIface l == n) ls) >= 2)
-    (nub (filter (/= "") (map implIface ls)))
+    (unique (filter (/= "") (map implIface ls)))
 
 pairsIn : String -> List String -> <FileRead> Result String (List Pair)
 pairsIn _ [] = Ok []
@@ -192,7 +192,7 @@ admittedRels fixDir names =
 importPairsIn : String -> List String -> <FileRead> Result String (List Pair)
 importPairsIn fixDir rels =
   map
-    (texts => flatMap (dirPairs texts) (nub (map dirPart rels)))
+    (texts => flatMap (dirPairs texts) (unique (map dirPart rels)))
     (readAll fixDir rels)
 
 readAll : String ->

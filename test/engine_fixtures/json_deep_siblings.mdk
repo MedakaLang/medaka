@@ -6,7 +6,7 @@
 -- innermost value are the 2048th. Each case must stay under the node default
 -- stack on Wasm and under the 25000-frame limit on eval; a digest of lengths
 -- and equalities is printed, not the text.
-import json.{Json(..), parse, stringify, pretty}
+import json.{Json(..), parse, render, pretty}
 import string.{repeat}
 
 depth : Int
@@ -31,7 +31,7 @@ digest label text = match (parse text, parse text)
   (Ok j, Ok k) => stringConcat [
     label,
     " stringify=",
-    intToString (stringLength (stringify j)),
+    intToString (stringLength (render j)),
     " pretty0=",
     intToString (stringLength (pretty 0 j)),
     " eq=",

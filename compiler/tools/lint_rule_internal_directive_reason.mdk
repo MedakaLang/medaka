@@ -11,7 +11,7 @@ import frontend.parser.{
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
 import string.{toLowerAscii, words}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
   Category(..),
@@ -229,13 +229,13 @@ isNonReasonToken raw =
 -- literal, which would falsely register this heuristic as an unenrolled
 -- rule name under `diff_compiler_lint_baseline.sh`'s assertion 1b.
 ruleNameTokenRe : Regex
-ruleNameTokenRe = mustCompile "^rule-"
+ruleNameTokenRe = compileOrPanic "^rule-"
 
 isRuleNameToken : String -> Bool
 isRuleNameToken low = isMatch ruleNameTokenRe low
 
 issueRefTokenRe : Regex
-issueRefTokenRe = mustCompile "^#[0-9]+$"
+issueRefTokenRe = compileOrPanic "^#[0-9]+$"
 
 isIssueRefToken : String -> Bool
 isIssueRefToken low = isMatch issueRefTokenRe low
@@ -255,7 +255,7 @@ isTrailingPunctChar ch =
   ch == ':' || ch == '.' || ch == ',' || ch == ';' || ch == '!' || ch == '?'
 
 substantiveWordRe : Regex
-substantiveWordRe = mustCompile "[A-Za-z]{4}"
+substantiveWordRe = compileOrPanic "[A-Za-z]{4}"
 
 hasSubstantiveWord : String -> Bool
 hasSubstantiveWord s = isMatch substantiveWordRe s

@@ -4,7 +4,7 @@ import types.effect_domain.{Param(..), domainKey, isSubTop}
 import support.util.{lenKey}
 import map as M
 import map.{Map(..)}
-import list.{mapAccumL}
+import list.{mapAccum}
 
 public export data EntryKey = EntryKey { moduleId : String, binding : String }
 public export data InvocationProtocol = HostInvocation | ExecutedMain
@@ -81,7 +81,7 @@ findManifest request (m :: rest) =
 export
 validateManifest : CapabilityManifest -> List ManifestDefect
 validateManifest manifest =
-  let (_, defects) = mapAccumL validateAtom (Tip, Tip) manifest.atoms
+  let (_, defects) = mapAccum validateAtom (Tip, Tip) manifest.atoms
   problem (manifest.request.entry.binding == "") "empty entry binding"
     ++ flatMap identity defects
 
@@ -101,7 +101,7 @@ validateAtom (labels, variables) atom =
   let (more, defects) =
     validateAuthority atom.domainTop variables atom.authority
   (
-    (M.set key () labels, more),
+    (M.insert key () labels, more),
     problem (atom.label == "") "empty effect label"
       ++ problem (M.has key labels) "duplicate effect identity"
       ++ topProblems atom.domainTop
@@ -121,9 +121,9 @@ paramProblems _ = []
 axisNames : List String -> List ManifestDefect
 axisNames names =
   let (_, defects) =
-    mapAccumL
+    mapAccum
       (seen name => (
-        M.set name () seen,
+        M.insert name () seen,
         problem (name == "" || M.has name seen) "empty or repeated product axis",
       ))
       Tip
@@ -149,7 +149,7 @@ validateAuthority top variables (FrozenVar v) =
           || previous.sourceName /= v.sourceName)
         "inconsistent frozen variable metadata"
   (
-    M.set v.localId v variables,
+    M.insert v.localId v variables,
     problem (v.localId < 0) "negative frozen variable id"
       ++ problem
         (domainKey top /= domainKey v.domainTop)
@@ -158,7 +158,7 @@ validateAuthority top variables (FrozenVar v) =
       ++ metadata,
   )
 validateAuthority top variables (FrozenJoin members) =
-  let (more, defects) = mapAccumL (validateAuthority top) variables members
+  let (more, defects) = mapAccum (validateAuthority top) variables members
   (more, flatMap identity defects)
 validateAuthority (PProduct schema) variables (FrozenProduct axes) =
   let (more, defects) = validateAxes schema variables axes

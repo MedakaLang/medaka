@@ -10,7 +10,7 @@
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
-import list.{nub}
+import list.{unique}
 
 -- Who declares the impl.  The sized integers and `Array` are the stdlib's: any module
 -- the stdlib owns may declare an impl for one, and a user module may not.  Whether
@@ -122,7 +122,7 @@ implPlacementAmong increment owner iface tys =
     PlacedByIface
   else match filter ((_, h) => owned h) heads
     (name, _) :: _ => PlacedByType name
-    [] => Orphan (nub (map homeName (ifaceHome iface ++ map snd heads)))
+    [] => Orphan (unique (map homeName (ifaceHome iface ++ map snd heads)))
 
 declaredAmong : (String -> Bool) -> Home -> Bool
 declaredAmong increment (DeclaredIn m) = increment m

@@ -30,7 +30,7 @@ parameterNames globals ambiguousBinders = go
       else if M.has name names then
         Err "duplicate bridge parameter"
       else
-        go rest (M.set name () names)
+        go rest (M.insert name () names)
 
 valueSupported : M.Map String Unit -> CExpr -> Bool
 valueSupported _ (CLit (LInt _)) = True
@@ -103,7 +103,7 @@ bridgeOf operand globals ambiguousBinders (CBind name clauses site _) =
         if length pats /= arity then
           Err "native VM bridge clauses have different arities"
         else
-          toResult
+          okOr
             "native VM bridge body is outside the supported value and tail-callback subset"
             (callbackBody operand names body)
       do
@@ -128,7 +128,7 @@ selectVmBridges table globals ambiguousBinders = go empty []
           (plan, _) <- mapErr
             (message => "\{name}: \{message}")
             (bridgeOf valueSupported globals ambiguousBinders binding)
-          go (M.set name () seen) (plan :: plans) rest
+          go (M.insert name () seen) (plan :: plans) rest
 
 export
 planVmBridges : List String -> CProgram -> Result String (List VmBridge)
@@ -156,21 +156,21 @@ bridgeInputs : CProgram ->
 bridgeInputs (CProgram bindings constructors _ _ _ facts) =
   let table =
     fold
-      (table (binding@(CBind name _ _ _)) => M.set name binding table)
+      (table (binding@(CBind name _ _ _)) => M.insert name binding table)
       empty
       bindings
   -- Lowering erases variable binder ids and may rename a colliding local before
   -- emission. Its published binder row preserves the original source spelling.
   let globals =
     fold
-      (names name => M.set name () names)
+      (names name => M.insert name () names)
       empty
       (M.keys table ++ map fst constructors ++ M.keys facts.factExterns)
   let ambiguousBinders =
     fold
       (ids (row : BinderRow) =>
         if M.has row.brName globals then
-          M.set (binderOrdinal row.brId) () ids
+          M.insert (binderOrdinal row.brId) () ids
         else
           ids)
       empty
@@ -181,7 +181,10 @@ export
 clauseReturnsCallback : (List Pat, CExpr) -> Bool
 clauseReturnsCallback (parameters, body) =
   let names =
-    fold (m (name, _) => M.set name () m) empty (flatMap patBinders parameters)
+    fold
+      (m (name, _) => M.insert name () m)
+      empty
+      (flatMap patBinders parameters)
   optionOr False (callbackBody (_ _ => True) names body)
 
 -- An exact tail call to a package export can return through its raw VM entry.

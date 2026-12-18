@@ -2,8 +2,8 @@ import bytes as B
 import process.{OutputStream(..), runOptions, runStreaming}
 
 forward : OutputStream -> B.Bytes -> <Stdout, Stderr> Unit
-forward ChildStdout bytes = B.writeStdoutBytes bytes
-forward ChildStderr bytes = B.writeStderrBytes bytes
+forward ChildStdout bytes = B.writeStdout bytes
+forward ChildStderr bytes = B.writeStderr bytes
 
 main =
   let options = { runOptions |

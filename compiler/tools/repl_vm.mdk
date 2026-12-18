@@ -33,7 +33,7 @@ import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
 import tools.repl.{replResultScheme, needsMore, printParseErr}
-import list.{lookup, nub, span}
+import list.{lookup, unique, span}
 import string.{
   trimAscii, startsWith, toChars, fromChars, isLowerAscii, isAlphaNumAscii
 }
@@ -137,7 +137,7 @@ expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
 
 reportLines : TcReport -> List String
 reportLines report =
-  nub
+  unique
     (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 

@@ -219,11 +219,11 @@ indexed source = zip (iterate (+ 1) 0) source
    It is one element longer than a finite source, and it works on an infinite
    one. The function runs only when the corresponding element is requested.
 
-   > toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+   > toList (scan (acc n => acc + n) 0 (fromList [1, 2, 3]))
    [0, 1, 3, 6] -}
 export
-scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
-scanLeft f seed source = Seq (_ => Some (seed, scanRest f seed source))
+scan : (b -> a -> b) -> b -> Seq a -> Seq b
+scan f seed source = Seq (_ => Some (seed, scanRest f seed source))
 
 scanRest : (b -> a -> b) -> b -> Seq a -> Seq b
 scanRest f acc source = Seq (_ =>
@@ -550,8 +550,8 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DFunDef false "zip" ((PVar "xs") (PVar "ys")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "xs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "xsRest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "ys"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "ysRest")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xsRest")) (EVar "ysRest")))))))))))))))
 (DTypeSig true "indexed" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyTuple (TyCon "Int") (TyVar "a")))))
 (DFunDef false "indexed" ((PVar "source")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "iterate") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 0)))) (EVar "source")))
-(DTypeSig true "scanLeft" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
-(DFunDef false "scanLeft" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
+(DTypeSig true "scan" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scan" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
 (DTypeSig false "scanRest" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
 (DFunDef false "scanRest" ((PVar "f") (PVar "acc") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc1") (EApp (EApp (EVar "f") (EVar "acc")) (EVar "value"))) (DoExpr (ETuple (EVar "acc1") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "acc1")) (EVar "rest"))))))) (EApp (EVar "next") (EVar "source"))))))
 (DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyApp (TyCon "List") (TyVar "a"))))))
@@ -659,8 +659,8 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DFunDef false "zip" ((PVar "xs") (PVar "ys")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "xs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "xsRest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "ys"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "ysRest")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xsRest")) (EVar "ysRest")))))))))))))))
 (DTypeSig true "indexed" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyTuple (TyCon "Int") (TyVar "a")))))
 (DFunDef false "indexed" ((PVar "source")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "iterate") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 0)))) (EVar "source")))
-(DTypeSig true "scanLeft" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
-(DFunDef false "scanLeft" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
+(DTypeSig true "scan" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scan" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
 (DTypeSig false "scanRest" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
 (DFunDef false "scanRest" ((PVar "f") (PVar "acc") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc1") (EApp (EApp (EVar "f") (EVar "acc")) (EVar "value"))) (DoExpr (ETuple (EVar "acc1") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "acc1")) (EVar "rest"))))))) (EApp (EVar "next") (EVar "source"))))))
 (DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyApp (TyCon "List") (TyVar "a"))))))

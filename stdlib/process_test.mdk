@@ -43,9 +43,9 @@ import test.{
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = ["-c", "read line; exit 42"],
-  cwd = "/tmp",
-  env = [],
+  arguments = ["-c", "read line; exit 42"],
+  workDir = "/tmp",
+  environment = [],
   stdin = Piped,
   stdout = Null,
   stderr = Null,
@@ -157,7 +157,7 @@ reap p n = match pollExit p
 
 test "signal on a disposed handle is ProcessClosed" =
   let opts =
-    { options | argv = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
+    { options | arguments = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
     Ok p =>
@@ -183,7 +183,7 @@ readableWithin ms fd = match ioPoll (arrayFromList [fd]) (arrayFromList [1]) ms
   Err _ => None
 
 test "exitFd is ready once the child has exited and gone once the exit is collected" =
-  let opts = { options | argv = ["-c", "read line"], group = OwnGroup }
+  let opts = { options | arguments = ["-c", "read line"], group = OwnGroup }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
     Ok p => match exitFd p
@@ -205,7 +205,7 @@ test "exitFd is ready once the child has exited and gone once the exit is collec
 
 test "streamFd names the three pipes and no other descriptor of the child" =
   let opts =
-    { options | argv = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
+    { options | arguments = ["-c", "exit 0"], stdin = Null, group = OwnGroup }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
     Ok p =>
@@ -227,7 +227,7 @@ firstOutput p n = match tryRead p ChildStdout 64
 
 test "pid is the number the child reports for itself" =
   let opts =
-    { options | argv = ["-c", "echo $$"], stdin = Null, stdout = Piped }
+    { options | arguments = ["-c", "echo $$"], stdin = Null, stdout = Piped }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
     Ok p =>
@@ -243,7 +243,7 @@ test "pid is the number the child reports for itself" =
       ]
 
 test "pid is an error once the exit is collected" =
-  let opts = { options | argv = ["-c", "exit 0"], stdin = Null }
+  let opts = { options | arguments = ["-c", "exit 0"], stdin = Null }
   match start "/bin/sh" opts
     Err _ => fail "process start failed"
     Ok p =>
@@ -658,7 +658,7 @@ missingRuns n =
 nextFd : Unit -> <Exec "/bin/sh"> Int
 nextFd () =
   let opts = { options |
-    argv = ["-c", "exit 0"],
+    arguments = ["-c", "exit 0"],
     stdin = Null,
     stdout = Piped,
     stderr = Piped,

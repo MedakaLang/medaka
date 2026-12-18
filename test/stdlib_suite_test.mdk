@@ -192,9 +192,9 @@ suites = [
   ("base64", (27, EvalAndNative)),
   ("base32_test", (1, EvalAndNative)),
   ("base64_test", (13, EvalAndNative)),
-  ("bytebuilder", (82, EvalAndNative)),
-  ("byteparser", (51, EvalAndNative)),
-  ("byteparser_test", (19, EvalAndNative)),
+  ("byte_builder", (82, EvalAndNative)),
+  ("byte_parser", (51, EvalAndNative)),
+  ("byte_parser_test", (19, EvalAndNative)),
   -- The `Bytes` surface, including the out-of-range pairing (`get` answers
   -- `None` where `b[i]` panics). Staying out of the COMPILER's import
   -- closure is what keeps this module free of a seed re-mint, and neither
@@ -258,8 +258,8 @@ suites = [
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
   ("net", (3, EvalAndNative)),
-  ("nonempty", (18, EvalAndNative)),
-  ("nonempty_test", (8, EvalAndNative)),
+  ("non_empty", (18, EvalAndNative)),
+  ("non_empty_test", (8, EvalAndNative)),
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
@@ -574,14 +574,14 @@ test "stdlib/base32_test.mdk executed >= 1 assertions" =
 test "stdlib/base64_test.mdk executed >= 13 assertions" =
   floorExpectation "base64_test"
 
-test "stdlib/bytebuilder.mdk executed >= 82 assertions" =
-  floorExpectation "bytebuilder"
+test "stdlib/byte_builder.mdk executed >= 82 assertions" =
+  floorExpectation "byte_builder"
 
-test "stdlib/byteparser.mdk executed >= 51 assertions" =
-  floorExpectation "byteparser"
+test "stdlib/byte_parser.mdk executed >= 51 assertions" =
+  floorExpectation "byte_parser"
 
-test "stdlib/byteparser_test.mdk executed >= 19 assertions" =
-  floorExpectation "byteparser_test"
+test "stdlib/byte_parser_test.mdk executed >= 19 assertions" =
+  floorExpectation "byte_parser_test"
 
 test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 
@@ -722,11 +722,11 @@ test "stdlib/mut_bytes.mdk executed >= 16 assertions" =
 
 test "stdlib/net.mdk executed >= 3 assertions" = floorExpectation "net"
 
-test "stdlib/nonempty.mdk executed >= 18 assertions" =
-  floorExpectation "nonempty"
+test "stdlib/non_empty.mdk executed >= 18 assertions" =
+  floorExpectation "non_empty"
 
-test "stdlib/nonempty_test.mdk executed >= 8 assertions" =
-  floorExpectation "nonempty_test"
+test "stdlib/non_empty_test.mdk executed >= 8 assertions" =
+  floorExpectation "non_empty_test"
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
 

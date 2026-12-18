@@ -25,7 +25,7 @@ import hex as Hex
 import crypto.sha256_fast.{sha256Fast}
 import fs.{mkdirAll}
 import list.{sortBy, take}
-import path.{joinPath}
+import path as Path
 import string.{endsWith, join, split, toInt}
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf}
@@ -64,7 +64,7 @@ runCacheDir _ =
     None
   else
     map
-      (root => joinPath root "run")
+      (root => Path.join root "run")
       (cacheRootOf
         (getEnv "MEDAKA_CACHE_DIR")
         (getEnv "XDG_CACHE_HOME")
@@ -85,10 +85,10 @@ binaryIdentity _ =
         "\{buildFingerprint ()} \{exe} \{intToString size} \{intToString (floatToInt mtime)}"
 
 objectPath : String -> String -> String
-objectPath dir key = joinPath dir "\{key}.bco"
+objectPath dir key = Path.join dir "\{key}.bco"
 
 headerPath : String -> String -> String
-headerPath dir key = joinPath dir "\{key}.run"
+headerPath dir key = Path.join dir "\{key}.run"
 
 headerSuffix : String
 headerSuffix = ".run"
@@ -174,7 +174,7 @@ trimEntries limit dir = match listDir dir
   Ok names =>
     let headers = filter (endsWith headerSuffix) names
     if length headers > limit then
-      let dated = map (name => (headerAge (joinPath dir name), name)) headers
+      let dated = map (name => (headerAge (Path.join dir name), name)) headers
       let byAge = sortBy (a b => compare (fst a) (fst b)) dated
       removeEntries dir (map snd (take (length headers - limit / 2) byAge))
 
@@ -197,10 +197,11 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
-(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
+(DUse false (UseAlias ("support" "path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DData Public "CachedRun" () ((variant "CachedRun" (ConNamed (field "entry" (TyCon "Int")) (field "warnings" (TyCon "String")) (field "object" (TyCon "B.Bytes"))))) ())
 (DTypeSig true "runCacheKey" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -210,13 +211,13 @@ headerAge file = match statFile file
 (DTypeSig false "framed" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "framed" ((PVar "field")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "field"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString ""))))
 (DTypeSig true "runCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
+(DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
 (DTypeSig true "binaryIdentity" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "binaryIdentity" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "statFile") (EVar "exe")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "size") PWild PWild (PVar "mtime"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "exe"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "floatToInt") (EVar "mtime"))))) (ELit (LString "")))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "objectPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".bco")))))
+(DFunDef false "objectPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "Path.join") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".bco")))))
 (DTypeSig false "headerPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "headerPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".run")))))
+(DFunDef false "headerPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "Path.join") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".run")))))
 (DTypeSig false "headerSuffix" (TyCon "String"))
 (DFunDef false "headerSuffix" () (ELit (LString ".run")))
 (DTypeSig false "formatTag" (TyCon "String"))
@@ -241,7 +242,7 @@ headerAge file = match statFile file
 (DTypeSig false "entryLimit" (TyCon "Int"))
 (DFunDef false "entryLimit" () (ELit (LInt 512)))
 (DTypeSig false "trimEntries" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "trimEntries" ((PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EBlock (DoLet false false (PVar "headers") (EApp (EApp (EVar "filter") (EApp (EVar "endsWith") (EVar "headerSuffix"))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "length") (EVar "headers")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "headerAge") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "headers"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "headers")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))))
+(DFunDef false "trimEntries" ((PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EBlock (DoLet false false (PVar "headers") (EApp (EApp (EVar "filter") (EApp (EVar "endsWith") (EVar "headerSuffix"))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "length") (EVar "headers")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "headerAge") (EApp (EApp (EVar "Path.join") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "headers"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "headers")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))))
 (DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
 (DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "name")) (EApp (EVar "stringLength") (EVar "headerSuffix")))) (EVar "name"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another run may have trimmed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another run may have trimmed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
@@ -254,10 +255,11 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
-(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
+(DUse false (UseAlias ("support" "path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DData Public "CachedRun" () ((variant "CachedRun" (ConNamed (field "entry" (TyCon "Int")) (field "warnings" (TyCon "String")) (field "object" (TyCon "B.Bytes"))))) ())
 (DTypeSig true "runCacheKey" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -267,13 +269,13 @@ headerAge file = match statFile file
 (DTypeSig false "framed" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "framed" ((PVar "field")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "field"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString ""))))
 (DTypeSig true "runCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
+(DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
 (DTypeSig true "binaryIdentity" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "binaryIdentity" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "statFile") (EVar "exe")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "size") PWild PWild (PVar "mtime"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "exe"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "floatToInt") (EVar "mtime"))))) (ELit (LString "")))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "objectPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".bco")))))
+(DFunDef false "objectPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "Path.join") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".bco")))))
 (DTypeSig false "headerPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "headerPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".run")))))
+(DFunDef false "headerPath" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "Path.join") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".run")))))
 (DTypeSig false "headerSuffix" (TyCon "String"))
 (DFunDef false "headerSuffix" () (ELit (LString ".run")))
 (DTypeSig false "formatTag" (TyCon "String"))
@@ -298,7 +300,7 @@ headerAge file = match statFile file
 (DTypeSig false "entryLimit" (TyCon "Int"))
 (DFunDef false "entryLimit" () (ELit (LInt 512)))
 (DTypeSig false "trimEntries" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "trimEntries" ((PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EBlock (DoLet false false (PVar "headers") (EApp (EApp (EMethodRef "filter") (EApp (EVar "endsWith") (EVar "headerSuffix"))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "headers")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "headerAge") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "headers"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "headers")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))))
+(DFunDef false "trimEntries" ((PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EBlock (DoLet false false (PVar "headers") (EApp (EApp (EMethodRef "filter") (EApp (EVar "endsWith") (EVar "headerSuffix"))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "headers")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "headerAge") (EApp (EApp (EVar "Path.join") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "headers"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "headers")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))))
 (DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
 (DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "name")) (EApp (EVar "stringLength") (EVar "headerSuffix")))) (EVar "name"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another run may have trimmed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another run may have trimmed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))

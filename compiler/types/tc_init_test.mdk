@@ -270,7 +270,7 @@ p = defer
   deferPure (x + total)
 
 total : Int
-total = runAsync p
+total = run p
 """
   expectAll [
     expectEqual ["total name delay"] (edgesOf g "p"),
@@ -282,7 +282,7 @@ test "a defer block under an evaluated call is not exempt" =
     graphOne
       """
 total : Int
-total = runAsync (defer
+total = run (defer
   x <- deferPure 1
   deferPure (x + total))
 """
@@ -1686,7 +1686,7 @@ test "a defer block run during initialisation is rejected" =
     (cyclesOne
       """
         total : Int
-        total = runAsync (defer
+        total = run (defer
           x <- deferPure 1
           deferPure (x + total))
         """)
@@ -1701,7 +1701,7 @@ test "a value running a stored defer block that reads it is rejected" =
           deferPure (x + total)
 
         total : Int
-        total = runAsync p
+        total = run p
         """)
 
 test "a value calling a stored lambda that reads it is rejected" =

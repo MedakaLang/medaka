@@ -30,7 +30,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
               "pinned answers an error",
               expectTextContainsAll
                 ["byte-pinned", "not rewritten"]
-                (stringify (optionOr JNull (replyTo 1 objs))),
+                (render (optionOr JNull (replyTo 1 objs))),
             ),
             ("pinned has no result", expectEqual None (resultTo 1 objs)),
             (
@@ -157,9 +157,9 @@ import json.{
   jArray,
   jObject,
   parse,
-  stringify,
+  render,
 }
-import list.{drop, nub, reverse, somes, sort, take}
+import list.{drop, unique, reverse, somes, sort, take}
 import path.{basename}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
@@ -186,7 +186,7 @@ import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
    body and desync the server on the first frame. -}
 frame : Json -> String
 frame msg =
-  let body = stringify msg
+  let body = render msg
   "Content-Length: \{intToString (utf8Len body)}\r\n\r\n\{body}"
 
 utf8Len : String -> Int
@@ -1058,7 +1058,7 @@ advertised caps (key, want) = match get key caps
   Some got => match want
     None => None
     Some v =>
-      unless (got == v) "\{key} is \{stringify got}, expected \{stringify v}"
+      unless (got == v) "\{key} is \{render got}, expected \{render v}"
 
 gradeClean : Seen -> List String
 gradeClean s = match publishes s.objs
@@ -2094,7 +2094,7 @@ test "an import fault in another module of the entry's own package is published 
               expectEqual 1 (length (onUri objs moduleUri)),
               expectTextContainsAll
                 ["R-MODULE-LOAD"]
-                (stringify (jArray (onUri objs moduleUri))),
+                (render (jArray (onUri objs moduleUri))),
             ],
           ),
           (
@@ -2931,7 +2931,7 @@ test "a buffer that imports nothing keeps the notes the project path published" 
             "every publication holds the note",
             expectEqual
               [1]
-              (nub (countsOn objs "file://\{realDir dir}/alpha/medaka.toml")),
+              (unique (countsOn objs "file://\{realDir dir}/alpha/medaka.toml")),
           ),
         ])
 
@@ -3106,7 +3106,7 @@ test "a dependency reached through a directory link is published at its real pat
               "the real path and the open buffer",
               expectEqual
                 (sort [depUri, uri])
-                (sort (nub (map uriOf (publishes objs)))),
+                (sort (unique (map uriOf (publishes objs)))),
             ),
             ("the dependency's fault", expectEqual [1] (countsOn objs depUri)),
           ])
@@ -3687,7 +3687,7 @@ test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = 
                   "on disk",
                   expectTextContainsAll
                     ["editorValue"]
-                    (stringify (jArray before)),
+                    (render (jArray before)),
                 ),
                 (
                   "unsaved, at the open of the stdlib buffer",
@@ -3952,7 +3952,7 @@ isName l = l /= "" && not (startsWith "#" l)
 -- | The goldens the rows above read, each once. Three rows share the B.10.3
 -- session dump, so the list is deduplicated before it is compared.
 ownGoldens : List String
-ownGoldens = sort (nub (somes (map oracleName probes)))
+ownGoldens = sort (unique (somes (map oracleName probes)))
 
 oracleName : Probe -> Option String
 oracleName p = match p.oracle
@@ -4599,7 +4599,7 @@ test "hover in a module resolve rejected answers and the server survives" = with
             "the publish names the unbound method",
             expectTextContainsAll
               ["unbound variable `pick`"]
-              (join "" (map stringify (publishes objs))),
+              (join "" (map render (publishes objs))),
           ),
         ])
 
@@ -4854,7 +4854,7 @@ test "an open file that links into a nested package is loaded in that package" =
                   |> take 1
                   |> flatMap diagsOf
                   |> jArray
-                  |> stringify),
+                  |> render),
             ),
           ])
 
@@ -5738,7 +5738,7 @@ test "the readers of a change are analysed after the changed document, the most 
               ("process", expectEqual [] (errors ++ changeErrors)),
               (
                 "the URIs of the change, in the order of their first publication",
-                expectEqual [util, a, b] (nub (map uriOf last)),
+                expectEqual [util, a, b] (unique (map uriOf last)),
               ),
             ])
 
@@ -5774,7 +5774,7 @@ test "an open file importing an unknown module is published at its import line w
               "the message names the available modules",
               expectTextContainsAll
                 ["unknown module: nosuch.mod; available modules:"]
-                (stringify (jArray diags)),
+                (render (jArray diags)),
             ),
             (
               "the range starts on the import line",
@@ -5810,7 +5810,7 @@ test "an open link importing an unknown module is published at its import line" 
               "the message names the available modules",
               expectTextContainsAll
                 ["unknown module: nosuch.mod; available modules:"]
-                (stringify (jArray diags)),
+                (render (jArray diags)),
             ),
             (
               "the range starts on the import line",
@@ -5893,7 +5893,7 @@ openedByUri uri =
         "hover answers the imported name",
         expectTextContainsAll
           ["f : Int"]
-          (optionOr "" (map stringify (resultTo 2 objs))),
+          (optionOr "" (map render (resultTo 2 objs))),
       ),
     ]
 
@@ -5963,7 +5963,7 @@ test "a document whose URI names no local file is in no project, whatever the se
             "the module beside the server is not read, as check says",
             expectTextContainsAll
               ["unknown module: util; available modules:"]
-              (stringify (jArray (onUri objs importing))),
+              (render (jArray (onUri objs importing))),
           ),
           (
             "a document that does not parse states its own fault alone",

@@ -67,7 +67,7 @@ import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import http.{
   Header,
-  HttpFrame(..),
+  Frame(..),
   Request,
   headerName,
   headerValue,
@@ -81,7 +81,7 @@ import http.{
   scanRequestBoundary,
   serializeResponse,
 }
-import json.{Json(..), get, jObject, parse, stringify}
+import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
 import net.{
   Connection,
@@ -192,7 +192,7 @@ answerBytes : Int -> String -> String -> Bytes
 answerBytes status aud lxm =
   let body =
     encodeUtf8
-      (stringify
+      (render
         (jObject [
           ("appview", JString "stub"),
           ("aud", JString aud),
@@ -229,11 +229,11 @@ logLine path line = match appendFile path "\{line}\n"
    arrived. -}
 recvRequest : Connection * -> Bytes -> <Net> Result String Request
 recvRequest conn buffer = match scanRequestBoundary buffer 0
-  HttpFramedAt at => parseRequest (slice buffer 0 at)
+  FramedAt at => parseRequest (slice buffer 0 at)
   -- The framer refused what it has; parse the same bytes for the diagnostic
   -- rather than keeping a second wording of it here.
-  HttpFrameFailed _ => parseRequest buffer
-  HttpNeedMore => match recv conn 65536
+  FrameFailed _ => parseRequest buffer
+  NeedMore => match recv conn 65536
     Err message => Err "appview_stub: read failed: \{message}"
     Ok chunk =>
       if B.isEmpty chunk then
@@ -287,7 +287,7 @@ answerCall : String ->
 answerCall path status conn = sendAll conn (answerFor path status conn)
 
 -- Reads the call to its end and answers nothing, holding the connection until
--- the PDS's own outbound budget gives up on it. `serveLoop` then closes it and
+-- the PDS's own outbound budget gives up on it. `serve` then closes it and
 -- accepts the next one, so a stalled upstream can be asked twice.
 stallCall : Connection * -> <Net> Result String Unit
 stallCall conn = match recvAll conn
@@ -394,7 +394,7 @@ deaf port = match listen "127.0.0.1" port
     let () = fillBacklog bound backlogDialAttempts
     idleForever ()
 
-{- | `stdlib/net`'s own `serveLoop` cannot carry this: its handler row is closed
+{- | `stdlib/net`'s own `serve` cannot carry this: its handler row is closed
    at `<Net>`, and logging the claims a call arrived with is a file write.
    One connection at a time, closed on every path, which is all a sequential
    gate asks for. -}

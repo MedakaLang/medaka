@@ -2,7 +2,7 @@
 
 A growable, mutable array.
 
-`Vector a` holds its elements in an array with spare capacity, so `push`
+`Vector a` holds its elements in an array with spare capacity, so `pushInPlace`
 costs amortized `O(1)` and indexing is `O(1)`. The writing operations
 change the vector in place and return `Unit`. Use `array` when the length
 is known up front, and `Vector` when elements accumulate.
@@ -34,7 +34,7 @@ new : Unit -> Vector a
 A new, empty vector.
 
 Each call allocates its own vector, which is why it takes `Unit`. The
-backing store is allocated on the first `push`.
+backing store is allocated on the first `pushInPlace`.
 
 ```medaka
 > length (new () : Vector Int)
@@ -50,7 +50,7 @@ fromList xs
 
 A vector holding the elements of a list, in order.
 
-The capacity equals the length, so the next `push` grows the store.
+The capacity equals the length, so the next `pushInPlace` grows the store.
 
 ```medaka
 > length (fromList [1, 2, 3])
@@ -149,11 +149,11 @@ A new array holding the vector's elements.
 
 ## Mutation
 
-### `push`
+### `pushInPlace`
 
 ```
-push : a -> Vector a -> Unit
-push x _
+pushInPlace : a -> Vector a -> Unit
+pushInPlace x _
 ```
 
 Appends `x` to the end of the vector.
@@ -161,14 +161,14 @@ Appends `x` to the end of the vector.
 Amortized `O(1)`: the backing store doubles when it is full.
 
 ```medaka
-> let v = fromList [1, 2] in let _ = push 3 v in toList v
+> let v = fromList [1, 2] in let _ = pushInPlace 3 v in toList v
 [1, 2, 3]
 ```
 
-### `pop`
+### `popInPlace`
 
 ```
-pop : Vector a -> Option a
+popInPlace : Vector a -> Option a
 ```
 
 Removes and returns the last element, or `None` when the vector is
@@ -177,7 +177,7 @@ empty.
 The capacity is kept.
 
 ```medaka
-> pop (fromList [1, 2, 3])
+> popInPlace (fromList [1, 2, 3])
 Some 3
 ```
 
@@ -190,18 +190,18 @@ setInPlace i x _
 
 Replaces the element at index `i` with `x`.
 
-Panics when `i` is out of range; `push` extends the vector.
+Panics when `i` is out of range; `pushInPlace` extends the vector.
 
 ```medaka
 > let v = fromList [1, 2, 3] in let _ = setInPlace 1 9 v in toList v
 [1, 9, 3]
 ```
 
-### `swap`
+### `swapInPlace`
 
 ```
-swap : Int -> Int -> Vector a -> Unit
-swap i j _
+swapInPlace : Int -> Int -> Vector a -> Unit
+swapInPlace i j _
 ```
 
 Exchanges the elements at indices `i` and `j`.
@@ -209,14 +209,14 @@ Exchanges the elements at indices `i` and `j`.
 Both indices must be in range.
 
 ```medaka
-> let v = fromList [1, 2, 3] in let _ = swap 0 2 v in toList v
+> let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
 [3, 2, 1]
 ```
 
-### `clear`
+### `clearInPlace`
 
 ```
-clear : Vector a -> Unit
+clearInPlace : Vector a -> Unit
 ```
 
 Removes every element.
@@ -224,14 +224,14 @@ Removes every element.
 The capacity is kept.
 
 ```medaka
-> let v = fromList [1, 2, 3] in let _ = clear v in length v
+> let v = fromList [1, 2, 3] in let _ = clearInPlace v in length v
 0
 ```
 
 ### `mapInPlace`
 
 ```
-mapInPlace : (a -> a) -> Vector a -> Unit
+mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
 mapInPlace f _
 ```
 
@@ -312,11 +312,11 @@ The sort is stable.
 
 ## Bulk operations
 
-### `pushArray`
+### `pushArrayInPlace`
 
 ```
-pushArray : Array a -> Vector a -> Unit
-pushArray xs _
+pushArrayInPlace : Array a -> Vector a -> Unit
+pushArrayInPlace xs _
 ```
 
 Appends every element of `xs`, in order, in one bulk copy.
@@ -326,10 +326,10 @@ the smallest doubling that holds the result, so appending many elements
 costs one copy of the live prefix (when it grows) and one copy of `xs`,
 not one grow per element.
 
-### `rawParts`
+### `partsUnsafe`
 
 ```
-rawParts : Vector a -> (Array a, Int)
+partsUnsafe : Vector a -> (Array a, Int)
 ```
 
 The live backing array and its length, with no copy.

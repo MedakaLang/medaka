@@ -1,8 +1,8 @@
--- Tests for `countBy`, `groupByKey`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
+-- Tests for `countOn`, `groupOn`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
 -- the visit order of the walkers in `stdlib/map.mdk`.
 
 import list.{reverse, take}
-import map.{countBy, entries, groupByKey}
+import map.{countOn, entries, groupOn}
 import test.{
   Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual,
   expectTrue
@@ -11,25 +11,25 @@ import map as M
 import hash_map as HM
 import seq as Q
 
-test "countBy of an empty list is empty" =
-  expectEqual [] (entries (countBy (x => x) ([] : List Int)))
+test "countOn of an empty list is empty" =
+  expectEqual [] (entries (countOn (x => x) ([] : List Int)))
 
-test "countBy counts each key" =
-  expectEqual [(0, 2), (1, 3)] (entries (countBy (x => x % 2) [1, 2, 3, 4, 5]))
+test "countOn counts each key" =
+  expectEqual [(0, 2), (1, 3)] (entries (countOn (x => x % 2) [1, 2, 3, 4, 5]))
 
-test "groupByKey of an empty list is empty" =
-  expectEqual [] (entries (groupByKey (x => x) ([] : List Int)))
+test "groupOn of an empty list is empty" =
+  expectEqual [] (entries (groupOn (x => x) ([] : List Int)))
 
-test "groupByKey keeps input order inside a group" =
+test "groupOn keeps input order inside a group" =
   expectEqual
     [(0, [4, 2, 6]), (1, [5, 1, 3])]
-    (entries (groupByKey (x => x % 2) [5, 4, 1, 2, 3, 6]))
+    (entries (groupOn (x => x % 2) [5, 4, 1, 2, 3, 6]))
 
-test "groupByKey on a long list stays linear and ordered" =
+test "groupOn on a long list stays linear and ordered" =
   let xs = [1..=20000]
   expectEqual
     [(0, 10000), (1, 10000)]
-    (entries (map length (groupByKey (x => x % 2) xs)))
+    (entries (map length (groupOn (x => x % 2) xs)))
 
 test "Hashable Map: equal maps built in different orders hash equal" =
   expectEqual
@@ -87,7 +87,7 @@ ascending n = M.fromList (map (k => (k, k)) [1..=n])
 -- pre-order differs from `ascending 13`'s, which `fromList` builds balanced.
 insertedOneByOne : Int -> M.Map Int Int
 insertedOneByOne n =
-  fold (m k => M.set k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
+  fold (m k => M.insert k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
 
 type Walker = Ref (List Int) -> M.Map Int Int -> M.Map Int Int
 
@@ -373,7 +373,7 @@ test "map Eq and Ord agree with the entry lists when equal, a prefix or a proper
         expectAll [
           sameVerdicts a (M.fromList (reverse (entries a))),
           sameVerdicts a (M.fromList (take (n / 2) (entries a))),
-          sameVerdicts a (M.set (2 * n) 0 a),
+          sameVerdicts a (M.insert (2 * n) 0 a),
           sameVerdicts a (M.fromList (take (n - 1) (entries a))),
         ])
       lockstepSizes)
@@ -384,11 +384,11 @@ test "map Eq and Ord agree with the entry lists when one value or the first key 
       (n =>
         let a = evenMap n
         expectAll [
-          sameVerdicts a (M.set (2 * (n - 1)) (-1) a),
-          sameVerdicts a (M.set (2 * (n - 1)) 1000000 a),
-          sameVerdicts a (M.set 0 (-1) a),
-          sameVerdicts a (M.set (-2) 0 (M.delete 0 a)),
-          sameVerdicts a (M.set 1 0 (M.delete 0 a)),
+          sameVerdicts a (M.insert (2 * (n - 1)) (-1) a),
+          sameVerdicts a (M.insert (2 * (n - 1)) 1000000 a),
+          sameVerdicts a (M.insert 0 (-1) a),
+          sameVerdicts a (M.insert (-2) 0 (M.delete 0 a)),
+          sameVerdicts a (M.insert 1 0 (M.delete 0 a)),
         ])
       lockstepSizes)
 
@@ -403,7 +403,7 @@ test "map Eq and Ord of empty maps" =
   ]
 
 test "map Eq and Ord of two maps of 100000 entries" =
-  let a = Q.fold (acc i => M.set i i acc) (M.fromList []) (Q.range 0 big)
+  let a = Q.fold (acc i => M.insert i i acc) (M.fromList []) (Q.range 0 big)
   let b = M.unions (tabulate big (i => M.singleton i i))
   expectAll [expectEqual a b, expectEqual Eq (compare a b)]
 
@@ -423,10 +423,81 @@ agreesAfter a b =
     && compare a b == compare (entries a) (entries b)
     && compare b a == compare (entries b) (entries a)
 
-prop "map Eq and Ord agree with the entry lists after one set" (xs : List (Int, Int)) (k : Int) (v : Int) =
+prop "map Eq and Ord agree with the entry lists after one insert" (xs : List (Int, Int)) (k : Int) (v : Int) =
   let a = M.fromList xs
-  agreesAfter a (M.set k v a)
+  agreesAfter a (M.insert k v a)
 
 prop "map Eq and Ord agree with the entry lists on a prefix" (xs : List (Int, Int)) (n : Int) =
   let a = M.fromList xs
   agreesAfter a (M.fromList (take n (entries a)))
+
+-- # Effectful callbacks
+
+-- The keys a combining walk handed to its callback, in call order. The values
+-- of both maps are their keys, so the callback's first argument is the key.
+-- Each callback in this section sleeps for no time, which gives it an effect
+-- its type shows.
+combinedKeys : ((Int -> Int -> <Clock> Int) -> <Clock> M.Map Int Int) ->
+  <Clock> List Int
+combinedKeys walk =
+  let seen : Ref (List Int) = Ref []
+  let noting k v =
+    sleepMs 0
+    seen := k :: !seen
+    k + v
+  let _ = walk noting
+  reverse !seen
+
+keyed : List Int -> M.Map Int Int
+keyed ks = M.fromList (map (k => (k, k)) ks)
+
+test "unionWith runs its function once per shared key, in ascending key order" =
+  let evens = map (2 * _) [1..=200]
+  expectAll
+    [
+      -- Maps of similar size take the splitting path.
+      expectEqual
+        evens
+        (combinedKeys (f => M.unionWith f (keyed [1..=400]) (keyed evens))),
+      -- A second map 16 times smaller is folded into the first.
+      expectEqual
+        [100, 200, 300]
+        (combinedKeys
+          (f => M.unionWith f (keyed [1..=400]) (keyed [300, 100, 200, 999]))),
+      -- A first map 16 times smaller is folded into the second.
+      expectEqual
+        [100, 200, 300]
+        (combinedKeys (f =>
+          M.unionWith f (keyed [300, 100, 200, 999]) (keyed [1..=400]))),
+    ]
+
+test "intersectionWith runs its function once per shared key, in ascending key order" =
+  let evens = map (2 * _) [1..=200]
+  expectEqual
+    evens
+    (combinedKeys (f => M.intersectionWith f (keyed [1..=400]) (keyed evens)))
+
+test "insertWith and adjust run an effectful function once, on the stored value" =
+  let calls : Ref (List Int) = Ref []
+  let noting v =
+    sleepMs 0
+    calls := v :: !calls
+    v + 1
+  let m =
+    M.adjust
+      noting
+      1
+      (M.insertWith (new old => noting old + new) 1 5 (keyed [1]))
+  expectEqual ([(1, 8)], [7, 1]) (entries m, !calls)
+
+test "countOn and groupOn call the key function once per element, in list order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    sleepMs 0
+    seen := x :: !seen
+    x % 2
+  let counted = countOn key [5, 4, 1]
+  let grouped = groupOn key [2, 3]
+  expectEqual
+    ([(0, 1), (1, 2)], [(0, [2]), (1, [3])], [5, 4, 1, 2, 3])
+    (entries counted, entries grouped, reverse !seen)

@@ -904,7 +904,7 @@ test "order zero-param chain" = expectEqual 42 orderA
 contFn a b c = a && b || c
 test "leading-op continuation" = expectTrue (contFn True False True)
 
--- ── Generic deriving (to_rep) ─────────────────────────────────────────────────
+-- ── Generic deriving (toRep) ─────────────────────────────────────────────────
 -- Ported from: t_generic_data_positional, t_generic_data_nullary, t_generic_newtype,
 --              t_derive_eq_param_true, t_derive_eq_param_false, t_derive_generic_param
 -- NOTE: Rep has no Debug impl, so we use match to inspect structure.
@@ -913,10 +913,10 @@ test "leading-op continuation" = expectTrue (contFn True False True)
 
 data ColorGen = RedG | RGBGen Int Int Int deriving (Generic)
 -- positional: RCon "RGBGen" [RInt 1, RInt 2, RInt 3]
-genPositionalName = match to_rep (RGBGen 1 2 3)
+genPositionalName = match toRep (RGBGen 1 2 3)
   RCon name _ => name
   _ => ""
-genPositionalLen = match to_rep (RGBGen 1 2 3)
+genPositionalLen = match toRep (RGBGen 1 2 3)
   RCon _ fields => length fields
   _ => 0
 test "generic data positional ctor name" =
@@ -924,10 +924,10 @@ test "generic data positional ctor name" =
 test "generic data positional field count" = expectEqual 3 genPositionalLen
 
 -- nullary: RCon "RedG" []
-genNullaryName = match to_rep RedG
+genNullaryName = match toRep RedG
   RCon name _ => name
   _ => ""
-genNullaryLen = match to_rep RedG
+genNullaryLen = match toRep RedG
   RCon _ fields => length fields
   _ => -1
 test "generic data nullary ctor name" = expectEqual "RedG" genNullaryName
@@ -943,7 +943,7 @@ test "derive Eq param false" = expectFalse (BoxEq 1 == BoxEq 2)
 
 data BoxG a = BoxG a deriving (Generic)
 -- Generic param: RCon "BoxG" [RInt 5]
-genBoxGName = match to_rep (BoxG 5)
+genBoxGName = match toRep (BoxG 5)
   RCon name _ => name
   _ => ""
 test "derive Generic param ctor name" = expectEqual "BoxG" genBoxGName

@@ -33,7 +33,7 @@ import json.{
   Json(..),
   jArray,
   jObject,
-  stringify,
+  render,
   parse as parseJson,
   get as jsonGet,
   asInt as jsonAsInt,
@@ -59,7 +59,7 @@ import args.{
   value,
   withTrailing,
   withStrictDash,
-  parseArgs,
+  parse,
   flag,
   flagValue,
   unknownFlagMessage,
@@ -214,13 +214,15 @@ gateHelpText = stringConcat [
   "`NONDOC`, and reads no registry. It exists so that\n",
   "test/diff_compiler_prose_classifier.sh can diff this classifier against\n",
   "the one .github/workflows/ci.yml's `detect` job runs (#2200).\n", "\n",
-  "`gate reach <changed-path>...` is the QUEUE's project scoping (#2179):\n",
-  "which projects must run their gates for an entry touching those paths.\n",
-  "A path under <project>/ selects that project, plus every project whose\n",
-  "medaka.toml [dependencies] reaches it, plus the owning project of every\n",
-  "gate whose `corpus` names a selected project. An empty list, a compiler/\n",
-  "or stdlib/ path, and any path no project directory claims all FAIL OPEN\n",
-  "to every project: this command never answers `nothing`.\n", "\n",
+  "`gate reach <changed-path>...` is the project scoping of a pull request\n",
+  "run and a merge-queue entry (#2179): which projects must run their gates\n",
+  "for a diff touching those paths. A path under <project>/ selects that\n",
+  "project, plus every project whose medaka.toml [dependencies] reaches it,\n",
+  "plus the owning project of every gate whose `corpus` names a selected\n",
+  "project. Any other path selects `compiler` and no library project. An\n",
+  "empty list, an empty or absolute path, and a path that decides the\n",
+  "scoping (.github/, test/gates.toml, test/preflight.sh) FAIL OPEN to every\n",
+  "project.\n", "\n",
   "`gate budget` is #2180's governor: text-only, no build. Reds when (a) a\n",
   "schedulable gate has no cost baseline entry, (b) a gate's measured cost\n",
   "has eaten into the tolerance-adjusted timeout its declared `cost` class\n",
@@ -270,7 +272,7 @@ listMissingValue : List (String, String)
 listMissingValue = [("--registry", "medaka gate list: --registry needs a path")]
 
 parseListArgs : List String -> Result String ListArgs
-parseListArgs argv = match parseArgs listArgSpec argv
+parseListArgs argv = match parse listArgSpec argv
   Err m => Err (missingValueOverride listArgSpec listMissingValue m)
   Ok a => Ok ListArgs {
     json = flag "--json" a,
@@ -982,7 +984,7 @@ resultJson r = jObject [
 export
 runReportJson : Int -> List GateResult -> String
 runReportJson jobs rs =
-  stringify
+  render
     (jObject [
       ("jobs", JInt jobs),
       ("parallel", JBool False),
@@ -1069,7 +1071,7 @@ runJobs a = match flagValue "--jobs" a
     Some n => Ok n
 
 parseRunArgs : List String -> Result String RunArgs
-parseRunArgs argv = match parseArgs runArgSpec argv
+parseRunArgs argv = match parse runArgSpec argv
   Err m => Err (missingValueOverride runArgSpec runMissingValue m)
   Ok a => do
     timeoutSecs <- runTimeout a
@@ -2695,7 +2697,7 @@ verifyMissingValue =
 -- unclaimed flag, so a stray positional gets the SAME `unknownFlagMessage`
 -- rendering `args.mdk`'s own unclaimed-token path would have produced.
 parseVerifyArgs : List String -> Result String VerifyArgs
-parseVerifyArgs argv = match parseArgs verifyArgSpec argv
+parseVerifyArgs argv = match parse verifyArgSpec argv
   Err m => Err (missingValueOverride verifyArgSpec verifyMissingValue m)
   Ok a => match a.positionals
     [] => Ok VerifyArgs { registry = flagValue "--registry" a }
@@ -3009,7 +3011,7 @@ explainMissingValue =
   [("--registry", "medaka gate explain: --registry needs a path")]
 
 parseExplainArgs : List String -> Result String ExplainArgs
-parseExplainArgs argv = match parseArgs explainArgSpec argv
+parseExplainArgs argv = match parse explainArgSpec argv
   Err m => Err (missingValueOverride explainArgSpec explainMissingValue m)
   Ok a => match a.positionals
     [] => Ok ExplainArgs {
@@ -3038,7 +3040,7 @@ explainRelative root canon =
     Err
       "medaka gate explain: \{canon} is the repo root itself, not a path in it"
   else
-    toResult
+    okOr
       "medaka gate explain: \{canon} is outside the repo root \{root}"
       (stripPrefix prefix canon)
 
@@ -3097,14 +3099,16 @@ explainCmdBody argv = match parseExplainArgs argv
               Err m => emit (Err "medaka gate explain: \{m}")
               Ok gates => putStr (explainOutput tok gates)
 
--- ── `gate reach` — which PROJECTS must a queue entry run gates for? ─────────
+-- ── `gate reach` — which PROJECTS must a PR or queue entry run gates for? ───
 --
 -- (#2179, epic #2182.)  `medaka gate reach <changed-path>...` answers the
--- question the merge queue asks before it narrows anything: given the paths a
--- queue entry touches, WHICH PROJECTS' gates have to run?  Three rules, and the
--- fourth line below is the one that keeps the answer safe:
+-- question a pull request run and a merge-queue entry ask before running a
+-- library project's gates: given the changed paths, WHICH PROJECTS' gates have
+-- to run?  Three rules:
 --
---   1. DIRECT — a path under `<project>/` selects that project.
+--   1. DIRECT — a path under `<project>/` selects that project.  A path under
+--      no library project's directory selects `compiler`, which owns the rest
+--      of the tree, and selects no library project.
 --   2. REVERSE DEPENDENCY — a selected project pulls in every project that
 --      DECLARES it, transitively.  The edges come from the manifests'
 --      `[dependencies]` sections, read with the LOADER's own `readDeps`, which
@@ -3125,17 +3129,21 @@ explainCmdBody argv = match parseExplainArgs argv
 --      from, and stopping after one round of each would be a narrowing whose
 --      correctness depended on today's edge set.
 --
--- 🚨 FAIL-OPEN IS THE POINT.  An EMPTY changed-path list, a path under
--- `compiler/` or `stdlib/`, and any path no project directory claims all select
--- the WHOLE universe.  A narrowing derivation that answers "nothing" on input it
--- does not understand certifies coverage that never ran — the same reason
--- `explain`'s layer 1 fails open (design doc §2), and the reason `compiler` is
--- deliberately NOT a direct-hit directory here: a compiler change is precisely
--- the change that can break every project's gates at once.
+-- A compiler change therefore runs no library project's gates on its pull
+-- request or its queue entry.  The library projects are graded against a
+-- changed compiler by the daily unnarrowed run of `main` (ci.yml's schedule
+-- event), which files a `known-red` issue when it fails
+-- (docs/ops/CI-ARCHITECTURE.md §3.4).
+--
+-- Three inputs FAIL OPEN to the whole universe: an empty changed-path list, a
+-- malformed path (empty or absolute), and a path that decides this scoping
+-- (`isScopingPath`).  A derivation that answers "nothing" on input it does not
+-- understand certifies coverage that never ran, and a change to the scoping
+-- must not be able to scope itself out of the gates it changes.
 
 {- | The project that owns the compiler's own gates.  Named rather than
-   inlined because `reach` treats it as a SENTINEL, not as a directory: see the
-   fail-open note above. -}
+   inlined because `reach` treats it as a SENTINEL, not as a directory: it is
+   what a path under no library project's directory selects (rule 1). -}
 compilerProject : String
 compilerProject = "compiler"
 
@@ -3147,42 +3155,69 @@ directHits (p :: ps) path
   | underDir p path = p :: directHits ps path
   | otherwise = directHits ps path
 
+-- Rule 1 for one path: the library projects whose directory holds it, or
+-- `compiler` when none does.
+selectedBy : List String -> String -> List String
+selectedBy univ path = match directHits univ path
+  [] => if contains compilerProject univ then [compilerProject] else []
+  hits => hits
+
 concatHits : List String -> List String -> List String
 concatHits _ [] = []
-concatHits univ (path :: rest) = directHits univ path ++ concatHits univ rest
+concatHits univ (path :: rest) = selectedBy univ path ++ concatHits univ rest
 
-allHit : List String -> List String -> Bool
-allHit _ [] = True
-allHit univ (path :: rest) =
-  not (isEmptyStrs (directHits univ path)) && allHit univ rest
+{- | Does `path` decide the scoping itself?  The workflows and their actions,
+   the registry, and the derivation ci.yml's `detect` job runs.
+
+   > isScopingPath ".github/workflows/ci.yml"
+   True
+
+   > isScopingPath "test/gates.toml"
+   True
+
+   > isScopingPath "test/preflight.sh"
+   True
+
+   > isScopingPath "test/run_gates.sh"
+   False -}
+export
+isScopingPath : String -> Bool
+isScopingPath path =
+  underDir ".github" path
+    || path == "test/gates.toml"
+    || path == "test/preflight.sh"
+
+failsOpen : String -> Bool
+failsOpen path = path == "" || startsWith "/" path || isScopingPath path
 
 {- | Must the answer for this changed-path list be the WHOLE project universe?
-   True for an empty list, and true as soon as ONE path lies under no project
-   directory — a `compiler/` or `stdlib/` path, a `test/` path, a doc, an
-   absolute path, an empty string.
+   True for an empty list, and true as soon as ONE path is malformed (an empty
+   string, an absolute path) or decides the scoping (`isScopingPath`).  A
+   `compiler/` or `stdlib/` path, a `test/` path and a doc are none of those.
 
-   > reachIsFailOpen ["a", "b"] []
+   > reachIsFailOpen []
    True
 
-   > reachIsFailOpen ["a", "b"] ["a/src/x.mdk"]
+   > reachIsFailOpen ["a/src/x.mdk"]
    False
 
-   > reachIsFailOpen ["a", "b", "compiler"] ["compiler/frontend/lexer.mdk"]
+   > reachIsFailOpen ["compiler/frontend/lexer.mdk"]
+   False
+
+   > reachIsFailOpen ["README.md"]
+   False
+
+   > reachIsFailOpen ["a/src/x.mdk", ""]
    True
 
-   > reachIsFailOpen ["a", "b"] ["README.md"]
+   > reachIsFailOpen ["/etc/passwd"]
    True
 
-   > reachIsFailOpen ["a", "b"] ["a/src/x.mdk", ""]
-   True
-
-   > reachIsFailOpen ["a", "b"] ["/etc/passwd"]
+   > reachIsFailOpen ["a/src/x.mdk", "test/gates.toml"]
    True -}
 export
-reachIsFailOpen : List String -> List String -> Bool
-reachIsFailOpen univ paths
-  | isEmptyStrs paths = True
-  | otherwise = not (allHit univ paths)
+reachIsFailOpen : List String -> Bool
+reachIsFailOpen paths = isEmptyStrs paths || anyList failsOpen paths
 
 anyIn : List String -> List String -> Bool
 anyIn [] _ = False
@@ -3214,7 +3249,7 @@ closeGo fuel deps ces sel
     let nxt = sortUniqS (sel ++ edgeAdds deps sel ++ edgeAdds ces sel)
     if listLen nxt == listLen sel then sel else closeGo (fuel - 1) deps ces nxt
 
-{- | The projects a queue entry touching `paths` must run gates for: `univ` is
+{- | The projects a diff touching `paths` must run gates for: `univ` is
    the project universe (every `project` value in the registry), `deps` the
    manifest edges (project -> the projects it declares), `ces` the registry's
    corpus edges (gate-owning project -> the projects its `corpus` names).
@@ -3236,19 +3271,29 @@ closeGo fuel deps ces sel
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [("sqlite", ["parsec"])] [] ["gzip/src/x.mdk"]
    ["gzip"]
 
-   Fail-open: an empty list, a `compiler/` path, an unmapped path and malformed
-   input all select the whole universe rather than erroring or selecting nothing.
+   A path under no library project's directory selects `compiler` and no
+   library project, alone or beside a path that does select one:
+
+   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["compiler/frontend/lexer.mdk"]
+   ["compiler"]
+
+   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["README.md"]
+   ["compiler"]
+
+   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [("sqlite", ["parsec"])] [] ["stdlib/list.mdk", "parsec/src/x.mdk"]
+   ["compiler", "parsec", "sqlite"]
+
+   Fail-open: an empty list, malformed input and a path that decides the
+   scoping all select the whole universe rather than erroring or selecting
+   nothing.
 
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] []
    ["compiler", "gzip", "parsec", "sqlite"]
 
-   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["compiler/frontend/lexer.mdk"]
-   ["compiler", "gzip", "parsec", "sqlite"]
-
-   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["README.md"]
-   ["compiler", "gzip", "parsec", "sqlite"]
-
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["gzip/src/x.mdk", ""]
+   ["compiler", "gzip", "parsec", "sqlite"]
+
+   > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [] [] ["test/gates.toml"]
    ["compiler", "gzip", "parsec", "sqlite"] -}
 export
 reachProjects : List String ->
@@ -3258,7 +3303,7 @@ reachProjects : List String ->
   List String
 reachProjects univ deps ces paths =
   let all = sortUniqS univ
-  if reachIsFailOpen all paths then
+  if reachIsFailOpen paths then
     all
   else
     closeGo (listLen all + 1) deps ces (sortUniqS (concatHits all paths))
@@ -3332,7 +3377,7 @@ renderProjects (p :: ps) = "\{p}\n" ++ renderProjects ps
    widened one cannot tell a narrowing bug from a safe default. -}
 reachJson : Bool -> List String -> List String -> String
 reachJson failOpen paths projects =
-  stringify
+  render
       (jObject [
         ("projects", jArray (map JString projects)),
         ("failOpen", JBool failOpen),
@@ -3376,7 +3421,7 @@ reachArgSpec =
 -- never fire, so any `Err` that survives the missing-value rewrites below
 -- must be the unrecognized-flag one.
 parseReachArgs : List String -> Result String ReachArgs
-parseReachArgs argv = match parseArgs reachArgSpec argv
+parseReachArgs argv = match parse reachArgSpec argv
   Err m => Err (reachRewriteErr m)
   Ok a => Ok ReachArgs {
     registry = flagValue "--registry" a,
@@ -3442,7 +3487,7 @@ reachCmdBody argv = match parseReachArgs argv
           let deps = projectDepEdges (reachRoot a.root) univ univ
           let sel = reachProjects univ deps ces paths
           if a.json then
-            putStr (reachJson (reachIsFailOpen univ paths) paths sel)
+            putStr (reachJson (reachIsFailOpen paths) paths sel)
           else
             putStr (renderProjects sel)
 
@@ -3883,7 +3928,7 @@ budgetCommitMessage a = optionOr "" (flagValue "--commit-message" a)
 -- `budget`, like `verify`, takes no positionals — a leftover token is
 -- rejected the same way an unclaimed flag would be.
 parseBudgetArgs : List String -> Result String BudgetArgs
-parseBudgetArgs argv = match parseArgs budgetArgSpec argv
+parseBudgetArgs argv = match parse budgetArgSpec argv
   Err m => Err (missingValueOverride budgetArgSpec budgetMissingValue m)
   Ok a => match a.positionals
     [] => Ok BudgetArgs {

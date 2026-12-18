@@ -15,7 +15,7 @@ import support.util.{
   escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup,
   isEmptyL
 }
-import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
 import string.{isDigit, isUpperAscii, replaceAll}
 import tools.lint_core.{
@@ -492,7 +492,7 @@ genericModules = [
   "map",
   "math",
   "mut_bytes",
-  "nonempty",
+  "non_empty",
   "seq",
   "set",
   "string",
@@ -510,7 +510,7 @@ ownsModule None _ = False
 ownsModule (Some own) modName = modName == own
 
 -- name → the `Ty` its top-level `DTypeSig` declares.  Built by walking the
--- reversed decl list with an unconditional `setInPlace`, so the FIRST
+-- reversed decl list with an unconditional `insertInPlace`, so the FIRST
 -- signature in the file wins (a file with two signatures for one name is already a resolve error;
 -- this only fixes which one lint reads).
 sigTyMapOf : List Decl -> HashMap String Ty
@@ -522,7 +522,7 @@ sigTyMapOf prog =
 sigTyInto : List (String, Ty) -> HashMap String Ty -> Unit
 sigTyInto [] _ = ()
 sigTyInto ((n, t) :: rest) m =
-  setInPlace n t m
+  insertInPlace n t m
   sigTyInto rest m
 
 topSigPairL : Decl -> List (String, Ty)
@@ -646,7 +646,7 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
 (DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
@@ -736,7 +736,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "nonempty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))
@@ -744,7 +744,7 @@ indexInGo x (y :: ys) i
 (DFunDef false "sigTyMapOf" ((PVar "prog")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "topSigPairL")) (EVar "prog")))) (EVar "m"))) (DoExpr (EVar "m"))))
 (DTypeSig false "sigTyInto" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyCon "Unit"))))
 (DFunDef false "sigTyInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "sigTyInto" ((PCons (PTuple (PVar "n") (PVar "t")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EVar "t")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EVar "rest")) (EVar "m")))))
+(DFunDef false "sigTyInto" ((PCons (PTuple (PVar "n") (PVar "t")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "t")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "topSigPairL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))
 (DFunDef false "topSigPairL" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (EVar "ty"))))
 (DFunDef false "topSigPairL" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSigPairL") (EVar "d")))
@@ -802,7 +802,7 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
 (DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
@@ -892,7 +892,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "nonempty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))
@@ -900,7 +900,7 @@ indexInGo x (y :: ys) i
 (DFunDef false "sigTyMapOf" ((PVar "prog")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "topSigPairL")) (EVar "prog")))) (EVar "m"))) (DoExpr (EVar "m"))))
 (DTypeSig false "sigTyInto" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyCon "Unit"))))
 (DFunDef false "sigTyInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "sigTyInto" ((PCons (PTuple (PVar "n") (PVar "t")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EVar "t")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EVar "rest")) (EVar "m")))))
+(DFunDef false "sigTyInto" ((PCons (PTuple (PVar "n") (PVar "t")) (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "t")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "sigTyInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "topSigPairL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))
 (DFunDef false "topSigPairL" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (EVar "ty"))))
 (DFunDef false "topSigPairL" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSigPairL") (EVar "d")))

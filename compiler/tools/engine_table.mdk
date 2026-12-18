@@ -216,7 +216,7 @@ vmCellsFor _ [] = Ok empty
 vmCellsFor native (name :: rest) = do
   cell <- vmCell native name
   cells <- vmCellsFor native rest
-  Ok (M.set name cell cells)
+  Ok (M.insert name cell cells)
 
 vmCells : Result String (M.Map String Cell)
 vmCells = do

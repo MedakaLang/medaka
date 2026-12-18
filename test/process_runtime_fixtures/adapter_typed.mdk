@@ -1,4 +1,4 @@
-import async.{runAsync}
+import async.{run}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..), ProcessError(..), dispose
 }
@@ -10,9 +10,9 @@ import time.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -32,10 +32,10 @@ inspectResult (StartCancelled stop) = inspect stop
 
 launch : Unit -> <Clock, Exec "/bin/true"> Bool
 launch () =
-  let deadline = runAsync (after (millis 5000))
-  match runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (after (millis 5000))
+  match run (startUntil "/bin/true" options deadline (newCancelToken ()))
     Ok (Started p) =>
-      let status = runAsync (waitUntil p deadline (newCancelToken ()))
+      let status = run (waitUntil p deadline (newCancelToken ()))
       let closed = dispose p
       match (status, closed)
         (Ok (ChildExited (Exited 0)), Ok _) => True

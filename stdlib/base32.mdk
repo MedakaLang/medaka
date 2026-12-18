@@ -1,15 +1,15 @@
 {- | Base32 encoding and decoding, per RFC 4648.
 
-   `base32Encode` uses the lowercase alphabet and never emits `=` padding.
-   `base32Decode` accepts exactly that canonical form: uppercase, `=`
+   `encode` uses the lowercase alphabet and never emits `=` padding.
+   `decode` accepts exactly that canonical form: uppercase, `=`
    padding, non-alphabet characters, non-zero residual bits, and
    non-canonical lengths are rejected rather than normalized.
 
-   Under the interpreter (`medaka run`, `medaka test`), `base32Decode`
+   Under the interpreter (`medaka run`, `medaka test`), `decode`
    overflows the stack on inputs of more than a few kilobytes. Native builds
    have no such limit. -}
 
--- base32Encode/base32Decode declare the same signatures as base64's
+-- encode/decode declare the same signatures as base64's
 -- encode/decode — a signature-only match between two distinct codecs; the
 -- rule has no semantic/type-level check to tell them apart, not a real
 -- duplicate.
@@ -55,27 +55,27 @@ encodedChar bs n j =
 
 {- | The bytes as lowercase, unpadded base32.
 
-   > base32Encode (fromU8Array [|102, 111, 111|])
+   > encode (fromU8Array [|102, 111, 111|])
    "mzxw6" -}
 export
-base32Encode : Bytes -> String
-base32Encode bs =
+encode : Bytes -> String
+encode bs =
   let n = B.length bs
   stringFromChars (arrayMakeWith ((8 * n + 4) / 5) (encodedChar bs n))
 
 -- RFC 4648 test vectors, padding stripped (this module's canonical form has
 -- none).
--- > base32Encode (fromU8Array [||])
+-- > encode (fromU8Array [||])
 -- ""
--- > base32Encode (fromU8Array [|102|])
+-- > encode (fromU8Array [|102|])
 -- "my"
--- > base32Encode (fromU8Array [|102, 111|])
+-- > encode (fromU8Array [|102, 111|])
 -- "mzxq"
--- > base32Encode (fromU8Array [|102, 111, 111, 98|])
+-- > encode (fromU8Array [|102, 111, 111, 98|])
 -- "mzxw6yq"
--- > base32Encode (fromU8Array [|102, 111, 111, 98, 97|])
+-- > encode (fromU8Array [|102, 111, 111, 98, 97|])
 -- "mzxw6ytb"
--- > base32Encode (fromU8Array [|102, 111, 111, 98, 97, 114|])
+-- > encode (fromU8Array [|102, 111, 111, 98, 97, 114|])
 -- "mzxw6ytboi"
 
 digit : Char -> Result String Int
@@ -129,13 +129,13 @@ decodeChars chars i bits buffer acc =
    outside the alphabet, non-zero trailing bits, or a length that no byte
    sequence encodes to.
 
-   > map toArray (base32Decode "mzxw6")
+   > map toArray (decode "mzxw6")
    Ok [|102, 111, 111|]
-   > base32Decode "MZXW6"
+   > decode "MZXW6"
    Err "base32: uppercase is not canonical" -}
 export
-base32Decode : String -> Result String Bytes
-base32Decode text = do
+decode : String -> Result String Bytes
+decode text = do
   (decoded, bits, residual) <- decodeChars (toChars text) 0 0 0 []
   if residual /= 0 then
     Err "base32: non-zero trailing bits"
@@ -144,49 +144,49 @@ base32Decode text = do
     -- the byte domain holds by construction and the checked door would
     -- only add a scan.
     let bytes = fromArrayAssumeByteDomain (arrayFromList decoded)
-    if base32Encode bytes /= text then
+    if encode bytes /= text then
       Err "base32: non-canonical length"
     else
       Ok bytes
 
--- > map toArray (base32Decode "")
+-- > map toArray (decode "")
 -- Ok [||]
--- > map toArray (base32Decode "my")
+-- > map toArray (decode "my")
 -- Ok [|102|]
--- > map toArray (base32Decode "mzxq")
+-- > map toArray (decode "mzxq")
 -- Ok [|102, 111|]
--- > map toArray (base32Decode "mzxw6yq")
+-- > map toArray (decode "mzxw6yq")
 -- Ok [|102, 111, 111, 98|]
--- > map toArray (base32Decode "mzxw6ytb")
+-- > map toArray (decode "mzxw6ytb")
 -- Ok [|102, 111, 111, 98, 97|]
--- > map toArray (base32Decode "mzxw6ytboi")
+-- > map toArray (decode "mzxw6ytboi")
 -- Ok [|102, 111, 111, 98, 97, 114|]
--- > base32Decode "a1"
+-- > decode "a1"
 -- Err "base32: invalid alphabet character"
 
 -- Every RFC 4648 vector, rejected in its uppercase and (where the RFC pads
 -- it) padded forms.
--- > base32Decode "MY"
+-- > decode "MY"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "MZXQ"
+-- > decode "MZXQ"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "MZXW6"
+-- > decode "MZXW6"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "MZXW6YQ"
+-- > decode "MZXW6YQ"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "MZXW6YTB"
+-- > decode "MZXW6YTB"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "MZXW6YTBOI"
+-- > decode "MZXW6YTBOI"
 -- Err "base32: uppercase is not canonical"
--- > base32Decode "my======"
+-- > decode "my======"
 -- Err "base32: padding is not allowed"
--- > base32Decode "mzxq===="
+-- > decode "mzxq===="
 -- Err "base32: padding is not allowed"
--- > base32Decode "mzxw6==="
+-- > decode "mzxw6==="
 -- Err "base32: padding is not allowed"
--- > base32Decode "mzxw6yq="
+-- > decode "mzxw6yq="
 -- Err "base32: padding is not allowed"
--- > base32Decode "mzxw6ytboi======"
+-- > decode "mzxw6ytboi======"
 -- Err "base32: padding is not allowed"
 
 toBytes : List Int -> Bytes
@@ -195,4 +195,4 @@ toBytes xs =
 
 prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs
-  base32Decode (base32Encode b) == Ok b
+  decode (encode b) == Ok b

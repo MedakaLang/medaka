@@ -23,7 +23,7 @@ import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map(..)}
-import list.{nub, reverse, mapAccumL, last, lookup}
+import list.{uniqueBy, reverse, mapAccum, last, lookup}
 import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
@@ -401,7 +401,7 @@ zonkMono z (TVar cell) = match !cell
     Some c => (z, TVar c)
     None =>
       let c = Ref (Unbound id lvl)
-      ({ z | zTys = IdMap.set id c z.zTys }, TVar c)
+      ({ z | zTys = IdMap.insert id c z.zTys }, TVar c)
 zonkMono z (TApp a b) =
   let (z1, a1) = zonkMono z a
   let (z2, b1) = zonkMono z1 b
@@ -431,12 +431,12 @@ zonkAuthority z (AVar cell) = match !cell
     Some c => (z, AVar c)
     None =>
       let c = Ref (AUnbound id lvl top pat name)
-      ({ z | zAuths = IdMap.set id c z.zAuths }, AVar c)
+      ({ z | zAuths = IdMap.insert id c z.zAuths }, AVar c)
 zonkAuthority z (AJoin ms) =
-  let (z1, ms1) = mapAccumL zonkAuthority z ms
+  let (z1, ms1) = mapAccum zonkAuthority z ms
   (z1, AJoin ms1)
 zonkAuthority z (AProduct axes) =
-  let (z1, axes1) = mapAccumL zonkAxis z axes
+  let (z1, axes1) = mapAccum zonkAxis z axes
   (z1, AProduct axes1)
 zonkAuthority z a = (z, a)
 
@@ -457,7 +457,7 @@ zonkAtom z (Atom lbl auth) =
 export
 zonkRow : ZState -> EffRow -> (ZState, EffRow)
 zonkRow z (EffRow atoms tail) =
-  let (z1, atoms1) = mapAccumL zonkAtom z atoms
+  let (z1, atoms1) = mapAccum zonkAtom z atoms
   match tail
     None => (z1, EffRow atoms1 None)
     Some cell => match !cell
@@ -473,7 +473,7 @@ linkedRow z id row = match IdMap.get id z.zLinks
   Some r => (z, r)
   None =>
     let (z1, r) = zonkRow z row
-    ({ z1 | zLinks = IdMap.set id r z1.zLinks }, r)
+    ({ z1 | zLinks = IdMap.insert id r z1.zLinks }, r)
 
 -- A cell in member position (or a row tail that is not a link): the frozen cell
 -- for this id.
@@ -484,30 +484,30 @@ zonkEffCell z cell = match !cell
   EJoin id lvl members => match IdMap.get id z.zEffs
     Some c => (z, c)
     None =>
-      let (z1, ms) = mapAccumL zonkEffCell z members
+      let (z1, ms) = mapAccum zonkEffCell z members
       let c = Ref (EJoin id lvl ms)
-      ({ z1 | zEffs = IdMap.set id c z1.zEffs }, c)
+      ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
   ELink id row => match IdMap.get id z.zEffs
     Some c => (z, c)
     None =>
       let (z1, r) = linkedRow z id row
       match r
-        EffRow [] (Some t) => ({ z1 | zEffs = IdMap.set id t z1.zEffs }, t)
+        EffRow [] (Some t) => ({ z1 | zEffs = IdMap.insert id t z1.zEffs }, t)
         _ =>
           let c = Ref (ELink id r)
-          ({ z1 | zEffs = IdMap.set id c z1.zEffs }, c)
+          ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
 
 memoEff : ZState -> Int -> Effvar -> (ZState, Ref Effvar)
 memoEff z id v = match IdMap.get id z.zEffs
   Some c => (z, c)
   None =>
     let c = Ref v
-    ({ z | zEffs = IdMap.set id c z.zEffs }, c)
+    ({ z | zEffs = IdMap.insert id c z.zEffs }, c)
 
 export
 zonkVecObl : ZState -> VecObl -> (ZState, VecObl)
 zonkVecObl z (VecObl { voIface = iface, voIds = ids, voArgs = args }) =
-  let (z1, args1) = mapAccumL zonkMono z args
+  let (z1, args1) = mapAccum zonkMono z args
   (z1, VecObl { voIface = iface, voIds = ids, voArgs = args1 })
 
 zonkResidual : ZState -> AuthResidual -> (ZState, AuthResidual)
@@ -519,7 +519,7 @@ zonkResidual z (AuthResidual { arLower = lo, arUpper = hi, arExact = ex }) =
 export
 zonkScheme : ZState -> Scheme -> (ZState, Scheme)
 zonkScheme z (Forall ids effIds authIds residuals row t) =
-  let (z1, residuals1) = mapAccumL zonkResidual z residuals
+  let (z1, residuals1) = mapAccum zonkResidual z residuals
   let (z2, row1) = zonkRow z1 row
   let (z3, t1) = zonkMono z2 t
   (z3, Forall ids effIds authIds residuals1 row1 t1)
@@ -530,7 +530,7 @@ export
 freezePub : Scheme -> List VecObl -> PubScheme
 freezePub s ctx =
   let (z1, s1) = zonkScheme emptyZonk s
-  let (_, ctx1) = mapAccumL zonkVecObl z1 ctx
+  let (_, ctx1) = mapAccum zonkVecObl z1 ctx
   PubScheme { psScheme = s1, psContext = ctx1 }
 
 -- Each row frozen on its own.  A weak cell two schemes share becomes one copy
@@ -681,7 +681,7 @@ liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row 
   let w3 = walkMono name ids effIds authIds t w2
   let w4 = foldWalk (walkObl name ids effIds authIds) ctx w3
   match w4
-    Walk _ found => nub (reverse found)
+    Walk _ found => uniqueBy (==) (reverse found)
 
 -- At graph end nothing in the graph can fix an unquantified cell: it is a
 -- weak variable.
@@ -770,7 +770,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
     if IdMap.has id seen then
       w
     else
-      let w1 = Walk (IdMap.set id () seen) found
+      let w1 = Walk (IdMap.insert id () seen) found
       let w2 = if member then w1 else push (LinkCell name EffVarK (Some id)) w1
       walkRow name effIds authIds row w2
   EJoin id _ members =>
@@ -780,4 +780,4 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
       foldWalk
         (walkEffCell name effIds authIds True)
         members
-        (Walk (IdMap.set id () seen) found)
+        (Walk (IdMap.insert id () seen) found)

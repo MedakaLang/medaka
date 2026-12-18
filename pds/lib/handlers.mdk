@@ -131,9 +131,9 @@ import http.{
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex as Hex
-import json.{Json(..), jArray, jObject, get, stringify}
+import json.{Json(..), jArray, jObject, get, render}
 import list.{last, take}
-import regex.{Regex, isMatch, mustCompile}
+import regex.{Regex, isMatch, compileOrPanic}
 import string.{
   endsWith,
   equalsIgnoreCaseAscii,
@@ -144,7 +144,7 @@ import string.{
   toInt,
   toLowerAscii,
 }
-import string.{utf8ByteLength}
+import string.{byteLength}
 import lib.atsyntax.{validateAtIdentifier, validateDid, validateHandle}
 import lib.blob.{
   BlobRef,
@@ -437,7 +437,7 @@ blobOkResponse contentType body =
 export
 jsonOkResponse : Json -> Response
 jsonOkResponse value =
-  bytesOkResponse "application/json" (encodeUtf8 (stringify value))
+  bytesOkResponse "application/json" (encodeUtf8 (render value))
 
 -- ── request-field admission ─────────────────────────────────────────────────
 
@@ -1201,7 +1201,7 @@ optionalParam name params =
 requiredParam : String -> List QueryParam -> Result Response String
 requiredParam name params = do
   found <- optionalParam name params
-  toResult (invalidRequest "Query parameter '\{name}' is required") found
+  okOr (invalidRequest "Query parameter '\{name}' is required") found
 
 {- | A parameter this server understands the meaning of but does not implement
    is REFUSED, never ignored: silently dropping `since` or `cursor` would
@@ -1457,7 +1457,7 @@ lastRkey fallback (_ :: rest) = lastRkey fallback rest
    and the write endpoints apply. -}
 requireCollectionSyntax : String -> Result Response Unit
 requireCollectionSyntax collection =
-  match validateCollection (encodeUtf8 collection) (utf8ByteLength collection)
+  match validateCollection (encodeUtf8 collection) (byteLength collection)
     Err message =>
       Err
         (invalidRequest
@@ -1860,7 +1860,7 @@ requireCidParams params = match paramAll "cids" params
 
 {- | The linear scan over the CIDs already admitted is what keeps the answer
    in request order while dropping a repeat. It is quadratic in the number of
-   requested CIDs, which `stdlib/http`'s `maxHttpRequestLineBytes` of 8192
+   requested CIDs, which `stdlib/http`'s `maxRequestLineBytes` of 8192
    bounds at about 125: a CID and its `&cids=` cost some 65 bytes of query
    string apiece, and the whole request line has to fit. -}
 admitCids : List String -> List Cid -> Result Response (List Cid)
@@ -1968,13 +1968,13 @@ disallowedHandleTlds = [
    is lost. `\b` is ASCII in both dialects. -}
 explicitSlurPatterns : List Regex
 explicitSlurPatterns = [
-  mustCompile "\\bch[il1]nks?\\b",
-  mustCompile "\\bc[o0]{2}ns?\\b",
-  mustCompile "\\bf[a4]g{1,2}([eilo013]t{1,2}(ry|r[il1][e3])?)?s?\\b",
-  mustCompile "\\bk[ily1]k[e3](ry|r[il1][e3])?s*\\b",
-  mustCompile "\\bn[ailo14][gq]{2}(l[e3]t|[ae3]r?|n[o0][gq]|[a4]?)?s?\\b",
-  mustCompile "n[ailo14][gq]{2}(l[e3]t|[e3]r)s?",
-  mustCompile "\\btr[a4]+n{1,2}([il1][e3]|y|[e3]r)s?\\b",
+  compileOrPanic "\\bch[il1]nks?\\b",
+  compileOrPanic "\\bc[o0]{2}ns?\\b",
+  compileOrPanic "\\bf[a4]g{1,2}([eilo013]t{1,2}(ry|r[il1][e3])?)?s?\\b",
+  compileOrPanic "\\bk[ily1]k[e3](ry|r[il1][e3])?s*\\b",
+  compileOrPanic "\\bn[ailo14][gq]{2}(l[e3]t|[ae3]r?|n[o0][gq]|[a4]?)?s?\\b",
+  compileOrPanic "n[ailo14][gq]{2}(l[e3]t|[e3]r)s?",
+  compileOrPanic "\\btr[a4]+n{1,2}([il1][e3]|y|[e3]r)s?\\b",
 ]
 
 {- | The reference's test: any pattern matches the handle, or the handle with
@@ -2356,7 +2356,7 @@ applyCreateSession account context store body = do
         (internalError
           "This server has no session secret configured and can issue no session")
     Some value => Ok value
-  credential <- toResult
+  credential <- okOr
     (authenticationRequired "Invalid identifier or password")
     (storeCredential store)
   upgrade <- checkLogin account identifier context.login credential
