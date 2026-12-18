@@ -1,10 +1,10 @@
 -- Tests for `stdlib/csv.mdk`: the reading rules, the writing rules, and the
 -- round trip between them.
 
-import csv.{parse, parseWith, render, renderWith}
-import list.{last}
+import csv.{parse, parseWith, parseWithLines, render, renderWith}
+import list.{last, zip}
 import math.{floorMod}
-import string.{concat, repeat, take}
+import string.{chars, concat, repeat, take}
 import test.{
   Expectation,
   expectEach,
@@ -155,6 +155,25 @@ prop "parse undoes render, for fields holding delimiters, quotes, CR and LF" (ro
 
 prop "parseWith undoes renderWith for tabs" (rows : List (List (List Int))) =
   parseWith '\t' (renderWith '\t' (tableOf rows)) == Ok (tableOf rows)
+
+-- The line a row starts on, from the rows written before it.
+startLines : List (List String) -> List Int
+startLines rows = go 1 rows
+  where
+    go _ [] = []
+    go line (row :: rest) = line :: go (line + lfCount (render [row])) rest
+
+lfCount : String -> Int
+lfCount text = count (== '\n') (chars text)
+
+prop "parseWithLines numbers each row by the line it starts on" (rows : List (List (List Int))) =
+  let table = tableOf rows
+  parseWithLines ',' (render table) == Ok (zip (startLines table) table)
+
+test "parseWithLines keeps the number of an empty line and counts CRLF once" =
+  expectEqual
+    (Ok [(1, ["a"]), (2, []), (3, ["b", "c\r\nd"]), (5, ["e"])])
+    (parseWithLines ',' "a\r\n\r\nb,\"c\r\nd\"\r\ne")
 
 test "the round trip holds on the awkward rows named outright" =
   let rows = [[], [""], ["", ""], ["\""], ["a,\"b\"\r\nc"], ["\n"], []]

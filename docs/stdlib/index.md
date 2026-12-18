@@ -454,6 +454,7 @@ Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as 
 
 - [`parse`](csv.md#parse): `String -> Result String (List (List String))`
 - [`parseWith`](csv.md#parsewith): `Char -> String -> Result String (List (List String))`
+- [`parseWithLines`](csv.md#parsewithlines): `Char -> String -> Result String (List (Int, List String))`
 - [`render`](csv.md#render): `List (List String) -> String`
 - [`renderWith`](csv.md#renderwith): `Char -> List (List String) -> String`
 

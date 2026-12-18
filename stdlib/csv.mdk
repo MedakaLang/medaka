@@ -50,11 +50,43 @@ parse = parseWith ','
    Ok [["a", "b"], ["x\ty", "z"]] -}
 export
 parseWith : Char -> String -> Result String (List (List String))
-parseWith d text
+parseWith d text = map (map snd) (rowsAt d text)
+
+{- | Reads delimiter-separated text as `parseWith` does, pairing each row with
+   the 1-based line it starts on, so a later check can name where a row is.
+   A quoted field that holds line breaks moves the rows after it further
+   down, and an empty line keeps its number.
+
+   > parseWithLines ',' "a,b\n\"x\ny\",z\n\nc\n"
+   Ok [(1, ["a", "b"]), (2, ["x\ny", "z"]), (4, []), (5, ["c"])] -}
+export
+parseWithLines : Char -> String -> Result String (List (Int, List String))
+parseWithLines d text = map (numberRows text) (rowsAt d text)
+
+rowsAt : Char -> String -> Result String (List (Int, List String))
+rowsAt d text
   | d == '"' = Err "delimiter cannot be a double quote"
   | d == '\n' = Err "delimiter cannot be a line feed"
   | d == '\r' = Err "delimiter cannot be a carriage return"
   | otherwise = readRows (fromChar d) text
+
+-- Each row's starting byte offset turned into its line: the offsets rise, so
+-- one count of LFs carried from row to row covers the text once.
+numberRows : String -> List (Int, List String) -> List (Int, List String)
+numberRows text rows = go 0 1 rows
+  where
+    go _ _ [] = []
+    go from line ((at, fs) :: rest) =
+      let here = line + lfsBetween text from at
+      (here, fs) :: go at here rest
+
+-- The number of LFs in the bytes of `text` from `from` up to `to`.
+lfsBetween : String -> Int -> Int -> Int
+lfsBetween text from to = count from 0
+  where
+    count i k =
+      let j = stringFindBytesFrom "\n" text i
+      if j < 0 || j >= to then k else count (j + 1) (k + 1)
 
 -- What reading one row gives: its fields in order, the offset where the next
 -- row starts and the two search answers to carry on with (see `readRows`), or
@@ -88,7 +120,7 @@ data RowRead = RowDone (List String) Int Int Int | RowOpen Int
 -- The line number an error reports is not tracked while reading: only the last
 -- quote that opened can be unterminated, and its line is one more than the
 -- number of LFs before it, which `lineOf` counts.
-readRows : String -> String -> Result String (List (List String))
+readRows : String -> String -> Result String (List (Int, List String))
 readRows dl text = map reverse (rowsFrom 0 (0 - 1) (0 - 1) [])
   where
     n = stringByteLength text
@@ -107,11 +139,11 @@ readRows dl text = map reverse (rowsFrom 0 (0 - 1) (0 - 1) [])
       | otherwise =
         let c = codeAt pos
         if c == 10 then
-          rowsFrom (pos + 1) dlAt lfAt ([] :: rows)
+          rowsFrom (pos + 1) dlAt lfAt ((pos, []) :: rows)
         else if c == 13 && (pos + 1 >= n || codeAt (pos + 1) == 10) then
-          rowsFrom (min n (pos + 2)) dlAt lfAt ([] :: rows)
+          rowsFrom (min n (pos + 2)) dlAt lfAt ((pos, []) :: rows)
         else match readRow pos [] dlAt lfAt
-          RowDone fs next d l => rowsFrom next d l (fs :: rows)
+          RowDone fs next d l => rowsFrom next d l ((pos, fs) :: rows)
           RowOpen at => Err "line \{lineOf at}: unterminated quoted field"
     readRow pos fs dlAt lfAt
       | pos >= n = RowDone (reverse ("" :: fs)) n dlAt lfAt
