@@ -829,11 +829,13 @@ coreScopeIn memo scopes fallback = match !memo
     memo := Some scope
     scope
 
--- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
+-- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.  The scope is
+-- looked up once per [mid], so a caller that applies [mid] alone and keeps the
+-- function pays one module lookup for all the names it asks about.
 scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass
-scopeClassFrom scopes mid n = match omLookup mid scopes
-  Some scope => scopeClassOf (bareBinding scope n)
-  None => ScopeOther
+scopeClassFrom scopes mid = match omLookup mid scopes
+  Some scope => n => scopeClassOf (bareBinding scope n)
+  None => _ => ScopeOther
 
 -- What module [mid]'s scope binds alias key [k] to: a member alias's local is a
 -- bare name (rung 3), and a dotted spelling is answered by the surfaces of the
@@ -891,12 +893,13 @@ scopeClassOf (Some (Bound _ _)) = ScopeValue
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's
--- mark sets exist.
+-- mark sets exist.  Applied to [mid] alone, it looks the scope up once
+-- (`scopeClassFrom`).
 export
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
-scopeClassIn gctx mid n = match gctx.markSetsRef.value
-  Some ms => ms.msScopeClass mid n
-  None => ScopeOther
+scopeClassIn gctx mid = match gctx.markSetsRef.value
+  Some ms => ms.msScopeClass mid
+  None => _ => ScopeOther
 
 -- Dictionary parameters belong to definitions in this module. An alias is a
 -- spelling at a call site and cannot contribute a parameter to another definition.
@@ -1155,7 +1158,8 @@ methodMarkCtx gctx ms mid prog
     -- reached; a name the scope binds is decided by its binding in
     -- `ladderMarkCtx`.
     let nameable = nameableIfaceMethodSet gctx mid prog
-    let keep n = match ms.msScopeClass mid n
+    let classOf = ms.msScopeClass mid
+    let keep n = match classOf n
       ScopeOther => omHasKey n nameable
       _ => True
     let aliasRows = aliasMethodSpellings gctx mid prog
