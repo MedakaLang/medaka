@@ -496,17 +496,17 @@ A left fold whose step also receives each element's index.
 80
 ```
 
-### `forEachWithIndex`
+### `eachWithIndex`
 
 ```
-forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
-forEachWithIndex f arr
+eachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit
+eachWithIndex f arr
 ```
 
 Runs `f` on each index and element in order, for its effect.
 
 ```medaka
-> let acc = Ref [] in let _ = forEachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+> let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
 [(2, 9), (1, 8), (0, 7)]
 ```
 

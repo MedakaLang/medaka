@@ -203,8 +203,8 @@ test "equal vectors of different capacity hash equally" =
 
 test "a HashMap keyed by vectors finds an equal vector built another way" =
   let m = HM.new ()
-  HM.setInPlace (V.fromList [1, 2, 3]) "x" m
-  HM.setInPlace (V.fromList [3, 2, 1]) "y" m
+  HM.insertInPlace (V.fromList [1, 2, 3]) "x" m
+  HM.insertInPlace (V.fromList [3, 2, 1]) "y" m
   let probe = V.fromList [1]
   V.pushInPlace 2 probe
   V.pushInPlace 3 probe

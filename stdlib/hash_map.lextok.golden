@@ -198,7 +198,7 @@ RPAREN
 IDENT "m"
 EQUAL
 INDENT
-IDENT "setInPlace"
+IDENT "insertInPlace"
 IDENT "k"
 IDENT "v"
 IDENT "m"
@@ -591,7 +591,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "setInPlace"
+IDENT "insertInPlace"
 COLON
 LPAREN
 UPPER "Eq"
@@ -611,7 +611,7 @@ IDENT "v"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "setInPlace"
+IDENT "insertInPlace"
 IDENT "key"
 IDENT "val"
 LPAREN
@@ -1199,7 +1199,7 @@ INDENT
 UPPER "Some"
 IDENT "old"
 FAT_ARROW
-IDENT "setInPlace"
+IDENT "insertInPlace"
 IDENT "key"
 LPAREN
 IDENT "f"
@@ -1210,7 +1210,7 @@ IDENT "m"
 NEWLINE
 UPPER "None"
 FAT_ARROW
-IDENT "setInPlace"
+IDENT "insertInPlace"
 IDENT "key"
 IDENT "val"
 IDENT "m"
@@ -1256,7 +1256,7 @@ INDENT
 UPPER "Some"
 IDENT "old"
 FAT_ARROW
-IDENT "setInPlace"
+IDENT "insertInPlace"
 IDENT "key"
 LPAREN
 IDENT "f"

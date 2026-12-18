@@ -80,7 +80,7 @@ Operations on `Array a`.
 - [`findIndex`](array.md#findindex): `(a -> <e> Bool) -> Array a -> <e> Option Int`
 - [`partitionPoint`](array.md#partitionpoint): `(a -> <e> Bool) -> Array a -> <e> Int`
 - [`foldWithIndex`](array.md#foldwithindex): `(b -> Int -> a -> <e> b) -> b -> Array a -> <e> b`
-- [`forEachWithIndex`](array.md#foreachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
+- [`eachWithIndex`](array.md#eachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
 - [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
 
 ## [`async`](async.md)
@@ -224,7 +224,7 @@ An immutable string of bytes.
 - [`startsWith`](bytes.md#startswith): `Bytes -> Bytes -> Bool`
 - [`endsWith`](bytes.md#endswith): `Bytes -> Bytes -> Bool`
 - [`fold`](bytes.md#fold): `(b -> U8 -> <e> b) -> b -> Bytes -> <e> b`
-- [`forEach`](bytes.md#foreach): `(U8 -> <e> Unit) -> Bytes -> <e> Unit`
+- [`each`](bytes.md#each): `(U8 -> <e> Unit) -> Bytes -> <e> Unit`
 - [`any`](bytes.md#any): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`all`](bytes.md#all): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`map`](bytes.md#map): `(U8 -> <e> U8) -> Bytes -> <e> Bytes`
@@ -583,7 +583,7 @@ A mutable hash table from keys to values.
 - [`get`](hash_map.md#get): `(Eq k, Hashable k) => k -> HashMap k v -> Option v`
 - [`has`](hash_map.md#has): `(Eq k, Hashable k) => k -> HashMap k v -> Bool`
 - [`getOr`](hash_map.md#getor): `(Eq k, Hashable k) => v -> k -> HashMap k v -> v`
-- [`setInPlace`](hash_map.md#setinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
+- [`insertInPlace`](hash_map.md#insertinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
 - [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit`
 - [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit`
 - [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`

@@ -6,7 +6,7 @@ import frontend.ast.{
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import hash_map.{HashMap, has, new, setInPlace}
+import hash_map.{HashMap, has, new, insertInPlace}
 import tools.lint_core.{
   Category(..),
   Ctx(..),
@@ -85,7 +85,7 @@ firstUnsigned : HashMap String Unit ->
 firstUnsigned signed seen (n, loc)
   | has n seen = []
   | otherwise =
-    setInPlace n () seen
+    insertInPlace n () seen
     if missingSigPair signed (n, loc) then [missingSigFinding (n, loc)] else []
 
 topSigNameL : Decl -> List String
