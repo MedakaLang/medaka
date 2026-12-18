@@ -1,0 +1,253 @@
+-- compiler/tools/test_groups.mdk — the group probes of one `medaka test` walk.
+--
+-- A walk hands every file to a child process (`test_cmd.testFilesGo`).  Before
+-- it does, it plans which of its files can share a compiled probe
+-- (`tools/probe_group.mdk`), builds each group in a process of its own, and
+-- names the result to the children in their environment.  A child decides for
+-- itself whether the offer for its file holds, so nothing planned here can
+-- change what a file reports: a file this module leaves out, or a group that
+-- does not build, costs the time the group would have saved.
+--
+-- ── which files share a probe ──────────────────────────────────────────────
+-- A member is a file whose only compiled arm is its batch of `test "…"`
+-- declarations: it parses, declares a test, and has no doctest and no
+-- property, each of which builds a probe of another shape.  Members of one
+-- group have one home directory (`entryDirOf`), so one set of search roots
+-- and one package graph serve them all, as `groupBuildArgs` assumes.
+
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
+import support.path.{joinPath, canonicalOrSelf}
+import support.util.{envOr, joinNl, listLen}
+import list.{indexed, reverse, splitAt, zip}
+import string.{toInt}
+import fs.{mkdirAll}
+import frontend.ast.{Expr}
+import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.package_graph.{entryDirOf}
+import tools.doctest.{Engine(..)}
+import tools.target_parse.{parseTargetResult, targetExamples}
+import tools.test_runner.{collectTests, hasTests}
+import tools.prop_runner.{hasProps}
+import tools.native_test_decls.{groupMemberSource, testProbePrefixes}
+import tools.probe_group.{
+  Group(..), GroupMember(..), groupBuildArgs, offersEnv, offersText, writeGroup
+}
+import tools.probe_transcript.{freshProbeNonce, mintNonce}
+
+-- A walk's groups: the scratch directory that holds them, and the assignment
+-- that names its offer file to a child.
+public export data GroupWalk = GroupWalk { gwDir : String, gwEnv : List String }
+
+-- The `env` assignments a child of the walk is started with.
+export
+groupWalkEnv : Option GroupWalk -> List String
+groupWalkEnv (Some walk) = walk.gwEnv
+groupWalkEnv None = []
+
+-- Remove what the walk built, once its last child has ended.
+export
+closeGroupWalk : Option GroupWalk -> <IO> Unit
+closeGroupWalk (Some walk) = cleanupTempDir walk.gwDir
+closeGroupWalk None = ()
+
+-- The most files one group holds.  A group compiles its members' shared
+-- closure once, so a larger group does less work in all, and holds more of it
+-- in one process.
+defaultGroupSize : Int
+defaultGroupSize = 16
+
+-- `MEDAKA_TEST_GROUP_SIZE`, when it is a number: under 2 turns grouping off.
+groupSize : Unit -> <IO> Int
+groupSize _ = match toInt (envOr "MEDAKA_TEST_GROUP_SIZE" "")
+  Some n => n
+  None => defaultGroupSize
+
+-- With `MEDAKA_TEST_GROUP_NOTES` set, a group that did not build says so.
+notesWanted : Unit -> <IO> Bool
+notesWanted _ = envOr "MEDAKA_TEST_GROUP_NOTES" "" /= ""
+
+-- Plan and build the groups of a walk over [files], whose children are run as
+-- [medaka] with [engines] and [filterOpt], at most [jobs] at once.  `None`
+-- when the walk shares nothing: a selection of tests or an engine other than
+-- the native one alone, fewer than two members in every directory, or no
+-- scratch directory.
+export
+openGroupWalk : String ->
+  List Engine ->
+  Option String ->
+  String ->
+  Int ->
+  List String ->
+  <IO> Option GroupWalk
+openGroupWalk medaka [EngNative] None stdlibDir jobs files =
+  let size = groupSize ()
+  if size < 2 then
+    None
+  else match groupedMembers size (filterMap (candidateOf stdlibDir) files)
+    [] => None
+    planned => match makeTempDir ()
+      Err _ => None
+      Ok dir =>
+        let groups = filterMap (writtenGroup dir) (indexed planned)
+        buildGroups medaka jobs groups
+        let offers = joinPath dir "offers"
+        match writeFile offers (offersText groups)
+          Err _ =>
+            cleanupTempDir dir
+            None
+          Ok _ => Some GroupWalk {
+            gwDir = dir,
+            gwEnv = ["\{offersEnv}=\{offers}"],
+          }
+openGroupWalk _ _ _ _ _ _ = None
+
+-- ── planning ───────────────────────────────────────────────────────────────
+
+-- A file that can be a member: its home directory, its real path, the path the
+-- walk was given, its source and its tests.
+data Candidate = Candidate {
+  cdHome : String,
+  cdReal : String,
+  cdTarget : String,
+  cdSource : String,
+  cdTests : List (String, Int, Expr),
+}
+
+-- [file] as a candidate.  The tests are the raw parse's, the ones the child's
+-- own probe is written from.
+candidateOf : String -> String -> <IO> Option Candidate
+candidateOf stdlibDir file = match readFile file
+  Err _ => None
+  Ok tsrc => match parseTargetResult tsrc
+    Err _ => None
+    Ok decls =>
+      if hasTests decls && not (hasProps decls) && noExamples tsrc then
+        Some Candidate {
+          cdHome = canonicalOrSelf (entryDirOf stdlibDir file),
+          cdReal = canonicalOrSelf file,
+          cdTarget = file,
+          cdSource = tsrc,
+          cdTests = collectTests decls,
+        }
+      else
+        None
+
+noExamples : String -> Bool
+noExamples tsrc = match targetExamples tsrc
+  [] => True
+  _ => False
+
+-- The members of each group: the candidates of one home, in the walk's order
+-- and each file once, in parts of at most [size].  A part of one file shares
+-- nothing and is left out.
+groupedMembers : Int -> List Candidate -> List (List Candidate)
+groupedMembers size candidates =
+  filter
+    (part => listLen part >= 2)
+    (flatMap (evenParts size) (byHome candidates))
+
+-- [xs] in the fewest parts of at most [size], no part more than one longer
+-- than another.
+evenParts : Int -> List a -> List (List a)
+evenParts size xs =
+  let n = listLen xs
+  let parts = (n + size - 1) / size
+  if parts <= 1 then [xs] else partsOf (n / parts) (n % parts) xs
+
+-- [xs] in parts of [base], the first [longer] of them one more.
+partsOf : Int -> Int -> List a -> List (List a)
+partsOf _ _ [] = []
+partsOf base longer xs =
+  let (part, rest) = splitAt (if longer > 0 then base + 1 else base) xs
+  part :: partsOf base (longer - 1) rest
+
+data Homes = Homes {
+  hmOrder : List String,
+  hmMembers : OrdMap (List Candidate),
+  hmSeen : OrdMap Unit,
+}
+
+byHome : List Candidate -> List (List Candidate)
+byHome candidates =
+  let homes = fold placed (Homes [] omEmpty omEmpty) candidates
+  filterMap
+    (home => map reverse (omLookup home homes.hmMembers))
+    (reverse homes.hmOrder)
+
+placed : Homes -> Candidate -> Homes
+placed homes c
+  | omHasKey c.cdReal homes.hmSeen = homes
+  | otherwise =
+    let seen = omInsert c.cdReal () homes.hmSeen
+    match omLookup c.cdHome homes.hmMembers
+      Some held =>
+        Homes homes.hmOrder (omInsert c.cdHome (c :: held) homes.hmMembers) seen
+      None =>
+        Homes
+          (c.cdHome :: homes.hmOrder)
+          (omInsert c.cdHome [c] homes.hmMembers)
+          seen
+
+-- ── writing and building ───────────────────────────────────────────────────
+
+-- Group [number] of the walk, written under [dir]; `None` when it could not be
+-- written, which leaves its files to build alone.  One nonce serves every
+-- member, so it is drawn against all of their sources.
+writtenGroup : String -> (Int, List Candidate) -> <IO> Option Group
+writtenGroup dir (number, candidates) =
+  let groupDir = joinPath dir "g\{intToString number}"
+  match mkdirAll groupDir
+    Err _ => None
+    Ok _ =>
+      let nonce =
+        freshProbeNonce
+          (mintNonce ())
+          testProbePrefixes
+          (joinNl (map (c => c.cdSource) candidates))
+      let group = Group {
+        ggDir = canonicalOrSelf groupDir,
+        ggNonce = nonce,
+        ggMembers = map (memberOf nonce) (indexed candidates),
+      }
+      match writeGroup group
+        Ok _ => Some group
+        Err _ => None
+
+memberOf : String -> (Int, Candidate) -> GroupMember
+memberOf nonce (number, c) = GroupMember {
+  gmNumber = number,
+  gmTarget = c.cdTarget,
+  gmSource = groupMemberSource nonce number c.cdSource c.cdTests,
+}
+
+-- Build [groups], each in a process of its own.  A build that fails leaves no
+-- marker in its directory, which is all a child reads; its report is printed
+-- only when notes are wanted.
+buildGroups : String -> Int -> List Group -> <IO> Unit
+buildGroups _ _ [] = ()
+buildGroups medaka jobs groups =
+  let markers =
+    if listLen groups > 1 && envOr "GC_MARKERS" "" == "" then
+      ["GC_MARKERS=1"]
+    else
+      []
+  let results =
+    runCommandBatch
+      "env"
+      (max 1 jobs)
+      (map (g => markers ++ [medaka, "test"] ++ groupBuildArgs g) groups)
+  if notesWanted () then each buildNote (zip groups results)
+
+buildNote : (Group, Result String (Int, String, String)) -> <IO> Unit
+buildNote (_, Ok (0, _, _)) = ()
+buildNote (group, Ok (_, _, err)) =
+  ePutStrLn
+    "medaka test: note: no shared probe for \{groupNamed group}; each file builds its own\n\{err}"
+buildNote (group, Err e) =
+  ePutStrLn "medaka test: note: no shared probe for \{groupNamed group}: \{e}"
+
+groupNamed : Group -> String
+groupNamed group = match group.ggMembers
+  first :: _ =>
+    "the \{intToString (listLen group.ggMembers)} files grouped with \{first.gmTarget}"
+  [] => "an empty group"

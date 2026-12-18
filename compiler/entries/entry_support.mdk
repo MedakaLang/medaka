@@ -1,5 +1,5 @@
 import frontend.source_sites as SourceSites
-import support.ordmap.{omKeys}
+import support.ordmap.{OrdMap, omEmpty, omKeys, omLookup, omSize}
 import types.program_facts.{withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
@@ -90,7 +90,7 @@ import types.typecheck.{
   elaborateModulesWithReport,
   elaborateModulesKeyed,
 }
-import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf}
+import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf, hostTextAt}
 import support.stage_count.{stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
@@ -112,6 +112,9 @@ import driver.diagnostics.{
   internalFrontWalk,
   siblingPairsOf,
   siblingPairsAt,
+  siblingPairsStanding,
+  siblingStandInsEnv,
+  standInRows,
   siblingTargetEnv,
   noStdlibExports,
   residualOrGeneric,
@@ -133,6 +136,7 @@ import driver.loader.{
   manifestSiteRoot,
   modIdToPath,
   scratchOwnership,
+  standInOwnership,
   stdlibOwnership,
   unknownModuleIdOf,
 }
@@ -486,15 +490,23 @@ emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD mo
     else
       None
   let loaded = map dropPathTriple mods
+  let standIns = groupStandIns ()
   let ownership =
-    scratchOwnership
+    standInOwnership
       (dirOf coreP)
-      standsFor
-      loaded
-      (stdlibOwnership entry roots (dirOf coreP) loaded)
+      (standInModules standIns mods)
+      (scratchOwnership
+        (dirOf coreP)
+        standsFor
+        loaded
+        (stdlibOwnership entry roots (dirOf coreP) loaded))
   let sibling = match standsFor
     Some real => siblingPairsAt real roots mods
-    None => siblingPairsOf roots mods
+    None =>
+      if omSize standIns == 0 then
+        siblingPairsOf roots mods
+      else
+        siblingPairsStanding standIns roots mods
   let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
@@ -504,6 +516,39 @@ emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD mo
     askSibling = sibling,
   }
   runEmit ask mods runtimeD coreD modsD
+
+-- The stand-in rows of a group build (`tools/probe_group.mdk`), keyed by a
+-- copy's canonical path; none when the parent named no file (unset, or empty).  A file that is
+-- named and cannot be read as rows refuses the build: a group built without
+-- them would compile every copy as an ordinary module.
+groupStandIns : Unit -> <IO> OrdMap String
+groupStandIns _ = match getEnv siblingStandInsEnv
+  None => omEmpty
+  Some "" => omEmpty
+  Some path => match readFile path
+    Err e =>
+      refuseBuild
+        "error: cannot read the stand-in rows \{path}: \{hostTextAt path e}"
+      omEmpty
+    Ok text => match standInRows text
+      Ok rows => rows
+      Err why =>
+        refuseBuild "error: \{path}: \{why}"
+        omEmpty
+
+-- The modules of [mods] that are copies: each one's id with the file it stands
+-- for.
+standInModules : OrdMap String ->
+  List (String, String, List Decl) ->
+  <IO> List (String, String)
+standInModules standIns mods =
+  if omSize standIns == 0 then
+    []
+  else
+    filterMap
+      ((mid, own, _) =>
+        map (real => (mid, real)) (omLookup (canonicalOrSelf own) standIns))
+      mods
 
 -- #1796: `usageModules`' `[root ...]` bracket notation reads as "root args are
 -- optional" — they aren't, the moment the entry graph spans more than one root
