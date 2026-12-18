@@ -1,5 +1,5 @@
 # META
-source_lines=764
+source_lines=765
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for unit tests.
@@ -288,8 +288,9 @@ expectErrContains needle r =
 
 {- | Runs `k` on the `Ok` payload, or fails naming the error.
 
-   The failure message carries `display e`, so a test whose setup step
-   fails says why. The payload needs no `Debug` instance, so this accepts a
+   The failure message carries the error's `display`, so a test whose setup step
+   fails says why. The continuation may perform effects, such as reading a
+   file the setup step wrote. The payload needs no `Debug` instance, so this accepts a
    `Result` whose success type derives nothing, which `expectOk` cannot.
 
    > expectOkThen (n => expectEqual 1 n) (Ok 1 : Result String Int)
@@ -299,10 +300,10 @@ expectErrContains needle r =
    > expectOkThen (n => expectEqual 1 n) (Err (Some 7) : Result (Option Int) Int)
    Fail "expected Ok but got Err (Some 7)" "Ok _" "Err (Some 7)" -}
 export
-expectOkThen : (Debug e, Display e) =>
-  (a -> Expectation) ->
-  Result e a ->
-  Expectation
+expectOkThen : (Debug x, Display x) =>
+  (a -> <e> Expectation) ->
+  Result x a ->
+  <e> Expectation
 expectOkThen k (Ok v) = k v
 expectOkThen _ (Err e) =
   Fail
@@ -814,7 +815,7 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DFunDef false "expectErr" ((PVar "r")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" PWild) () (EApp (EApp (EVar "Pass") (ELit (LString "Err _"))) (EVar "a"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Err but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (ELit (LString "Err _"))) (EVar "a")))))))
 (DTypeSig true "expectErrContains" (TyConstrained ((cstr "Debug" (TyVar "e")) (cstr "Debug" (TyVar "a")) (cstr "Display" (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Expectation")))))
 (DFunDef false "expectErrContains" ((PVar "needle") (PVar "r")) (EBlock (DoLet false false (PVar "want") (EBinOp "++" (EBinOp "++" (ELit (LString "Err containing ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "needle")))) (ELit (LString "")))) (DoLet false false (PVar "a") (EApp (EVar "debug") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Err but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "want")) (EVar "a"))) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EApp (EVar "contains") (EVar "needle")) (EApp (EVar "display") (EVar "e"))) (EApp (EApp (EVar "Pass") (EVar "want")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected the error to contain ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "needle")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "display") (EVar "e"))))) (ELit (LString "")))) (EVar "want")) (EVar "a"))))))))
-(DTypeSig true "expectOkThen" (TyConstrained ((cstr "Debug" (TyVar "e")) (cstr "Display" (TyVar "e"))) (TyFun (TyFun (TyVar "a") (TyCon "Expectation")) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Expectation")))))
+(DTypeSig true "expectOkThen" (TyConstrained ((cstr "Debug" (TyVar "x")) (cstr "Display" (TyVar "x"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "x")) (TyVar "a")) (TyEffect () (Some "e") (TyCon "Expectation"))))))
 (DFunDef false "expectOkThen" ((PVar "k") (PCon "Ok" (PVar "v"))) (EApp (EVar "k") (EVar "v")))
 (DFunDef false "expectOkThen" (PWild (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Ok but got Err ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EVar "display") (EVar "e"))))) (ELit (LString "")))) (ELit (LString "Ok _"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDebugWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString "")))))
 (DTypeSig true "expectSome" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyCon "Expectation"))))
@@ -948,7 +949,7 @@ prop "holds is True for a pass and False for a fail" (n : Int) (m : String) =
 (DFunDef false "expectErr" ((PVar "r")) (EBlock (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" PWild) () (EApp (EApp (EVar "Pass") (ELit (LString "Err _"))) (EVar "a"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Err but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (ELit (LString "Err _"))) (EVar "a")))))))
 (DTypeSig true "expectErrContains" (TyConstrained ((cstr "Debug" (TyVar "e")) (cstr "Debug" (TyVar "a")) (cstr "Display" (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Expectation")))))
 (DFunDef false "expectErrContains" ((PVar "needle") (PVar "r")) (EBlock (DoLet false false (PVar "want") (EBinOp "++" (EBinOp "++" (ELit (LString "Err containing ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "needle")))) (ELit (LString "")))) (DoLet false false (PVar "a") (EApp (EMethodRef "debug") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Err but got ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))) (EVar "want")) (EVar "a"))) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EApp (EVar "contains") (EVar "needle")) (EApp (EMethodRef "display") (EVar "e"))) (EApp (EApp (EVar "Pass") (EVar "want")) (EVar "a")) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected the error to contain ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "needle")))) (ELit (LString " but got "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "display") (EVar "e"))))) (ELit (LString "")))) (EVar "want")) (EVar "a"))))))))
-(DTypeSig true "expectOkThen" (TyConstrained ((cstr "Debug" (TyVar "e")) (cstr "Display" (TyVar "e"))) (TyFun (TyFun (TyVar "a") (TyCon "Expectation")) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyCon "Expectation")))))
+(DTypeSig true "expectOkThen" (TyConstrained ((cstr "Debug" (TyVar "x")) (cstr "Display" (TyVar "x"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "x")) (TyVar "a")) (TyEffect () (Some "e") (TyCon "Expectation"))))))
 (DFunDef false "expectOkThen" ((PVar "k") (PCon "Ok" (PVar "v"))) (EApp (EVar "k") (EVar "v")))
 (DFunDef false "expectOkThen" (PWild (PCon "Err" (PVar "e"))) (EApp (EApp (EApp (EVar "Fail") (EBinOp "++" (EBinOp "++" (ELit (LString "expected Ok but got Err ")) (EApp (EVar "$core.display") (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "display") (EVar "e"))))) (ELit (LString "")))) (ELit (LString "Ok _"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDebugWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString "")))))
 (DTypeSig true "expectSome" (TyConstrained ((cstr "Debug" (TyVar "a"))) (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyCon "Expectation"))))

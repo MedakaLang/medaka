@@ -284,8 +284,9 @@ expectErrContains needle r =
 
 {- | Runs `k` on the `Ok` payload, or fails naming the error.
 
-   The failure message carries `display e`, so a test whose setup step
-   fails says why. The payload needs no `Debug` instance, so this accepts a
+   The failure message carries the error's `display`, so a test whose setup step
+   fails says why. The continuation may perform effects, such as reading a
+   file the setup step wrote. The payload needs no `Debug` instance, so this accepts a
    `Result` whose success type derives nothing, which `expectOk` cannot.
 
    > expectOkThen (n => expectEqual 1 n) (Ok 1 : Result String Int)
@@ -295,10 +296,10 @@ expectErrContains needle r =
    > expectOkThen (n => expectEqual 1 n) (Err (Some 7) : Result (Option Int) Int)
    Fail "expected Ok but got Err (Some 7)" "Ok _" "Err (Some 7)" -}
 export
-expectOkThen : (Debug e, Display e) =>
-  (a -> Expectation) ->
-  Result e a ->
-  Expectation
+expectOkThen : (Debug x, Display x) =>
+  (a -> <e> Expectation) ->
+  Result x a ->
+  <e> Expectation
 expectOkThen k (Ok v) = k v
 expectOkThen _ (Err e) =
   Fail
