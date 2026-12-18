@@ -1,5 +1,5 @@
 # META
-source_lines=845
+source_lines=847
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
@@ -210,9 +210,9 @@ heldOffer backend target tsrc tests = do
   let member = groupMemberSource offer.goNonce offer.goMember tsrc tests
   if offerHolds offer member then Some offer else None
 
--- Whether a group probe holds every `test "…"` of [target] compiled.  The
--- group's build is strict, so a held member typechecks as the target's own
--- probe would.
+-- Whether a group probe holds every `test "…"` of [target] compiled, or the
+-- target alone when [tests] is empty.  The group's build is strict, so a held
+-- member typechecks as the target's own probe would.
 export
 testsHeldByGroup : ProbeBackend ->
   String ->
@@ -520,12 +520,14 @@ probeSource tsrc section =
 -- function of the program arguments in place of `main`, which the group's
 -- dispatcher owns.  The lines above the entry are `probeSource`'s, so a
 -- position in the member is the position it has in the probe built alone.
+-- With no test there is no probe to write: the member is the target alone.
 export
 groupMemberSource : String ->
   Int ->
   String ->
   List (String, Int, Expr) ->
   String
+groupMemberSource _ _ tsrc [] = joinNl (withTarget [] tsrc)
 groupMemberSource nonce member tsrc tests =
   let section = testSection nonce 0 tests
   let arguments = groupArgumentsName nonce
@@ -910,6 +912,7 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "probeSource" (TyFun (TyCon "String") (TyFun (TyCon "Section") (TyCon "String"))))
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "groupMemberSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "String"))))))
+(DFunDef false "groupMemberSource" (PWild PWild (PVar "tsrc") (PList)) (EApp (EVar "joinNl") (EApp (EApp (EVar "withTarget") (EListLit)) (EVar "tsrc"))))
 (DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
 (DTypeSig true "testSection" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "Section")))))
 (DFunDef false "testSection" ((PVar "nonce") (PVar "first") (PVar "tests")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import test as ")) (EApp (EVar "$core.display") (EApp (EVar "expectationAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EBinOp "++" (EApp (EApp (EApp (EVar "testBindings") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "runnerDecls") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests"))))) (fa "secEntry" (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests")))))))
@@ -1051,6 +1054,7 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "probeSource" (TyFun (TyCon "String") (TyFun (TyCon "Section") (TyCon "String"))))
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "groupMemberSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "String"))))))
+(DFunDef false "groupMemberSource" (PWild PWild (PVar "tsrc") (PList)) (EApp (EVar "joinNl") (EApp (EApp (EVar "withTarget") (EListLit)) (EVar "tsrc"))))
 (DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
 (DTypeSig true "testSection" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "Section")))))
 (DFunDef false "testSection" ((PVar "nonce") (PVar "first") (PVar "tests")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import test as ")) (EApp (EVar "$core.display") (EApp (EVar "expectationAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EBinOp "++" (EApp (EApp (EApp (EVar "testBindings") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "runnerDecls") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests"))))) (fa "secEntry" (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests")))))))

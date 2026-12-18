@@ -1325,7 +1325,8 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
 }
 
 -- Whether the walk this process is a child of already compiled [target] with
--- every one of its tests, in a group probe (`tools/probe_group.mdk`).  That
+-- every one of its tests, in a group probe (`tools/probe_group.mdk`); a target
+-- with nothing to run is held the same way, with no test.  That
 -- build is the emitter's strict one over this exact source, so the
 -- typechecker's verdict on the file is in and the gate need not elaborate it
 -- again.  A project profile judges more than the probe's build does, so a
@@ -6396,6 +6397,7 @@ testFilesReport (f :: rest) (r :: results) acc =
       -- before any stderr write for it (or the next file) can occur.
       flushStdout ()
       if code == 0 && not (childDied f code out) then
+        if perfEnabled () then each ePutStrLn (perfRowsOf err)
         WalkOutcome False seenLine True
       else
         let (shownErr, seenNote) = dropSeedLine err
@@ -6409,6 +6411,11 @@ testFilesReport (f :: rest) (r :: results) acc =
         WalkOutcome (not missed) (seenLine || seenNote) (not missed)
   testFilesReport rest results (walkJoin acc one)
 testFilesReport _ _ acc = acc
+
+-- The `MEDAKA_PERF` rows on a child's stderr.  A passing child's stderr is
+-- otherwise not shown, and the rows are what the caller asked to see.
+perfRowsOf : String -> List String
+perfRowsOf err = filter (startsWith "[perf]") (splitNl err)
 
 -- A child matched nothing iff it printed the one notice for its file, closed no
 -- report and exited 1. The notice is the child's only signal, and a file of

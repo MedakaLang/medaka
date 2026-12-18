@@ -1,5 +1,5 @@
 # META
-source_lines=311
+source_lines=318
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -10,7 +10,8 @@ stages=DESUGAR,MARK
 -- project that holds a MEMBER per file (the file's own probe source with its
 -- `main` turned into an exported entry, `native_test_decls.groupMemberSource`)
 -- and a dispatcher whose `main` enters the member its first program argument
--- numbers.
+-- numbers.  A file with nothing to run is a member too: its source alone, with
+-- no entry, which the group's build typechecks in place of the file's own gate.
 --
 -- ── the contract ───────────────────────────────────────────────────────────
 -- A group changes where a file's probe is compiled and nothing about what it
@@ -105,12 +106,13 @@ standInFile = "standins"
 
 -- ── a group ────────────────────────────────────────────────────────────────
 
--- One file of a group: its number, the path the walk was given for it, and its
--- member source.
+-- One file of a group: its number, the path the walk was given for it, its
+-- member source, and whether that source exports an entry (`groupEntryName`).
 public export data GroupMember = GroupMember {
   gmNumber : Int,
   gmTarget : String,
   gmSource : String,
+  gmEntered : Bool,
 }
 
 -- A group to build in the directory [ggDir], which exists and is empty.  Every
@@ -123,7 +125,8 @@ public export data Group = Group {
 
 -- The dispatcher: `main` enters the member its first program argument numbers
 -- with the arguments after it, and does nothing for any other argument, which
--- leaves a transcript no member's reader accepts.
+-- leaves a transcript no member's reader accepts.  A member with no entry is
+-- imported, so that the build loads it, and has no arm.
 export
 dispatcherSource : String -> List GroupMember -> String
 dispatcherSource nonce members =
@@ -131,12 +134,16 @@ dispatcherSource nonce members =
     (["import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"]
       ++ map (importLine nonce) members
       ++ ["", "main =", "  match \{runtimeAlias nonce}.args ()"]
-      ++ map (dispatchArm nonce) members
+      ++ map (dispatchArm nonce) (filter (m => m.gmEntered) members)
       ++ ["    _ => ()", ""])
 
 importLine : String -> GroupMember -> String
 importLine nonce m =
-  "import \{memberModule m.gmNumber (endsWith testFileSuffix m.gmTarget)}.{\{groupEntryName nonce m.gmNumber}}"
+  let name = memberModule m.gmNumber (endsWith testFileSuffix m.gmTarget)
+  if m.gmEntered then
+    "import \{name}.{\{groupEntryName nonce m.gmNumber}}"
+  else
+    "import \{name}"
 
 dispatchArm : String -> GroupMember -> String
 dispatchArm nonce m =
@@ -344,12 +351,12 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "builtMarker" () (ELit (LString "built")))
 (DTypeSig false "standInFile" (TyCon "String"))
 (DFunDef false "standInFile" () (ELit (LString "standins")))
-(DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String"))))) ())
+(DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
 (DTypeSig true "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
-(DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EVar "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
+(DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EVar "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "gmEntered"))) (EVar "members")))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
-(DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget"))))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))))
+(DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget")))) (DoExpr (EIf (EFieldAccess (EVar "m") "gmEntered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))) (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))))
 (DTypeSig false "dispatchArm" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
 (DFunDef false "dispatchArm" ((PVar "nonce") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    \"")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "\" :: rest => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString " rest"))))
 (DTypeSig true "writeGroup" (TyFun (TyCon "Group") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -418,12 +425,12 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "builtMarker" () (ELit (LString "built")))
 (DTypeSig false "standInFile" (TyCon "String"))
 (DFunDef false "standInFile" () (ELit (LString "standins")))
-(DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String"))))) ())
+(DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
 (DTypeSig true "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
-(DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
+(DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "gmEntered"))) (EVar "members")))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
-(DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget"))))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))))
+(DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget")))) (DoExpr (EIf (EFieldAccess (EVar "m") "gmEntered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))) (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))))
 (DTypeSig false "dispatchArm" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
 (DFunDef false "dispatchArm" ((PVar "nonce") (PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    \"")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "\" :: rest => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString " rest"))))
 (DTypeSig true "writeGroup" (TyFun (TyCon "Group") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
