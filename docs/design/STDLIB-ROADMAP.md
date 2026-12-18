@@ -70,7 +70,8 @@ add when a caller appears.
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
-  module; no function returns it yet.
+  module, and `fs`, `temp`, `io.readLines` and `io.writeFilePrivate` return it. The
+  `runtime` primitives, `net`, `file` and `process` do not yet.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -313,7 +314,7 @@ Approved or already filed. No placement question remains; only signatures. State
 | A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, `nowEpochSeconds`, `nowEpochMillis` |
 | A3 | Working directory, symlink read and create, permission read and set, recursive remove, `copyTree` | `MedakaLang/medaka#430` (fs batteries), `MedakaLang/medaka#4635` (fs traversal) | `copyTree` is built. The rest are new externs on three engines; do after A5 so they are born with the typed error |
 | A4 | Instance holes; `Enum` | `MedakaLang/medaka#425` (instance matrix), `MedakaLang/medaka#83` (Enum for ranges) | The instances are **built** and `MedakaLang/medaka#425` is closed. `Enum` is open |
-| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`); no function returns it yet. Every I/O function added before it lands is one more signature to migrate |
+| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`) and `fs` and `temp` return it; the `runtime` primitives, `net`, `file` and `process` do not yet. Every I/O function added before it lands is one more signature to migrate |
 | A6 | The one-call process record: stdin, timeout with a distinct `TimedOut`, inherited or captured output | `MedakaLang/medaka#4626` (process-spawn record) | |
 
 ### Phase B: finish the thin modules
@@ -400,7 +401,8 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 
 Steps 1, 3 and 5 are done, and step 2's first half. What is left, in order: the design
 notes of step 4 (D1 and D2 are written; D2 is ruled), then steps 6 and 7; the second half of step 2
-is under way: the type is built, and the functions that return it are next.
+is under way: the type is built and the `fs` and `temp` functions return it; the
+`runtime` primitives, `net`, `file` and `process` are left.
 
 1. **A1 and A2.** Done. Approved, pure, small, and they cleared the oldest promises.
 2. **A5 in two steps.** First the step Val ruled for before 0.1.0 on
