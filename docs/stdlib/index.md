@@ -322,7 +322,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`repeatThen`](core.md#repeatthen): `Thenable m => Int -> m a -> m (List a)`
 - [`filterThen`](core.md#filterthen): `Thenable m => (a -> <e> m Bool) -> List a -> <e> m (List a)`
 - [`forEach`](core.md#foreach): `Thenable m => (a -> <e> m Unit) -> List a -> <e> m Unit`
-- [`each`](core.md#each): `(a -> <e> Unit) -> List a -> <e> Unit`
+- [`each`](core.md#each): `Foldable t => (a -> <e> Unit) -> t a -> <e> Unit`
 - [`runEach`](core.md#runeach): `Thenable m => List (m a) -> m Unit`
 - [`Alternative`](core.md#alternative): `interface Alternative f`
   - [`noMatch`](core.md#alternative): `Alternative f => f a`

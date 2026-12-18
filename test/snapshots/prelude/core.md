@@ -1,5 +1,5 @@
 # META
-source_lines=2730
+source_lines=2729
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -1388,13 +1388,12 @@ forEach f (x :: xs) = andThen (f x) (_ => forEach f xs)
 {- | Calls a function on each element in order, for its effect.
 
    > each (x => ()) [1, 2, 3]
+   ()
+   > each (x => ()) [|1, 2, 3|]
    () -}
 export
-each : (a -> <e> Unit) -> List a -> <e> Unit
-each _ [] = ()
-each f (x :: xs) =
-  f x
-  each f xs
+each : Foldable t => (a -> <e> Unit) -> t a -> <e> Unit
+each f t = fold (_ x => f x) () t
 
 {- | Runs each action in the list in order, discarding the results.
 
@@ -2845,7 +2844,7 @@ foldThen : Thenable d => (a -> b -> <c> d a) -> a -> List b -> <c> d a
 repeatThen : Thenable a => Int -> a b -> a (List b)
 filterThen : Thenable c => (a -> <b> c Bool) -> List a -> <b> c (List a)
 forEach : Thenable c => (a -> <b> c Unit) -> List a -> <b> c Unit
-each : (a -> <b> Unit) -> List a -> <b> Unit
+each : Foldable c => (a -> <b> Unit) -> c a -> <b> Unit
 runEach : Thenable a => List (a b) -> a Unit
 guard : Alternative a => Bool -> a Unit
 arrayIndexAt : Int -> Array a -> Int -> a

@@ -1,5 +1,5 @@
 # META
-source_lines=2730
+source_lines=2729
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -1387,13 +1387,12 @@ forEach f (x :: xs) = andThen (f x) (_ => forEach f xs)
 {- | Calls a function on each element in order, for its effect.
 
    > each (x => ()) [1, 2, 3]
+   ()
+   > each (x => ()) [|1, 2, 3|]
    () -}
 export
-each : (a -> <e> Unit) -> List a -> <e> Unit
-each _ [] = ()
-each f (x :: xs) =
-  f x
-  each f xs
+each : Foldable t => (a -> <e> Unit) -> t a -> <e> Unit
+each f t = fold (_ x => f x) () t
 
 {- | Runs each action in the list in order, discarding the results.
 
@@ -2959,9 +2958,8 @@ export extern data VmValue
 (DTypeSig true "forEach" (TyConstrained ((cstr "Thenable" (TyVar "m"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyVar "m") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyVar "m") (TyCon "Unit")))))))
 (DFunDef false "forEach" (PWild (PList)) (EApp (EVar "pure") (ELit LUnit)))
 (DFunDef false "forEach" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "andThen") (EApp (EVar "f") (EVar "x"))) (ELam (PWild) (EApp (EApp (EVar "forEach") (EVar "f")) (EVar "xs")))))
-(DTypeSig true "each" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "each" (PWild (PList)) (ELit LUnit))
-(DFunDef false "each" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "each") (EVar "f")) (EVar "xs")))))
+(DTypeSig true "each" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "each" ((PVar "f") (PVar "t")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "x")) (EApp (EVar "f") (EVar "x")))) (ELit LUnit)) (EVar "t")))
 (DTypeSig true "runEach" (TyConstrained ((cstr "Thenable" (TyVar "m"))) (TyFun (TyApp (TyCon "List") (TyApp (TyVar "m") (TyVar "a"))) (TyApp (TyVar "m") (TyCon "Unit")))))
 (DFunDef false "runEach" ((PList)) (EApp (EVar "pure") (ELit LUnit)))
 (DFunDef false "runEach" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "andThen") (EVar "x")) (ELam (PWild) (EApp (EVar "runEach") (EVar "xs")))))
@@ -3447,9 +3445,8 @@ export extern data VmValue
 (DTypeSig true "forEach" (TyConstrained ((cstr "Thenable" (TyVar "m"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyVar "m") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyVar "m") (TyCon "Unit")))))))
 (DFunDef false "forEach" (PWild (PList)) (EApp (EMethodRef "pure") (ELit LUnit)))
 (DFunDef false "forEach" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EMethodRef "andThen") (EApp (EVar "f") (EVar "x"))) (ELam (PWild) (EApp (EApp (EDictApp "forEach") (EVar "f")) (EVar "xs")))))
-(DTypeSig true "each" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "each" (PWild (PList)) (ELit LUnit))
-(DFunDef false "each" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "each") (EVar "f")) (EVar "xs")))))
+(DTypeSig true "each" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "each" ((PVar "f") (PVar "t")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "x")) (EApp (EVar "f") (EVar "x")))) (ELit LUnit)) (EVar "t")))
 (DTypeSig true "runEach" (TyConstrained ((cstr "Thenable" (TyVar "m"))) (TyFun (TyApp (TyCon "List") (TyApp (TyVar "m") (TyVar "a"))) (TyApp (TyVar "m") (TyCon "Unit")))))
 (DFunDef false "runEach" ((PList)) (EApp (EMethodRef "pure") (ELit LUnit)))
 (DFunDef false "runEach" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EMethodRef "andThen") (EVar "x")) (ELam (PWild) (EApp (EDictApp "runEach") (EVar "xs")))))
