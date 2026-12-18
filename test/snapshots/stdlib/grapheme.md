@@ -1,5 +1,5 @@
 # META
-source_lines=299
+source_lines=389
 stages=DESUGAR,MARK
 # SOURCE
 {- | Unicode extended grapheme clusters.
@@ -15,12 +15,15 @@ stages=DESUGAR,MARK
    ASCII directly and otherwise decodes the input into an array of
    codepoints. `fold`, `boundaries`, and `split` each decode the input into
    an array. `count` allocates no list of clusters, while `fold` constructs
-   one string per cluster. -}
+   one string per cluster.
 
-import grapheme_data.{properties}
+   `width` measures the terminal columns a string takes, and `padLeft` and
+   `padRight` pad to a number of columns rather than codepoints. -}
+
+import grapheme_data.{eastAsianWide, properties}
 import array as A
 import seq as Seq
-import string.{toChars}
+import string.{repeat, toChars}
 
 -- ASCII has only three control classes and needs no Unicode table lookup.
 propertyOf : Int -> Int
@@ -116,7 +119,7 @@ foldStarts f initial chars =
         (SegmentState 0 0 0 0)
         (props % 16)
         (props / 16 % 2 == 1)
-        (props / 32)
+        (props / 32 % 4)
     foldStartsFrom f chars size 1 initialState (f 0 initial)
 
 foldStartsFrom : (Int -> a -> <e> a) ->
@@ -144,7 +147,7 @@ foldStartsFrom f chars size i0 state0 acc0 = snd (walk i0 size state0 acc0)
         let props = propertyOf cp
         let property = props % 16
         let pictographic = props / 16 % 2 == 1
-        let incb = props / 32
+        let incb = props / 32 % 4
         let next = advance state property pictographic incb
         let updated =
           if breakBefore state property pictographic incb then f i acc else acc
@@ -162,6 +165,93 @@ count text =
     size - stringCountOccurrences "\r\n" text
   else
     foldStarts (_ n => n + 1) 0 (toChars text)
+
+{- | The number of terminal columns a string takes.
+
+   Each grapheme cluster takes the columns of its first character: two when
+   that character's East Asian Width is Wide or Fullwidth, none for a control
+   character or a cluster that starts with a combining mark, and one
+   otherwise. A cluster holding the emoji variation selector U+FE0F, or a
+   pair of regional indicators (a flag), takes two. Ambiguous characters
+   take one. A tab is a control character, so expand tabs first where
+   they matter.
+
+   > width "abc"
+   3
+   > width "日本"
+   4
+   > width "e\u{0301}"
+   1
+   > width "🇺🇸 ❤\u{FE0F}"
+   5 -}
+export
+width : String -> Int
+width text =
+  if stringByteLength text == stringLength text then
+    asciiWidth (toChars text) 0 0
+  else
+    fold (n part => n + clusterWidth part) 0 text
+
+-- The columns of an ASCII string: one for each character that is not a control.
+asciiWidth : Array Char -> Int -> Int -> Int
+asciiWidth chars i n
+  | i >= arrayLength chars = n
+  | otherwise =
+    let code = charCode chars[i]
+    asciiWidth chars (i + 1) (if code < 32 || code == 127 then n else n + 1)
+
+-- The columns of one grapheme cluster.
+clusterWidth : String -> Int
+clusterWidth part =
+  let chars = toChars part
+  let first = charCode chars[0]
+  let property = propertyOf first % 16
+  if isControl property then
+    0
+  else if isSome (stringIndexOf "\u{FE0F}" part) || eastAsianWide first then
+    2
+  else if property == 5 then
+    min 2 (arrayLength chars)
+  else if property == 4 || property == 13 then
+    0
+  else
+    1
+
+{- | The string padded on the left with `c` until it takes `n` columns.
+
+   The padding character counts at its own width, and no copy is added that
+   would pass `n`. Unchanged when it already takes at least `n` columns.
+
+   > padLeft 6 '.' "日本"
+   "..日本" -}
+export
+padLeft : Int -> Char -> String -> String
+-- Counts columns where `string.padLeft` counts codepoints; the shared name
+-- is how a reader of either finds the other.
+-- lint-disable-next-line rule-stdlib-reimpl
+padLeft n c text = padding n c text ++ text
+
+{- | The string padded on the right with `c` until it takes `n` columns.
+
+   The padding character counts at its own width, and no copy is added that
+   would pass `n`. Unchanged when it already takes at least `n` columns.
+
+   > padRight 6 '.' "日本"
+   "日本.." -}
+export
+padRight : Int -> Char -> String -> String
+-- Counts columns where `string.padRight` counts codepoints; the shared name
+-- is how a reader of either finds the other.
+-- lint-disable-next-line rule-stdlib-reimpl
+padRight n c text = text ++ padding n c text
+
+-- The copies of `c` that bring `text` closest to `n` columns without passing it.
+padding : Int -> Char -> String -> String
+padding n c text =
+  let piece = charToStr c
+  let each = width piece
+  let short = n - width text
+  if each <= 0 || short < each then "" else repeat (short / each) piece
 
 -- List.reverse uses linear evaluator call depth. Building the result from
 -- an array in bounded ranges keeps the same order without that stack limit.
@@ -233,7 +323,7 @@ nextBreak text start =
       (SegmentState 0 0 0 0)
       (props % 16)
       (props / 16 % 2 == 1)
-      (props / 32)
+      (props / 32 % 4)
   scanWindows text (start + packed % 8) size initial 16
 
 scanWindows : String -> Int -> Int -> SegmentState -> Int -> Int
@@ -274,7 +364,7 @@ scanCluster text start end initial = walk start end initial
         let props = propertyOf (packed / 8)
         let property = props % 16
         let pictographic = props / 16 % 2 == 1
-        let incb = props / 32
+        let incb = props / 32 % 4
         if breakBefore state property pictographic incb then
           (offset, state, True)
         else
@@ -303,10 +393,10 @@ lazySplit text = Seq.unfold step 0
         Some (stringSliceBytes start end text, end)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("grapheme_data") ((mem "properties" false))))
+(DUse false (UseGroup ("grapheme_data") ((mem "eastAsianWide" false) (mem "properties" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("seq") "Seq"))
-(DUse false (UseGroup ("string") ((mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "repeat" false) (mem "toChars" false))))
 (DTypeSig false "propertyOf" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "propertyOf" ((PVar "code")) (EIf (EBinOp ">=" (EVar "code") (ELit (LInt 128))) (EApp (EVar "properties") (EVar "code")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 13))) (ELit (LInt 1)) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 10))) (ELit (LInt 2)) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (ELit (LInt 3)) (ELit (LInt 0)))))))
 (DData Private "SegmentState" () ((variant "SegmentState" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -323,11 +413,23 @@ lazySplit text = Seq.unfold step 0
 (DTypeSig false "advance" (TyFun (TyCon "SegmentState") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "SegmentState"))))))
 (DFunDef false "advance" ((PCon "SegmentState" (PVar "left") (PVar "regional") (PVar "emoji") (PVar "conjunct")) (PVar "property") (PVar "pictographic") (PVar "incb")) (EBlock (DoLet false false (PVar "nextRegional") (EIf (EBinOp "/=" (EVar "property") (ELit (LInt 5))) (ELit (LInt 0)) (EIf (EBinOp "==" (EVar "left") (ELit (LInt 5))) (EBinOp "-" (ELit (LInt 1)) (EVar "regional")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "SegmentState") (EVar "property")) (EVar "nextRegional")) (EApp (EApp (EApp (EVar "nextEmoji") (EVar "emoji")) (EVar "property")) (EVar "pictographic"))) (EApp (EApp (EVar "nextConjunct") (EVar "conjunct")) (EVar "incb"))))))
 (DTypeSig false "foldStarts" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyEffect () (Some "e") (TyVar "a"))))))
-(DFunDef false "foldStarts" ((PVar "f") (PVar "initial") (PVar "chars")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "initial") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "initialState") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "/" (EVar "props") (ELit (LInt 32))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldStartsFrom") (EVar "f")) (EVar "chars")) (EVar "size")) (ELit (LInt 1))) (EVar "initialState")) (EApp (EApp (EVar "f") (ELit (LInt 0))) (EVar "initial")))))))))
+(DFunDef false "foldStarts" ((PVar "f") (PVar "initial") (PVar "chars")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "initial") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "initialState") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldStartsFrom") (EVar "f")) (EVar "chars")) (EVar "size")) (ELit (LInt 1))) (EVar "initialState")) (EApp (EApp (EVar "f") (ELit (LInt 0))) (EVar "initial")))))))))
 (DTypeSig false "foldStartsFrom" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))))))))
-(DFunDef false "foldStartsFrom" ((PVar "f") (PVar "chars") (PVar "size") (PVar "i0") (PVar "state0") (PVar "acc0")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "nextState") (PVar "nextAcc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EVar "nextState")) (EVar "nextAcc"))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "state") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (ETuple (EVar "state") (EVar "acc")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "/" (EVar "props") (ELit (LInt 32)))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb"))) (DoLet false false (PVar "updated") (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (EApp (EApp (EVar "f") (EVar "i")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EVar "next")) (EVar "updated")))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EVar "walk") (EVar "i0")) (EVar "size")) (EVar "state0")) (EVar "acc0")))))
+(DFunDef false "foldStartsFrom" ((PVar "f") (PVar "chars") (PVar "size") (PVar "i0") (PVar "state0") (PVar "acc0")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "nextState") (PVar "nextAcc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EVar "nextState")) (EVar "nextAcc"))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "state") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (ETuple (EVar "state") (EVar "acc")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4)))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb"))) (DoLet false false (PVar "updated") (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (EApp (EApp (EVar "f") (EVar "i")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EVar "next")) (EVar "updated")))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EVar "walk") (EVar "i0")) (EVar "size")) (EVar "state0")) (EVar "acc0")))))
 (DTypeSig true "count" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "count" ((PVar "text")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringLength") (EVar "text"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "text")) (EVar "size")) (EBinOp "-" (EVar "size") (EApp (EApp (EVar "stringCountOccurrences") (ELit (LString "\r\n"))) (EVar "text"))) (EApp (EApp (EApp (EVar "foldStarts") (ELam (PWild (PVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EApp (EVar "toChars") (EVar "text")))))))
+(DTypeSig true "width" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "width" ((PVar "text")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "text")) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EApp (EVar "asciiWidth") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "part")) (EBinOp "+" (EVar "n") (EApp (EVar "clusterWidth") (EVar "part"))))) (ELit (LInt 0))) (EVar "text"))))
+(DTypeSig false "asciiWidth" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "asciiWidth" ((PVar "chars") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "code") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoExpr (EApp (EApp (EApp (EVar "asciiWidth") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "clusterWidth" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EVar "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1)))))))))
+(DTypeSig true "padLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padLeft" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text")) (EVar "text")))
+(DTypeSig true "padRight" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padRight" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EVar "text") (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text"))))
+(DTypeSig false "padding" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padding" ((PVar "n") (PVar "c") (PVar "text")) (EBlock (DoLet false false (PVar "piece") (EApp (EVar "charToStr") (EVar "c"))) (DoLet false false (PVar "each") (EApp (EVar "width") (EVar "piece"))) (DoLet false false (PVar "short") (EBinOp "-" (EVar "n") (EApp (EVar "width") (EVar "text")))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "each") (ELit (LInt 0))) (EBinOp "<" (EVar "short") (EVar "each"))) (ELit (LString "")) (EApp (EApp (EVar "repeat") (EBinOp "/" (EVar "short") (EVar "each"))) (EVar "piece"))))))
 (DTypeSig false "reverseStackSafe" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "reverseStackSafe" ((PVar "input")) (ELetGroup ((lgb "values" (clause () (EApp (EVar "arrayFromList") (EVar "input")))) (lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "acc")))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "acc") (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "values")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "walk") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "values"))) (EListLit))))
 (DTypeSig true "boundaries" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -339,19 +441,19 @@ lazySplit text = Seq.unfold step 0
 (DTypeSig true "split" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "split" ((PVar "text")) (EApp (EVar "reverseStackSafe") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "part")) (EBinOp "::" (EVar "part") (EVar "acc")))) (EListLit)) (EVar "text"))))
 (DTypeSig false "nextBreak" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "nextBreak" ((PVar "text") (PVar "start")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringByteLength") (EVar "text"))) (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "start"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "initial") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "/" (EVar "props") (ELit (LInt 32))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanWindows") (EVar "text")) (EBinOp "+" (EVar "start") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "size")) (EVar "initial")) (ELit (LInt 16))))))
+(DFunDef false "nextBreak" ((PVar "text") (PVar "start")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringByteLength") (EVar "text"))) (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "start"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "initial") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanWindows") (EVar "text")) (EBinOp "+" (EVar "start") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "size")) (EVar "initial")) (ELit (LInt 16))))))
 (DTypeSig false "scanWindows" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyFun (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "scanWindows" ((PVar "text") (PVar "offset") (PVar "size") (PVar "state") (PVar "window")) (ELetGroup ((lgb "go" (clause ((PVar "current") (PVar "currentState") (PVar "currentWindow")) (EIf (EBinOp ">=" (EVar "current") (EVar "size")) (EVar "size") (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "size") (EVar "current"))) (DoLet false false (PVar "width") (EApp (EApp (EVar "min") (EVar "currentWindow")) (EVar "remaining"))) (DoLet false false (PTuple (PVar "next") (PVar "nextState") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "scanCluster") (EVar "text")) (EVar "current")) (EBinOp "+" (EVar "current") (EVar "width"))) (EVar "currentState"))) (DoExpr (EIf (EVar "found") (EVar "next") (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "nextState")) (EIf (EBinOp ">=" (EVar "currentWindow") (EBinOp "-" (EVar "remaining") (EVar "currentWindow"))) (EVar "remaining") (EBinOp "*" (EVar "currentWindow") (ELit (LInt 2)))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "offset")) (EVar "state")) (EVar "window"))))
 (DTypeSig false "scanCluster" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyTuple (TyCon "Int") (TyCon "SegmentState") (TyCon "Bool")))))))
-(DFunDef false "scanCluster" ((PVar "text") (PVar "start") (PVar "end") (PVar "initial")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "offset") (PVar "next") (PVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state"))) (DoExpr (EIf (EVar "found") (ETuple (EVar "offset") (EVar "next") (EVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "offset")) (EVar "hi")) (EVar "next")))))))) (lgb "leaf" (clause ((PVar "offset") (PVar "end") (PVar "state")) (EIf (EBinOp ">=" (EVar "offset") (EVar "end")) (ETuple (EVar "offset") (EVar "state") (EVar "False")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "offset"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "/" (EVar "props") (ELit (LInt 32)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (ETuple (EVar "offset") (EVar "state") (EVar "True")) (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "offset") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "end")) (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")))))))))) (EApp (EApp (EApp (EVar "walk") (EVar "start")) (EVar "end")) (EVar "initial"))))
+(DFunDef false "scanCluster" ((PVar "text") (PVar "start") (PVar "end") (PVar "initial")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "offset") (PVar "next") (PVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state"))) (DoExpr (EIf (EVar "found") (ETuple (EVar "offset") (EVar "next") (EVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "offset")) (EVar "hi")) (EVar "next")))))))) (lgb "leaf" (clause ((PVar "offset") (PVar "end") (PVar "state")) (EIf (EBinOp ">=" (EVar "offset") (EVar "end")) (ETuple (EVar "offset") (EVar "state") (EVar "False")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "offset"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (ETuple (EVar "offset") (EVar "state") (EVar "True")) (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "offset") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "end")) (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")))))))))) (EApp (EApp (EApp (EVar "walk") (EVar "start")) (EVar "end")) (EVar "initial"))))
 (DTypeSig true "lazySplit" (TyFun (TyCon "String") (TyApp (TyCon "Seq.Seq") (TyCon "String"))))
 (DFunDef false "lazySplit" ((PVar "text")) (ELetGroup ((lgb "step" (clause ((PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EApp (EVar "stringByteLength") (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EVar "nextBreak") (EVar "text")) (EVar "start"))) (DoExpr (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EVar "text")) (EVar "end"))))))))) (EApp (EApp (EVar "Seq.unfold") (EVar "step")) (ELit (LInt 0)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("grapheme_data") ((mem "properties" false))))
+(DUse false (UseGroup ("grapheme_data") ((mem "eastAsianWide" false) (mem "properties" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("seq") "Seq"))
-(DUse false (UseGroup ("string") ((mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "repeat" false) (mem "toChars" false))))
 (DTypeSig false "propertyOf" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "propertyOf" ((PVar "code")) (EIf (EBinOp ">=" (EVar "code") (ELit (LInt 128))) (EApp (EVar "properties") (EVar "code")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 13))) (ELit (LInt 1)) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 10))) (ELit (LInt 2)) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (ELit (LInt 3)) (ELit (LInt 0)))))))
 (DData Private "SegmentState" () ((variant "SegmentState" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -368,11 +470,23 @@ lazySplit text = Seq.unfold step 0
 (DTypeSig false "advance" (TyFun (TyCon "SegmentState") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "SegmentState"))))))
 (DFunDef false "advance" ((PCon "SegmentState" (PVar "left") (PVar "regional") (PVar "emoji") (PVar "conjunct")) (PVar "property") (PVar "pictographic") (PVar "incb")) (EBlock (DoLet false false (PVar "nextRegional") (EIf (EBinOp "/=" (EVar "property") (ELit (LInt 5))) (ELit (LInt 0)) (EIf (EBinOp "==" (EVar "left") (ELit (LInt 5))) (EBinOp "-" (ELit (LInt 1)) (EVar "regional")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "SegmentState") (EVar "property")) (EVar "nextRegional")) (EApp (EApp (EApp (EVar "nextEmoji") (EVar "emoji")) (EVar "property")) (EVar "pictographic"))) (EApp (EApp (EVar "nextConjunct") (EVar "conjunct")) (EVar "incb"))))))
 (DTypeSig false "foldStarts" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyEffect () (Some "e") (TyVar "a"))))))
-(DFunDef false "foldStarts" ((PVar "f") (PVar "initial") (PVar "chars")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "initial") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "initialState") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "/" (EVar "props") (ELit (LInt 32))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldStartsFrom") (EVar "f")) (EVar "chars")) (EVar "size")) (ELit (LInt 1))) (EVar "initialState")) (EApp (EApp (EVar "f") (ELit (LInt 0))) (EVar "initial")))))))))
+(DFunDef false "foldStarts" ((PVar "f") (PVar "initial") (PVar "chars")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "initial") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "initialState") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldStartsFrom") (EVar "f")) (EVar "chars")) (EVar "size")) (ELit (LInt 1))) (EVar "initialState")) (EApp (EApp (EVar "f") (ELit (LInt 0))) (EVar "initial")))))))))
 (DTypeSig false "foldStartsFrom" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))))))))
-(DFunDef false "foldStartsFrom" ((PVar "f") (PVar "chars") (PVar "size") (PVar "i0") (PVar "state0") (PVar "acc0")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "nextState") (PVar "nextAcc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EVar "nextState")) (EVar "nextAcc"))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "state") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (ETuple (EVar "state") (EVar "acc")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "/" (EVar "props") (ELit (LInt 32)))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb"))) (DoLet false false (PVar "updated") (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (EApp (EApp (EVar "f") (EVar "i")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EVar "next")) (EVar "updated")))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EVar "walk") (EVar "i0")) (EVar "size")) (EVar "state0")) (EVar "acc0")))))
+(DFunDef false "foldStartsFrom" ((PVar "f") (PVar "chars") (PVar "size") (PVar "i0") (PVar "state0") (PVar "acc0")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "nextState") (PVar "nextAcc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EVar "nextState")) (EVar "nextAcc"))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "state") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (ETuple (EVar "state") (EVar "acc")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EVar "cp"))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4)))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb"))) (DoLet false false (PVar "updated") (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (EApp (EApp (EVar "f") (EVar "i")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EVar "next")) (EVar "updated")))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EVar "walk") (EVar "i0")) (EVar "size")) (EVar "state0")) (EVar "acc0")))))
 (DTypeSig true "count" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "count" ((PVar "text")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringLength") (EVar "text"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "text")) (EVar "size")) (EBinOp "-" (EVar "size") (EApp (EApp (EVar "stringCountOccurrences") (ELit (LString "\r\n"))) (EVar "text"))) (EApp (EApp (EApp (EVar "foldStarts") (ELam (PWild (PVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EApp (EVar "toChars") (EVar "text")))))))
+(DTypeSig true "width" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "width" ((PVar "text")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "text")) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EApp (EVar "asciiWidth") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "n") (PVar "part")) (EBinOp "+" (EVar "n") (EApp (EVar "clusterWidth") (EVar "part"))))) (ELit (LInt 0))) (EVar "text"))))
+(DTypeSig false "asciiWidth" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "asciiWidth" ((PVar "chars") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "code") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoExpr (EApp (EApp (EApp (EVar "asciiWidth") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "clusterWidth" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EMethodRef "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1)))))))))
+(DTypeSig true "padLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padLeft" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text")) (EVar "text")))
+(DTypeSig true "padRight" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padRight" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EVar "text") (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text"))))
+(DTypeSig false "padding" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "padding" ((PVar "n") (PVar "c") (PVar "text")) (EBlock (DoLet false false (PVar "piece") (EApp (EVar "charToStr") (EVar "c"))) (DoLet false false (PVar "each") (EApp (EVar "width") (EVar "piece"))) (DoLet false false (PVar "short") (EBinOp "-" (EVar "n") (EApp (EVar "width") (EVar "text")))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "each") (ELit (LInt 0))) (EBinOp "<" (EVar "short") (EVar "each"))) (ELit (LString "")) (EApp (EApp (EVar "repeat") (EBinOp "/" (EVar "short") (EVar "each"))) (EVar "piece"))))))
 (DTypeSig false "reverseStackSafe" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "reverseStackSafe" ((PVar "input")) (ELetGroup ((lgb "values" (clause () (EApp (EVar "arrayFromList") (EVar "input")))) (lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "acc")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "walk") (EVar "middle")) (EVar "hi")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "acc")))))))) (lgb "leaf" (clause ((PVar "i") (PVar "end") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "acc") (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "values")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "walk") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "values"))) (EListLit))))
 (DTypeSig true "boundaries" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -384,10 +498,10 @@ lazySplit text = Seq.unfold step 0
 (DTypeSig true "split" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "split" ((PVar "text")) (EApp (EVar "reverseStackSafe") (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "acc") (PVar "part")) (EBinOp "::" (EVar "part") (EVar "acc")))) (EListLit)) (EVar "text"))))
 (DTypeSig false "nextBreak" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "nextBreak" ((PVar "text") (PVar "start")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringByteLength") (EVar "text"))) (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "start"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "initial") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "/" (EVar "props") (ELit (LInt 32))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanWindows") (EVar "text")) (EBinOp "+" (EVar "start") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "size")) (EVar "initial")) (ELit (LInt 16))))))
+(DFunDef false "nextBreak" ((PVar "text") (PVar "start")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringByteLength") (EVar "text"))) (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "start"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "initial") (EApp (EApp (EApp (EApp (EVar "advance") (EApp (EApp (EApp (EApp (EVar "SegmentState") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "scanWindows") (EVar "text")) (EBinOp "+" (EVar "start") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "size")) (EVar "initial")) (ELit (LInt 16))))))
 (DTypeSig false "scanWindows" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyFun (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "scanWindows" ((PVar "text") (PVar "offset") (PVar "size") (PVar "state") (PVar "window")) (ELetGroup ((lgb "go" (clause ((PVar "current") (PVar "currentState") (PVar "currentWindow")) (EIf (EBinOp ">=" (EVar "current") (EVar "size")) (EVar "size") (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "size") (EVar "current"))) (DoLet false false (PVar "width") (EApp (EApp (EMethodRef "min") (EVar "currentWindow")) (EVar "remaining"))) (DoLet false false (PTuple (PVar "next") (PVar "nextState") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "scanCluster") (EVar "text")) (EVar "current")) (EBinOp "+" (EVar "current") (EVar "width"))) (EVar "currentState"))) (DoExpr (EIf (EVar "found") (EVar "next") (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "nextState")) (EIf (EBinOp ">=" (EVar "currentWindow") (EBinOp "-" (EVar "remaining") (EVar "currentWindow"))) (EVar "remaining") (EBinOp "*" (EVar "currentWindow") (ELit (LInt 2)))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "offset")) (EVar "state")) (EVar "window"))))
 (DTypeSig false "scanCluster" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SegmentState") (TyTuple (TyCon "Int") (TyCon "SegmentState") (TyCon "Bool")))))))
-(DFunDef false "scanCluster" ((PVar "text") (PVar "start") (PVar "end") (PVar "initial")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "offset") (PVar "next") (PVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state"))) (DoExpr (EIf (EVar "found") (ETuple (EVar "offset") (EVar "next") (EVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "offset")) (EVar "hi")) (EVar "next")))))))) (lgb "leaf" (clause ((PVar "offset") (PVar "end") (PVar "state")) (EIf (EBinOp ">=" (EVar "offset") (EVar "end")) (ETuple (EVar "offset") (EVar "state") (EVar "False")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "offset"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "/" (EVar "props") (ELit (LInt 32)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (ETuple (EVar "offset") (EVar "state") (EVar "True")) (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "offset") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "end")) (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")))))))))) (EApp (EApp (EApp (EVar "walk") (EVar "start")) (EVar "end")) (EVar "initial"))))
+(DFunDef false "scanCluster" ((PVar "text") (PVar "start") (PVar "end") (PVar "initial")) (ELetGroup ((lgb "walk" (clause ((PVar "lo") (PVar "hi") (PVar "state")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "lo")) (EVar "hi")) (EVar "state")) (EBlock (DoLet false false (PVar "middle") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "offset") (PVar "next") (PVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "lo")) (EVar "middle")) (EVar "state"))) (DoExpr (EIf (EVar "found") (ETuple (EVar "offset") (EVar "next") (EVar "found")) (EApp (EApp (EApp (EVar "walk") (EVar "offset")) (EVar "hi")) (EVar "next")))))))) (lgb "leaf" (clause ((PVar "offset") (PVar "end") (PVar "state")) (EIf (EBinOp ">=" (EVar "offset") (EVar "end")) (ETuple (EVar "offset") (EVar "state") (EVar "False")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "offset"))) (DoLet false false (PVar "props") (EApp (EVar "propertyOf") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoLet false false (PVar "property") (EBinOp "%" (EVar "props") (ELit (LInt 16)))) (DoLet false false (PVar "pictographic") (EBinOp "==" (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 16))) (ELit (LInt 2))) (ELit (LInt 1)))) (DoLet false false (PVar "incb") (EBinOp "%" (EBinOp "/" (EVar "props") (ELit (LInt 32))) (ELit (LInt 4)))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "breakBefore") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")) (ETuple (EVar "offset") (EVar "state") (EVar "True")) (EApp (EApp (EApp (EVar "leaf") (EBinOp "+" (EVar "offset") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "end")) (EApp (EApp (EApp (EApp (EVar "advance") (EVar "state")) (EVar "property")) (EVar "pictographic")) (EVar "incb")))))))))) (EApp (EApp (EApp (EVar "walk") (EVar "start")) (EVar "end")) (EVar "initial"))))
 (DTypeSig true "lazySplit" (TyFun (TyCon "String") (TyApp (TyCon "Seq.Seq") (TyCon "String"))))
 (DFunDef false "lazySplit" ((PVar "text")) (ELetGroup ((lgb "step" (clause ((PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EApp (EVar "stringByteLength") (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EVar "nextBreak") (EVar "text")) (EVar "start"))) (DoExpr (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EVar "text")) (EVar "end"))))))))) (EApp (EApp (EVar "Seq.unfold") (EVar "step")) (ELit (LInt 0)))))

@@ -552,6 +552,9 @@ Filesystem helpers built on the host file primitives.
 Unicode extended grapheme clusters.
 
 - [`count`](grapheme.md#count): `String -> Int`
+- [`width`](grapheme.md#width): `String -> Int`
+- [`padLeft`](grapheme.md#padleft): `Int -> Char -> String -> String`
+- [`padRight`](grapheme.md#padright): `Int -> Char -> String -> String`
 - [`boundaries`](grapheme.md#boundaries): `String -> List Int`
 - [`fold`](grapheme.md#fold): `(a -> String -> <e> a) -> a -> String -> <e> a`
 - [`split`](grapheme.md#split): `String -> List String`
@@ -565,6 +568,7 @@ Unicode 17.0.0 grapheme break property tables.
 - [`graphemeProperty`](grapheme_data.md#graphemeproperty): `Int -> Int`
 - [`extendedPictographic`](grapheme_data.md#extendedpictographic): `Int -> Bool`
 - [`conjunctProperty`](grapheme_data.md#conjunctproperty): `Int -> Int`
+- [`eastAsianWide`](grapheme_data.md#eastasianwide): `Int -> Bool`
 
 ## [`hash_map`](hash_map.md)
 
@@ -616,10 +620,12 @@ A persistent priority queue, smallest element first.
 
 - [`Heap`](heap.md#heap-1): `data Heap a  -- abstract: the constructors are not exported`
 - [`fromList`](heap.md#fromlist): `Ord a => List a -> Heap a`
-- [`push`](heap.md#push): `Ord a => a -> Heap a -> Heap a`
-- [`pop`](heap.md#pop): `Ord a => Heap a -> Option (a, Heap a)`
+- [`fromListBy`](heap.md#fromlistby): `(a -> a -> Ordering) -> List a -> Heap a`
+- [`emptyBy`](heap.md#emptyby): `(a -> a -> Ordering) -> Heap a`
+- [`push`](heap.md#push): `a -> Heap a -> Heap a`
+- [`pop`](heap.md#pop): `Heap a -> Option (a, Heap a)`
 - [`peek`](heap.md#peek): `Heap a -> Option a`
-- [`merge`](heap.md#merge): `Ord a => Heap a -> Heap a -> Heap a`
+- [`merge`](heap.md#merge): `Heap a -> Heap a -> Heap a`
 - [`size`](heap.md#size): `Heap a -> Int`
 
 ## [`hex`](hex.md)
@@ -900,6 +906,8 @@ Operations on `List a`.
 - [`zip`](list.md#zip): `List a -> List b -> List (a, b)`
 - [`zip3`](list.md#zip3): `List a -> List b -> List c -> List (a, b, c)`
 - [`zipWith`](list.md#zipwith): `(a -> b -> <e> c) -> List a -> List b -> <e> List c`
+- [`zipExact`](list.md#zipexact): `List a -> List b -> Option (List (a, b))`
+- [`zipWithExact`](list.md#zipwithexact): `(a -> b -> <e> c) -> List a -> List b -> <e> Option (List c)`
 - [`zip4`](list.md#zip4): `List a -> List b -> List c -> List d -> List (a, b, c, d)`
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`

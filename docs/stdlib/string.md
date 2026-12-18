@@ -1245,7 +1245,8 @@ padLeft n c s
 
 The string padded on the left with `c` to length `n`.
 
-Unchanged when it is already at least `n` long.
+Unchanged when it is already at least `n` long. The length counts
+codepoints; `grapheme.padLeft` pads to terminal columns instead.
 
 ```medaka
 > padLeft 5 '.' "ab"
@@ -1261,7 +1262,8 @@ padRight n c s
 
 The string padded on the right with `c` to length `n`.
 
-Unchanged when it is already at least `n` long.
+Unchanged when it is already at least `n` long. The length counts
+codepoints; `grapheme.padRight` pads to terminal columns instead.
 
 ```medaka
 > padRight 5 '.' "ab"

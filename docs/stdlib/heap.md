@@ -11,7 +11,9 @@ out in an unspecified order.
 
 A heap is a value: every operation returns a new heap and leaves its
 argument alone, so popping an old version again gives the same answer.
-A largest-first queue is a `Heap (Down a)`, with `list.Down`.
+A largest-first queue is a `Heap (Down a)`, with `list.Down`. To order by
+a comparison chosen at run time, build the heap with `fromListBy` or
+`emptyBy`; `push` and `pop` keep the order the heap was built with.
 `empty` and `append` come from `Monoid` and `Semigroup`: the empty heap
 and `merge`.
 
@@ -39,10 +41,41 @@ A heap holding the elements of a list, in `O(n)`.
 [1, 2, 3]
 ```
 
+## `fromListBy`
+
+```
+fromListBy : (a -> a -> Ordering) -> List a -> Heap a
+fromListBy cmp xs
+```
+
+A heap holding the elements of a list, smallest first by `cmp`, in `O(n)`.
+
+`cmp` must be a total order. Elements it ranks equal come out in an
+unspecified order.
+
+```medaka
+> toList (fromListBy (a b => compare b a) [3, 1, 2])
+[3, 2, 1]
+```
+
+## `emptyBy`
+
+```
+emptyBy : (a -> a -> Ordering) -> Heap a
+emptyBy cmp
+```
+
+The empty heap ordered by `cmp`, smallest first.
+
+```medaka
+> toList (push "bb" (push "a" (emptyBy (a b => compare (stringLength b) (stringLength a)))))
+["bb", "a"]
+```
+
 ## `push`
 
 ```
-push : Ord a => a -> Heap a -> Heap a
+push : a -> Heap a -> Heap a
 push x _
 ```
 
@@ -56,7 +89,7 @@ Add an element, in `O(log n)`.
 ## `pop`
 
 ```
-pop : Ord a => Heap a -> Option (a, Heap a)
+pop : Heap a -> Option (a, Heap a)
 ```
 
 The smallest element and the heap without it, or `None` when empty, in
@@ -85,10 +118,15 @@ Some 1
 ## `merge`
 
 ```
-merge : Ord a => Heap a -> Heap a -> Heap a
+merge : Heap a -> Heap a -> Heap a
+merge first second
 ```
 
 A heap holding the elements of both, in `O(log n)`.
+
+The result is ordered like the first heap, or like the second when the
+first is empty. When either was built with `fromListBy` or `emptyBy`,
+the second heap's elements are pushed one at a time, in `O(m log n)`.
 
 ```medaka
 > toList (merge (fromList [1, 4]) (fromList [2, 3]))

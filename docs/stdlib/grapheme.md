@@ -15,6 +15,9 @@ codepoints. `fold`, `boundaries`, and `split` each decode the input into
 an array. `count` allocates no list of clusters, while `fold` constructs
 one string per cluster.
 
+`width` measures the terminal columns a string takes, and `padLeft` and
+`padRight` pad to a number of columns rather than codepoints.
+
 ## `count`
 
 ```
@@ -27,6 +30,68 @@ The number of extended grapheme clusters in a string.
 ```medaka
 > count "á🇺🇸"
 2
+```
+
+## `width`
+
+```
+width : String -> Int
+width text
+```
+
+The number of terminal columns a string takes.
+
+Each grapheme cluster takes the columns of its first character: two when
+that character's East Asian Width is Wide or Fullwidth, none for a control
+character or a cluster that starts with a combining mark, and one
+otherwise. A cluster holding the emoji variation selector U+FE0F, or a
+pair of regional indicators (a flag), takes two. Ambiguous characters
+take one. A tab is a control character, so expand tabs first where
+they matter.
+
+```medaka
+> width "abc"
+3
+> width "日本"
+4
+> width "e\u{0301}"
+1
+> width "🇺🇸 ❤\u{FE0F}"
+5
+```
+
+## `padLeft`
+
+```
+padLeft : Int -> Char -> String -> String
+padLeft n c text
+```
+
+The string padded on the left with `c` until it takes `n` columns.
+
+The padding character counts at its own width, and no copy is added that
+would pass `n`. Unchanged when it already takes at least `n` columns.
+
+```medaka
+> padLeft 6 '.' "日本"
+"..日本"
+```
+
+## `padRight`
+
+```
+padRight : Int -> Char -> String -> String
+padRight n c text
+```
+
+The string padded on the right with `c` until it takes `n` columns.
+
+The padding character counts at its own width, and no copy is added that
+would pass `n`. Unchanged when it already takes at least `n` columns.
+
+```medaka
+> padRight 6 '.' "日本"
+"日本.."
 ```
 
 ## `boundaries`

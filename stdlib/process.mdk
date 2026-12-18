@@ -340,6 +340,11 @@ export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
 launchPaths _ opts (SpawnFailed Chdir number _) =
   SpawnFailed Chdir number "chdir \{opts.cwd}"
+launchPaths program _ (SpawnFailed ExecImage number "interpreter missing") =
+  SpawnFailed
+    ExecImage
+    number
+    "execve \{program}: the file exists; the interpreter its #! line names was not found"
 launchPaths program _ (SpawnFailed ExecImage number _) =
   SpawnFailed ExecImage number "execve \{program}"
 launchPaths _ _ e = e

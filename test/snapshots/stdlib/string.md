@@ -1,5 +1,5 @@
 # META
-source_lines=2043
+source_lines=2045
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -1461,7 +1461,8 @@ sharedLength a b i0 = go i0
 
 {- | The string padded on the left with `c` to length `n`.
 
-   Unchanged when it is already at least `n` long.
+   Unchanged when it is already at least `n` long. The length counts
+   codepoints; `grapheme.padLeft` pads to terminal columns instead.
 
    > padLeft 5 '.' "ab"
    "...ab" -}
@@ -1475,7 +1476,8 @@ padLeft n c s =
 
 {- | The string padded on the right with `c` to length `n`.
 
-   Unchanged when it is already at least `n` long.
+   Unchanged when it is already at least `n` long. The length counts
+   codepoints; `grapheme.padRight` pads to terminal columns instead.
 
    > padRight 5 '.' "ab"
    "ab..." -}

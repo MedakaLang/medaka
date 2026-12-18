@@ -144,7 +144,7 @@ test "the formatter writes a hidden character of a literal as its escape" = expe
     ),
     (
       "escaped by the author",
-      expectEqual "x = '\\u{200b}'\n" (formatSource "x = '\\u{200B}'\n"),
+      expectEqual "x = '\\u{200B}'\n" (formatSource "x = '\\u{200B}'\n"),
     ),
     (
       "joiner in a string",

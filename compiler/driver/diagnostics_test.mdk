@@ -2292,3 +2292,15 @@ test "a resolve error's suggestion is its help, written once" =
       (fst (resErrorHelpFix typo)),
     expectEqual "unknown module `m`" (resDiagText (UnknownModule "m" None)),
   ]
+
+-- An interface name has no span of its own: the location an UnknownInterface
+-- carries is a neighbour's, so its suggestion is help with no edit.
+test "an unknown interface's suggestion is help and places no fix" =
+  let unknown = UnknownInterface "Show" (Some (Loc "a.mdk" 6 19 6 22))
+  expectAll [
+    expectEqual
+      "unknown interface `Show`\n  help: did you mean `Debug`?"
+      (resDiagText unknown),
+    expectEqual (Some "did you mean `Debug`?") (fst (resErrorHelpFix unknown)),
+    expectTrue (isNone (snd (resErrorHelpFix unknown))),
+  ]

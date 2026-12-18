@@ -55,7 +55,7 @@ the head rather than inventing a sibling:
 | Family | Head |
 |---|---|
 | resolve | ``unbound variable `x` `` · ``unknown type `T` `` · ``unknown constructor `C` `` · ``unknown module `m` `` · ``unknown effect `E` `` · ``module `m` has no export `x` `` · ``duplicate definition of `x` `` |
-| suggestion | the help ``did you mean `y`?`` · a message with no help ``...; add `import list.{x}` `` |
+| suggestion | the help ``did you mean `y`?`` · the help ``add `import list.{x}` `` |
 | types | `type mismatch: A vs B` · `no impl of I for T` · ``the body of `f` requires `C a`, which its signature does not declare; add `C a =>` `` |
 | application | `` `f` takes 1 argument but is applied to 2`` · `` `n` has type Int and is not a function`` |
 | records | ``no field `f` in `R` `` · ``missing field `f` in `R` `` |

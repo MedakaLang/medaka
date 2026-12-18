@@ -83,6 +83,29 @@ test "missing executable is a launch error" =
     Err (StartRejected (SpawnFailed ExecImage _ _)) => expectTrue True
     _ => fail "missing image did not report ExecImage"
 
+-- An executable script whose `#!` line names an interpreter that does not
+-- exist. It is written beside its final name and renamed into place, so a
+-- concurrent run never starts a half-written file.
+missingInterpreterScript : Unit ->
+  <Exec "/bin/sh", Clock> Result ProcessError Unit
+missingInterpreterScript () =
+  map
+    (_ => ())
+    (run
+      "/bin/sh"
+      (sh
+        "p=/tmp/medaka-process-test-missing-interpreter; [ -x $p ] || { printf '#!/medaka-no-such-interpreter\\n' > $p.$$ && chmod +x $p.$$ && mv $p.$$ $p; }"))
+
+test "a script whose interpreter is missing says so" =
+  match missingInterpreterScript ()
+    Err e => fail (display e)
+    Ok () => match start "/tmp/medaka-process-test-missing-interpreter" options
+      Err (StartRejected e) =>
+        expectEqual
+          "could not start the program: running it failed (execve /tmp/medaka-process-test-missing-interpreter: the file exists; the interpreter its #! line names was not found): no such file or directory"
+          (display e)
+      _ => fail "a script with a missing interpreter started"
+
 test "native process retains an owner until stdin closes and exit is reaped" =
   match start "/bin/sh" options
     Err _ => fail "process start failed"

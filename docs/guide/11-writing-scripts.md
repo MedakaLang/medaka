@@ -731,7 +731,7 @@ Make it a function of `()`, `home () = getEnvOr "HOME" "/"`, and call it as `hom
 
 A bare `import fs` binds no names; it only makes the module's instances available.
 Write `import fs as F` and call `F.walkDir`, or `import fs.{walkDir}`. Using a
-module's function without either gives `` unbound variable `walkDir`; add `import fs.{walkDir}` ``.
+module's function without either gives `` unbound variable `walkDir` `` with the help line `` add `import fs.{walkDir}` ``.
 
 Most of what scripts need is not in the prelude. Where the common names live:
 

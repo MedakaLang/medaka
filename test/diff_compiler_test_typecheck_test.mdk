@@ -826,14 +826,16 @@ test "an exempt module's unbound name is refused with `medaka check`'s import re
     (
       "exempt: a stdlib name the module does not import",
       nameErrorOnBoth "\{dir}/hint/exempt.mdk" [
-        "hint/exempt.mdk:4:4: unbound variable `sort`; add `import array.{sort}` or `import list.{sort}`",
+        "hint/exempt.mdk:4:4: unbound variable `sort`",
+        "help: add `import array.{sort}` or `import list.{sort}`",
       ],
     ),
     (
       "accumulator-append: a tracked exempt fixture that never imports `expectEqual`",
       nameErrorOnBoth (underRoot
         "test/lint_rule_fixtures/accumulator-append.mdk") [
-        "unbound variable `expectEqual`; add `import test.{expectEqual}`",
+        "unbound variable `expectEqual`",
+        "help: add `import test.{expectEqual}`",
       ],
     ),
   ])

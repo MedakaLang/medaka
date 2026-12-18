@@ -327,7 +327,10 @@ resErrorDidYouMean : ResError -> Option (String, String)
 resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
+resErrorLocIsNotTheName : ResError -> Bool
 resErrorSexp : ResError -> String
+resErrorText : ResError -> String
+resImportHelp : ResError -> Option String
 resSuggestionAdvice : ResError -> String -> String -> String
 reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
 resolveErrorsReport : List ResError -> (Unit -> String) -> String

@@ -21,10 +21,11 @@ error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:5:8: unbound v
 5 | known = true
   |         ^
   help: did you mean `True`?
-error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:7:23: unknown interface `Show`; did you mean `Debug`?
+error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:7:23: unknown interface `Show`
   |
 7 | shown : Show a => a -> Str
   |                        ^
+  help: did you mean `Debug`?
 error: test/error_quality_fixtures/resolve/foreign_type_names.mdk:7:23: unknown type `Str`
   |
 7 | shown : Show a => a -> Str

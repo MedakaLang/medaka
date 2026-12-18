@@ -74,3 +74,39 @@ test "long input works in the evaluator" =
     ("boundaries", expectEqual 0 firstBoundary),
     ("split", expectEqual "x" firstCluster),
   ]
+
+test "a cluster takes the columns of its first character" = expectEach [
+  ("empty", expectEqual 0 (G.width "")),
+  ("ascii", expectEqual 5 (G.width "hello")),
+  ("a tab is a control", expectEqual 2 (G.width "a\tb")),
+  ("CRLF", expectEqual 0 (G.width "\r\n")),
+  ("wide ideographs", expectEqual 6 (G.width "日本語")),
+  ("fullwidth forms", expectEqual 4 (G.width "\u{FF21}\u{FF22}")),
+  ("halfwidth katakana", expectEqual 2 (G.width "\u{FF71}\u{FF72}")),
+  ("ambiguous is narrow", expectEqual 1 (G.width "\u{00B1}")),
+  ("a combining accent", expectEqual 1 (G.width "e\u{0301}")),
+  ("a lone combining mark", expectEqual 0 (G.width "\u{0301}")),
+  ("a zero width space", expectEqual 0 (G.width "\u{200B}")),
+  ("a Hangul syllable", expectEqual 2 (G.width "\u{D55C}")),
+  ("conjoining jamo", expectEqual 2 (G.width "\u{1100}\u{1161}\u{11A8}")),
+]
+
+test "emoji take two columns when drawn as emoji" = expectEach [
+  ("a ZWJ family", expectEqual 2 (G.width "👩‍👩‍👧‍👦")),
+  ("a skin tone", expectEqual 2 (G.width "👍🏽")),
+  ("a flag", expectEqual 2 (G.width "🇺🇸")),
+  ("a lone regional indicator", expectEqual 1 (G.width "\u{1F1FA}")),
+  ("a text-style heart", expectEqual 1 (G.width "\u{2764}")),
+  ("the heart with VS16", expectEqual 2 (G.width "\u{2764}\u{FE0F}")),
+]
+
+test "padding counts columns, never passing the target" = expectEach [
+  ("left", expectEqual "..日本" (G.padLeft 6 '.' "日本")),
+  ("right", expectEqual "e\u{0301}..." (G.padRight 4 '.' "e\u{0301}")),
+  ("already wide enough", expectEqual "日本語" (G.padRight 4 '.' "日本語")),
+  ("a wide pad stops short", expectEqual "日日a" (G.padLeft 6 '日' "a")),
+  ("a zero-width pad adds nothing", expectEqual "a" (G.padLeft 4 '\u{0301}' "a")),
+]
+
+prop "no cluster takes more than two columns" (s : String) =
+  G.width s >= 0 && G.width s <= 2 * G.count s

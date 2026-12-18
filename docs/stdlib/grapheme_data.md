@@ -16,7 +16,8 @@ properties code
 The encoded Unicode grapheme properties of a codepoint.
 
 Bits 0 through 3 hold Grapheme_Cluster_Break. Bit 4 is set for
-Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break.
+Extended_Pictographic. Bits 5 and 6 hold Indic_Conjunct_Break. Bit 7 is
+set when East_Asian_Width is Wide or Fullwidth.
 
 ## `graphemeProperty`
 
@@ -49,4 +50,13 @@ conjunctProperty code
 The Unicode Indic_Conjunct_Break property as an integer.
 
 None is 0, Consonant is 1, Extend is 2, and Linker is 3.
+
+## `eastAsianWide`
+
+```
+eastAsianWide : Int -> Bool
+eastAsianWide code
+```
+
+Whether the codepoint's East_Asian_Width is Wide or Fullwidth.
 

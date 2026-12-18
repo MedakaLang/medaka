@@ -20,6 +20,18 @@ error: file.mdk:1:16: no impl of Num for String
 there were any. Warnings, such as a non-exhaustive match, are printed but do not
 change the exit code.
 
+Given a directory, `check` checks every `.mdk` file under it; with no argument it
+checks the project around the current directory (the nearest `medaka.toml` above
+it). Each clean file gets its `ok` line, each failing file its errors, and the run
+ends with a total:
+
+```
+$ medaka check
+medaka check: no target given; checking the project at /home/me/proj
+-- /home/me/proj/main.mdk: ok (5 declaration(s) checked, 0 errors)
+-- checked 4 file(s): all ok
+```
+
 ## `fmt`
 
 ```

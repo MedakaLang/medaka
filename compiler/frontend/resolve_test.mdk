@@ -70,7 +70,7 @@ import frontend.resolve.{
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
-  resErrorHelp,
+  resErrorText,
   resErrorLoc,
   resErrorSexp,
   resolveFile,
@@ -213,16 +213,11 @@ test "every ModuleExports export-namespace field has an ns* descriptor, derived 
 -- with no runtime or prelude decls, so only this rule's messages are kept.
 -- A resolve error as `check` prints it: the message, then its help on a line of
 -- its own.
-shown : ResError -> String
-shown e = match resErrorHelp e
-  Some h => "\{ppResError e}\n  help: \{h}"
-  None => ppResError e
-
 orphanMessages : String -> List String
 orphanMessages src =
   let errs = resolveProgram [] [] (parse src)
   map
-    shown
+    resErrorText
     (filterList (e => codeText (resErrorCode e) == "R-ORPHAN-SIGNATURE") errs)
 
 orphanMessage : String -> String
@@ -253,8 +248,8 @@ test "a signature with no binding is an orphan, bare, under an attribute, or exp
 
 test "an unknown type that an imported module exports is answered with the import" =
   expectEqual
-    "unknown type `Date`; add `import model.{Date}`"
-    (ppResError (UnknownTypeExported "Date" ["model"] None))
+    "unknown type `Date`\n  help: add `import model.{Date}`"
+    (resErrorText (UnknownTypeExported "Date" ["model"] None))
 
 test "an import of a name its module declares and does not export says so" =
   expectEqual
@@ -309,7 +304,7 @@ test "a module member named as another language names it is answered with this l
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) foreignMemberGraph)
-      |> map shown
+      |> map resErrorText
       |> sort)
 
 test "a name the library has under another spelling is answered with it and its import" =
@@ -328,7 +323,9 @@ test "a name the library has under another spelling is answered with it and its 
         "unbound variable `isUpper`\n  help: did you mean `upper`?",
         "unbound variable `isOdd`",
       ]
-      (map shown (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
+      (map
+        resErrorText
+        (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
     expectEqual
       (Some ("isAlpha", "isAlphaAscii"))
       (resErrorDidYouMean
@@ -356,7 +353,7 @@ test "the other spelling is found in a module the file already imports" =
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
-      |> map shown)
+      |> map resErrorText)
 
 -- `shapes` exports two types with their constructors; the importer imports
 -- one of its functions and writes the constructors.
@@ -375,19 +372,19 @@ ctorImportErrors : String -> List String
 ctorImportErrors entry =
   resolvedErrors
       (resolveGraph (openWalk catalogDecls scopeCore) (ctorImportGraph entry))
-    |> map ppResError
+    |> map resErrorText
 
 test "a constructor whose type no import names is answered with the import that binds it" = expectAll
   [
     expectEqual
-      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      ["unknown constructor `Circle`\n  help: add `import shapes.{Shape(..)}`"]
       (ctorImportErrors "import shapes.{area}\nmain = area (Circle 1)\n"),
     expectEqual
-      ["unknown constructor `Red`; add `import shapes.{Tint(..)}`"]
+      ["unknown constructor `Red`\n  help: add `import shapes.{Tint(..)}`"]
       (ctorImportErrors
         "import shapes.{area}\nisRed t = match t\n  Red => 1\n  _ => 0\nmain = area\n"),
     expectEqual
-      ["unknown constructor `Circle`; add `import shapes.{Shape(..)}`"]
+      ["unknown constructor `Circle`\n  help: add `import shapes.{Shape(..)}`"]
       (ctorImportErrors "import shapes as S\nmain = S.area (Circle 1)\n"),
     expectEqual
       []
@@ -402,12 +399,12 @@ test "an interface another language names differently is answered with ours" = e
   [
     expectEqual
       [
-        "unknown interface `Show`; did you mean `Debug`?",
-        "unknown interface `Monad`; did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
+        "unknown interface `Show`\n  help: did you mean `Debug`?",
+        "unknown interface `Monad`\n  help: did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)",
         "unknown interface `Speak`",
       ]
       (map
-        (n => ppResError (UnknownInterface n None))
+        (n => resErrorText (UnknownInterface n None))
         ["Show", "Monad", "Speak"]),
     expectEqual [] (filter ((bad, sug) => bad == sug) interfaceAliases),
   ]
@@ -416,14 +413,14 @@ test "a type of a module the file does not import is answered with its import" =
   let exports = [("bytes", ["Bytes"]), ("blob", ["Bytes", "load"])]
   expectEqual
     [
-      "unknown type `Bytes`; add `import blob.{Bytes}` or `import bytes.{Bytes}`",
+      "unknown type `Bytes`\n  help: add `import blob.{Bytes}` or `import bytes.{Bytes}`",
       "unknown type `Byte`\n  help: did you mean `Bytes`?",
       "unknown type `load`",
       "unbound variable `Bytes`",
-      "unknown type `Bytes`; add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
+      "unknown type `Bytes`\n  help: add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
     ]
     (map
-      shown
+      resErrorText
       (withStdlibExports exports [
         UnknownType "Bytes" None (Some "Byte"),
         UnknownType "Byte" None (Some "Bytes"),
@@ -436,12 +433,12 @@ test "a name the imported module does not export names the module that does" =
   let exports = [("process_async", ["cancelWait"]), ("async", ["runAsync"])]
   expectEqual
     [
-      "module `async` has no export `cancelWait`; it is exported by `process_async`: write `import process_async.{cancelWait}`",
+      "module `async` has no export `cancelWait`\n  help: it is exported by `process_async`: write `import process_async.{cancelWait}`",
       "module `async` has no export `nowhere`",
       "module `async` has no export `runAsnc`\n  help: did you mean `runAsync`?",
     ]
     (map
-      shown
+      resErrorText
       (withStdlibExports exports [
         PrivateNameAccess "cancelWait" "async" None None,
         PrivateNameAccess "nowhere" "async" None None,
@@ -488,7 +485,7 @@ memberGuessErrors : String -> List String
 memberGuessErrors entry =
   resolvedErrors
       (resolveGraph (openWalk catalogDecls scopeCore) (memberGuessGraph entry))
-    |> map shown
+    |> map resErrorText
 
 test "a member another language names differently is answered with the module's name for it" = expectAll
   [
@@ -532,7 +529,7 @@ test "a member that is the prelude's under another name is answered without the 
 
 renamedWith : List (String, List String) -> String -> List String
 renamedWith exports name =
-  map shown (withStdlibExports exports [UnboundVariable name None None])
+  map resErrorText (withStdlibExports exports [UnboundVariable name None None])
 
 test "a rename is offered from the modules it is meant in and no other" = expectAll
   [
@@ -563,7 +560,7 @@ test "a rename is offered from the modules it is meant in and no other" = expect
 test "an unbound name that is a library module's id is answered with that module" =
   let exports = [("json_decode", ["list", "int"]), ("list", ["get", "head"])]
   let answer name sug =
-    map shown (withStdlibExports exports [UnboundVariable name None sug])
+    map resErrorText (withStdlibExports exports [UnboundVariable name None sug])
   expectAll [
     expectEqual
       [
@@ -572,7 +569,7 @@ test "an unbound name that is a library module's id is answered with that module
       (answer "list" None),
     expectEqual (answer "list" None) (answer "list" (Some "lst")),
     expectEqual
-      ["unbound variable `int`; add `import json_decode.{int}`"]
+      ["unbound variable `int`\n  help: add `import json_decode.{int}`"]
       (answer "int" None),
   ]
 
@@ -595,7 +592,7 @@ test "an import of a prelude name says the name needs no import" =
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) preludeImportGraph)
-      |> map shown
+      |> map resErrorText
       |> sort)
 
 -- `pairs` has `zip` from `seqs` and declares `bump` without exporting it.  Its
@@ -623,11 +620,11 @@ siblingHintWalk = { openWalk catalogDecls scopeCore |
 test "a sibling's import hint names where its subject has a name from, and the subject for its own" =
   expectEqual
     [
-      "unbound variable `bump`; add `import pairs.{bump}`",
-      "unbound variable `zip`; add `import seqs.{zip}`",
+      "unbound variable `bump`\n  help: add `import pairs.{bump}`",
+      "unbound variable `zip`\n  help: add `import seqs.{zip}`",
     ]
     (resolvedErrors (resolveGraph siblingHintWalk siblingHintGraph)
-      |> map ppResError
+      |> map resErrorText
       |> sort)
 
 test "a misspelled binding is the orphan signature's help" =
@@ -3259,7 +3256,7 @@ test "a Haskell function the prelude names otherwise is answered with its name" 
       "unbound variable `isJust`\n  help: did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
     ]
     (map
-      shown
+      resErrorText
       (resolveProgram
         []
         []
@@ -3276,7 +3273,7 @@ test "an ordering constructor in Rust's spelling names the type it belongs to" =
     [
       "unbound variable `Equal`\n  help: did you mean `Eq`? (Rust's `Ordering::Equal` is the `Ordering` constructor `Eq` in Medaka)",
     ]
-    (map shown (resolveProgram [] [] (parse "f = Equal\n")))
+    (map resErrorText (resolveProgram [] [] (parse "f = Equal\n")))
 
 test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
   expectEqual
@@ -3285,7 +3282,7 @@ test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
       "unknown constructor `GT`\n  help: did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
     ]
     (map
-      shown
+      resErrorText
       (resolveProgram
         []
         []

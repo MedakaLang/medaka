@@ -1,7 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unbound_but_exported_by_import.mdk:3:16: unbound variable `reverse`; add `import list.{reverse}`, `import array.{reverse}` or `import string.{reverse}`
+error: test/error_quality_fixtures/resolve/unbound_but_exported_by_import.mdk:3:16: unbound variable `reverse`
   |
 3 | main = println (reverse [1, 2, 3])
   |                 ^
+  help: add `import list.{reverse}`, `import array.{reverse}` or `import string.{reverse}`
