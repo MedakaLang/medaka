@@ -7,7 +7,7 @@
 import bytes.{Bytes, fromU8Array}
 import mut_bytes as MB
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import string.{contains, split, startsWith, toUpperAscii}
 import lib.cid.{
   Cid,
