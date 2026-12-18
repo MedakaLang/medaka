@@ -1087,7 +1087,7 @@ showFieldParts callName i (v :: vs) =
   showFieldPart callName i v ++ showFieldParts callName (i + 1) vs
 
 -- Nested field args are wrapped through the prelude's `derivedDebugWrap` (for
--- `debug`) or `derivedShowWrap` (for `display`), both in `core.mdk`, so a
+-- `debug`) or `derivedDisplayWrap` (for `display`), both in `core.mdk`, so a
 -- nested constructor application stays parenthesized —
 -- `Branch (Branch (Leaf 1) (Leaf 2)) (Leaf 3)`, not
 -- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the rationale of
@@ -1105,7 +1105,7 @@ wrappedFieldCall callName v =
 
 fieldWrapName : String -> String
 fieldWrapName "debug" = "derivedDebugWrap"
-fieldWrapName _ = "derivedShowWrap"
+fieldWrapName _ = "derivedDisplayWrap"
 
 -- ` f0 = <call> a0, f1 = <call> a1, …` inside the record braces.
 showNamedParts : String -> Int -> List Field -> List String -> List Expr
@@ -1258,11 +1258,11 @@ hashFold acc (v :: vs) =
       (EApp (preludeRef "hash") (EVar v)))
     vs
 
--- Generic: one arm per constructor → RCon name [to_rep a0, …]
+-- Generic: one arm per constructor → RCon name [toRep a0, …]
 deriveGenericData : String -> List Variant -> Decl
 deriveGenericData name variants = derivedImpl "Generic" name [
   ImplMethod
-    "to_rep"
+    "toRep"
     [genPVar derX]
     (EMatch (EVar derX) (map genericArm variants)),
 ]
@@ -1272,27 +1272,27 @@ genericArm (v@(Variant cname payload)) =
   let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (genericRep cname payload vars)
 
--- Positional variant → `RCon name [to_rep a0, …]`; named-field (record-shaped)
--- variant → `RRecord name [RField { fld_name = "f", fld_rep = to_rep a0 }, …]`,
--- so `to_rep` reflects the field labels a record carries.
+-- Positional variant → `RCon name [toRep a0, …]`; named-field (record-shaped)
+-- variant → `RRecord name [RField { fieldName = "f", fieldRep = toRep a0 }, …]`,
+-- so `toRep` reflects the field labels a record carries.
 genericRep : String -> ConPayload -> List String -> Expr
 genericRep cname (ConNamed fs _) vars =
   callBin "RRecord" (ELit (LString cname)) (EListLit (genericRFields fs vars))
 genericRep cname _ vars =
-  callBin "RCon" (ELit (LString cname)) (EListLit (map toRep vars))
+  callBin "RCon" (ELit (LString cname)) (EListLit (map repOf vars))
 
 genericRFields : List Field -> List String -> List Expr
 genericRFields [] _ = []
 genericRFields _ [] = []
 genericRFields ((Field fn _) :: fs) (v :: vs) =
   ERecordCreate "RField" OriginUnresolved [
-      FieldAssign "fld_name" (ELit (LString fn)),
-      FieldAssign "fld_rep" (toRep v),
+      FieldAssign "fieldName" (ELit (LString fn)),
+      FieldAssign "fieldRep" (repOf v),
     ]
     :: genericRFields fs vs
 
-toRep : String -> Expr
-toRep x = EApp (preludeRef "to_rep") (EVar x)
+repOf : String -> Expr
+repOf x = EApp (preludeRef "toRep") (EVar x)
 
 -- ── Pass: merge_iface_defaults (coalesce split interface-method entries) ──
 -- The parser splits an interface method with both a signature line (`f : T`,

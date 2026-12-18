@@ -301,7 +301,7 @@ ppField : (Bool -> String) -> (String, Value e) -> String
 ppField boolText (k, v) = "\{k} = \{renderValue boolText v}"
 
 -- Parenthesize a nested constructor argument the way the stdlib's `Display`
--- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
+-- (`derivedDisplayWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
 -- applications, records, and negative numbers get parens; bracketed renderings
 -- (tuples, lists) do not.
 ppValueAtom : (Bool -> String) -> Value e -> String

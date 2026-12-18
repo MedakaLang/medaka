@@ -101,7 +101,7 @@ frontend.desugar bindMethodName "deferThen" spellable	1
 frontend.desugar callBin "RCon" unspellable	1
 frontend.desugar callBin "RRecord" unspellable	1
 frontend.desugar fieldWrapName "derivedDebugWrap" spellable	1
-frontend.desugar fieldWrapName "derivedShowWrap" spellable	1
+frontend.desugar fieldWrapName "derivedDisplayWrap" spellable	1
 frontend.desugar genName "$\{family}$\{stem}" unspellable	1
 frontend.desugar pureMethodName "deferPure" spellable	1
 frontend.desugar pureMethodName "pure" spellable	1

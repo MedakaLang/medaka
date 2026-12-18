@@ -1091,7 +1091,7 @@ showFieldParts callName i (v :: vs) =
   showFieldPart callName i v ++ showFieldParts callName (i + 1) vs
 
 -- Nested field args are wrapped through the prelude's `derivedDebugWrap` (for
--- `debug`) or `derivedShowWrap` (for `display`), both in `core.mdk`, so a
+-- `debug`) or `derivedDisplayWrap` (for `display`), both in `core.mdk`, so a
 -- nested constructor application stays parenthesized —
 -- `Branch (Branch (Leaf 1) (Leaf 2)) (Leaf 3)`, not
 -- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the rationale of
@@ -1109,7 +1109,7 @@ wrappedFieldCall callName v =
 
 fieldWrapName : String -> String
 fieldWrapName "debug" = "derivedDebugWrap"
-fieldWrapName _ = "derivedShowWrap"
+fieldWrapName _ = "derivedDisplayWrap"
 
 -- ` f0 = <call> a0, f1 = <call> a1, …` inside the record braces.
 showNamedParts : String -> Int -> List Field -> List String -> List Expr
@@ -1262,11 +1262,11 @@ hashFold acc (v :: vs) =
       (EApp (preludeRef "hash") (EVar v)))
     vs
 
--- Generic: one arm per constructor → RCon name [to_rep a0, …]
+-- Generic: one arm per constructor → RCon name [toRep a0, …]
 deriveGenericData : String -> List Variant -> Decl
 deriveGenericData name variants = derivedImpl "Generic" name [
   ImplMethod
-    "to_rep"
+    "toRep"
     [genPVar derX]
     (EMatch (EVar derX) (map genericArm variants)),
 ]
@@ -1276,27 +1276,27 @@ genericArm (v@(Variant cname payload)) =
   let vars = genVars derA (conArity v)
   Arm (conBindPat v vars) [] (genericRep cname payload vars)
 
--- Positional variant → `RCon name [to_rep a0, …]`; named-field (record-shaped)
--- variant → `RRecord name [RField { fld_name = "f", fld_rep = to_rep a0 }, …]`,
--- so `to_rep` reflects the field labels a record carries.
+-- Positional variant → `RCon name [toRep a0, …]`; named-field (record-shaped)
+-- variant → `RRecord name [RField { fieldName = "f", fieldRep = toRep a0 }, …]`,
+-- so `toRep` reflects the field labels a record carries.
 genericRep : String -> ConPayload -> List String -> Expr
 genericRep cname (ConNamed fs _) vars =
   callBin "RRecord" (ELit (LString cname)) (EListLit (genericRFields fs vars))
 genericRep cname _ vars =
-  callBin "RCon" (ELit (LString cname)) (EListLit (map toRep vars))
+  callBin "RCon" (ELit (LString cname)) (EListLit (map repOf vars))
 
 genericRFields : List Field -> List String -> List Expr
 genericRFields [] _ = []
 genericRFields _ [] = []
 genericRFields ((Field fn _) :: fs) (v :: vs) =
   ERecordCreate "RField" OriginUnresolved [
-      FieldAssign "fld_name" (ELit (LString fn)),
-      FieldAssign "fld_rep" (toRep v),
+      FieldAssign "fieldName" (ELit (LString fn)),
+      FieldAssign "fieldRep" (repOf v),
     ]
     :: genericRFields fs vs
 
-toRep : String -> Expr
-toRep x = EApp (preludeRef "to_rep") (EVar x)
+repOf : String -> Expr
+repOf x = EApp (preludeRef "toRep") (EVar x)
 
 -- ── Pass: merge_iface_defaults (coalesce split interface-method entries) ──
 -- The parser splits an interface method with both a signature line (`f : T`,
@@ -2156,7 +2156,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "fieldWrapName") (EVar "callName")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
 (DTypeSig false "fieldWrapName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fieldWrapName" ((PLit (LString "debug"))) (ELit (LString "derivedDebugWrap")))
-(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedShowWrap")))
+(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedDisplayWrap")))
 (DTypeSig false "showNamedParts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))))
 (DFunDef false "showNamedParts" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "showNamedParts" (PWild PWild PWild (PList)) (EListLit))
@@ -2212,18 +2212,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "hashFold" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "hashFold" ((PVar "acc") (PCons (PVar "v") (PVar "vs"))) (EApp (EApp (EVar "hashFold") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v"))))) (EVar "vs")))
 (DTypeSig false "deriveGenericData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
-(DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "to_rep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EVar "map") (EVar "genericArm")) (EVar "variants")))))))
+(DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "toRep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EVar "map") (EVar "genericArm")) (EVar "variants")))))))
 (DTypeSig false "genericArm" (TyFun (TyCon "Variant") (TyCon "Arm")))
 (DFunDef false "genericArm" ((PAs "v" (PCon "Variant" (PVar "cname") (PVar "payload")))) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v")))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EVar "vars"))) (EListLit)) (EApp (EApp (EApp (EVar "genericRep") (EVar "cname")) (EVar "payload")) (EVar "vars"))))))
 (DTypeSig false "genericRep" (TyFun (TyCon "String") (TyFun (TyCon "ConPayload") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr")))))
 (DFunDef false "genericRep" ((PVar "cname") (PCon "ConNamed" (PVar "fs") PWild) (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RRecord"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vars")))))
-(DFunDef false "genericRep" ((PVar "cname") PWild (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RCon"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (EVar "toRep")) (EVar "vars")))))
+(DFunDef false "genericRep" ((PVar "cname") PWild (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RCon"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (EVar "repOf")) (EVar "vars")))))
 (DTypeSig false "genericRFields" (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "genericRFields" ((PList) PWild) (EListLit))
 (DFunDef false "genericRFields" (PWild (PList)) (EListLit))
-(DFunDef false "genericRFields" ((PCons (PCon "Field" (PVar "fn") PWild) (PVar "fs")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ERecordCreate") (ELit (LString "RField"))) (EVar "OriginUnresolved")) (EListLit (EApp (EApp (EVar "FieldAssign") (ELit (LString "fld_name"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "fn")))) (EApp (EApp (EVar "FieldAssign") (ELit (LString "fld_rep"))) (EApp (EVar "toRep") (EVar "v"))))) (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vs"))))
-(DTypeSig false "toRep" (TyFun (TyCon "String") (TyCon "Expr")))
-(DFunDef false "toRep" ((PVar "x")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "to_rep")))) (EApp (EVar "EVar") (EVar "x"))))
+(DFunDef false "genericRFields" ((PCons (PCon "Field" (PVar "fn") PWild) (PVar "fs")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ERecordCreate") (ELit (LString "RField"))) (EVar "OriginUnresolved")) (EListLit (EApp (EApp (EVar "FieldAssign") (ELit (LString "fieldName"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "fn")))) (EApp (EApp (EVar "FieldAssign") (ELit (LString "fieldRep"))) (EApp (EVar "repOf") (EVar "v"))))) (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vs"))))
+(DTypeSig false "repOf" (TyFun (TyCon "String") (TyCon "Expr")))
+(DFunDef false "repOf" ((PVar "x")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "toRep")))) (EApp (EVar "EVar") (EVar "x"))))
 (DTypeSig false "mergeIfaceDefaults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
@@ -2802,7 +2802,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "fieldWrapName") (EVar "callName")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
 (DTypeSig false "fieldWrapName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fieldWrapName" ((PLit (LString "debug"))) (ELit (LString "derivedDebugWrap")))
-(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedShowWrap")))
+(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedDisplayWrap")))
 (DTypeSig false "showNamedParts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))))
 (DFunDef false "showNamedParts" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "showNamedParts" (PWild PWild PWild (PList)) (EListLit))
@@ -2858,18 +2858,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "hashFold" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "hashFold" ((PVar "acc") (PCons (PVar "v") (PVar "vs"))) (EApp (EApp (EVar "hashFold") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v"))))) (EVar "vs")))
 (DTypeSig false "deriveGenericData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
-(DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "to_rep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EMethodRef "map") (EVar "genericArm")) (EVar "variants")))))))
+(DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "toRep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EMethodRef "map") (EVar "genericArm")) (EVar "variants")))))))
 (DTypeSig false "genericArm" (TyFun (TyCon "Variant") (TyCon "Arm")))
 (DFunDef false "genericArm" ((PAs "v" (PCon "Variant" (PVar "cname") (PVar "payload")))) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v")))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EVar "vars"))) (EListLit)) (EApp (EApp (EApp (EVar "genericRep") (EVar "cname")) (EVar "payload")) (EVar "vars"))))))
 (DTypeSig false "genericRep" (TyFun (TyCon "String") (TyFun (TyCon "ConPayload") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr")))))
 (DFunDef false "genericRep" ((PVar "cname") (PCon "ConNamed" (PVar "fs") PWild) (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RRecord"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vars")))))
-(DFunDef false "genericRep" ((PVar "cname") PWild (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RCon"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (EVar "toRep")) (EVar "vars")))))
+(DFunDef false "genericRep" ((PVar "cname") PWild (PVar "vars")) (EApp (EApp (EApp (EVar "callBin") (ELit (LString "RCon"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "cname")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (EVar "repOf")) (EVar "vars")))))
 (DTypeSig false "genericRFields" (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "genericRFields" ((PList) PWild) (EListLit))
 (DFunDef false "genericRFields" (PWild (PList)) (EListLit))
-(DFunDef false "genericRFields" ((PCons (PCon "Field" (PVar "fn") PWild) (PVar "fs")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ERecordCreate") (ELit (LString "RField"))) (EVar "OriginUnresolved")) (EListLit (EApp (EApp (EVar "FieldAssign") (ELit (LString "fld_name"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "fn")))) (EApp (EApp (EVar "FieldAssign") (ELit (LString "fld_rep"))) (EApp (EVar "toRep") (EVar "v"))))) (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vs"))))
-(DTypeSig false "toRep" (TyFun (TyCon "String") (TyCon "Expr")))
-(DFunDef false "toRep" ((PVar "x")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "to_rep")))) (EApp (EVar "EVar") (EVar "x"))))
+(DFunDef false "genericRFields" ((PCons (PCon "Field" (PVar "fn") PWild) (PVar "fs")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ERecordCreate") (ELit (LString "RField"))) (EVar "OriginUnresolved")) (EListLit (EApp (EApp (EVar "FieldAssign") (ELit (LString "fieldName"))) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "fn")))) (EApp (EApp (EVar "FieldAssign") (ELit (LString "fieldRep"))) (EApp (EVar "repOf") (EVar "v"))))) (EApp (EApp (EVar "genericRFields") (EVar "fs")) (EVar "vs"))))
+(DTypeSig false "repOf" (TyFun (TyCon "String") (TyCon "Expr")))
+(DFunDef false "repOf" ((PVar "x")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "toRep")))) (EApp (EVar "EVar") (EVar "x"))))
 (DTypeSig false "mergeIfaceDefaults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))

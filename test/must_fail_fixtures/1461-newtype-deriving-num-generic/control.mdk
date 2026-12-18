@@ -2,11 +2,11 @@
 -- minus `Num` (which no table has -- see claim.txt why-control).
 --
 -- `data … deriving (Generic)` is the discriminator: it proves the deriving
--- machinery, the `Generic`/`to_rep` surface and the check pipeline all work, so a
+-- machinery, the `Generic`/`toRep` surface and the check pipeline all work, so a
 -- break here means either the environment moved, or the control encodes behaviour the fix changed.
 data DistD = DistD Int deriving (Eq, Generic)
 
-genName = match to_rep (DistD 5)
+genName = match toRep (DistD 5)
   RCon name _ => name
   _ => ""
 
