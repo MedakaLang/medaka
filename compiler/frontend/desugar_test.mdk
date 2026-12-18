@@ -48,8 +48,8 @@ andThen _ = 99
 deferThen : Int -> Int
 deferThen _ = 99
 
-derivedShowWrap : String -> String
-derivedShowWrap _ = "mine"
+derivedDisplayWrap : String -> String
+derivedDisplayWrap _ = "mine"
 
 derivedDebugWrap : String -> String
 derivedDebugWrap _ = "mine"
@@ -66,8 +66,8 @@ hash _ = 99
 derivedHashStep : Int -> Int -> Int
 derivedHashStep _ _ = 0
 
-to_rep : Int -> Rep
-to_rep _ = RInt 99
+toRep : Int -> Rep
+toRep _ = RInt 99
 
 fromEntries : List Int -> Int
 fromEntries _ = 99
@@ -114,7 +114,7 @@ test "deriving (Debug) reaches the prelude's debug past a user debug" =
 test "deriving (Debug) reaches the prelude's derivedDebugWrap past a user one" =
   expectEqual "W (Some 1)" (C.debug (W (Some 1)))
 
-test "deriving (Display) reaches the prelude's derivedShowWrap past a user one" =
+test "deriving (Display) reaches the prelude's derivedDisplayWrap past a user one" =
   expectEqual "V (Some 1)" (C.display (V (Some 1)))
 
 test "do reaches the prelude's andThen past a user andThen" = expectEqual (Some
@@ -140,8 +140,8 @@ test "deriving (Hashable) reaches the prelude's hash past a user hash" =
 test "deriving (Hashable) reaches the prelude's derivedHashStep past a user one" =
   expectEqual (C.derivedHashStep 0 (C.hash 1)) (C.hash (H 1))
 
-test "deriving (Generic) reaches the prelude's to_rep past a user to_rep" =
-  expectEqual "RCon \"G\" [RInt 1]" (C.debug (C.to_rep (G 1)))
+test "deriving (Generic) reaches the prelude's toRep past a user toRep" =
+  expectEqual "RCon \"G\" [RInt 1]" (C.debug (C.toRep (G 1)))
 
 test "a map literal reaches the prelude's fromEntries past a user fromEntries" =
   let m : Map Int Int = Map { 1 => 10, 2 => 20 }

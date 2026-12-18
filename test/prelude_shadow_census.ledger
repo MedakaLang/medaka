@@ -91,6 +91,7 @@ deferFlatMap|PASS
 deferUnless|PASS
 deferWhen|PASS
 derivedDebugWrap|PASS
+derivedDisplayWrap|PASS
 derivedHashStep|PASS
 derivedShowWrap|PASS
 discard|PASS
@@ -107,7 +108,7 @@ optionOr|PASS
 optionOrElse|PASS
 optionOrPanic|PASS
 option|PASS
-fromResult|PASS
+toOption|PASS
 resultOr|PASS
 resultOrElse|PASS
 resultOrPanic|PASS
@@ -143,7 +144,7 @@ runEach|PASS
 sliceInclusiveEnd|PASS
 snd|PASS
 sum|PASS
-toResult|PASS
+okOr|PASS
 uncurry|PASS
 unless|PASS
 when|PASS

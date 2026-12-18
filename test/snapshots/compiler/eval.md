@@ -301,7 +301,7 @@ ppField : (Bool -> String) -> (String, Value e) -> String
 ppField boolText (k, v) = "\{k} = \{renderValue boolText v}"
 
 -- Parenthesize a nested constructor argument the way the stdlib's `Display`
--- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
+-- (`derivedDisplayWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
 -- applications, records, and negative numbers get parens; bracketed renderings
 -- (tuples, lists) do not.
 ppValueAtom : (Bool -> String) -> Value e -> String
@@ -3061,7 +3061,7 @@ appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 -- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
 -- no canonical form.
 resolvePath : String -> <FileRead | e> Option String
-resolvePath p = if fileExists p then fromResult (canonicalizePath p) else None
+resolvePath p = if fileExists p then toOption (canonicalizePath p) else None
 
 -- The path the operating system sees: a C string ends at its first NUL, so the
 -- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
@@ -6932,7 +6932,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig false "resolvePath" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
+(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -8539,7 +8539,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "topClausesValue" ((PVar "env") (PVar "name") (PList (PTuple (PVar "pats") (PVar "body") (PVar "site")))) (EIf (EApp (EVar "isNullary") (EVar "pats")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "VThunk") (ELam (PWild) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "body")))) (EVar "VUninit")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "VClosure") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "site")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "topClausesValue" ((PVar "env") PWild (PVar "clauses")) (EApp (EVar "VMulti") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "clauseClosure") (EVar "env")) (EApp (EVar "groupSite") (EVar "clauses")))) (EVar "clauses"))))
 (DTypeSig false "runInits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "runInits" ((PVar "inits") (PVar "names")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "inits"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "runInit") (EMethodRef "index"))) (EVar "names")))))
+(DFunDef false "runInits" ((PVar "inits") (PVar "names")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "inits"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "runInit") (EMethodRef "index"))) (EVar "names")))))
 (DTypeSig false "runInit" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "runInit" ((PVar "index") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EMethodRef "index")) (arm (PCon "Some" (PTuple (PVar "cell") (PVar "run"))) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "run") (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "groupInits" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
@@ -8843,7 +8843,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DTypeSig false "resolvePath" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
+(DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -9420,7 +9420,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "modImplEntries" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "modImplEntries" ((PVar "facts") (PVar "disp") (PCon "ModInfo" PWild (PVar "decls") PWild PWild (PVar "menv"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "declImplEntries") (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "menv")) (EVar "disp"))) (EVar "decls")))
 (DTypeSig false "initProgramValues" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (EVar "preludeModuleId")) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
+(DFunDef false "initProgramValues" ((PVar "facts") (PVar "preludeInits") (PVar "mods")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "True")) (EVar "preludeModuleId")) (EVar "preludeInits"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PCon "ModInfo" (PVar "mid") PWild (PVar "grps") (PVar "cells") (PVar "menv"))) (EApp (EApp (EApp (EApp (EVar "initScope") (EVar "facts")) (EVar "False")) (EVar "mid")) (EApp (EApp (EApp (EVar "groupInits") (EVar "menv")) (EVar "cells")) (EVar "grps"))))) (EVar "mods")))))
 (DTypeSig false "rootLocals" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "rootLocals" ((PList)) (EListLit))
 (DFunDef false "rootLocals" ((PList (PCon "ModInfo" PWild PWild PWild (PVar "cells") PWild))) (EApp (EApp (EMethodRef "map") (EVar "cellResult")) (EVar "cells")))

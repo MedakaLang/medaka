@@ -42,7 +42,7 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import array.{make as arrayMake, get as arrayGet, setInPlace as arraySet}
-import hash_map.{HashMap, new, setInPlace, get}
+import hash_map.{HashMap, new, insertInPlace, get}
 import support.util.{reverseL, startsWith}
 
 -- Where a name is bound.  `BImport` is a member of an `import m.{…}` group,
@@ -330,14 +330,14 @@ finish (W bs us alts _ ms) wild =
 
 setUseSite : HashMap Int Binder -> Use -> Unit
 setUseSite m (Use { useSite = loc, useBinder = (Some b), ... }) =
-  setInPlace (siteKey loc) b m
+  insertInPlace (siteKey loc) b m
 setUseSite _ _ = ()
 
 setBinderSite : HashMap Int Binder -> Binder -> Unit
-setBinderSite m b = setInPlace (siteKey b.binderSpan) b m
+setBinderSite m b = insertInPlace (siteKey b.binderSpan) b m
 
 setAltSite : HashMap Int Binder -> (Loc, Binder) -> Unit
-setAltSite m (loc, b) = setInPlace (siteKey loc) b m
+setAltSite m (loc, b) = insertInPlace (siteKey loc) b m
 
 countBinder : Array Int -> Binder -> Unit
 countBinder m b = bump m b.binderId
@@ -451,7 +451,7 @@ mintIndexedFrame w sites =
 mintIndexed : W -> HashMap String Binder -> Site -> Unit
 mintIndexed w index (Site n l k from origin) = match get n index
   Some b => pushAlt w l b
-  None => setInPlace n (mintOne w n l k from origin) index
+  None => insertInPlace n (mintOne w n l k from origin) index
 
 mintFrameGo : W -> List Binder -> List Site -> List Binder
 mintFrameGo _ acc [] = acc

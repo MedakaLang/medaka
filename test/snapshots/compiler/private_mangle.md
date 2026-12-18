@@ -1204,7 +1204,7 @@ ifaceMethodNameM (IfaceMethod n _ _ _) = n
 -- #2089: the implicit prelude is EVERY top-level binding of core, not only its
 -- exports.  `check` binds a user occurrence of a private core helper (measured:
 -- `main = println (derivedArgNeedsParens 0 "a b")` typechecks from a user file),
--- desugar's `deriving` code references the exported `derivedShowWrap` and
+-- desugar's `deriving` code references the exported `derivedDisplayWrap` and
 -- `derivedDebugWrap`, and the emitter's own `canonFnName` fallback already
 -- resolves such a bare name to `core__<n>`.  Mapping every core binding here
 -- makes the emit-path typecheck bind

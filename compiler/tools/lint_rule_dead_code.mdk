@@ -4,7 +4,7 @@ import frontend.ast.{Loc(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{filterList, splitNl, startsWith}
-import hash_map.{HashMap, new, setInPlace, has, getOr}
+import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import string.{drop as strDrop, trimAscii}
 import tools.printer.{declToString}
 import support.char.{isAlnum, isLower, isUpper}
@@ -204,7 +204,7 @@ bodyIdents d = sortUniqS (identTokens (declToString d))
 -- BFS over the ref graph: pop a name; if already visited skip; else mark visited
 -- and enqueue its body refs (only DFunDef keys have refs; every other name is a
 -- leaf).  Terminates because `visited` grows monotonically and each name is
--- expanded once.  `has`/`setInPlace` are O(1) average, so this is
+-- expanded once.  `has`/`insertInPlace` are O(1) average, so this is
 -- ~O(names + edges); the old `contains x visited` over a list made it
 -- O(names^2).
 bfsReach : HashMap String (List String) ->
@@ -217,7 +217,7 @@ bfsReach refMap visited xs0 = go xs0
     go (x :: rest)
       | has x visited = go rest
       | otherwise =
-        setInPlace x () visited
+        insertInPlace x () visited
         go (refsOf refMap x ++ rest)
 
 refsOf : HashMap String (List String) -> String -> List String
@@ -238,7 +238,7 @@ mergeRefs pairs =
 mergeRefsGo : HashMap String (List String) -> List (String, List String) -> Unit
 mergeRefsGo _ [] = ()
 mergeRefsGo acc ((n, rs) :: rest) =
-  setInPlace n (sortUniqS (getOr [] n acc ++ rs)) acc
+  insertInPlace n (sortUniqS (getOr [] n acc ++ rs)) acc
   mergeRefsGo acc rest
 
 -- ── identifier tokeniser ──────────────────────────────────────────────────────

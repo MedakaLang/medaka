@@ -13,9 +13,8 @@ There is no `Thenable` instance: sequencing with `andThen` has to stop
 at the first failure, which is the opposite of accumulating. To
 sequence, convert to a `Result` first.
 
-`toResult` and `fromResult` share their names with prelude functions on
-`Option`. Import this module qualified, `import validation as V`, and
-write `V.toResult`.
+Import this module qualified, `import validation as V`, and write
+`V.toResult`.
 
 ## `Validation`
 

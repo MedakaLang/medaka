@@ -10,7 +10,7 @@ import frontend.ast.{
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import hash_map.{HashMap, has, new, setInPlace}
+import hash_map.{HashMap, has, new, insertInPlace}
 import tools.lint_core.{
   Category(..),
   Ctx(..),
@@ -89,7 +89,7 @@ firstUnsigned : HashMap String Unit ->
 firstUnsigned signed seen (n, loc)
   | has n seen = []
   | otherwise =
-    setInPlace n () seen
+    insertInPlace n () seen
     if missingSigPair signed (n, loc) then [missingSigFinding (n, loc)] else []
 
 topSigNameL : Decl -> List String
@@ -114,7 +114,7 @@ missingSigFinding (name, loc) = Finding {
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "has" false) (mem "new" false) (mem "setInPlace" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "has" false) (mem "new" false) (mem "insertInPlace" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "nameSetOf" false) (mem "ruleNameMissingSignature" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -124,7 +124,7 @@ missingSigFinding (name, loc) = Finding {
 (DTypeSig false "missingSigAt" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "missingSigAt" ((PVar "signed") (PVar "seen") (PVar "ctx") (PVar "d")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "firstUnsigned") (EVar "signed")) (EVar "seen"))) (EApp (EVar "topDefNameL") (ETuple (EVar "d") (EFieldAccess (EVar "ctx") "ctxSpan")))))
 (DTypeSig false "firstUnsigned" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "firstUnsigned" ((PVar "signed") (PVar "seen") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EIf (EApp (EApp (EVar "missingSigPair") (EVar "signed")) (ETuple (EVar "n") (EVar "loc"))) (EListLit (EApp (EVar "missingSigFinding") (ETuple (EVar "n") (EVar "loc")))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstUnsigned" ((PVar "signed") (PVar "seen") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EIf (EApp (EApp (EVar "missingSigPair") (EVar "signed")) (ETuple (EVar "n") (EVar "loc"))) (EListLit (EApp (EVar "missingSigFinding") (ETuple (EVar "n") (EVar "loc")))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "topSigNameL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "topSigNameL" ((PCon "DTypeSig" PWild (PVar "name") PWild PWild)) (EListLit (EVar "name")))
 (DFunDef false "topSigNameL" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSigNameL") (EVar "d")))
@@ -138,7 +138,7 @@ missingSigFinding (name, loc) = Finding {
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "has" false) (mem "new" false) (mem "setInPlace" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "has" false) (mem "new" false) (mem "insertInPlace" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "nameSetOf" false) (mem "ruleNameMissingSignature" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -148,7 +148,7 @@ missingSigFinding (name, loc) = Finding {
 (DTypeSig false "missingSigAt" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "missingSigAt" ((PVar "signed") (PVar "seen") (PVar "ctx") (PVar "d")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "firstUnsigned") (EVar "signed")) (EVar "seen"))) (EApp (EVar "topDefNameL") (ETuple (EVar "d") (EFieldAccess (EVar "ctx") "ctxSpan")))))
 (DTypeSig false "firstUnsigned" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "firstUnsigned" ((PVar "signed") (PVar "seen") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EIf (EApp (EApp (EVar "missingSigPair") (EVar "signed")) (ETuple (EVar "n") (EVar "loc"))) (EListLit (EApp (EVar "missingSigFinding") (ETuple (EVar "n") (EVar "loc")))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstUnsigned" ((PVar "signed") (PVar "seen") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EIf (EApp (EApp (EVar "missingSigPair") (EVar "signed")) (ETuple (EVar "n") (EVar "loc"))) (EListLit (EApp (EVar "missingSigFinding") (ETuple (EVar "n") (EVar "loc")))) (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "topSigNameL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "topSigNameL" ((PCon "DTypeSig" PWild (PVar "name") PWild PWild)) (EListLit (EVar "name")))
 (DFunDef false "topSigNameL" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSigNameL") (EVar "d")))

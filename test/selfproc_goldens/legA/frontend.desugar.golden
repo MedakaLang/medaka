@@ -153,6 +153,7 @@ qualifyAliasRefsWith : List String -> List Decl -> List Decl
 recFieldBinderIds : RecPatField -> List (String, BinderId)
 recPatFields : List Field -> List String -> List RecPatField
 renameSentinelExtern : Decl -> Decl
+repOf : String -> Expr
 reserveBinderOrdinals : Int -> Int
 rewriteAliasQual : List String -> Expr -> Expr
 rewriteAssignIndex : Expr -> Expr
@@ -188,7 +189,6 @@ stampPatBy : (String -> BinderId) -> Pat -> Pat
 stampPropParam : String -> PropParam -> PropParam
 stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
-toRep : String -> Expr
 typeKindedParams : List String -> List (Option KindAnn) -> List String
 unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
 widenLoc : Loc -> Loc -> Loc

@@ -1201,7 +1201,7 @@ optionalParam name params =
 requiredParam : String -> List QueryParam -> Result Response String
 requiredParam name params = do
   found <- optionalParam name params
-  toResult (invalidRequest "Query parameter '\{name}' is required") found
+  okOr (invalidRequest "Query parameter '\{name}' is required") found
 
 {- | A parameter this server understands the meaning of but does not implement
    is REFUSED, never ignored: silently dropping `since` or `cursor` would
@@ -2356,7 +2356,7 @@ applyCreateSession account context store body = do
         (internalError
           "This server has no session secret configured and can issue no session")
     Some value => Ok value
-  credential <- toResult
+  credential <- okOr
     (authenticationRequired "Invalid identifier or password")
     (storeCredential store)
   upgrade <- checkLogin account identifier context.login credential

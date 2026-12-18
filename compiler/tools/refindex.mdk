@@ -118,7 +118,7 @@ import hash_map.{
   HashMap,
   new as hmNew,
   get as hmGet,
-  setInPlace as hmSet,
+  insertInPlace as hmSet,
   keys as hmKeys,
 }
 

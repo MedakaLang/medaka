@@ -86,7 +86,7 @@ import support.util.{
   endsWith,
   dedup,
 }
-import hash_map.{HashMap, new, get, setInPlace, has}
+import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
 import list.{take, drop, indexed, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
@@ -1772,7 +1772,7 @@ dirTableFill : HashMap String (List Directive) ->
   Unit
 dirTableFill _ [] = ()
 dirTableFill m ((p, ds) :: rest) =
-  let _ = if has p m then () else setInPlace p ds m
+  let _ = if has p m then () else insertInPlace p ds m
   dirTableFill m rest
 
 fileDirectivesOf : (String, String) -> (String, List Directive)

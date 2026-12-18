@@ -45,9 +45,9 @@ pattern n =
 
 options : List String -> SpawnOptions
 options argv = SpawnOptions {
-  argv = argv,
-  cwd = "/tmp",
-  env = [],
+  arguments = argv,
+  workDir = "/tmp",
+  environment = [],
   stdin = Piped,
   stdout = Piped,
   stderr = Piped,

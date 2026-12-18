@@ -302,7 +302,7 @@ expectOkThen : (Debug e, Display e) =>
 expectOkThen k (Ok v) = k v
 expectOkThen _ (Err e) =
   Fail
-    "expected Ok but got Err \{derivedShowWrap (display e)}"
+    "expected Ok but got Err \{derivedDisplayWrap (display e)}"
     "Ok _"
     "Err \{derivedDebugWrap (debug e)}"
 

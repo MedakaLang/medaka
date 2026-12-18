@@ -3268,6 +3268,19 @@ c o = fromMaybe 0 o
 d o = isJust o
 """)))
 
+test "a prelude function written as validation spells it is answered with the prelude's name" =
+  expectEqual
+    [
+      "unbound variable `toResult`\n  help: did you mean `okOr`?",
+      "unbound variable `fromResult`\n  help: did you mean `toOption`?",
+    ]
+    (map
+      resErrorText
+      (resolveProgram [] [] (parse """
+a o = toResult 0 o
+b r = fromResult r
+""")))
+
 test "an ordering constructor in Rust's spelling names the type it belongs to" =
   expectEqual
     [

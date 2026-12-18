@@ -10,7 +10,7 @@ import support.ordmap.{OrdMap, omLookup, omInsert, omEmpty}
 import support.opcount.{opBump}
 import support.path.{dirOf}
 import list.{reverse, zip}
-import hash_map.{HashMap, setInPlace}
+import hash_map.{HashMap, insertInPlace}
 import string.{join, split, startsWith as stdStartsWith}
 
 -- `opBump` counts one scan step for the perf gate's OP-COUNT arm (#884); it is a
@@ -414,7 +414,7 @@ export
 insertNames : List String -> HashMap String Unit -> Unit
 insertNames [] _ = ()
 insertNames (n :: rest) s =
-  setInPlace n () s
+  insertInPlace n () s
   insertNames rest s
 
 -- Sub-array of [lo, hi) as a char array.

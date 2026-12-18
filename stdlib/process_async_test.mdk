@@ -23,9 +23,9 @@ import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Null,
   stdout = Null,
   stderr = Null,
@@ -33,7 +33,8 @@ options = SpawnOptions {
 }
 
 pipedOptions : List String -> SpawnOptions
-pipedOptions args = { options | argv = args, stdin = Piped, stdout = Piped }
+pipedOptions args =
+  { options | arguments = args, stdin = Piped, stdout = Piped }
 
 test "how a read, a write, a wait and a stop ended can be compared and printed" =
   expectEqual
@@ -241,9 +242,9 @@ yieldSteps n =
 
 test "continuous writable progress yields to cancellation" =
   let opts = SpawnOptions {
-    argv = ["-c", "cat >/dev/null"],
-    cwd = "/tmp",
-    env = [],
+    arguments = ["-c", "cat >/dev/null"],
+    workDir = "/tmp",
+    environment = [],
     stdin = Piped,
     stdout = Null,
     stderr = Null,
@@ -394,7 +395,7 @@ test "a backpressured worker does not prevent another worker or status progress"
   expectTrue result
 
 sleeper : SpawnOptions
-sleeper = { options | argv = ["30"] }
+sleeper = { options | arguments = ["30"] }
 
 -- The bound, in milliseconds, that every start and every cleanup wait ends at.
 boundMs : Int
@@ -462,7 +463,7 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
 
 stubborn : SpawnOptions
 stubborn = { options |
-  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  arguments = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
   stdout = Piped,
   group = OwnGroup,
 }
@@ -531,7 +532,7 @@ drainShell : String ->
   (CancelToken -> Async <Clock, Exec "/bin/sh"> Unit) ->
   <Clock, Exec "/bin/sh"> Result String DrainResult
 drainShell script limit ms prepare =
-  let opts = { options | argv = ["-c", script], stdout = Piped }
+  let opts = { options | arguments = ["-c", script], stdout = Piped }
   let deadline = run (after (millis ms))
   match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
     Ok (Started p) =>
@@ -550,7 +551,7 @@ drainShell script limit ms prepare =
 
 test "a launch into a missing directory names it" =
   let deadline = run (after (millis 5000))
-  let opts = { options | cwd = "/medaka-no-such-dir" }
+  let opts = { options | workDir = "/medaka-no-such-dir" }
   expectEqual
     "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
     (match run (startUntil "/bin/true" opts deadline (newCancelToken ()))
@@ -561,8 +562,8 @@ test "a launch carries many arguments, many variables and a long argument" =
   let deadline = run (after (millis 5000))
   let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
   let opts = { options |
-    argv = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
-    env = map (i => ("V\{intToString i}", "y")) [0..300],
+    arguments = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
+    environment = map (i => ("V\{intToString i}", "y")) [0..300],
   }
   let result =
     match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
@@ -637,7 +638,8 @@ test "a drain stopped by its deadline or its token answers what it had read" =
 -- a pipe holds to both, so it finishes only if both are read at once.
 test "draining both streams in tasks of their own collects a child that fills both" =
   let opts = { options |
-    argv = ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
+    arguments =
+      ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
     stdout = Piped,
     stderr = Piped,
   }

@@ -105,7 +105,7 @@ errorFrom conn rc =
 
 -- The connection pointer, or Misuse when the handle is closed.
 connection : Db p -> Result DbError Int
-connection (Db _ ref) = toResult closedError !ref
+connection (Db _ ref) = okOr closedError !ref
 
 isOpen : Db p -> Bool
 isOpen (Db _ ref) = isSome !ref
@@ -176,7 +176,7 @@ withBytes : Result DbError Bytes ->
   <FFI "c/sqlite3", FFI "c/libc" | e> Result DbError a
 withBytes (Err e) _ = Err e
 withBytes (Ok b) k = do
-  r <- toResult noMemError (withCopy b k)
+  r <- okOr noMemError (withCopy b k)
   r
 
 -- SQL text in C memory: the connection it runs on, the buffer that holds the
@@ -348,7 +348,7 @@ openConnection flags path = match pathRefusal path
 openFile : I32 -> String -> <FFI "c/sqlite3", FFI "c/libc"> Result DbError Int
 openFile flags path = do
   let handle = [|0|]
-  rc <- toResult
+  rc <- okOr
     noMemError
     (withCopy (withNul (encodeUtf8 path)) (p _ =>
       sqlite3OpenV2 p handle flags 0))
@@ -563,7 +563,7 @@ bindValue : Int ->
   Value ->
   <FFI "c/sqlite3", FFI "c/libc"> Result DbError Unit
 bindValue conn stmt i v = do
-  rc <- toResult noMemError (bindRaw stmt i v)
+  rc <- okOr noMemError (bindRaw stmt i v)
   if rc == sqliteOk then Ok () else Err (errorFrom conn rc)
 
 -- Binds the values to parameters 1, 2, ... in order.

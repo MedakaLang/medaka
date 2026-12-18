@@ -50,7 +50,7 @@ validateAuthoritySegment bytes start end first =
     Err NsidAuthoritySegmentHyphen
   else if first && digitByte (byteAt bytes start) then
     Err NsidTopLevelStartsWithDigit
-  else if not (isFullMatchBytes authorityCharsRe bytes start end) then
+  else if not (isFullMatchBytes start end authorityCharsRe bytes) then
     Err NsidAuthorityNotNormalized
   else
     Ok ()
@@ -87,7 +87,7 @@ validateName bytes start end =
   else if digitByte (byteAt bytes start)
     || not (alphaByte (byteAt bytes start)) then
     Err NsidNameStart
-  else if not (isFullMatchBytes nameCharsRe bytes start end) then
+  else if not (isFullMatchBytes start end nameCharsRe bytes) then
     Err NsidNameCharacters
   else
     Ok ()

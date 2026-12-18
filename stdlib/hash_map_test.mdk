@@ -70,8 +70,8 @@ secondTable _ = HM.fromList [(2, 200), (3, 300), (4, 400)]
 -- Changes a table in all three ways: an overwrite, an addition, a deletion.
 scribble : HM.HashMap Int Int -> Unit
 scribble m =
-  HM.setInPlace 1 (-1) m
-  HM.setInPlace 100 100 m
+  HM.insertInPlace 1 (-1) m
+  HM.insertInPlace 100 100 m
   HM.deleteInPlace 2 m
 
 -- # Single-key operations
@@ -279,11 +279,11 @@ test "mapWithKey shares no mutable cell with its argument" =
 
 -- Adds one entry beside `k`.
 addBeside : HM.HashMap Int Int -> Int -> Unit
-addBeside m k = HM.setInPlace (k + 100) 0 m
+addBeside m k = HM.insertInPlace (k + 100) 0 m
 
 -- Adds 100 entries, enough to resize a table of three.
 addHundred : HM.HashMap Int Int -> Unit
-addHundred m = forEachUpTo 100 (i => HM.setInPlace (1000 + i) 0 m)
+addHundred m = forEachUpTo 100 (i => HM.insertInPlace (1000 + i) 0 m)
 
 test "mapWithKey of a callback that writes its argument maps the entries present at the call" =
   let m = HM.fromList [(1, 1), (2, 2), (3, 3)]

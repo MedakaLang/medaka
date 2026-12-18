@@ -3530,7 +3530,7 @@ RPAREN
 EQUAL
 STRING "Some "
 PLUSPLUS
-IDENT "derivedShowWrap"
+IDENT "derivedDisplayWrap"
 LPAREN
 IDENT "display"
 IDENT "x"
@@ -3562,7 +3562,7 @@ RPAREN
 EQUAL
 STRING "Ok "
 PLUSPLUS
-IDENT "derivedShowWrap"
+IDENT "derivedDisplayWrap"
 LPAREN
 IDENT "display"
 IDENT "x"
@@ -3576,7 +3576,7 @@ RPAREN
 EQUAL
 STRING "Err "
 PLUSPLUS
-IDENT "derivedShowWrap"
+IDENT "derivedDisplayWrap"
 LPAREN
 IDENT "display"
 IDENT "e"
@@ -3764,15 +3764,16 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "derivedShowWrap"
+IDENT "derivedDisplayWrap"
 COLON
 UPPER "String"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "derivedShowWrap"
+IDENT "derivedDisplayWrap"
 IDENT "s"
 EQUAL
+INDENT
 IF
 IDENT "derivedArgNeedsParens"
 LPAREN
@@ -3787,6 +3788,22 @@ IDENT "s"
 PLUSPLUS
 STRING ")"
 ELSE
+IDENT "s"
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "derivedShowWrap"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "derivedShowWrap"
+IDENT "s"
+EQUAL
+IDENT "derivedDisplayWrap"
 IDENT "s"
 NEWLINE
 EXPORT
@@ -6862,6 +6879,9 @@ EXPORT
 NEWLINE
 IDENT "each"
 COLON
+UPPER "Foldable"
+IDENT "t"
+FAT_ARROW
 LPAREN
 IDENT "a"
 ARROW
@@ -6871,7 +6891,7 @@ GT
 UPPER "Unit"
 RPAREN
 ARROW
-UPPER "List"
+IDENT "t"
 IDENT "a"
 ARROW
 LT
@@ -6880,30 +6900,20 @@ GT
 UPPER "Unit"
 NEWLINE
 IDENT "each"
+IDENT "f"
+IDENT "t"
+EQUAL
+IDENT "fold"
+LPAREN
 UNDERSCORE
-LBRACKET
-RBRACKET
-EQUAL
-LPAREN
-RPAREN
-NEWLINE
-IDENT "each"
-IDENT "f"
-LPAREN
 IDENT "x"
-CONS
-IDENT "xs"
-RPAREN
-EQUAL
-INDENT
+FAT_ARROW
 IDENT "f"
 IDENT "x"
-NEWLINE
-IDENT "each"
-IDENT "f"
-IDENT "xs"
-NEWLINE
-DEDENT
+RPAREN
+LPAREN
+RPAREN
+IDENT "t"
 NEWLINE
 EXPORT
 NEWLINE
@@ -9757,7 +9767,7 @@ IDENT "dflt"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 COLON
 IDENT "e"
 ARROW
@@ -9768,7 +9778,7 @@ UPPER "Result"
 IDENT "e"
 IDENT "a"
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 UNDERSCORE
 LPAREN
 UPPER "Some"
@@ -9778,7 +9788,7 @@ EQUAL
 UPPER "Ok"
 IDENT "a"
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 IDENT "e"
 UPPER "None"
 EQUAL
@@ -9787,7 +9797,7 @@ IDENT "e"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 COLON
 UPPER "Result"
 IDENT "e"
@@ -9796,7 +9806,7 @@ ARROW
 UPPER "Option"
 IDENT "a"
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
 UPPER "Ok"
 IDENT "a"
@@ -9805,7 +9815,7 @@ EQUAL
 UPPER "Some"
 IDENT "a"
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
 UPPER "Err"
 UNDERSCORE
@@ -11506,11 +11516,11 @@ UPPER "RField"
 EQUAL
 UPPER "RField"
 LBRACE
-IDENT "fld_name"
+IDENT "fieldName"
 COLON
 UPPER "String"
 COMMA
-IDENT "fld_rep"
+IDENT "fieldRep"
 COLON
 UPPER "Rep"
 COMMA
@@ -11528,23 +11538,23 @@ UPPER "Generic"
 IDENT "a"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 COLON
 IDENT "a"
 ARROW
 UPPER "Rep"
 NEWLINE
-IDENT "from_rep"
+IDENT "fromRep"
 COLON
 UPPER "Rep"
 ARROW
 IDENT "a"
 NEWLINE
-IDENT "from_rep"
+IDENT "fromRep"
 UNDERSCORE
 EQUAL
 IDENT "panic"
-STRING "from_rep: not implemented (Phase 1 is to_rep only)"
+STRING "fromRep: not implemented (Phase 1 is toRep only)"
 NEWLINE
 DEDENT
 NEWLINE
@@ -11554,7 +11564,7 @@ UPPER "Generic"
 UPPER "Int"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 IDENT "n"
 EQUAL
 UPPER "RInt"
@@ -11568,7 +11578,7 @@ UPPER "Generic"
 UPPER "Float"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 IDENT "x"
 EQUAL
 UPPER "RFloat"
@@ -11582,7 +11592,7 @@ UPPER "Generic"
 UPPER "String"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 IDENT "s"
 EQUAL
 UPPER "RString"
@@ -11596,7 +11606,7 @@ UPPER "Generic"
 UPPER "Bool"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 IDENT "b"
 EQUAL
 UPPER "RBool"
@@ -11610,7 +11620,7 @@ UPPER "Generic"
 UPPER "Char"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 IDENT "c"
 EQUAL
 UPPER "RChar"
@@ -11624,7 +11634,7 @@ UPPER "Generic"
 UPPER "Unit"
 WHERE
 INDENT
-IDENT "to_rep"
+IDENT "toRep"
 UNDERSCORE
 EQUAL
 UPPER "RUnit"
@@ -11869,7 +11879,7 @@ EQ_EQ
 IDENT "x"
 NEWLINE
 PROP
-STRING "toResult/fromResult round-trip on Some"
+STRING "okOr/toOption round-trip on Some"
 LPAREN
 IDENT "x"
 COLON
@@ -11879,9 +11889,9 @@ EQUAL
 INDENT
 IDENT "eq"
 LPAREN
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
-IDENT "toResult"
+IDENT "okOr"
 STRING "missing"
 LPAREN
 UPPER "Some"
@@ -12508,11 +12518,11 @@ STRING "R"
 LBRACKET
 UPPER "RField"
 LBRACE
-IDENT "fld_name"
+IDENT "fieldName"
 EQUAL
 IDENT "nm"
 COMMA
-IDENT "fld_rep"
+IDENT "fieldRep"
 EQUAL
 UPPER "RInt"
 IDENT "n"
@@ -12527,11 +12537,11 @@ STRING "R"
 LBRACKET
 UPPER "RField"
 LBRACE
-IDENT "fld_name"
+IDENT "fieldName"
 EQUAL
 IDENT "nm"
 COMMA
-IDENT "fld_rep"
+IDENT "fieldRep"
 EQUAL
 UPPER "RInt"
 IDENT "n"
@@ -12546,11 +12556,11 @@ STRING "R"
 LBRACKET
 UPPER "RField"
 LBRACE
-IDENT "fld_name"
+IDENT "fieldName"
 EQUAL
 IDENT "nm"
 COMMA
-IDENT "fld_rep"
+IDENT "fieldRep"
 EQUAL
 UPPER "RInt"
 LPAREN

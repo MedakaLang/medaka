@@ -4,7 +4,7 @@ import frontend.ast.{Loc(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{listLen, filterList, reverseL, joinWith}
-import hash_map.{HashMap, new, setInPlace, has, getOr}
+import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import tools.lint_core.{
   Category(..),
   DupClause(..),
@@ -110,7 +110,7 @@ sameFileGroupGo : HashMap String (List (String, Int, String)) ->
   Unit
 sameFileGroupGo _ [] = ()
 sameFileGroupGo m (o :: rest) =
-  setInPlace (sameFileOccKey o) (o :: getOr [] (sameFileOccKey o) m) m
+  insertInPlace (sameFileOccKey o) (o :: getOr [] (sameFileOccKey o) m) m
   sameFileGroupGo m rest
 
 sameFileDistinctKeys : List (String, Int, String) -> List String
@@ -125,7 +125,7 @@ sameFileDistinctGo _ [] = []
 sameFileDistinctGo seen (o :: rest)
   | has (sameFileOccKey o) seen = sameFileDistinctGo seen rest
   | otherwise =
-    setInPlace (sameFileOccKey o) () seen
+    insertInPlace (sameFileOccKey o) () seen
     sameFileOccKey o :: sameFileDistinctGo seen rest
 
 sameFileOccName : (String, Int, String) -> String

@@ -65,13 +65,11 @@ test "saved module syntax uses the caller's exact text and source spans" = withS
         expectAll [
           expectEqual
             (Some (treeText (parseLocated original)))
-            (map treeText (fromResult (parser path original))),
+            (map treeText (toOption (parser path original))),
           expectEqual
             (Some (treeText (parseLocated edited)))
-            (map treeText (fromResult (parser path edited))),
-          expectEqual
-            None
-            (map treeText (fromResult (parser path "answer = ("))),
+            (map treeText (toOption (parser path edited))),
+          expectEqual None (map treeText (toOption (parser path "answer = ("))),
           expectEqual
             (Some "module")
             (moduleDeclsGate "b" digest "test-compiler" key),
