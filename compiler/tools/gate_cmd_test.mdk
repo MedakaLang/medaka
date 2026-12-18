@@ -29,11 +29,18 @@ import tools.gate_cmd.{
   ImportTarget(..), GateResult(..), RunEnv(..), gradeViolations,
   duplicateBaselineKeyViolations, verifyClasses, staleBannerLines,
   explainRelative, explainTargetIn, explainOutput, runOneGate,
-  invalidPrepareViolations, failureDetail
+  invalidPrepareViolations, failureDetail, ciSplice, ciMatrixBegin, ciMatrixEnd,
+  ciEarlyBegin, ciEarlyEnd
 }
 import test_process.{withScratchDir}
 import path.{normalize}
-import tools.gate_registry.{Gate, parseRegistry, renderJson}
+import tools.gate_registry.{
+  Gate,
+  parseRegistry,
+  parseShards,
+  renderJson,
+  renderShards,
+}
 import string.{contains}
 import tools.gate_pack.{balNewText}
 import support.util.{joinNl, joinWith, listLen}
@@ -563,7 +570,7 @@ packGate (name, row, tc) =
 
 packRow : (String, Bool) -> String
 packRow (name, wasm) =
-  "[[shard]]\nname = \"\{name}\"\nfull_cores = false\nwasm_arm = \{if wasm then "true" else "false"}\nrationale = \"r\"\npinned_gates = []\n"
+  "[[shard]]\nname = \"\{name}\"\nfull_cores = false\nwasm_arm = \{if wasm then "true" else "false"}\noracle_job = true\nrationale = \"r\"\npinned_gates = []\n"
 
 packReg : List (String, String, String) -> List (String, Bool) -> String
 packReg gs rows = joinNl (map packGate gs ++ map packRow rows)
@@ -760,6 +767,147 @@ test "an unsampled multicall oracle is priced at the stated default" =
       (packReg [("g1", "a", "")] [("a", False)])
       (packBase [("g1", 100)] [("ox", 30, 1), ("oy", 50, 1)])
       [("g1", ["ox", "oy"])])
+
+-- ── rows that do not wait for the oracle job ────────────────────────────────
+--
+-- A row with `oracle_job = false` starts when the compiler is built; a row
+-- with it starts later by the oracle job's wall, here 20s of fixed setup plus
+-- the 90s multicall build.  The multicall serves `ox`.
+
+-- (name, oracle_job); no row has the Wasm arm.
+lateRow : (String, Bool) -> String
+lateRow (name, waits) =
+  "[[shard]]\nname = \"\{name}\"\nfull_cores = false\nwasm_arm = false\noracle_job = \{if waits then "true" else "false"}\nrationale = \"r\"\npinned_gates = []\n"
+
+lateReg : List (String, String, String) -> List (String, Bool) -> String
+lateReg gs rows = joinNl (map packGate gs ++ map lateRow rows)
+
+lateOracles : List (String, Int, Int)
+lateOracles = [("ox", 30, 1), ("oy", 40, 1), ("oracle_multicall", 90, 1)]
+
+-- g1 is authored on the early row and reads `ox`, so it moves to the late row
+-- and is done at 110 + 20 + 100; g2 reads nothing and stays early.
+test "a gate that reads a multicall oracle lands on a row that waits for the oracle job" =
+  expectOkThen
+    ((head, out) => expectAll [
+      expectEqual
+        (Some "late", Some "early")
+        (shardIn "g1" out, shardIn "g2" out),
+      expectTextContainsAll
+        [
+          "rebalanced (the committed assignment ran a gate on a row lacking its toolchain or its oracles)",
+          "late          1 gates    120.0s   jobs*1  = fixed 20.0s + wasm 0.0s + oracles 0.0s (0 built) + gates 100.0s  ; starts 110.0s late, done at 230.0s",
+          "one build before every oracle_job row starts, 90.0s",
+          "late start: a row with oracle_job = true starts 110.0s after the others",
+          "pole 230.0s (late)",
+          "set by 'g1' alone (230.0s, of which 20.0s is setup and 110.0s the wait for the oracle job its row cannot avoid)",
+        ]
+        head,
+    ])
+    (packRunMc
+      ["ox"]
+      (lateReg
+        [("g1", "early", ""), ("g2", "early", "")]
+        [("early", False), ("late", True)])
+      (packBase [("g1", 100), ("g2", 100)] lateOracles)
+      [("g1", ["ox"]), ("g2", [])])
+
+-- No gate reads an oracle.  The early row takes 110 + 50 + 50 while the late
+-- row waits 110 and takes 50 + 50, so both are done at 230, which is also the
+-- floor: 310 of work over one slot from 0 and one from 110, after 20 of setup.
+test "an early row is given the work a late row's wait leaves room for" =
+  expectOkThen
+    ((head, _) =>
+      expectTextContainsAll
+        [
+          "early         3 gates    230.0s   jobs*1  = fixed 20.0s + wasm 0.0s + oracles 0.0s (0 built) + gates 210.0s\n",
+          "late          2 gates    120.0s   jobs*1  = fixed 20.0s + wasm 0.0s + oracles 0.0s (0 built) + gates 100.0s  ; starts 110.0s late, done at 230.0s",
+          "pole 230.0s (early)   median 230.0s   floor 230.0s   pole/floor 1.000",
+          "set by 310.0s of open work over 2 open worker slots (1 of them free only 110.0s later, after the oracle job), after 20.0s of fixed setup.",
+        ]
+        head)
+    (packRunMc
+      ["ox"]
+      (lateReg
+        [
+          ("g1", "early", ""),
+          ("g2", "early", ""),
+          ("g3", "early", ""),
+          ("g4", "early", ""),
+          ("g5", "early", ""),
+        ]
+        [("early", False), ("late", True)])
+      (packBase
+        [("g1", 110), ("g2", 50), ("g3", 50), ("g4", 50), ("g5", 50)]
+        lateOracles)
+      [])
+
+test "a gate that reads a multicall oracle is refused when no row waits for the oracle job" =
+  expectErrContains
+    "no row can run 'g1'.\n  It reads an oracle the oracle job builds"
+    (packRunMc
+      ["ox"]
+      (lateReg [("g1", "a", "")] [("a", False), ("b", False)])
+      (packBase [("g1", 100)] lateOracles)
+      [("g1", ["ox"])])
+
+test "a [[shard]] row with no oracle_job is refused, not read as waiting" =
+  expectErrContains
+    "[[shard]] #0: missing required boolean field 'oracle_job'"
+    (map
+      renderShards
+      (parseShards
+        "[[shard]]\nname = \"a\"\nfull_cores = false\nwasm_arm = false\nrationale = \"r\"\npinned_gates = []\n"))
+
+test "gate list --shards prints each row's oracle_job" =
+  expectEqual
+    (Ok
+      "early: full_cores=false wasm_arm=false oracle_job=false rationale=r pinned_gates=[]\nlate: full_cores=false wasm_arm=false oracle_job=true rationale=r pinned_gates=[]\n")
+    (map
+      renderShards
+      (parseShards (lateReg [] [("early", False), ("late", True)])))
+
+-- ── `gate ci`: the two matrix regions ───────────────────────────────────────
+
+ciWorkflowWith : Bool -> List String
+ciWorkflowWith early =
+  ["jobs:", ciMatrixBegin, "old late row", ciMatrixEnd]
+    ++ (if early then [ciEarlyBegin, "old early row", ciEarlyEnd] else [])
+    ++ ["tail"]
+
+test "gate ci: the rows that wait and the rows that do not go to their own regions" =
+  expectEqual
+    (Ok [
+      "jobs:",
+      ciMatrixBegin,
+      "late row",
+      ciMatrixEnd,
+      ciEarlyBegin,
+      "early row",
+      ciEarlyEnd,
+      "tail",
+    ])
+    (ciSplice ["late row"] ["early row"] (ciWorkflowWith True))
+
+test "gate ci: a workflow with no early region is accepted when no row is early" =
+  expectEqual
+    (Ok ["jobs:", ciMatrixBegin, "late row", ciMatrixEnd, "tail"])
+    (ciSplice ["late row"] [] (ciWorkflowWith False))
+
+test "gate ci: an early row with no early region to hold it is refused" =
+  expectErrContains
+    "must contain exactly one BEGIN marker line (found 0):\n\{ciEarlyBegin}"
+    (ciSplice ["late row"] ["early row"] (ciWorkflowWith False))
+
+test "gate ci: an early region with no row is refused" =
+  expectErrContains
+    "the `gates-early` job of .github/workflows/ci.yml would have an empty matrix"
+    (ciSplice ["late row"] [] (ciWorkflowWith True))
+
+test "gate ci: a registry with no row that waits is refused" =
+  expectErrContains
+    "the `gates` job of .github/workflows/ci.yml would have an empty matrix"
+    (ciSplice [] ["early row"] (ciWorkflowWith True))
 
 -- Stale multicall-served names collapse into one multicall rebuild; a single
 -- is still rebuilt by name.

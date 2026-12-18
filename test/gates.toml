@@ -54,7 +54,8 @@
 #     make gen-ci                  # regenerates ci.yml's matrix to match
 #
 # from the per-gate costs in test/gate_cost_baseline.json, subject to each
-# row's toolchain (`wasm_arm`) and closure (`full_cores`) flags, and to an
+# row's toolchain (`wasm_arm`), oracle (`oracle_job`) and closure
+# (`full_cores`) flags, and to an
 # enforced pole/floor budget. Run those two commands, in that order, and
 # commit both files together — committing one without the other reds the
 # required test/diff_compiler_ci_shard_coverage.sh by construction.
@@ -99,6 +100,14 @@
 #   full_cores  the row's `full_cores: "1"` matrix key (absent in ci.yml when
 #               false — a bool here, emitted as the key only when true)
 #   wasm_arm    likewise the row's `wasm_arm: "1"` key
+#   oracle_job  likewise the row's `oracle_job: "1"` key. A row with it is a
+#               row of ci.yml's `gates` job: it waits for the `oracles` job
+#               and links the multicall oracle. A row without it is a row of
+#               `gates-early`, which starts when the compiler is built, and
+#               the balancer gives it no gate that reads an oracle the
+#               multicall serves. Which rows wait is a decision about CI
+#               capacity like `full_cores`, not a derived value: see
+#               docs/ops/GATE-REGISTRY-DESIGN.md §15 for how it was chosen.
 #   pinned_gates
 #               the row's DECLARED membership. On a `full_cores` row this is
 #               exactly the gates that must name it, and `medaka gate balance`
@@ -113,7 +122,7 @@
 #               CI capacity — never a side effect of a re-ingest, and never
 #               something the balancer adopts because it found it committed.
 #   rationale   PATH to a plain-text file describing that ROW — what
-#               `full_cores`/`wasm_arm` mean for it and which gates it can
+#               `full_cores`/`wasm_arm`/`oracle_job` mean for it and which gates it can
 #               legally take: test/gate_shards/<name>.txt. Emitted verbatim as
 #               the row's comment block in ci.yml, one line per line.
 #               ⚠️ It describes the ROW, never a gate's placement — placement
@@ -275,7 +284,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prose_classifier"
 area = "infra"
-shard = "gates_1"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -665,7 +674,7 @@ link = "production"
 [[gate]]
 name = "pds/test/dagcbor_cid_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -710,7 +719,7 @@ link = "production"
 [[gate]]
 name = "pds/test/ecdsa_vectors"
 area = "engines"
-shard = "gates_5"
+shard = "gates_4"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -851,7 +860,7 @@ link = "production"
 [[gate]]
 name = "pds/test/pbkdf2"
 area = "engines"
-shard = "gates_2"
+shard = "gates_7"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -897,7 +906,7 @@ link = "production"
 [[gate]]
 name = "pds/test/read_routes_all_engines"
 area = "engines"
-shard = "gates_1"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 # Repository-free by construction (see the test's module doc): no signing, so
@@ -917,7 +926,7 @@ link = "production"
 [[gate]]
 name = "pds/test/repo_vectors"
 area = "engines"
-shard = "gates_3"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 # Was "medium" while this gate was the 948.9s pole of the whole suite — i.e. the
@@ -1144,7 +1153,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/index_write_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1183,7 +1192,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_2"
+shard = "gates_7"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1314,7 +1323,7 @@ link = "production"
 [[gate]]
 name = "sqlite3/test/differential"
 area = "engines"
-shard = "gates_2"
+shard = "gates_7"
 project = "sqlite3"
 tiers = ["merge"]
 cost = "medium"
@@ -1433,7 +1442,7 @@ link = "production"
 [[gate]]
 name = "bootstrap_typecheck"
 area = "types"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1450,7 +1459,7 @@ link = "production"
 [[gate]]
 name = "build_construct_coverage"
 area = "backend"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1671,7 +1680,7 @@ link = "production"
 [[gate]]
 name = "cross_project_deps"
 area = "infra"
-shard = "gates_4"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1688,7 +1697,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_build"
 area = "backend"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1756,7 +1765,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_capability_matrix"
 area = "infra"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1791,7 +1800,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_check_json"
 area = "types"
-shard = "gates_5"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1859,7 +1868,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_check"
 area = "types"
-shard = "gates_6"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1893,7 +1902,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_ci_guard_failsafe"
 area = "soundness"
-shard = "gates_1"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1948,7 +1957,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1997,7 +2006,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_dict_semantics_permute"
 area = "infra"
-shard = "gates_1"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2065,7 +2074,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_doc_stdlib_reference"
 area = "tools"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2082,7 +2091,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_stdlib_conventions"
 area = "tools"
-shard = "gates_1"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2116,7 +2125,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_engines_part1"
 area = "engines"
-shard = "gates_8"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2218,7 +2227,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_eval"
 area = "eval"
-shard = "gates_6"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2235,7 +2244,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_fixture_corpus_coverage"
 area = "infra"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2269,7 +2278,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_fmt_roundtrip"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2337,7 +2346,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_import_order"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2405,7 +2414,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_ir_scaling"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2524,7 +2533,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_rule_fixtures"
 area = "tools"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2541,7 +2550,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_baseline"
 area = "tooling"
-shard = "gates_1"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2596,7 +2605,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_ffi"
 area = "backend"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2613,7 +2622,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_modules"
 area = "backend"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2630,7 +2639,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_llvm"
 area = "backend"
-shard = "gates_4"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2647,7 +2656,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_llvm_symbol_collision"
 area = "backend"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2664,7 +2673,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_llvm_typed_ir"
 area = "backend"
-shard = "gates_7"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2698,7 +2707,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_lsp"
 area = "tools"
-shard = "gates_3"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2817,7 +2826,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_scaling"
 area = "infra"
-shard = "gates_5"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge", "nightly/PERF_DEEP=1"]
 cost = "heavy"
@@ -2893,7 +2902,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prelude_obj"
 area = "infra"
-shard = "gates_7"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3046,7 +3055,7 @@ link = "production"
 [[gate]]
 name = "process_runtime"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3063,7 +3072,7 @@ link = "production"
 [[gate]]
 name = "stdio_async_runtime"
 area = "infra"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3080,7 +3089,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_rt_obj"
 area = "infra"
-shard = "gates_3"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3149,7 +3158,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_selfproc"
 area = "backend"
-shard = "gates_2"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3183,7 +3192,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_slice_oob"
 area = "infra"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3200,7 +3209,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_snapshot_bless"
 area = "frontend"
-shard = "gates_1"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3217,7 +3226,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_frontend"
 area = "frontend"
-shard = "gates_3"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3305,7 +3314,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_stage_ir_scaling"
 area = "infra"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge", "nightly/STAGE_IR_TIER=full"]
 cost = "heavy"
@@ -3373,7 +3382,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_tmc_parity"
 area = "backend"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3424,7 +3433,7 @@ link = "production"
 [[gate]]
 name = "diff_native_cli"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3441,7 +3450,7 @@ link = "differential"
 [[gate]]
 name = "diff_native_stack"
 area = "infra"
-shard = "gates_7"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3458,7 +3467,7 @@ link = "production"
 [[gate]]
 name = "diff_net"
 area = "infra"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3526,7 +3535,7 @@ link = "production"
 [[gate]]
 name = "effect_product_domain"
 area = "infra"
-shard = "gates_1"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3730,7 +3739,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_emit"
 area = "backend"
-shard = "gates_7"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3764,7 +3773,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_lex"
 area = "backend"
-shard = "gates_7"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4011,7 +4020,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_tier_drift"
 area = "infra"
-shard = "gates_3"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4277,7 +4286,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_cli_reject_floor"
 area = "cli"
-shard = "gates_7"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4342,7 +4351,7 @@ link = "production"
 [[gate]]
 name = "stdlib_wasm_suite"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4454,6 +4463,7 @@ link = "production"
 name = "gates_1"
 full_cores = false
 wasm_arm = true
+oracle_job = true
 rationale = "test/gate_shards/gates_1.txt"
 pinned_gates = []
 
@@ -4461,6 +4471,7 @@ pinned_gates = []
 name = "gates_2"
 full_cores = false
 wasm_arm = false
+oracle_job = false
 rationale = "test/gate_shards/gates_2.txt"
 pinned_gates = []
 
@@ -4468,6 +4479,7 @@ pinned_gates = []
 name = "gates_3"
 full_cores = false
 wasm_arm = true
+oracle_job = true
 rationale = "test/gate_shards/gates_3.txt"
 pinned_gates = []
 
@@ -4475,6 +4487,7 @@ pinned_gates = []
 name = "gates_4"
 full_cores = false
 wasm_arm = false
+oracle_job = false
 rationale = "test/gate_shards/gates_4.txt"
 pinned_gates = []
 
@@ -4482,6 +4495,7 @@ pinned_gates = []
 name = "gates_5"
 full_cores = false
 wasm_arm = false
+oracle_job = true
 rationale = "test/gate_shards/gates_5.txt"
 pinned_gates = []
 
@@ -4489,6 +4503,7 @@ pinned_gates = []
 name = "gates_6"
 full_cores = false
 wasm_arm = false
+oracle_job = false
 rationale = "test/gate_shards/gates_6.txt"
 pinned_gates = []
 
@@ -4496,6 +4511,7 @@ pinned_gates = []
 name = "gates_7"
 full_cores = false
 wasm_arm = false
+oracle_job = false
 rationale = "test/gate_shards/gates_7.txt"
 pinned_gates = []
 
@@ -4503,6 +4519,7 @@ pinned_gates = []
 name = "gates_8"
 full_cores = false
 wasm_arm = true
+oracle_job = true
 rationale = "test/gate_shards/gates_8.txt"
 pinned_gates = []
 
@@ -4531,7 +4548,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_partition_stability"
 area = "infra"
-shard = "gates_1"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4599,7 +4616,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_mcp_collector"
 area = "infra"
-shard = "gates_1"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4616,7 +4633,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_mcp_prototypes"
 area = "infra"
-shard = "gates_3"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -4633,7 +4650,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_package_identity"
 area = "backend"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4650,7 +4667,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_gc_stress"
 area = "backend"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"

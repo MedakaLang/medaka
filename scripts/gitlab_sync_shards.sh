@@ -46,9 +46,20 @@ b = [i for i, l in enumerate(ci) if "GENERATED:BEGIN gates-matrix" in l]
 e = [i for i, l in enumerate(ci) if "GENERATED:END gates-matrix" in l]
 if len(b) != 1 or len(e) != 1 or b[0] >= e[0]:
     die("%s must hold exactly one GENERATED:BEGIN/END gates-matrix pair" % ci_path)
+region = ci[b[0]:e[0]]
+
+# The rows of the `gates-early` job, which GitHub starts without waiting for the oracle job. GitLab runs
+# every row in one job, so they are read as more rows of the same list. A workflow with no such region
+# has none.
+eb = [i for i, l in enumerate(ci) if "GENERATED:BEGIN early-gates-matrix" in l]
+ee = [i for i, l in enumerate(ci) if "GENERATED:END early-gates-matrix" in l]
+if eb or ee:
+    if len(eb) != 1 or len(ee) != 1 or eb[0] >= ee[0]:
+        die("%s must hold at most one GENERATED:BEGIN/END early-gates-matrix pair" % ci_path)
+    region = region + ci[eb[0]:ee[0]]
 
 rows, cur = [], None
-for line in ci[b[0]:e[0]]:
+for line in region:
     m = re.match(r"\s*- name: (\S+)\s*$", line)
     if m:
         cur = {"name": m.group(1), "patterns": None, "wasm": False}

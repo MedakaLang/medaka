@@ -164,7 +164,9 @@ gateHelpText = stringConcat [
   "are declared by that [[shard]] row's `pinned_gates` and checked in both\n",
   "directions, so they are neither packed nor hand-assignable. A gate needing\n",
   "wasm-tools/node only lands on a\n",
-  "row with wasm_arm = true. It refuses rather than pack from a missing cost,\n",
+  "row with wasm_arm = true, and a gate reading an oracle the `oracles` job\n",
+  "builds only on a row with oracle_job = true, which starts after that job.\n",
+  "It refuses rather than pack from a missing cost,\n",
   "and fails when the assignment it would emit misses its pole/floor budget.\n",
   "\n", "`gate run` only:\n",
   "  --dry-run          print the resolved invocation plan; execute nothing\n",
@@ -188,8 +190,9 @@ gateHelpText = stringConcat [
   "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n",
   "whether it agrees with the workflows — that is\n",
   "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n", "\n",
-  "`gate ci` regenerates the marked GENERATED region in\n",
-  ".github/workflows/ci.yml — the `gates` job's eight-row matrix — from\n",
+  "`gate ci` regenerates the marked GENERATED regions in\n",
+  ".github/workflows/ci.yml — the matrix rows of the `gates` job and of\n",
+  "the `gates-early` job, which does not wait for the oracles — from\n",
   "the registry's [[shard]] rows and every entry's `shard` field. Run it\n",
   "via `make gen-ci`.\n", "\n",
   "  --check            ci: compare only — compute the generated text and\n",
@@ -3493,12 +3496,17 @@ reachCmdBody argv = match parseReachArgs argv
 
 -- ── `gate ci` — regenerate ci.yml's generated regions ───────────────────────
 --
--- `medaka gate ci` (via `make gen-ci`) rewrites the ONE marked region in
--- `.github/workflows/ci.yml`: the `gates` job's `matrix.include:` block.  Each
--- of the eight rows is a pure function of the registry — the `[[shard]]` row
--- (its runner options and the path to its placement prose) plus every
--- `[[gate]]` whose `shard` names it — so the matrix can no longer disagree
--- with the data `medaka gate list` answers from.
+-- `medaka gate ci` (via `make gen-ci`) rewrites the marked regions in
+-- `.github/workflows/ci.yml`: the `matrix.include:` blocks of the `gates` job
+-- and of the `gates-early` job.  Each of the eight rows is a pure function of
+-- the registry — the `[[shard]]` row (its runner options and the path to its
+-- placement prose) plus every `[[gate]]` whose `shard` names it — so the
+-- matrix can no longer disagree with the data `medaka gate list` answers from.
+--
+-- A row is in exactly one of the two jobs.  `gates` needs the `oracles` job,
+-- so it holds the rows with `oracle_job = true`; `gates-early` needs only the
+-- compiler build and holds the rest.  Which job a row waits for is a `needs:`
+-- line, which a matrix key cannot vary, and that is why there are two regions.
 --
 -- Marker convention, following `docs/README.md`'s (`test/gen_docs_index.sh`):
 -- a GENERATED region is delimited by two YAML comment lines at the region's
@@ -3556,6 +3564,16 @@ ciMatrixBegin =
 ciMatrixEnd : String
 ciMatrixEnd = "          # GENERATED:END gates-matrix"
 
+-- The `gates-early` job's region.  The name does not contain `gates-matrix`
+-- after `GENERATED:BEGIN `, so a reader that looks for the first region by
+-- that substring does not count this one.
+ciEarlyBegin : String
+ciEarlyBegin =
+  "          # GENERATED:BEGIN early-gates-matrix — `make gen-ci` (medaka gate ci) from test/gates.toml. DO NOT EDIT BY HAND."
+
+ciEarlyEnd : String
+ciEarlyEnd = "          # GENERATED:END early-gates-matrix"
+
 -- One line of a row's placement prose, as a YAML comment at the field indent.
 -- A blank prose line becomes a bare `#`, never `# ` — a trailing space is
 -- invisible in review and would make the output differ from a hand-edit.
@@ -3599,6 +3617,7 @@ ciRowLines rowGates prose sh =
     ++ ["            pattern: \"\{ciQuotedNames rowGates}\""]
     ++ ciOptLine "full_cores" sh.fullCores
     ++ ciOptLine "wasm_arm" sh.wasmArm
+    ++ ciOptLine "oracle_job" sh.oracleJob
 
 -- Build one row, reading its prose file.  A row with NO gates is a hard error:
 -- ci.yml's own `plan` step fails such a shard with `::error::pattern matched NO
@@ -3626,6 +3645,10 @@ ciRowsLoop root gates xs0 acc0 = go xs0 acc0
     go (sh :: shs) acc = match ciOneRow root gates sh
       Err m => Err m
       Ok ls => go shs (reverseL ls ++ acc)
+
+-- Whether a row belongs to the `gates` job, which waits for the `oracles` job.
+ciWaits : Shard -> Bool
+ciWaits sh = sh.oracleJob
 
 -- Is every gate's `shard` either a declared row or the `other-job` sentinel?
 -- A typo'd shard name would otherwise drop that gate from the matrix SILENTLY
@@ -3655,33 +3678,68 @@ ciIndexOf want (l :: ls) i
   | l == want = i
   | otherwise = ciIndexOf want ls (i + 1)
 
--- Copy from the END marker onward, verbatim.
-ciAfterEnd : List String -> List String
-ciAfterEnd [] = []
-ciAfterEnd (l :: ls)
-  | l == ciMatrixEnd = l :: ls
-  | otherwise = ciAfterEnd ls
+-- Copy from the END marker `end` onward, verbatim.
+ciAfterEnd : String -> List String -> List String
+ciAfterEnd _ [] = []
+ciAfterEnd end (l :: ls)
+  | l == end = l :: ls
+  | otherwise = ciAfterEnd end ls
 
-ciSpliceGo : List String -> List String -> List String
-ciSpliceGo _ [] = []
-ciSpliceGo gen (l :: ls)
-  | l == ciMatrixBegin = l :: gen ++ ciAfterEnd ls
-  | otherwise = l :: ciSpliceGo gen ls
+ciSpliceGo : String -> String -> List String -> List String -> List String
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+ciSpliceGo _ _ _ [] = []
+ciSpliceGo begin end gen (l :: ls)
+  | l == begin = l :: gen ++ ciAfterEnd end ls
+  | otherwise = l :: ciSpliceGo begin end gen ls
 
--- The markers must appear EXACTLY once each, in order.  Anything else is a
--- malformed file, and splicing it would quietly drop or duplicate the region.
-ciSplice : List String -> List String -> Result String (List String)
-ciSplice gen src
-  | ciCountLine ciMatrixBegin src /= 1 =
+-- The markers `begin` and `end` must appear EXACTLY once each, in order.
+-- Anything else is a malformed file, and splicing it would quietly drop or
+-- duplicate the region.
+ciSpliceRegion : String ->
+  String ->
+  List String ->
+  List String ->
+  Result String (List String)
+ciSpliceRegion begin end gen src
+  | ciCountLine begin src /= 1 =
     Err
-      "medaka gate ci: \{ciWorkflowRel} must contain exactly one BEGIN marker line (found \{intToString (ciCountLine ciMatrixBegin src)}):\n\{ciMatrixBegin}"
-  | ciCountLine ciMatrixEnd src /= 1 =
+      "medaka gate ci: \{ciWorkflowRel} must contain exactly one BEGIN marker line (found \{intToString (ciCountLine begin src)}):\n\{begin}"
+  | ciCountLine end src /= 1 =
     Err
-      "medaka gate ci: \{ciWorkflowRel} must contain exactly one END marker line (found \{intToString (ciCountLine ciMatrixEnd src)}):\n\{ciMatrixEnd}"
-  | ciIndexOf ciMatrixEnd src 0 < ciIndexOf ciMatrixBegin src 0 =
+      "medaka gate ci: \{ciWorkflowRel} must contain exactly one END marker line (found \{intToString (ciCountLine end src)}):\n\{end}"
+  | ciIndexOf end src 0 < ciIndexOf begin src 0 =
     Err
       "medaka gate ci: \{ciWorkflowRel}: the END marker precedes the BEGIN marker"
-  | otherwise = Ok (ciSpliceGo gen src)
+  | otherwise = Ok (ciSpliceGo begin end gen src)
+
+{- | Both regions spliced: `late` is the rows of the `gates` job and `early`
+   the rows of `gates-early`.
+
+   A job whose matrix has no row is not a valid workflow, so a workflow that
+   has a job for rows the registry does not declare is refused, and so is a
+   registry with rows the workflow has no job for.  A workflow with no
+   `gates-early` region at all is accepted when no row is early. -}
+ciSplice : List String ->
+  List String ->
+  List String ->
+  Result String (List String)
+ciSplice late early src
+  | isEmptyStrs late =
+    Err
+      "medaka gate ci: no [[shard]] row has oracle_job = true, so the `gates` job of \{ciWorkflowRel} would have an empty matrix"
+  | isEmptyStrs early && not (ciHasEarlyRegion src) =
+    ciSpliceRegion ciMatrixBegin ciMatrixEnd late src
+  | isEmptyStrs early =
+    Err
+      "medaka gate ci: no [[shard]] row has oracle_job = false, so the `gates-early` job of \{ciWorkflowRel} would have an empty matrix"
+  | otherwise = do
+    out <- ciSpliceRegion ciMatrixBegin ciMatrixEnd late src
+    ciSpliceRegion ciEarlyBegin ciEarlyEnd early out
+
+ciHasEarlyRegion : List String -> Bool
+ciHasEarlyRegion src =
+  ciCountLine ciEarlyBegin src > 0 || ciCountLine ciEarlyEnd src > 0
 
 -- ── The command ─────────────────────────────────────────────────────────────
 
@@ -3720,8 +3778,13 @@ ciNewText root regPath regSrc wfSrc = match parseRegistry regSrc
     Err m => Err "medaka gate ci: \{m}"
     Ok shs => match ciUnknownShards shs gates
       [] => do
-        gen <- ciRowsLoop root gates shs []
-        map joinNl (ciSplice gen (splitNl wfSrc))
+        late <- ciRowsLoop root gates (filterList ciWaits shs) []
+        early <- ciRowsLoop
+          root
+          gates
+          (filterList (sh => not (ciWaits sh)) shs)
+          []
+        map joinNl (ciSplice late early (splitNl wfSrc))
       bad =>
         Err
           "medaka gate ci: \{regPath}: gate(s) name a shard with no [[shard]] row: \{joinSpace bad}"

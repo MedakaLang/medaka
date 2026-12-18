@@ -196,10 +196,9 @@ timeoutFor override cost
 -- oracle cache being keyed per row and per compiler content hash), and on a
 -- `wasm_arm` row also builds the Wasm emitter oracle.  The oracles the
 -- multicall serves (`build_oracles.sh --multicall-names`) are built once per
--- run by ci.yml's `oracles` job, which every row waits for; a row only links
--- them, so they are never charged to a row.  That job's wall is priced
--- separately (`Setup.multicallMs`) and reported, since it delays every row
--- alike and so moves no placement.  So a row's load is
+-- run by ci.yml's `oracles` job; a row only links them, so they are never
+-- charged to a row.  That job's wall is priced separately
+-- (`Setup.multicallMs`): see the next section.  So a row's load is
 --
 --   fixed setup + Wasm oracle (wasm_arm rows whose gates need it)
 --     + makespan of the UNION of its gates' oracle builds over the build JOBS
@@ -212,6 +211,22 @@ timeoutFor override cost
 -- The setup terms are priced only from a baseline that carries `oracles[]`
 -- (`balSetup`).  One without that section has no setup data at all, and the
 -- report says the model is gate-only rather than pricing setup at zero.
+--
+-- ── A row that waits for the oracle job starts later ────────────────────────
+--
+-- A row with `oracle_job = true` is a row of ci.yml's `gates` job, which
+-- `needs` the `oracles` job; a row with `oracle_job = false` is a row of
+-- `gates-early`, which needs only the compiler build.  So the first kind starts
+-- later than the second by the `oracles` job's wall (`balWaitMs`: the fixed
+-- setup that job pays as any job does, plus its multicall build), and only the
+-- first kind can run a gate that reads an oracle the multicall serves
+-- (`needsOracleJob`), a constraint of the same kind as `needsWasm`.
+--
+-- What the packer minimises is therefore when the last row is DONE
+-- (`balDone`: the wait plus the job wall), measured from the moment the first
+-- row may start.  When every row waits, the wait is the same for all of them,
+-- moves no placement and is left out (`rwaitMs` is 0 on every row), so the
+-- pole is the heaviest job wall as it was before rows could differ.
 
 -- One schedulable gate, joined with its measured cost.
 --
@@ -219,15 +234,19 @@ timeoutFor override cost
 -- intersected with `build_oracles.sh`'s entries, each priced); `cwasmOrc` is
 -- whether a `wasm_arm` row holding it pays the Wasm oracle; `csetupMs` is the
 -- setup any row holding it cannot avoid, which is `balFloor`'s gate term.
+-- `needsOracleJob` is whether it reads an oracle the multicall serves, and
+-- `cwaitMs` the wait for the oracle job that such a gate's row cannot avoid.
 data Cand = Cand {
   cname : String,
   crun : String,
   curRow : String,
   cms : Int,
   needsWasm : Bool,
+  needsOracleJob : Bool,
   corcs : List (String, Int),
   cwasmOrc : Bool,
   csetupMs : Int,
+  cwaitMs : Int,
 }
 
 -- The per-row setup prices: all zero on a baseline with no `oracles[]`.
@@ -266,10 +285,13 @@ data Setup = Setup {
 --
 -- `rload` is the whole job wall (`balLoadOf`): `rgateMs` is the gate makespan
 -- alone, `rorcs`/`rorcMs` the oracle union and its build makespan, `rwasmOn`
--- whether the Wasm oracle is charged.
+-- whether the Wasm oracle is charged.  `roracle` is the row's `oracle_job`
+-- flag and `rwaitMs` how much later than a row without it this one starts.
 data Row = Row {
   rname : String,
   rwasm : Bool,
+  roracle : Bool,
+  rwaitMs : Int,
   rclosed : Bool,
   rload : Int,
   rcount : Int,
@@ -415,6 +437,42 @@ balNeedsWasm (t :: ts)
   | t == "wasm-tools" = True
   | startsWith "node" t = True
   | otherwise = balNeedsWasm ts
+
+-- A gate needs the oracle job when it reads an oracle the multicall serves:
+-- one its registry `oracles` field names (what `build_oracles.sh --for`
+-- derives for it) or one its script names as `test/bin/<name>`.  Either source
+-- alone under-reads some gate, and a gate wrongly read as needing the job only
+-- loses the early start.
+balNeedsOracleJob : Setup -> Gate -> Bool
+balNeedsOracleJob s g =
+  balAnyIn s.multicall g.oracles
+    || balAnyIn s.multicall (optionOr [] (lookupAssoc g.name s.gateOrcs))
+
+balAnyIn : List String -> List String -> Bool
+balAnyIn _ [] = False
+balAnyIn have (n :: ns) = contains n have || balAnyIn have ns
+
+{- | How much later a row with `oracle_job = true` starts than a row without:
+   the `oracles` job's wall, which is the fixed setup every job pays plus the
+   multicall build.
+
+   0 when the rows do not differ (every row waits, or none does): a wait that
+   is the same for every row moves no placement, and leaving it out keeps the
+   pole the heaviest job wall.  0 also on a baseline with no setup model, where
+   `balSetupLines` already says nothing but the gates is priced. -}
+balWaitMs : Setup -> List Shard -> Int
+balWaitMs s shs
+  | not s.modelled = 0
+  | balAllWait shs || balNoneWait shs = 0
+  | otherwise = s.price.fixedMs + s.multicallMs
+
+balAllWait : List Shard -> Bool
+balAllWait [] = True
+balAllWait (sh :: shs) = sh.oracleJob && balAllWait shs
+
+balNoneWait : List Shard -> Bool
+balNoneWait [] = True
+balNoneWait (sh :: shs) = not sh.oracleJob && balNoneWait shs
 
 -- ── Setup pricing ───────────────────────────────────────────────────────────
 
@@ -648,16 +706,18 @@ balUncosted base (g :: gs)
     None =>
       "\{g.name} (baseline key '\{baselineKey g.run}')" :: balUncosted base gs
 
-balCands : Setup -> List GateCost -> List Gate -> List Cand
+-- `wait` is `balWaitMs` for the rows these gates are packed onto.
+balCands : Setup -> Int -> List GateCost -> List Gate -> List Cand
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-balCands _ _ [] = []
-balCands s base (g :: gs)
-  | g.shard == balOtherJob = balCands s base gs
+balCands _ _ _ [] = []
+balCands s wait base (g :: gs)
+  | g.shard == balOtherJob = balCands s wait base gs
   | otherwise = match costOf g.run base
-    None => balCands s base gs
+    None => balCands s wait base gs
     Some ms =>
       let w = balNeedsWasm g.toolchain
+      let o = balNeedsOracleJob s g
       let orcs = balGateOrcs s g.name
       let p = s.price
       Cand {
@@ -666,14 +726,16 @@ balCands s base (g :: gs)
           curRow = g.shard,
           cms = ms,
           needsWasm = w,
+          needsOracleJob = o,
           corcs = orcs,
           cwasmOrc = w || balGateReadsWasm s g.name,
           csetupMs =
             p.fixedMs
               + (if w then p.wasmMs else 0)
               + balOrcMakespan p.buildJobs orcs,
+          cwaitMs = if o then wait else 0,
         }
-        :: balCands s base gs
+        :: balCands s wait base gs
 
 -- A `full_cores` row is CLOSED, not merely preferred.
 --
@@ -688,15 +750,20 @@ balCands s base (g :: gs)
 -- `full_cores` flag rather than on "whatever is there now" means re-running
 -- the balancer on its own output derives the same pin set, hence the same
 -- target.  See `balTarget`.
-balRows : Price -> List RunRecord -> List Shard -> List Row
+--
+-- `wait` is `balWaitMs` for these rows: what a row with `oracle_job` starts
+-- behind one without.
+balRows : Price -> Int -> List RunRecord -> List Shard -> List Row
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-balRows _ _ [] = []
-balRows p runs (s :: ss) =
+balRows _ _ _ [] = []
+balRows p wait runs (s :: ss) =
   let j = balJobsFor s.name runs
   Row {
       rname = s.name,
       rwasm = s.wasmArm,
+      roracle = s.oracleJob,
+      rwaitMs = if s.oracleJob then wait else 0,
       rclosed = s.fullCores,
       rload = p.fixedMs,
       rcount = 0,
@@ -708,7 +775,7 @@ balRows p runs (s :: ss) =
       rwasmOn = False,
       rprice = p,
     }
-    :: balRows p runs ss
+    :: balRows p wait runs ss
 
 {- | The worker count to model this row's fan-out with: the `jobs` its own most
    recent recorded run actually used (S-1, #2208).
@@ -812,35 +879,62 @@ balMergeCands (x :: xs) (y :: ys)
   | candBefore x y = x :: balMergeCands xs (y :: ys)
   | otherwise = y :: balMergeCands (x :: xs) ys
 
--- The open row a gate should go on: the lightest row that can legally run it,
--- counting what this gate would newly charge that row's setup (`balKey`).
+-- The open row a gate should go on: of the rows that can legally run it, the
+-- one that would be done soonest with this gate on it (`balDoneWith`), and
+-- among equals the one that is done soonest now (`balKey`).
+--
+-- On a row of one worker the two orders are the same order, since the gate
+-- adds its own cost to whichever row takes it.  They differ on a row of
+-- several workers, whose makespan says nothing of how full its other workers
+-- are: three gates of one size put on the row with the lowest makespan each
+-- time land on one row, two of them on one worker, while a row beside it still
+-- has an idle worker.
+--
 -- Scanning with a STRICT `<` keeps the first minimum, so an all-equal set of
 -- rows resolves in `[[shard]]` order — deterministic, and stable as loads grow.
 balPick : Cand -> List Row -> Option String
 balPick c rs = balPickGo c rs None
 
-balPickGo : Cand -> List Row -> Option (String, Int) -> Option String
+balPickGo : Cand -> List Row -> Option (String, (Int, Int)) -> Option String
 balPickGo _ [] None = None
 balPickGo _ [] (Some (n, _)) = Some n
 balPickGo c (r :: rs) best
   | r.rclosed = balPickGo c rs best
-  | c.needsWasm && not r.rwasm = balPickGo c rs best
+  | not (balRowOffers c r) = balPickGo c rs best
   | otherwise =
-    let k = balKey c r
+    let k = (balDoneWith c r, balKey c r)
     match best
       None => balPickGo c rs (Some (r.rname, k))
       Some (_, bk) =>
-        if k < bk then
+        if balKeyBefore k bk then
           balPickGo c rs (Some (r.rname, k))
         else
           balPickGo c rs best
 
--- A row's load as this gate sees it: what the row carries now, plus the setup
+balKeyBefore : (Int, Int) -> (Int, Int) -> Bool
+balKeyBefore (a, b) (c, d) = a < c || a == c && b < d
+
+-- When a row would be done with this gate added to it.
+balDoneWith : Cand -> Row -> Int
+balDoneWith c r = balDone (balRowAdd c r)
+
+-- Whether a row has what this gate needs: the Wasm toolchain, and the
+-- multicall oracle the oracle job builds.
+balRowOffers : Cand -> Row -> Bool
+balRowOffers c r =
+  (not c.needsWasm || r.rwasm) && (not c.needsOracleJob || r.roracle)
+
+-- When a row is done as this gate sees it: when it is done now, plus the setup
 -- this gate would add to it.  The gate's own cost is left out, as LPT leaves
 -- it out; on a baseline with no setup model `balCharge` is 0 and this is
--- exactly `rload`.
+-- exactly `balDone`.
 balKey : Cand -> Row -> Int
-balKey c r = r.rload + balCharge c r
+balKey c r = balDone r + balCharge c r
+
+-- When a row is done, measured from the moment the first row may start: its
+-- wait for the oracle job, then its job wall.
+balDone : Row -> Int
+balDone r = r.rwaitMs + r.rload
 
 {- | The setup a gate adds to a row: the growth of the row's oracle-build
    makespan from the oracles it does not already build, plus the Wasm oracle
@@ -900,14 +994,17 @@ balUnionOrcsGo ((n, ms) :: os) have names
    it, which is what "derived" means.
 
    The rule.  Take the LPT pick (`balPick`) as the baseline, then keep the
-   incumbent instead when all three hold:
+   incumbent instead when all four hold:
 
      1. the incumbent row is OPEN (a closed row's members never reach here —
         `balOpenCands` filtered them — but the predicate is total anyway), and
-     2. the incumbent row is LEGAL for this gate (`wasm_arm`), and
+     2. the incumbent row is LEGAL for this gate (`wasm_arm`, `oracle_job`),
+        and
      3. the incumbent row is currently no more than `balStabPct` percent
         heavier than the LPT pick (`balStays`, which argues for BEFORE-adding
-        rather than after).
+        rather than after), and
+     4. with this gate on it, the incumbent row would be done no more than
+        `balStabPct` percent later than the pick would be (`balStays`).
 
    (2) is `balCurrentLegal`'s argument one layer down and is NOT negotiable:
    cost is what a preference may weigh, and legality is not a cost.  An illegal
@@ -918,9 +1015,9 @@ balUnionOrcsGo ((n, ms) :: os) have names
    Run the balancer on its own output and every candidate's incumbent IS the row
    the previous run placed it on.  By induction over the (identical) candidate
    order: if the previous run took the LPT pick, the incumbent equals the pick
-   and clause (3) holds trivially with slack 0, so the pick is taken again; if
-   the previous run kept the incumbent, the row states at that step are
-   identical and the same three clauses hold, so it is kept again.  Either way
+   and clauses (3) and (4) hold trivially with slack 0, so the pick is taken
+   again; if the previous run kept the incumbent, the row states at that step
+   are identical and the same clauses hold, so it is kept again.  Either way
    the second run emits the first run's assignment, byte for byte —
    `diff_compiler_gate_balance.sh`'s `_bal_real`-twice assertion. -}
 balPickStable : Cand -> List Row -> Option String
@@ -928,7 +1025,7 @@ balPickStable c rs = do
   best <- balPick c rs
   if balStays c best rs then Some c.curRow else Some best
 
-{- | Clause (1)+(2)+(3) of `balPickStable`, in that order.  Kept separate so the
+{- | Clauses (1) to (4) of `balPickStable`, in that order.  Kept separate so the
    legality clause is a readable line rather than a term inside an arithmetic
    comparison.
 
@@ -958,13 +1055,37 @@ balPickStable c rs = do
    biggest gates actually get placed by bare LPT with no preference in
    practice is the case where `curRow == best` already (ties broken in
    `[[shard]]` order tend to agree with the incumbent early on), not a
-   genuine "preference disabled below some load" rule. -}
+   genuine "preference disabled below some load" rule.
+
+   Clause (4) is the same slack on when the rows would be done with the gate
+   on them (`balDoneWith`).  On a row of one worker clause (3) implies it, so
+   it changes nothing there.  On a row of several workers a makespan does not
+   say how full the other workers are, and clause (3) alone holds a gate on a
+   row where it has to queue behind another on the same worker while the pick
+   has an idle one: three gates of about 265 s each stayed on one row of two
+   workers and were done 115 s after every other row. -}
 balStays : Cand -> String -> List Row -> Bool
 balStays c best rs
   | c.curRow == best = True
   | not (balRowTakes c rs) = False
   | otherwise =
-    balRowKey c c.curRow rs * 100 <= balRowKey c best rs * (100 + balStabPct)
+    balWithinSlack (balRowKey c c.curRow rs) (balRowKey c best rs)
+      && balWithinSlack
+        (balRowDoneWith c c.curRow rs)
+        (balRowDoneWith c best rs)
+
+balWithinSlack : Int -> Int -> Bool
+balWithinSlack held picked = held * 100 <= picked * (100 + balStabPct)
+
+-- One row's `balDoneWith` for this gate, by name; 0 for a row that does not
+-- exist, as `balRowKey` answers.
+balRowDoneWith : Cand -> String -> List Row -> Int
+balRowDoneWith c n rs0 = go rs0
+  where
+    go [] = 0
+    go (r :: rs)
+      | r.rname == n = balDoneWith c r
+      | otherwise = go rs
 
 -- Whether this gate's incumbent row exists, is open, and can run it.  An
 -- unknown row name answers False — `balUnknownRows` has already refused that
@@ -973,7 +1094,7 @@ balStays c best rs
 balRowTakes : Cand -> List Row -> Bool
 balRowTakes _ [] = False
 balRowTakes c (r :: rs)
-  | r.rname == c.curRow = not r.rclosed && (not c.needsWasm || r.rwasm)
+  | r.rname == c.curRow = not r.rclosed && balRowOffers c r
   | otherwise = balRowTakes c rs
 
 -- One row's `balKey` for this gate, by name.  A row that does not exist reads
@@ -1001,28 +1122,32 @@ balAdd : String -> Cand -> List Row -> List Row
 -- lint-disable-next-line rule-threaded-invariant
 balAdd _ _ [] = []
 balAdd n c (r :: rs)
-  | r.rname == n =
-    let bs = balBucketAdd c.cms r.rbuckets
-    let orcs =
-      if balAllBuilt c.corcs r.rorcs then
-        r.rorcs
-      else
-        balUnionOrcs c.corcs r.rorcs
-    let orcMs =
-      if balAllBuilt c.corcs r.rorcs then
-        r.rorcMs
-      else
-        balOrcMakespan r.rprice.buildJobs orcs
-    let r2 = Row { r |
-      rbuckets = bs,
-      rgateMs = balMaxL bs,
-      rorcs = orcs,
-      rorcMs = orcMs,
-      rwasmOn = r.rwasmOn || r.rwasm && c.cwasmOrc,
-      rcount = r.rcount + 1,
-    }
-    Row { r2 | rload = balLoadOf r2 } :: rs
+  | r.rname == n = balRowAdd c r :: rs
   | otherwise = r :: balAdd n c rs
+
+-- One row with one more gate on it.
+balRowAdd : Cand -> Row -> Row
+balRowAdd c r =
+  let bs = balBucketAdd c.cms r.rbuckets
+  let orcs =
+    if balAllBuilt c.corcs r.rorcs then
+      r.rorcs
+    else
+      balUnionOrcs c.corcs r.rorcs
+  let orcMs =
+    if balAllBuilt c.corcs r.rorcs then
+      r.rorcMs
+    else
+      balOrcMakespan r.rprice.buildJobs orcs
+  let r2 = Row { r |
+    rbuckets = bs,
+    rgateMs = balMaxL bs,
+    rorcs = orcs,
+    rorcMs = orcMs,
+    rwasmOn = r.rwasmOn || r.rwasm && c.cwasmOrc,
+    rcount = r.rcount + 1,
+  }
+  Row { r2 | rload = balLoadOf r2 }
 
 -- A row's job wall: fixed setup, the Wasm oracle if charged, its oracle-build
 -- makespan, and its gate makespan, run one after another as ci.yml's steps are.
@@ -1077,15 +1202,7 @@ balPlace : Bool ->
 balPlace _ [] rs acc = Ok (reverseL acc, rs)
 balPlace stab (c :: cs) rs acc =
   match if stab then balPickStable c rs else balPick c rs
-    None =>
-      Err
-        (stringConcat [
-          "medaka gate balance: no row can run '\{c.cname}'.\n",
-          "  It needs the Wasm toolchain (wasm-tools / node), and every row with\n",
-          "  wasm_arm = true is closed to the packer (full_cores).  Wasm rows: ",
-          joinSpace (balWasmRowNames rs),
-          "\n",
-        ])
+    None => Err (balNoRow c rs)
     Some rn =>
       balPlace
         stab
@@ -1098,11 +1215,45 @@ balPlace stab (c :: cs) rs acc =
           }
           :: acc)
 
+-- Why no open row takes this gate, by what it needs.
+balNoRow : Cand -> List Row -> String
+balNoRow c rs
+  | not c.needsOracleJob = stringConcat [
+    "medaka gate balance: no row can run '\{c.cname}'.\n",
+    "  It needs the Wasm toolchain (wasm-tools / node), and every row with\n",
+    "  wasm_arm = true is closed to the packer (full_cores).  Wasm rows: ",
+    joinSpace (balWasmRowNames rs),
+    "\n",
+  ]
+  | not c.needsWasm = stringConcat [
+    "medaka gate balance: no row can run '\{c.cname}'.\n",
+    "  It reads an oracle the oracle job builds, and no open row has\n",
+    "  oracle_job = true.  Rows with oracle_job = true: ",
+    joinSpace (balOracleRowNames rs),
+    "\n",
+  ]
+  | otherwise = stringConcat [
+    "medaka gate balance: no row can run '\{c.cname}'.\n",
+    "  It needs the Wasm toolchain (wasm-tools / node) and reads an oracle the\n",
+    "  oracle job builds, and no open row has both wasm_arm = true and\n",
+    "  oracle_job = true.  Wasm rows: ",
+    joinSpace (balWasmRowNames rs),
+    ".  Rows with oracle_job = true: ",
+    joinSpace (balOracleRowNames rs),
+    "\n",
+  ]
+
 balWasmRowNames : List Row -> List String
 balWasmRowNames [] = []
 balWasmRowNames (r :: rs)
   | r.rwasm = r.rname :: balWasmRowNames rs
   | otherwise = balWasmRowNames rs
+
+balOracleRowNames : List Row -> List String
+balOracleRowNames [] = []
+balOracleRowNames (r :: rs)
+  | r.roracle = r.rname :: balOracleRowNames rs
+  | otherwise = balOracleRowNames rs
 
 -- The closed rows keep exactly the gates that already name them.  A pinned
 -- gate whose row cannot run it is a registry defect, not something to repack
@@ -1122,6 +1273,9 @@ balSeedClosed (c :: cs) rs acc
   | c.needsWasm && not (balRowIsWasm c.curRow rs) =
     Err
       "medaka gate balance: '\{c.cname}' needs the Wasm toolchain but is pinned to row '\{c.curRow}', which has wasm_arm = false"
+  | c.needsOracleJob && not (balRowHasOracle c.curRow rs) =
+    Err
+      "medaka gate balance: '\{c.cname}' reads an oracle the oracle job builds but is pinned to row '\{c.curRow}', which has oracle_job = false"
   | otherwise =
     balSeedClosed
       cs
@@ -1144,6 +1298,12 @@ balRowIsWasm _ [] = False
 balRowIsWasm n (r :: rs)
   | r.rname == n = r.rwasm
   | otherwise = balRowIsWasm n rs
+
+balRowHasOracle : String -> List Row -> Bool
+balRowHasOracle _ [] = False
+balRowHasOracle n (r :: rs)
+  | r.rname == n = r.roracle
+  | otherwise = balRowHasOracle n rs
 
 -- ── The closed rows' declared membership ────────────────────────
 
@@ -1303,9 +1463,10 @@ balCurrent (c :: cs) rs =
 
 -- ── Scoring ─────────────────────────────────────────────────────────────────
 
+-- When the last row is done (`balDone`).
 balPole : List Row -> Int
 balPole [] = 0
-balPole (r :: rs) = maxI r.rload (balPole rs)
+balPole (r :: rs) = maxI (balDone r) (balPole rs)
 
 balPoleRow : List Row -> String
 balPoleRow rs = balPoleRowGo rs "" (-1)
@@ -1313,12 +1474,11 @@ balPoleRow rs = balPoleRowGo rs "" (-1)
 balPoleRowGo : List Row -> String -> Int -> String
 balPoleRowGo [] n _ = n
 balPoleRowGo (r :: rs) n best
-  | r.rload > best = balPoleRowGo rs r.rname r.rload
+  | balDone r > best = balPoleRowGo rs r.rname (balDone r)
   | otherwise = balPoleRowGo rs n best
 
 balLoads : List Row -> List Int
-balLoads [] = []
-balLoads (r :: rs) = r.rload :: balLoads rs
+balLoads rs = map balDone rs
 
 balSortInts : List Int -> List Int
 balSortInts [] = []
@@ -1338,8 +1498,8 @@ balMergeInts (x :: xs) (y :: ys)
   | x <= y = x :: balMergeInts xs (y :: ys)
   | otherwise = y :: balMergeInts (x :: xs) ys
 
--- The median row load: the mean of the two middle values for an even row
--- count, the middle value for an odd one.
+-- The median of when the rows are done: the mean of the two middle values for
+-- an even row count, the middle value for an odd one.
 --
 -- DESCRIPTIVE ONLY SINCE S-4 (#2216) — it enforces nothing.  It was the
 -- denominator of the old `pole / median` target and is kept because it is the
@@ -1366,20 +1526,23 @@ balNth i (x :: xs)
 
 -- ── The floor: the achievable pole ──────────────────────────────────────────
 --
--- The largest of three lower bounds on the pole, each proved in "The
--- objective" above.  A floor of 0 (no rows, no gates) is reported as a factor
+-- The largest of four lower bounds on the pole: the three proved in "The
+-- objective" above, each counting the wait for the oracle job where a row or a
+-- gate cannot avoid it, and the oracle-job gates' own work over the rows that
+-- can run them (`balFloorOracleMs`).  A floor of 0 (no rows, no gates) is reported as a factor
 -- of 0 by `balFactorMilli`, matching what the old ratio did with a zero
 -- median: there is nothing to grade, and `balEnforce` must not divide by it.
 
 -- Term 1: the most expensive single gate, with the setup any row holding it
 -- pays (`csetupMs`: fixed setup, its own oracle builds, and the Wasm oracle if
--- it needs the arm).  Over ALL gates, closed-row members included — whichever
--- row holds it, that row's load is at least this.
+-- it needs the arm) and the wait for the oracle job if it reads one of that
+-- job's oracles.  Over ALL gates, closed-row members included — whichever
+-- row holds it, that row is done no earlier than this.
 balFloorGateMs : List Cand -> Int
 balFloorGateMs cs = balCandFloorMs (balMaxCand cs)
 
 balCandFloorMs : Cand -> Int
-balCandFloorMs c = c.cms + c.csetupMs
+balCandFloorMs c = c.cwaitMs + c.cms + c.csetupMs
 
 -- Term 2: the heaviest closed row's makespan.  A `full_cores` row's membership
 -- is declared, not packed (`balSeedClosed`), so its load is fixed input and the
@@ -1388,7 +1551,7 @@ balCandFloorMs c = c.cms + c.csetupMs
 balFloorClosedMs : List Row -> Int
 balFloorClosedMs [] = 0
 balFloorClosedMs (r :: rs)
-  | r.rclosed = maxI r.rload (balFloorClosedMs rs)
+  | r.rclosed = maxI (balDone r) (balFloorClosedMs rs)
   | otherwise = balFloorClosedMs rs
 
 balFloorClosedRow : List Row -> String
@@ -1397,7 +1560,7 @@ balFloorClosedRow rs = balFloorClosedRowGo rs "" (-1)
 balFloorClosedRowGo : List Row -> String -> Int -> String
 balFloorClosedRowGo [] n _ = n
 balFloorClosedRowGo (r :: rs) n best
-  | r.rclosed && r.rload > best = balFloorClosedRowGo rs r.rname r.rload
+  | r.rclosed && balDone r > best = balFloorClosedRowGo rs r.rname (balDone r)
   | otherwise = balFloorClosedRowGo rs n best
 
 -- The open gates' total work.  Closed-row members are excluded on BOTH sides of
@@ -1422,10 +1585,61 @@ balOpenSlots (r :: rs)
 -- Term 3: total open work spread perfectly over every open worker slot, after
 -- the fixed setup every row pays first.  Oracle builds are left out: they can
 -- be shared, so no per-row share of them is a bound.
+--
+-- A row that waits for the oracle job offers its slots only from its wait on,
+-- so the bound is the level `l` at which the slots' capacity
+-- `sum (rjobs * max 0 (l - rwaitMs))` first covers the work (`balLevel`).
+-- With no waits that is the work divided by the slots.
 balFloorCapMs : List Cand -> List Row -> Int
-balFloorCapMs cs rs =
-  let s = balOpenSlots rs
-  if s <= 0 then 0 else balOpenFixed rs + balOpenWork cs rs / s
+balFloorCapMs cs rs = match balOpenSlotWaits rs
+  [] => 0
+  sw => balOpenFixed rs + balLevel (balOpenWork cs rs) sw
+
+-- Each open row as (worker slots, wait).
+balOpenSlotWaits : List Row -> List (Int, Int)
+balOpenSlotWaits [] = []
+balOpenSlotWaits (r :: rs)
+  | r.rclosed = balOpenSlotWaits rs
+  | otherwise = (r.rjobs, r.rwaitMs) :: balOpenSlotWaits rs
+
+{- | The least level at which rows given as (slots, wait) have capacity for
+   `work`: the smallest of `(work + sum (slots * wait)) / sum slots` over the
+   rows whose wait is at most `w`, for each wait `w` that occurs.
+
+   Taking only the rows that have started by `w` assumes the others add
+   nothing, and a set that leaves out a started row or counts an unstarted one
+   only raises the quotient, so the smallest is the level itself.  Integer
+   division rounds each quotient down, which keeps it a lower bound. -}
+balLevel : Int -> List (Int, Int) -> Int
+balLevel _ [] = 0
+balLevel work sw = balMinL (map ((_, w) => balLevelFrom work sw w) sw)
+
+-- The level if only the rows that have started by `w` take the work.
+balLevelFrom : Int -> List (Int, Int) -> Int -> Int
+balLevelFrom work sw w =
+  let slots = sum (map ((j, x) => if x <= w then j else 0) sw)
+  let held = sum (map ((j, x) => if x <= w then j * x else 0) sw)
+  if slots <= 0 then 0 else (work + held) / slots
+
+-- Term 4: the work of the open gates that read an oracle-job oracle, spread
+-- perfectly over the open rows that wait for that job, after those rows' wait
+-- and fixed setup.  0 when no open row waits.
+balFloorOracleMs : List Cand -> List Row -> Int
+balFloorOracleMs cs rs = match balOracleSlotWaits rs
+  [] => 0
+  sw => balOpenFixed rs + balLevel (balOracleWork cs rs) sw
+
+balOracleSlotWaits : List Row -> List (Int, Int)
+balOracleSlotWaits [] = []
+balOracleSlotWaits (r :: rs)
+  | r.rclosed || not r.roracle = balOracleSlotWaits rs
+  | otherwise = (r.rjobs, r.rwaitMs) :: balOracleSlotWaits rs
+
+balOracleWork : List Cand -> List Row -> Int
+balOracleWork [] _ = 0
+balOracleWork (c :: cs) rs
+  | balIsClosed c.curRow rs || not c.needsOracleJob = balOracleWork cs rs
+  | otherwise = c.cms + balOracleWork cs rs
 
 balOpenFixed : List Row -> Int
 balOpenFixed [] = 0
@@ -1435,7 +1649,11 @@ balOpenFixed (r :: rs)
 
 balFloor : List Cand -> List Row -> Int
 balFloor cs rs =
-  maxI (balFloorGateMs cs) (maxI (balFloorClosedMs rs) (balFloorCapMs cs rs))
+  maxI
+    (balFloorGateMs cs)
+    (maxI
+      (balFloorClosedMs rs)
+      (maxI (balFloorCapMs cs rs) (balFloorOracleMs cs rs)))
 
 -- True when the floor is set by one indivisible gate rather than by capacity or
 -- by a closed row — the discriminator `balEnforce` needs to choose between "this
@@ -1456,13 +1674,25 @@ balFloorLine cs rs
   ]
   | balFloorClosedMs rs >= balFloor cs rs =
     "  floor: the achievable pole — set by the closed row '\{balFloorClosedRow rs}' (\{balSecs (balFloorClosedMs rs)}), whose membership the packer cannot change.\n"
+  | balFloorCapMs cs rs >= balFloor cs rs =
+    "  floor: the achievable pole — set by \{balSecs (balOpenWork cs rs)} of open work over \{intToString (balOpenSlots rs)} open worker slots\{balCapWaitNote rs}\{balCapSetupNote rs}.\n"
   | otherwise =
-    "  floor: the achievable pole — set by \{balSecs (balOpenWork cs rs)} of open work over \{intToString (balOpenSlots rs)} open worker slots\{balCapSetupNote rs}.\n"
+    "  floor: the achievable pole — set by \{balSecs (balOracleWork cs rs)} of open work that reads an oracle-job oracle, over the \{intToString (sum (map fst (balOracleSlotWaits rs)))} open worker slots of the rows that wait for that job\{balCapSetupNote rs}.\n"
 
 balFloorSetupNote : Cand -> String
 balFloorSetupNote c
-  | c.csetupMs <= 0 = ""
-  | otherwise = ", of which \{balSecs c.csetupMs} is setup its row cannot avoid"
+  | c.csetupMs <= 0 && c.cwaitMs <= 0 = ""
+  | c.cwaitMs <= 0 =
+    ", of which \{balSecs c.csetupMs} is setup its row cannot avoid"
+  | otherwise =
+    ", of which \{balSecs c.csetupMs} is setup and \{balSecs c.cwaitMs} the wait for the oracle job its row cannot avoid"
+
+-- The open slots that start late, when any do.
+balCapWaitNote : List Row -> String
+balCapWaitNote rs = match balMaxL (0 :: map snd (balOpenSlotWaits rs))
+  0 => ""
+  w =>
+    " (\{intToString (sum (map fst (balOracleSlotWaits rs)))} of them free only \{balSecs w} later, after the oracle job)"
 
 balCapSetupNote : List Row -> String
 balCapSetupNote rs
@@ -1484,9 +1714,11 @@ balMaxCand [] = Cand {
   curRow = "",
   cms = 0,
   needsWasm = False,
+  needsOracleJob = False,
   corcs = [],
   cwasmOrc = False,
   csetupMs = 0,
+  cwaitMs = 0,
 }
 balMaxCand (c :: []) = c
 balMaxCand (c :: cs) =
@@ -1548,8 +1780,16 @@ balRowLines [] _ = []
 balRowLines (r :: rs) runs =
   let tag = if r.rclosed then "  [closed: full_cores]" else ""
   let jt = if balJobsIsFallback r.rname runs then " jobs*" else " jobs "
-  "    \{balPadR 10 r.rname} \{balPadL 4 (intToString r.rcount)} gates \{balPadL 9 (balSecs r.rload)}  \{jt}\{intToString r.rjobs}\{balSetupSplit r}\{tag}"
+  "    \{balPadR 10 r.rname} \{balPadL 4 (intToString r.rcount)} gates \{balPadL 9 (balSecs r.rload)}  \{jt}\{intToString r.rjobs}\{balSetupSplit r}\{balWaitSplit r}\{tag}"
     :: balRowLines rs runs
+
+-- When a row that waits for the oracle job is done.  Empty on a row that does
+-- not start late, where the job wall is already that figure.
+balWaitSplit : Row -> String
+balWaitSplit r
+  | r.rwaitMs <= 0 = ""
+  | otherwise =
+    "  ; starts \{balSecs r.rwaitMs} late, done at \{balSecs (balDone r)}"
 
 -- The row figure's breakdown, which sums to it exactly.  Empty on a baseline
 -- with no setup model, where the row figure is the gate makespan alone.
@@ -1563,8 +1803,8 @@ balSetupSplit r
 {- | Where each setup price came from, in ordinary output.  Every default is
    named: a price nobody measured is printed as one, never folded in as if it
    were a sample. -}
-balSetupLines : Setup -> String
-balSetupLines s
+balSetupLines : Setup -> Bool -> String
+balSetupLines s late
   | not s.modelled =
     "  setup: not modelled — the cost baseline carries no oracles[] section, so each row is priced at its gate makespan alone\n"
   | otherwise =
@@ -1576,16 +1816,28 @@ balSetupLines s
           ds =>
             "  setup DEFAULT: \{intToString (listLen ds)} oracle(s) the gates read have no oracles[] sample and are priced at \{balSecs s.defaultMs}, the median of the sampled ones: \{joinSpace ds}\n",
       ]
-      ++ balMulticallLine s
+      ++ balMulticallLine s late
 
--- The `oracles` job's wall, which every row waits for before it starts.
-balMulticallLine : Setup -> String
-balMulticallLine s
+-- The `oracles` job's wall.  `late` is whether only some rows wait for it
+-- (`balWaitMs` is not 0); otherwise every row does.
+balMulticallLine : Setup -> Bool -> String
+balMulticallLine s late
   | isEmptyL s.multicall = ""
   | s.multicallDefaulted =
-    "  oracle job: '\{balMulticallOracle}' serves \{intToString (listLen s.multicall)} oracles no row builds; one build before every row starts, \{balSecs s.multicallMs} (DEFAULT: no sample recorded; twice the dearest sampled oracle)\n"
+    "  oracle job: '\{balMulticallOracle}' serves \{intToString (listLen s.multicall)} oracles no row builds; one build before every \{balWaitingRows late} starts, \{balSecs s.multicallMs} (DEFAULT: no sample recorded; twice the dearest sampled oracle)\n"
   | otherwise =
-    "  oracle job: '\{balMulticallOracle}' serves \{intToString (listLen s.multicall)} oracles no row builds; one build before every row starts, \{balSecs s.multicallMs}\n"
+    "  oracle job: '\{balMulticallOracle}' serves \{intToString (listLen s.multicall)} oracles no row builds; one build before every \{balWaitingRows late} starts, \{balSecs s.multicallMs}\n"
+
+balWaitingRows : Bool -> String
+balWaitingRows True = "oracle_job row"
+balWaitingRows False = "row"
+
+-- What the pole, the median and the floor measure when some rows start late.
+balLateLine : List Row -> String
+balLateLine rs = match balMaxL (0 :: map (r => r.rwaitMs) rs)
+  0 => ""
+  w =>
+    "  late start: a row with oracle_job = true starts \{balSecs w} after the others (the oracle job's fixed setup and its build); the pole, the median and the floor below are when a row is done, counted from the first row's start\n"
 
 balDefaultTag : Bool -> String
 balDefaultTag True = " (DEFAULT: no sample recorded)"
@@ -2166,7 +2418,8 @@ balReport label s cs rs ps runs = stringConcat [
     "  predicted row wall clock (makespan of the per-gate baseline medians over the row's recorded workers; * = borrowed/defaulted worker count):\n",
   joinNl (balRowLines rs runs),
   "\n",
-  balSetupLines s,
+  balSetupLines s (balLateLine rs /= ""),
+  balLateLine rs,
   "  pole \{balSecs (balPole rs)} (\{balPoleRow rs})   median \{balSecs (balMedian rs)}   floor \{balSecs (balFloor cs rs)}   pole/floor \{balMilli (balFactorMilli cs rs)}\n",
   balFloorLine cs rs,
   "  gates whose row changes: \{intToString (balMoved ps)}\n",
@@ -2190,6 +2443,7 @@ balCurrentLegal : List Cand -> List Row -> Bool
 balCurrentLegal [] _ = True
 balCurrentLegal (c :: cs) rs
   | c.needsWasm && not (balRowIsWasm c.curRow rs) = False
+  | c.needsOracleJob && not (balRowHasOracle c.curRow rs) = False
   | otherwise = balCurrentLegal cs rs
 
 {- | THE BAND ANNOTATES; IT NO LONGER DECIDES (S-4, #2178).
@@ -2442,8 +2696,9 @@ balCompute : String ->
   String ->
   Result String (String, String)
 balCompute regPath setup gates shs base runs regSrc =
-  let cs = balCands setup base gates
-  let rows0 = balRows setup.price runs shs
+  let wait = balWaitMs setup shs
+  let cs = balCands setup wait base gates
+  let rows0 = balRows setup.price wait runs shs
   -- Cost-descending into BOTH scorings — `balAdd`'s and `balCurrent`'s notes.
   let (_, curRows) = balCurrent (balSortCands cs) rows0
   do
@@ -2453,7 +2708,7 @@ balCompute regPath setup gates shs base runs regSrc =
     let moved = balMoved ps > 0
     let label =
       if illegal then
-        "rebalanced (the committed assignment ran a gate on a row lacking its toolchain)"
+        "rebalanced (the committed assignment ran a gate on a row lacking its toolchain or its oracles)"
       else if moved then
         "rebalanced"
       else
@@ -2695,9 +2950,10 @@ budgetPoleFactor : Setup ->
   List RunRecord ->
   Result String (Option Int)
 budgetPoleFactor setup gates shs base runs =
-  let cs = balCands setup base gates
+  let wait = balWaitMs setup shs
+  let cs = balCands setup wait base gates
   do
-    (_, rows) <- balTarget True cs (balRows setup.price runs shs)
+    (_, rows) <- balTarget True cs (balRows setup.price wait runs shs)
     let factor = balFactorMilli cs rows
     if factor <= balTargetMilli then Ok None else Ok (Some factor)
 
