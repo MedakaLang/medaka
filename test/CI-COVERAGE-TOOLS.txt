@@ -669,3 +669,7 @@ archive/perf/2026-12-15-ocaml-ghc-optimisation-gaps.Hxt8iz/suiteab   measurement
 archive/perf/2026-12-15-multi-clause-inlining.7hez5P/chk3   measurement: callgrind instructions of `medaka check` per tree. Grades nothing.
 archive/perf/2026-12-15-multi-clause-inlining.7hez5P/emitab   measurement: emitted IR size and emit instructions of two trees. Grades nothing.
 archive/perf/2026-12-15-specializer-budget.PgMG7I/selfcheck8   measurement: interleaved self-check instructions and CPU of several trees. Grades nothing.
+archive/perf/2026-12-17-resolve-scope-layer.NMAe0z/selfcheck8   measurement: interleaved self-check instructions of two trees at a chosen heap. Grades nothing.
+archive/perf/2026-12-17-resolve-scope-layer.NMAe0z/selfcheck_def   measurement: interleaved self-check instructions of two trees at the default heap. Grades nothing.
+archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/suite_fw   measurement: instructions and output identity of the benchmark programs built by two trees. Grades nothing.
+archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/floatfix   measurement: instructions and output identity of the float bench fixtures built by two trees. Grades nothing.
