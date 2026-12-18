@@ -1,5 +1,5 @@
 # META
-source_lines=253
+source_lines=270
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_groups.mdk — the group probes of one `medaka test` walk.
@@ -15,14 +15,18 @@ stages=DESUGAR,MARK
 -- ── which files share a probe ──────────────────────────────────────────────
 -- A member is a file whose only compiled arm is its batch of `test "…"`
 -- declarations: it parses, declares a test, and has no doctest and no
--- property, each of which builds a probe of another shape.  Members of one
--- group have one home directory (`entryDirOf`), so one set of search roots
--- and one package graph serve them all, as `groupBuildArgs` assumes.
+-- property, each of which builds a probe of another shape.  A file that
+-- declares none of the three is a member too: it builds no probe, and a group
+-- that compiled it stands for the typecheck its child would run.  Members of
+-- one group have one home directory (`entryDirOf`), so one set of search roots
+-- and one package graph serve them all, as `groupBuildArgs` assumes.  A group
+-- holds files with tests or files without, never both: the first kind's tests
+-- run in the group's process, where nothing else should start with them.
 
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.path.{joinPath, canonicalOrSelf}
-import support.util.{envOr, joinNl, listLen}
-import list.{indexed, reverse, splitAt, zip}
+import support.util.{envOr, isNonEmptyL, joinNl, listLen}
+import list.{indexed, partition, reverse, splitAt, zip}
 import string.{toInt}
 import fs.{mkdirAll}
 import frontend.ast.{Expr}
@@ -30,7 +34,7 @@ import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
 import tools.doctest.{Engine(..)}
 import tools.target_parse.{parseTargetResult, targetExamples}
-import tools.test_runner.{collectTests, hasTests}
+import tools.test_runner.{collectTests}
 import tools.prop_runner.{hasProps}
 import tools.native_test_decls.{groupMemberSource, testProbePrefixes}
 import tools.probe_group.{
@@ -125,7 +129,7 @@ candidateOf stdlibDir file = match readFile file
   Ok tsrc => match parseTargetResult tsrc
     Err _ => None
     Ok decls =>
-      if hasTests decls && not (hasProps decls) && noExamples tsrc then
+      if not (hasProps decls) && noExamples tsrc then
         Some Candidate {
           cdHome = canonicalOrSelf (entryDirOf stdlibDir file),
           cdReal = canonicalOrSelf file,
@@ -148,7 +152,19 @@ groupedMembers : Int -> List Candidate -> List (List Candidate)
 groupedMembers size candidates =
   filter
     (part => listLen part >= 2)
-    (flatMap (evenParts size) (byHome candidates))
+    (flatMap (homeParts size) (byHome candidates))
+
+-- One home's parts: its files with tests, then its files with nothing to run.
+homeParts : Int -> List Candidate -> List (List Candidate)
+homeParts size home =
+  let (tested, bare) = partition (c => isNonEmptyL c.cdTests) home
+  evenParts size tested ++ evenParts (size * bareShare) bare
+
+-- How many times the files a part of files with nothing to run holds, against
+-- a part of files with tests: nothing of theirs is called, so the build
+-- compiles none of their code past the typechecker's lowering.
+bareShare : Int
+bareShare = 8
 
 -- [xs] in the fewest parts of at most [size], no part more than one longer
 -- than another.
@@ -222,6 +238,7 @@ memberOf nonce (number, c) = GroupMember {
   gmNumber = number,
   gmTarget = c.cdTarget,
   gmSource = groupMemberSource nonce number c.cdSource c.cdTests,
+  gmEntered = isNonEmptyL c.cdTests,
 }
 
 -- Build [groups], each in a process of its own.  A build that fails leaves no
@@ -259,8 +276,8 @@ groupNamed group = match group.ggMembers
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
@@ -268,7 +285,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "groupMemberSource" false) (mem "testProbePrefixes" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "Group" true) (mem "GroupMember" true) (mem "groupBuildArgs" false) (mem "offersEnv" false) (mem "offersText" false) (mem "writeGroup" false))))
@@ -291,11 +308,15 @@ groupNamed group = match group.ggMembers
 (DFunDef false "openGroupWalk" (PWild PWild PWild PWild PWild PWild) (EVar "None"))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "cdHome" (TyCon "String")) (field "cdReal" (TyCon "String")) (field "cdTarget" (TyCon "String")) (field "cdSource" (TyCon "String")) (field "cdTests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))) ())
 (DTypeSig false "candidateOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Candidate"))))))
-(DFunDef false "candidateOf" ((PVar "stdlibDir") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasTests") (EVar "decls")) (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "decls")))) (EApp (EVar "noExamples") (EVar "tsrc"))) (EApp (EVar "Some") (ERecordCreate "Candidate" ((fa "cdHome" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "file")))) (fa "cdReal" (EApp (EVar "canonicalOrSelf") (EVar "file"))) (fa "cdTarget" (EVar "file")) (fa "cdSource" (EVar "tsrc")) (fa "cdTests" (EApp (EVar "collectTests") (EVar "decls")))))) (EVar "None")))))))
+(DFunDef false "candidateOf" ((PVar "stdlibDir") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "decls"))) (EApp (EVar "noExamples") (EVar "tsrc"))) (EApp (EVar "Some") (ERecordCreate "Candidate" ((fa "cdHome" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "file")))) (fa "cdReal" (EApp (EVar "canonicalOrSelf") (EVar "file"))) (fa "cdTarget" (EVar "file")) (fa "cdSource" (EVar "tsrc")) (fa "cdTests" (EApp (EVar "collectTests") (EVar "decls")))))) (EVar "None")))))))
 (DTypeSig false "noExamples" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "noExamples" ((PVar "tsrc")) (EMatch (EApp (EVar "targetExamples") (EVar "tsrc")) (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "groupedMembers" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Candidate")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Candidate"))))))
-(DFunDef false "groupedMembers" ((PVar "size") (PVar "candidates")) (EApp (EApp (EVar "filter") (ELam ((PVar "part")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "part")) (ELit (LInt 2))))) (EApp (EApp (EVar "flatMap") (EApp (EVar "evenParts") (EVar "size"))) (EApp (EVar "byHome") (EVar "candidates")))))
+(DFunDef false "groupedMembers" ((PVar "size") (PVar "candidates")) (EApp (EApp (EVar "filter") (ELam ((PVar "part")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "part")) (ELit (LInt 2))))) (EApp (EApp (EVar "flatMap") (EApp (EVar "homeParts") (EVar "size"))) (EApp (EVar "byHome") (EVar "candidates")))))
+(DTypeSig false "homeParts" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Candidate")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Candidate"))))))
+(DFunDef false "homeParts" ((PVar "size") (PVar "home")) (EBlock (DoLet false false (PTuple (PVar "tested") (PVar "bare")) (EApp (EApp (EVar "partition") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "c") "cdTests")))) (EVar "home"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "evenParts") (EVar "size")) (EVar "tested")) (EApp (EApp (EVar "evenParts") (EBinOp "*" (EVar "size") (EVar "bareShare"))) (EVar "bare"))))))
+(DTypeSig false "bareShare" (TyCon "Int"))
+(DFunDef false "bareShare" () (ELit (LInt 8)))
 (DTypeSig false "evenParts" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "evenParts" ((PVar "size") (PVar "xs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "xs"))) (DoLet false false (PVar "parts") (EBinOp "/" (EBinOp "-" (EBinOp "+" (EVar "n") (EVar "size")) (ELit (LInt 1))) (EVar "size"))) (DoExpr (EIf (EBinOp "<=" (EVar "parts") (ELit (LInt 1))) (EListLit (EVar "xs")) (EApp (EApp (EApp (EVar "partsOf") (EBinOp "/" (EVar "n") (EVar "parts"))) (EBinOp "%" (EVar "n") (EVar "parts"))) (EVar "xs"))))))
 (DTypeSig false "partsOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a")))))))
@@ -309,7 +330,7 @@ groupNamed group = match group.ggMembers
 (DTypeSig false "writtenGroup" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Candidate"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Group"))))))
 (DFunDef false "writtenGroup" ((PVar "dir") (PTuple (PVar "number") (PVar "candidates"))) (EBlock (DoLet false false (PVar "groupDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "g")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "number")))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "groupDir")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "testProbePrefixes")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "cdSource"))) (EVar "candidates"))))) (DoLet false false (PVar "group") (ERecordCreate "Group" ((fa "ggDir" (EApp (EVar "canonicalOrSelf") (EVar "groupDir"))) (fa "ggNonce" (EVar "nonce")) (fa "ggMembers" (EApp (EApp (EVar "map") (EApp (EVar "memberOf") (EVar "nonce"))) (EApp (EVar "indexed") (EVar "candidates"))))))) (DoExpr (EMatch (EApp (EVar "writeGroup") (EVar "group")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (EVar "group"))) (arm (PCon "Err" PWild) () (EVar "None"))))))))))
 (DTypeSig false "memberOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "Candidate")) (TyCon "GroupMember"))))
-(DFunDef false "memberOf" ((PVar "nonce") (PTuple (PVar "number") (PVar "c"))) (ERecordCreate "GroupMember" ((fa "gmNumber" (EVar "number")) (fa "gmTarget" (EFieldAccess (EVar "c") "cdTarget")) (fa "gmSource" (EApp (EApp (EApp (EApp (EVar "groupMemberSource") (EVar "nonce")) (EVar "number")) (EFieldAccess (EVar "c") "cdSource")) (EFieldAccess (EVar "c") "cdTests"))))))
+(DFunDef false "memberOf" ((PVar "nonce") (PTuple (PVar "number") (PVar "c"))) (ERecordCreate "GroupMember" ((fa "gmNumber" (EVar "number")) (fa "gmTarget" (EFieldAccess (EVar "c") "cdTarget")) (fa "gmSource" (EApp (EApp (EApp (EApp (EVar "groupMemberSource") (EVar "nonce")) (EVar "number")) (EFieldAccess (EVar "c") "cdSource")) (EFieldAccess (EVar "c") "cdTests"))) (fa "gmEntered" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "c") "cdTests"))))))
 (DTypeSig false "buildGroups" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "buildGroups" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "buildGroups" ((PVar "medaka") (PVar "jobs") (PVar "groups")) (EBlock (DoLet false false (PVar "markers") (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "listLen") (EVar "groups")) (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString ""))) (ELit (LString "")))) (EListLit (ELit (LString "GC_MARKERS=1"))) (EListLit))) (DoLet false false (PVar "results") (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "jobs"))) (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EBinOp "++" (EBinOp "++" (EVar "markers") (EListLit (EVar "medaka") (ELit (LString "test")))) (EApp (EVar "groupBuildArgs") (EVar "g"))))) (EVar "groups")))) (DoExpr (EIf (EApp (EVar "notesWanted") (ELit LUnit)) (EApp (EApp (EVar "each") (EVar "buildNote")) (EApp (EApp (EVar "zip") (EVar "groups")) (EVar "results"))) (ELit LUnit)))))
@@ -323,8 +344,8 @@ groupNamed group = match group.ggMembers
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
@@ -332,7 +353,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "groupMemberSource" false) (mem "testProbePrefixes" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "Group" true) (mem "GroupMember" true) (mem "groupBuildArgs" false) (mem "offersEnv" false) (mem "offersText" false) (mem "writeGroup" false))))
@@ -355,11 +376,15 @@ groupNamed group = match group.ggMembers
 (DFunDef false "openGroupWalk" (PWild PWild PWild PWild PWild PWild) (EVar "None"))
 (DData Private "Candidate" () ((variant "Candidate" (ConNamed (field "cdHome" (TyCon "String")) (field "cdReal" (TyCon "String")) (field "cdTarget" (TyCon "String")) (field "cdSource" (TyCon "String")) (field "cdTests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))) ())
 (DTypeSig false "candidateOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Candidate"))))))
-(DFunDef false "candidateOf" ((PVar "stdlibDir") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasTests") (EVar "decls")) (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "decls")))) (EApp (EVar "noExamples") (EVar "tsrc"))) (EApp (EVar "Some") (ERecordCreate "Candidate" ((fa "cdHome" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "file")))) (fa "cdReal" (EApp (EVar "canonicalOrSelf") (EVar "file"))) (fa "cdTarget" (EVar "file")) (fa "cdSource" (EVar "tsrc")) (fa "cdTests" (EApp (EVar "collectTests") (EVar "decls")))))) (EVar "None")))))))
+(DFunDef false "candidateOf" ((PVar "stdlibDir") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "decls"))) (EApp (EVar "noExamples") (EVar "tsrc"))) (EApp (EVar "Some") (ERecordCreate "Candidate" ((fa "cdHome" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "file")))) (fa "cdReal" (EApp (EVar "canonicalOrSelf") (EVar "file"))) (fa "cdTarget" (EVar "file")) (fa "cdSource" (EVar "tsrc")) (fa "cdTests" (EApp (EVar "collectTests") (EVar "decls")))))) (EVar "None")))))))
 (DTypeSig false "noExamples" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "noExamples" ((PVar "tsrc")) (EMatch (EApp (EVar "targetExamples") (EVar "tsrc")) (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "groupedMembers" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Candidate")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Candidate"))))))
-(DFunDef false "groupedMembers" ((PVar "size") (PVar "candidates")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "part")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "part")) (ELit (LInt 2))))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "evenParts") (EVar "size"))) (EApp (EVar "byHome") (EVar "candidates")))))
+(DFunDef false "groupedMembers" ((PVar "size") (PVar "candidates")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "part")) (EBinOp ">=" (EApp (EVar "listLen") (EVar "part")) (ELit (LInt 2))))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "homeParts") (EVar "size"))) (EApp (EVar "byHome") (EVar "candidates")))))
+(DTypeSig false "homeParts" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Candidate")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Candidate"))))))
+(DFunDef false "homeParts" ((PVar "size") (PVar "home")) (EBlock (DoLet false false (PTuple (PVar "tested") (PVar "bare")) (EApp (EApp (EVar "partition") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "c") "cdTests")))) (EVar "home"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "evenParts") (EVar "size")) (EVar "tested")) (EApp (EApp (EVar "evenParts") (EBinOp "*" (EVar "size") (EVar "bareShare"))) (EVar "bare"))))))
+(DTypeSig false "bareShare" (TyCon "Int"))
+(DFunDef false "bareShare" () (ELit (LInt 8)))
 (DTypeSig false "evenParts" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "evenParts" ((PVar "size") (PVar "xs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "xs"))) (DoLet false false (PVar "parts") (EBinOp "/" (EBinOp "-" (EBinOp "+" (EVar "n") (EVar "size")) (ELit (LInt 1))) (EVar "size"))) (DoExpr (EIf (EBinOp "<=" (EVar "parts") (ELit (LInt 1))) (EListLit (EVar "xs")) (EApp (EApp (EApp (EVar "partsOf") (EBinOp "/" (EVar "n") (EVar "parts"))) (EBinOp "%" (EVar "n") (EVar "parts"))) (EVar "xs"))))))
 (DTypeSig false "partsOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a")))))))
@@ -373,7 +398,7 @@ groupNamed group = match group.ggMembers
 (DTypeSig false "writtenGroup" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Candidate"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Group"))))))
 (DFunDef false "writtenGroup" ((PVar "dir") (PTuple (PVar "number") (PVar "candidates"))) (EBlock (DoLet false false (PVar "groupDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "g")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "number")))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "groupDir")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "testProbePrefixes")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "cdSource"))) (EVar "candidates"))))) (DoLet false false (PVar "group") (ERecordCreate "Group" ((fa "ggDir" (EApp (EVar "canonicalOrSelf") (EVar "groupDir"))) (fa "ggNonce" (EVar "nonce")) (fa "ggMembers" (EApp (EApp (EMethodRef "map") (EApp (EVar "memberOf") (EVar "nonce"))) (EApp (EVar "indexed") (EVar "candidates"))))))) (DoExpr (EMatch (EApp (EVar "writeGroup") (EVar "group")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (EVar "group"))) (arm (PCon "Err" PWild) () (EVar "None"))))))))))
 (DTypeSig false "memberOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "Candidate")) (TyCon "GroupMember"))))
-(DFunDef false "memberOf" ((PVar "nonce") (PTuple (PVar "number") (PVar "c"))) (ERecordCreate "GroupMember" ((fa "gmNumber" (EVar "number")) (fa "gmTarget" (EFieldAccess (EVar "c") "cdTarget")) (fa "gmSource" (EApp (EApp (EApp (EApp (EVar "groupMemberSource") (EVar "nonce")) (EVar "number")) (EFieldAccess (EVar "c") "cdSource")) (EFieldAccess (EVar "c") "cdTests"))))))
+(DFunDef false "memberOf" ((PVar "nonce") (PTuple (PVar "number") (PVar "c"))) (ERecordCreate "GroupMember" ((fa "gmNumber" (EVar "number")) (fa "gmTarget" (EFieldAccess (EVar "c") "cdTarget")) (fa "gmSource" (EApp (EApp (EApp (EApp (EVar "groupMemberSource") (EVar "nonce")) (EVar "number")) (EFieldAccess (EVar "c") "cdSource")) (EFieldAccess (EVar "c") "cdTests"))) (fa "gmEntered" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "c") "cdTests"))))))
 (DTypeSig false "buildGroups" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "buildGroups" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "buildGroups" ((PVar "medaka") (PVar "jobs") (PVar "groups")) (EBlock (DoLet false false (PVar "markers") (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "listLen") (EVar "groups")) (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString ""))) (ELit (LString "")))) (EListLit (ELit (LString "GC_MARKERS=1"))) (EListLit))) (DoLet false false (PVar "results") (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "jobs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (EBinOp "++" (EBinOp "++" (EVar "markers") (EListLit (EVar "medaka") (ELit (LString "test")))) (EApp (EVar "groupBuildArgs") (EVar "g"))))) (EVar "groups")))) (DoExpr (EIf (EApp (EVar "notesWanted") (ELit LUnit)) (EApp (EApp (EDictApp "each") (EVar "buildNote")) (EApp (EApp (EVar "zip") (EVar "groups")) (EVar "results"))) (ELit LUnit)))))

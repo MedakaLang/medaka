@@ -1596,3 +1596,99 @@ groupIllTypedRow dir = match writeGroupDir dir [
 
 test "group probe: an ill-typed member leaves every file its own probe" =
   withScratchDir groupIllTypedRow
+
+-- ── group probes: files with nothing to run ─────────────────────────────────
+-- A file that declares no doctest, property or test builds no probe, and its
+-- child only typechecks it.  A walk compiles the files of that kind in one
+-- directory as one group, which stands for each child's typecheck.
+
+groupBareFirstSrc : String
+groupBareFirstSrc =
+  """
+  import subject.{shown}
+
+  export
+  twice : Int -> Int
+  twice x = shown x * 2
+  """
+
+groupBareSecondSrc : String
+groupBareSecondSrc =
+  """
+  import subject.{shown}
+
+  export
+  thrice : Int -> Int
+  thrice x = shown x * 3
+  """
+
+groupBareIllTypedSrc : String
+groupBareIllTypedSrc =
+  """
+  import subject.{shown}
+
+  export
+  label : String
+  label = shown 1
+  """
+
+-- The timing row of a child that typechecked its file's graph itself.
+ownTypecheckRow : String
+ownTypecheckRow = "\telaborate"
+
+groupBareRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+groupBareRow dir = match writeGroupDir dir [
+  ("subject.mdk", groupSubjectSrc),
+  ("first.mdk", groupBareFirstSrc),
+  ("second.mdk", groupBareSecondSrc),
+]
+  Err e => fail e
+  Ok _ =>
+    match groupedAndAlone dir ["MEDAKA_PERF=1", "MEDAKA_TEST_GROUP_NOTES=1"]
+      Err e => fail e
+      Ok ((code, out, err), (aloneCode, aloneOut, aloneErr)) =>
+        if code == 0 then
+          expectAll [
+            expectEqual (aloneCode, aloneOut) (code, out),
+            requireText
+              "grouped run"
+              out
+              "running doctests in \{dir}/second.mdk\n  (no doctests found)",
+            forbidText "grouped run" err "no shared probe",
+            forbidText "grouped run" err ownTypecheckRow,
+            requireText "ungrouped run" aloneErr ownTypecheckRow,
+          ]
+        else
+          fail
+            "grouped run: exited \{intToString code} (expected 0): \{out ++ err}"
+
+test "group probe: files with nothing to run are typechecked by their group" =
+  withScratchDir groupBareRow
+
+groupBareIllTypedRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+groupBareIllTypedRow dir = match writeGroupDir dir [
+  ("subject.mdk", groupSubjectSrc),
+  ("first.mdk", groupBareFirstSrc),
+  ("ill.mdk", groupBareIllTypedSrc),
+]
+  Err e => fail e
+  Ok _ => match groupedAndAlone dir notesOff
+    Err e => fail e
+    Ok (grouped@(code, out, err), alone) =>
+      if code == 1 then
+        expectAll [
+          expectEqual alone grouped,
+          requireText
+            "ill-typed file"
+            out
+            "running doctests in \{dir}/first.mdk\n  (no doctests found)",
+          expectTextContainsAll
+            ["\{dir}/ill.mdk:5:8: type mismatch: String vs Int"]
+            err,
+        ]
+      else
+        fail
+          "grouped run: exited \{intToString code} (expected 1): \{out ++ err}"
+
+test "group probe: an ill-typed file with nothing to run leaves every file its own typecheck" =
+  withScratchDir groupBareIllTypedRow

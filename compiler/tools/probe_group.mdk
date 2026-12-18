@@ -6,7 +6,8 @@
 -- project that holds a MEMBER per file (the file's own probe source with its
 -- `main` turned into an exported entry, `native_test_decls.groupMemberSource`)
 -- and a dispatcher whose `main` enters the member its first program argument
--- numbers.
+-- numbers.  A file with nothing to run is a member too: its source alone, with
+-- no entry, which the group's build typechecks in place of the file's own gate.
 --
 -- ── the contract ───────────────────────────────────────────────────────────
 -- A group changes where a file's probe is compiled and nothing about what it
@@ -101,12 +102,13 @@ standInFile = "standins"
 
 -- ── a group ────────────────────────────────────────────────────────────────
 
--- One file of a group: its number, the path the walk was given for it, and its
--- member source.
+-- One file of a group: its number, the path the walk was given for it, its
+-- member source, and whether that source exports an entry (`groupEntryName`).
 public export data GroupMember = GroupMember {
   gmNumber : Int,
   gmTarget : String,
   gmSource : String,
+  gmEntered : Bool,
 }
 
 -- A group to build in the directory [ggDir], which exists and is empty.  Every
@@ -119,7 +121,8 @@ public export data Group = Group {
 
 -- The dispatcher: `main` enters the member its first program argument numbers
 -- with the arguments after it, and does nothing for any other argument, which
--- leaves a transcript no member's reader accepts.
+-- leaves a transcript no member's reader accepts.  A member with no entry is
+-- imported, so that the build loads it, and has no arm.
 export
 dispatcherSource : String -> List GroupMember -> String
 dispatcherSource nonce members =
@@ -127,12 +130,16 @@ dispatcherSource nonce members =
     (["import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"]
       ++ map (importLine nonce) members
       ++ ["", "main =", "  match \{runtimeAlias nonce}.args ()"]
-      ++ map (dispatchArm nonce) members
+      ++ map (dispatchArm nonce) (filter (m => m.gmEntered) members)
       ++ ["    _ => ()", ""])
 
 importLine : String -> GroupMember -> String
 importLine nonce m =
-  "import \{memberModule m.gmNumber (endsWith testFileSuffix m.gmTarget)}.{\{groupEntryName nonce m.gmNumber}}"
+  let name = memberModule m.gmNumber (endsWith testFileSuffix m.gmTarget)
+  if m.gmEntered then
+    "import \{name}.{\{groupEntryName nonce m.gmNumber}}"
+  else
+    "import \{name}"
 
 dispatchArm : String -> GroupMember -> String
 dispatchArm nonce m =
