@@ -21,7 +21,7 @@ import lib.sign.{
   signCommitDigest,
   verifyDigest,
 }
-import crypto.sha256.{sha256}
+import crypto.sha256
 import array as A
 import bytes as B
 import bytes.{Bytes}
@@ -317,7 +317,7 @@ runVerificationRow counts seen maxId acceptIdx rejectIdx uniqueIdx publicIdx lin
         let () = A.setInPlace idValue 1 seen
         let () = bump counts uniqueIdx
         let compact = bytes compactHex
-        let digest = sha256 (bytes messageHex)
+        let digest = Sha256.digest (bytes messageHex)
         let uncompressed = bytes keyHex
         match pointFromUncompressedForTest uncompressed
           Err message =>

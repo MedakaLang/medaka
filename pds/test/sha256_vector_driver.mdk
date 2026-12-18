@@ -32,7 +32,7 @@
 
 import bytes as B
 import bytes.{Bytes}
-import crypto.sha256.{sha256}
+import crypto.sha256.{digest}
 import hex.{decode, encode}
 import list.{replicate, reverse}
 import string.{contains, toInt, toLowerAscii, trim}
@@ -164,7 +164,7 @@ monteStep md0 md1 md2 remaining =
   if remaining <= 0 then
     md2
   else
-    monteStep md1 md2 (sha256 (B.concat [md0, md1, md2])) (remaining - 1)
+    monteStep md1 md2 (digest (B.concat [md0, md1, md2])) (remaining - 1)
 
 -- The 100 COUNT answers, each COUNT's checkpoint carried into the next.
 monteRun : Bytes -> Int -> List Bytes
@@ -222,7 +222,7 @@ checkRecords path maxBytes records0 = go records0
         let (c, f, s) = go rest
         (c, f, s + 1)
       else
-        let actual = encode (sha256 (expandMsg r.lenBits r.msgHex r.repeatN))
+        let actual = encode (digest (expandMsg r.lenBits r.msgHex r.repeatN))
         let (c, f, s) = go rest
         if actual == r.mdHex then
           (c + 1, f, s)

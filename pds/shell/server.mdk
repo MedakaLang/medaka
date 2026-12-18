@@ -1842,8 +1842,8 @@ readBufferBacking (ReadBuffer b _) =
   backing
 
 {- | Appends `bytes` in place. When the backing store doesn't fit them, it is
-   replaced by a doubled one first, copying the live prefix once (`blit`);
-   the append itself is one more `blit`, of exactly `B.length bytes`
+   replaced by a doubled one first, copying the live prefix once (`blitInPlace`);
+   the append itself is one more `blitInPlace`, of exactly `B.length bytes`
    bytes. Neither copy is proportional to bytes already buffered from
    earlier reads — `emitBytes` grows at most once per call, to the
    smallest doubling that holds the result, however many capacity classes a
@@ -1878,7 +1878,7 @@ liveSlice lo hi backing =
   let from = if lo < 0 then 0 else min lo n
   let to = if hi < from then from else min hi n
   let copy = MB.make (to - from)
-  let () = MB.blit backing from copy 0 (to - from)
+  let () = MB.blitInPlace backing from copy 0 (to - from)
   MB.freeze copy
 
 -- | The live bytes alone, for the one caller (`rejectBufferAt`) that hands

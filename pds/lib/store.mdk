@@ -71,7 +71,7 @@ import lib.repo.{Repo}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import crypto.hmac.{ctEq}
-import crypto.sha256.{sha256}
+import crypto.sha256.{digest}
 import json.{Json}
 import map.{Map(..), get, keys, insert, entries, entriesFrom}
 
@@ -275,7 +275,7 @@ storeWithPreferences prefs (Store blocks repo auth _) =
    nothing else. -}
 export
 sessionFingerprint : String -> Bytes
-sessionFingerprint token = sha256 (encodeUtf8 token)
+sessionFingerprint token = digest (encodeUtf8 token)
 
 recordFamily : SessionRecord -> Bytes
 recordFamily (SessionRecord _ _ _ family) = family

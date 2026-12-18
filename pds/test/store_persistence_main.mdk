@@ -81,7 +81,7 @@ import lib.repo.{
   repoMutationState,
   repoRootCid,
 }
-import crypto.sha256.{sha256}
+import crypto.sha256.{digest}
 import lib.resource_limits.{maxBlobBytes}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.store.{
@@ -214,7 +214,7 @@ summary label repo =
   let () = println "\{label} records \{intToString records}"
   let () =
     println
-      "\{label} car \{intToString (B.length car)} \{encode (sha256 car)} \{roots}"
+      "\{label} car \{intToString (B.length car)} \{encode (digest car)} \{roots}"
   ()
 
 blocksOf : Repo -> List (Cid, Bytes)
@@ -291,7 +291,7 @@ blobFixtures =
 blobSummary : String -> (Cid, String, Bytes) -> <IO> Unit
 blobSummary label (cid, mimeType, bytes) =
   println
-    "\{label} blob \{cidToString cid} \{mimeType} \{intToString (B.length bytes)} \{encode (sha256 bytes)}"
+    "\{label} blob \{cidToString cid} \{mimeType} \{intToString (B.length bytes)} \{encode (digest bytes)}"
 
 findBlob : Cid -> List (Cid, String, Bytes) -> Option (Cid, String, Bytes)
 findBlob _ [] = None
