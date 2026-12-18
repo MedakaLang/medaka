@@ -1577,7 +1577,7 @@ Assertions for unit tests.
 - [`expectOk`](test.md#expectok): `(Debug e, Debug a) => Result e a -> Expectation`
 - [`expectErr`](test.md#expecterr): `(Debug e, Debug a) => Result e a -> Expectation`
 - [`expectErrContains`](test.md#expecterrcontains): `(Debug e, Debug a, Display e) => String -> Result e a -> Expectation`
-- [`expectOkThen`](test.md#expectokthen): `(Debug e, Display e) => (a -> Expectation) -> Result e a -> Expectation`
+- [`expectOkThen`](test.md#expectokthen): `(Debug x, Display x) => (a -> <e> Expectation) -> Result x a -> <e> Expectation`
 - [`expectSome`](test.md#expectsome): `Debug a => Option a -> Expectation`
 - [`expectNone`](test.md#expectnone): `Debug a => Option a -> Expectation`
 - [`expectWithin`](test.md#expectwithin): `Float -> Float -> Float -> Expectation`

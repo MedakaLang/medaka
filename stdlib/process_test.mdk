@@ -322,6 +322,31 @@ test "runStreaming hands on what each stream wrote and answers how the run ended
       (streamed "/bin/sh" (sh "exit 0")),
   ]
 
+-- A child that writes to its two streams in turn, with no pause between.
+alternating : RunOptions
+alternating =
+  let opts = sh "echo o1; echo e1 >&2; echo o2; echo e2 >&2; exit 2"
+  { opts | mergeStderr = True }
+
+test "a merged standard error arrives in standard output in the order written" = expectAll
+  [
+    expectEqual
+      (Ok (ended 2 "o1\ne1\no2\ne2\n" ""))
+      (run "/bin/sh" alternating),
+    expectEqual
+      (Ok (Ended (Exited 2)), "o1\ne1\no2\ne2\n", "")
+      (streamed "/bin/sh" alternating),
+  ]
+
+test "only standard error can be sent to standard output" =
+  let refused choice = match start "/bin/sh" choice
+    Err (StartRejected (InvalidSpawn _)) => pass
+    _ => fail "a stream other than standard error was sent to standard output"
+  expectAll [
+    refused { options | stdout = ToStdout },
+    refused { options | stdin = ToStdout },
+  ]
+
 test "runStreaming hands on a megabyte from each stream" =
   let script =
     "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"

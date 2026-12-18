@@ -133,9 +133,13 @@ static size_t list_length(long long list) {
 }
 /* Why spawn options are refused.  Each is the whole message of an
    `InvalidSpawn`, so it names the option and the rule it breaks. */
-static const char refused_stream[] = "a stream choice is not a pipe, the null device or an inherited stream";
+static const char refused_stream[] = "a stream choice is not a pipe, the null device or an inherited stream, or, for standard error, standard output";
 /* Tagged stream choices: 1 a pipe, 3 the null device, 5 this program's own stream. */
-static int stream_choice_ok(long long m) { return m == 1 || m == 3 || m == 5; }
+/* Modes 0 to 2 are a pipe, the null device and an inherited stream; mode 3,
+   standard error only, is whatever the child's standard output is. */
+static int stream_choice_ok(long long m, int stream) {
+  return m == 1 || m == 3 || m == 5 || (stream == 2 && m == 7);
+}
 static const char refused_group[] = "the group choice is neither the caller's group nor a new one";
 static const char refused_program[] = "the program is not an absolute path; `fs.findProgram` looks a name up in PATH";
 static const char refused_cwd[] = "`cwd` is not an absolute path; `currentDir ()` is the caller's directory";
@@ -193,7 +197,7 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
                              long long cwd, long long env, long long in, long long out, long long err) {
   const char *why = NULL;
   long long modes[] = {in, out, err};
-  for (int i = 0; i < 3; ++i) { if (!stream_choice_ok(modes[i])) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
+  for (int i = 0; i < 3; ++i) { if (!stream_choice_ok(modes[i], i)) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
   InputSize size;
   if ((why = measure_inputs(program, argv, cwd, env, &size))) return why;
   if (!(s->program = copy_or_why(program, &why)) || !(s->cwd = copy_or_why(cwd, &why))) return why;
@@ -425,6 +429,12 @@ static void *construct_native(void *arg) {
   if (capability()) { *error = (MdkProcessError){10, errno, "required process facility unavailable"}; return NULL; }
   int child[3] = {-1, -1, -1}, ep[2] = {-1, -1};
   for (int i = 0; i < 3; ++i) {
+    if (s->mode[i] == 3) {
+      /* Standard error joins standard output, as `2>&1` does: the child's
+         two streams are one, written in the order the child writes. */
+      if ((child[i] = fcntl(child[1], F_DUPFD_CLOEXEC, 3)) < 0) goto fail;
+      continue;
+    }
     if (s->mode[i] == 2) {
       /* The child gets a copy of this program's own stream; one this program
          does not have open is replaced by the null device. */
@@ -543,7 +553,7 @@ static const char *checked_string(long long word, const char *absolute) {
    they are refused. */
 static const char *bounded_inputs(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, InputSize *size) {
-  if (!stream_choice_ok(in) || !stream_choice_ok(out) || !stream_choice_ok(err)) return refused_stream;
+  if (!stream_choice_ok(in, 0) || !stream_choice_ok(out, 1) || !stream_choice_ok(err, 2)) return refused_stream;
   const char *why;
   if ((why = measure_inputs(program, argv, cwd, env, size))) return why;
   if ((why = checked_string(program, refused_program))) return why;
