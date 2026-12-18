@@ -1509,7 +1509,7 @@ center n c s =
    > takeWhile isDigit "abc"
    "" -}
 export
-takeWhile : (Char -> Bool) -> String -> String
+takeWhile : (Char -> <e> Bool) -> String -> <e> String
 takeWhile p s = stringSliceBytes 0 (prefixEnd p s) s
 
 {- | What is left of `s` after `takeWhile p s`.
@@ -1519,7 +1519,7 @@ takeWhile p s = stringSliceBytes 0 (prefixEnd p s) s
    > dropWhile isDigit "123"
    "" -}
 export
-dropWhile : (Char -> Bool) -> String -> String
+dropWhile : (Char -> <e> Bool) -> String -> <e> String
 dropWhile p s = stringSliceBytes (prefixEnd p s) (stringByteLength s) s
 
 {- | `takeWhile p s` and `dropWhile p s` together, in one walk.
@@ -1527,7 +1527,7 @@ dropWhile p s = stringSliceBytes (prefixEnd p s) (stringByteLength s) s
    > span isDigit "123abc"
    ("123", "abc") -}
 export
-span : (Char -> Bool) -> String -> (String, String)
+span : (Char -> <e> Bool) -> String -> <e> (String, String)
 span p s =
   let at = prefixEnd p s
   (stringSliceBytes 0 at s, stringSliceBytes at (stringByteLength s) s)
@@ -1539,7 +1539,7 @@ span p s =
    > takeWhileEnd isDigit "abc"
    "" -}
 export
-takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd : (Char -> <e> Bool) -> String -> <e> String
 takeWhileEnd p s = stringSliceBytes (suffixStart p s) (stringByteLength s) s
 
 {- | What is left of `s` after `takeWhileEnd p s`.
@@ -1547,7 +1547,7 @@ takeWhileEnd p s = stringSliceBytes (suffixStart p s) (stringByteLength s) s
    > dropWhileEnd isSpace "hi  \n"
    "hi" -}
 export
-dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd : (Char -> <e> Bool) -> String -> <e> String
 dropWhileEnd p s = stringSliceBytes 0 (suffixStart p s) s
 
 {- | Whether every character of `s` satisfies `p`.
@@ -1559,7 +1559,7 @@ dropWhileEnd p s = stringSliceBytes 0 (suffixStart p s) s
    > all isDigit "20x4"
    False -}
 export
-all : (Char -> Bool) -> String -> Bool
+all : (Char -> <e> Bool) -> String -> <e> Bool
 all p s = prefixEnd p s >= stringByteLength s
 
 {- | Whether some character of `s` satisfies `p`.
@@ -1571,7 +1571,7 @@ all p s = prefixEnd p s >= stringByteLength s
    > any isDigit "abc"
    False -}
 export
-any : (Char -> Bool) -> String -> Bool
+any : (Char -> <e> Bool) -> String -> <e> Bool
 any p s = isSome (find p s)
 
 {- | The first character of `s` that satisfies `p`, or `None`.
@@ -1581,7 +1581,7 @@ any p s = isSome (find p s)
    > find isUpperAscii "abcd"
    None -}
 export
-find : (Char -> Bool) -> String -> Option Char
+find : (Char -> <e> Bool) -> String -> <e> Option Char
 find p s = go 0
   where
     n = stringByteLength s
@@ -1602,7 +1602,7 @@ find p s = go 0
    > findIndex isDigit "abc"
    None -}
 export
-findIndex : (Char -> Bool) -> String -> Option Int
+findIndex : (Char -> <e> Bool) -> String -> <e> Option Int
 findIndex p s = go 0 0
   where
     n = stringByteLength s
@@ -1620,7 +1620,7 @@ findIndex p s = go 0 0
    > countWhere isDigit "a1b22"
    3 -}
 export
-countWhere : (Char -> Bool) -> String -> Int
+countWhere : (Char -> <e> Bool) -> String -> <e> Int
 countWhere p s = go 0 0
   where
     n = stringByteLength s
@@ -1652,7 +1652,7 @@ charsFrom s n off
 
 -- The byte offset of the first character of `s` that fails `p`, or the byte
 -- length of `s` when none does.
-prefixEnd : (Char -> Bool) -> String -> Int
+prefixEnd : (Char -> <e> Bool) -> String -> <e> Int
 prefixEnd p s = go 0
   where
     n = stringByteLength s
@@ -1665,7 +1665,7 @@ prefixEnd p s = go 0
 -- The byte offset just after the last character of `s` that fails `p`, or 0
 -- when none does. One forward pass: the module has no way to read the
 -- character that ends at a byte offset.
-suffixStart : (Char -> Bool) -> String -> Int
+suffixStart : (Char -> <e> Bool) -> String -> <e> Int
 suffixStart p s = go 0 0
   where
     n = stringByteLength s
@@ -2274,33 +2274,33 @@ propRows =
 (DFunDef false "padRight" ((PVar "n") (PVar "c") (PVar "s")) (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (EVar "n")) (EVar "s") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (EApp (EVar "stringLength") (EVar "s")))) (EApp (EVar "charToStr") (EVar "c"))))))
 (DTypeSig true "center" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "center" ((PVar "n") (PVar "c") (PVar "s")) (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (EVar "n")) (EVar "s") (EBlock (DoLet false false (PVar "k") (EBinOp "-" (EVar "n") (EApp (EVar "stringLength") (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "/" (EVar "k") (ELit (LInt 2)))) (EApp (EVar "charToStr") (EVar "c"))) (EVar "s")) (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "k") (EBinOp "/" (EVar "k") (ELit (LInt 2))))) (EApp (EVar "charToStr") (EVar "c"))))))))
-(DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "takeWhile" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (EVar "s")))
-(DTypeSig true "dropWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "dropWhile" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s")))
-(DTypeSig true "span" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DTypeSig true "span" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "span" ((PVar "p") (PVar "s")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EVar "at")) (EVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "at")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s"))))))
-(DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "takeWhileEnd" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "suffixStart") (EVar "p")) (EVar "s"))) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s")))
-(DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "dropWhileEnd" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EApp (EApp (EVar "suffixStart") (EVar "p")) (EVar "s"))) (EVar "s")))
-(DTypeSig true "all" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig true "all" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Bool")))))
 (DFunDef false "all" ((PVar "p") (PVar "s")) (EBinOp ">=" (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))))
-(DTypeSig true "any" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig true "any" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Bool")))))
 (DFunDef false "any" ((PVar "p") (PVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "find") (EVar "p")) (EVar "s"))))
-(DTypeSig true "find" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Char")))))
+(DTypeSig true "find" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Char"))))))
 (DFunDef false "find" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "c") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoExpr (EIf (EApp (EVar "p") (EVar "c")) (EApp (EVar "Some") (EVar "c")) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig true "findIndex" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DTypeSig true "findIndex" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "findIndex" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "i")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "Some") (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig true "countWhere" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig true "countWhere" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "countWhere" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "k")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "k") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "k"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "chars" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "chars" ((PVar "s")) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "charsFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
 (DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "prefixEnd" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "off")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "suffixStart" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "start")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "start") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "next") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (DoExpr (EApp (EApp (EVar "go") (EVar "next")) (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EVar "start") (EVar "next"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig false "scalarChar" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "scalarChar" ((PVar "cp")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "string: the string holds a non-scalar codepoint"))) (EApp (EVar "charFromCode") (EVar "cp"))))
@@ -2629,33 +2629,33 @@ propRows =
 (DFunDef false "padRight" ((PVar "n") (PVar "c") (PVar "s")) (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (EVar "n")) (EVar "s") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "n") (EApp (EVar "stringLength") (EVar "s")))) (EApp (EVar "charToStr") (EVar "c"))))))
 (DTypeSig true "center" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "center" ((PVar "n") (PVar "c") (PVar "s")) (EIf (EBinOp ">=" (EApp (EVar "stringLength") (EVar "s")) (EVar "n")) (EVar "s") (EBlock (DoLet false false (PVar "k") (EBinOp "-" (EVar "n") (EApp (EVar "stringLength") (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "/" (EVar "k") (ELit (LInt 2)))) (EApp (EVar "charToStr") (EVar "c"))) (EVar "s")) (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "k") (EBinOp "/" (EVar "k") (ELit (LInt 2))))) (EApp (EVar "charToStr") (EVar "c"))))))))
-(DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "takeWhile" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (EVar "s")))
-(DTypeSig true "dropWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "dropWhile" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s")))
-(DTypeSig true "span" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
+(DTypeSig true "span" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "span" ((PVar "p") (PVar "s")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EVar "at")) (EVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "at")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s"))))))
-(DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "takeWhileEnd" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "suffixStart") (EVar "p")) (EVar "s"))) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "s")))
-(DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "dropWhileEnd" ((PVar "p") (PVar "s")) (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EApp (EApp (EVar "suffixStart") (EVar "p")) (EVar "s"))) (EVar "s")))
-(DTypeSig true "all" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig true "all" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Bool")))))
 (DFunDef false "all" ((PVar "p") (PVar "s")) (EBinOp ">=" (EApp (EApp (EVar "prefixEnd") (EVar "p")) (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))))
-(DTypeSig true "any" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig true "any" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Bool")))))
 (DFunDef false "any" ((PVar "p") (PVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "find") (EVar "p")) (EVar "s"))))
-(DTypeSig true "find" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Char")))))
+(DTypeSig true "find" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Char"))))))
 (DFunDef false "find" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "c") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (DoExpr (EIf (EApp (EVar "p") (EVar "c")) (EApp (EVar "Some") (EVar "c")) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig true "findIndex" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DTypeSig true "findIndex" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "findIndex" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "i")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "Some") (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig true "countWhere" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig true "countWhere" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "countWhere" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "k")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "k") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "k"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "chars" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "chars" ((PVar "s")) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "charsFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
 (DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "prefixEnd" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "off")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Int"))))
+(DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "suffixStart" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off") (PVar "start")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "start") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "next") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (DoExpr (EApp (EApp (EVar "go") (EVar "next")) (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EVar "start") (EVar "next"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig false "scalarChar" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "scalarChar" ((PVar "cp")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "string: the string holds a non-scalar codepoint"))) (EApp (EVar "charFromCode") (EVar "cp"))))

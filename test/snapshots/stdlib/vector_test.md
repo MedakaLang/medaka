@@ -1,5 +1,5 @@
 # META
-source_lines=215
+source_lines=226
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `insertAtInPlace`, `removeAtInPlace`, the `Foldable` `foldUntil`
@@ -217,6 +217,17 @@ test "a HashMap keyed by vectors finds an equal vector built another way" =
 prop "a vector hashes as the list and the array of its elements do" (xs : List Int) =
   hash (V.fromList xs) == hash xs
     && hash (V.fromList xs) == hash (arrayFromList xs)
+
+test "mapInPlace runs an effectful function once per element, in index order" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [3, 1, 2]
+  -- Sleeping for no time gives the function an effect its type shows.
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x * 10
+  V.mapInPlace noting v
+  expectEqual ([30, 10, 20], [2, 1, 3]) (toList v, !seen)
 # DESUGAR
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("vector") "V"))
@@ -261,6 +272,7 @@ prop "a vector hashes as the list and the array of its elements do" (xs : List I
 (DTest false "equal vectors of different capacity hash equally" (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EVar "sameElementsOtherCapacity") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (ELit (LInt 4)) (EVar "True"))) (ETuple (EApp (EVar "V.capacity") (EVar "a")) (EApp (EVar "V.capacity") (EVar "b")) (EBinOp "==" (EApp (EVar "hash") (EVar "a")) (EApp (EVar "hash") (EVar "b"))))))))
 (DTest false "a HashMap keyed by vectors finds an equal vector built another way" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ELit (LString "x"))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ELit (LString "y"))) (EVar "m"))) (DoLet false false (PVar "probe") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 2))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 3))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "x"))) (EVar "None"))) (ETuple (EApp (EApp (EVar "HM.get") (EVar "probe")) (EVar "m")) (EApp (EApp (EVar "HM.get") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m")))))))
 (DProp false "a vector hashes as the list and the array of its elements do" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "hash") (EVar "xs"))) (EBinOp "==" (EApp (EVar "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "hash") (EApp (EVar "arrayFromList") (EVar "xs"))))))
+(DTest false "mapInPlace runs an effectful function once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "*" (EVar "x") (ELit (LInt 10))))))) (DoExpr (EApp (EApp (EVar "V.mapInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 30)) (ELit (LInt 10)) (ELit (LInt 20))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
 # MARK
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("vector") "V"))
@@ -305,3 +317,4 @@ prop "a vector hashes as the list and the array of its elements do" (xs : List I
 (DTest false "equal vectors of different capacity hash equally" (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EVar "sameElementsOtherCapacity") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (ELit (LInt 4)) (EVar "True"))) (ETuple (EApp (EVar "V.capacity") (EVar "a")) (EApp (EVar "V.capacity") (EVar "b")) (EBinOp "==" (EApp (EMethodRef "hash") (EVar "a")) (EApp (EMethodRef "hash") (EVar "b"))))))))
 (DTest false "a HashMap keyed by vectors finds an equal vector built another way" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ELit (LString "x"))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ELit (LString "y"))) (EVar "m"))) (DoLet false false (PVar "probe") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 2))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 3))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "x"))) (EVar "None"))) (ETuple (EApp (EApp (EVar "HM.get") (EVar "probe")) (EVar "m")) (EApp (EApp (EVar "HM.get") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m")))))))
 (DProp false "a vector hashes as the list and the array of its elements do" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EMethodRef "hash") (EVar "xs"))) (EBinOp "==" (EApp (EMethodRef "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EMethodRef "hash") (EApp (EVar "arrayFromList") (EVar "xs"))))))
+(DTest false "mapInPlace runs an effectful function once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "*" (EVar "x") (ELit (LInt 10))))))) (DoExpr (EApp (EApp (EVar "V.mapInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 30)) (ELit (LInt 10)) (ELit (LInt 20))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))

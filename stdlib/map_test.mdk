@@ -430,3 +430,74 @@ prop "map Eq and Ord agree with the entry lists after one insert" (xs : List (In
 prop "map Eq and Ord agree with the entry lists on a prefix" (xs : List (Int, Int)) (n : Int) =
   let a = M.fromList xs
   agreesAfter a (M.fromList (take n (entries a)))
+
+-- # Effectful callbacks
+
+-- The keys a combining walk handed to its callback, in call order. The values
+-- of both maps are their keys, so the callback's first argument is the key.
+-- Each callback in this section sleeps for no time, which gives it an effect
+-- its type shows.
+combinedKeys : ((Int -> Int -> <Clock> Int) -> <Clock> M.Map Int Int) ->
+  <Clock> List Int
+combinedKeys walk =
+  let seen : Ref (List Int) = Ref []
+  let noting k v =
+    sleepMs 0
+    seen := k :: !seen
+    k + v
+  let _ = walk noting
+  reverse !seen
+
+keyed : List Int -> M.Map Int Int
+keyed ks = M.fromList (map (k => (k, k)) ks)
+
+test "unionWith runs its function once per shared key, in ascending key order" =
+  let evens = map (2 * _) [1..=200]
+  expectAll
+    [
+      -- Maps of similar size take the splitting path.
+      expectEqual
+        evens
+        (combinedKeys (f => M.unionWith f (keyed [1..=400]) (keyed evens))),
+      -- A second map 16 times smaller is folded into the first.
+      expectEqual
+        [100, 200, 300]
+        (combinedKeys
+          (f => M.unionWith f (keyed [1..=400]) (keyed [300, 100, 200, 999]))),
+      -- A first map 16 times smaller is folded into the second.
+      expectEqual
+        [100, 200, 300]
+        (combinedKeys (f =>
+          M.unionWith f (keyed [300, 100, 200, 999]) (keyed [1..=400]))),
+    ]
+
+test "intersectionWith runs its function once per shared key, in ascending key order" =
+  let evens = map (2 * _) [1..=200]
+  expectEqual
+    evens
+    (combinedKeys (f => M.intersectionWith f (keyed [1..=400]) (keyed evens)))
+
+test "insertWith and adjust run an effectful function once, on the stored value" =
+  let calls : Ref (List Int) = Ref []
+  let noting v =
+    sleepMs 0
+    calls := v :: !calls
+    v + 1
+  let m =
+    M.adjust
+      noting
+      1
+      (M.insertWith (new old => noting old + new) 1 5 (keyed [1]))
+  expectEqual ([(1, 8)], [7, 1]) (entries m, !calls)
+
+test "countOn and groupOn call the key function once per element, in list order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    sleepMs 0
+    seen := x :: !seen
+    x % 2
+  let counted = countOn key [5, 4, 1]
+  let grouped = groupOn key [2, 3]
+  expectEqual
+    ([(0, 1), (1, 2)], [(0, [2]), (1, [3])], [5, 4, 1, 2, 3])
+    (entries counted, entries grouped, reverse !seen)

@@ -160,7 +160,7 @@ The table is changed in place and grows as needed.
 ### `insertWithInPlace`
 
 ```
-insertWithInPlace : (Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit
+insertWithInPlace : (Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit
 insertWithInPlace f key val m
 ```
 
@@ -175,7 +175,7 @@ answers `Some 710`.
 ### `adjustInPlace`
 
 ```
-adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace : (Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Unit
 adjustInPlace f key m
 ```
 
@@ -220,7 +220,7 @@ Some 10
 ### `unionWith`
 
 ```
-unionWith : (Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v
+unionWith : (Eq k, Hashable k) => (v -> v -> <e> v) -> HashMap k v -> HashMap k v -> <e> HashMap k v
 unionWith f a b
 ```
 
@@ -254,7 +254,7 @@ either argument.
 ### `intersectionWith`
 
 ```
-intersectionWith : (Eq k, Hashable k) => (v -> w -> x) -> HashMap k v -> HashMap k w -> HashMap k x
+intersectionWith : (Eq k, Hashable k) => (v -> w -> <e> x) -> HashMap k v -> HashMap k w -> <e> HashMap k x
 intersectionWith f a b
 ```
 

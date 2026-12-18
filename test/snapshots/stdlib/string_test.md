@@ -1,5 +1,5 @@
 # META
-source_lines=2260
+source_lines=2330
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -2262,6 +2262,76 @@ matchesAt n h ps =
   let m = stringLength n
   all (p => stringSlice p (p + m) h == n) ps
     && all (p => all (q => q <= p || q >= p + m) ps) ps
+
+-- # Effectful predicates
+
+-- The characters a walk handed to its predicate, in call order, with the
+-- walk's answer. The predicate sleeps for no time, which gives it an effect
+-- its type shows.
+askedBy : ((Char -> <Clock> Bool) -> <Clock> a) -> <Clock> (a, List Char)
+askedBy walk =
+  let asked : Ref (List Char) = Ref []
+  let isA c =
+    sleepMs 0
+    asked := c :: !asked
+    c == 'a'
+  let answer = walk isA
+  (answer, L.reverse !asked)
+
+test "a prefix walk stops asking at the first character that fails" = expectEach
+  [
+    (
+      "takeWhile",
+      expectEqual ("aa", ['a', 'a', 'b']) (askedBy (p => S.takeWhile p "aabab")),
+    ),
+    (
+      "dropWhile",
+      expectEqual
+        ("bab", ['a', 'a', 'b'])
+        (askedBy (p => S.dropWhile p "aabab")),
+    ),
+    (
+      "span",
+      expectEqual
+        (("aa", "bab"), ['a', 'a', 'b'])
+        (askedBy (p => S.span p "aabab")),
+    ),
+    (
+      "all",
+      expectEqual (False, ['a', 'a', 'b']) (askedBy (p => S.all p "aabab")),
+    ),
+  ]
+
+test "a search stops asking at the first character that satisfies" = expectEach
+  [
+    ("any", expectEqual (True, ['b', 'a']) (askedBy (p => S.any p "bab"))),
+    (
+      "find",
+      expectEqual (Some 'a', ['b', 'a']) (askedBy (p => S.find p "bab")),
+    ),
+    (
+      "findIndex",
+      expectEqual (Some 1, ['b', 'a']) (askedBy (p => S.findIndex p "bab")),
+    ),
+  ]
+
+test "a suffix walk and a count ask every character once, from the first" = expectEach
+  [
+    (
+      "takeWhileEnd",
+      expectEqual ("a", ['a', 'b', 'a']) (askedBy (p => S.takeWhileEnd p "aba")),
+    ),
+    (
+      "dropWhileEnd",
+      expectEqual
+        ("ab", ['a', 'b', 'a'])
+        (askedBy (p => S.dropWhileEnd p "aba")),
+    ),
+    (
+      "countWhere",
+      expectEqual (2, ['a', 'b', 'a']) (askedBy (p => S.countWhere p "aba")),
+    ),
+  ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
@@ -2746,6 +2816,11 @@ matchesAt n h ps =
 (DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
+(DTypeSig false "askedBy" (TyFun (TyFun (TyFun (TyCon "Char") (TyEffect ("Clock") None (TyCon "Bool"))) (TyEffect ("Clock") None (TyVar "a"))) (TyEffect ("Clock") None (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "askedBy" ((PVar "walk")) (EBlock (DoLet false false (PVar "asked") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Char"))))) (DoLet false true (PVar "isA") (ELam ((PVar "c")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "asked")) (EBinOp "::" (EVar "c") (EUnOp "!" (EVar "asked"))))) (DoExpr (EBinOp "==" (EVar "c") (ELit (LChar "a"))))))) (DoLet false false (PVar "answer") (EApp (EVar "walk") (EVar "isA"))) (DoExpr (ETuple (EVar "answer") (EApp (EVar "L.reverse") (EUnOp "!" (EVar "asked")))))))
+(DTest false "a prefix walk stops asking at the first character that fails" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "aa")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "dropWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "bab")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "span")) (EApp (EApp (EVar "expectEqual") (ETuple (ETuple (ELit (LString "aa")) (ELit (LString "bab"))) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.span") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "all")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.all") (EVar "p")) (ELit (LString "aabab"))))))))))
+(DTest false "a search stops asking at the first character that satisfies" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "any")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.any") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "find")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LChar "a"))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.find") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "findIndex")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.findIndex") (EVar "p")) (ELit (LString "bab"))))))))))
+(DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
@@ -3230,3 +3305,8 @@ matchesAt n h ps =
 (DProp false "every position indicesOf returns holds the needle, and they do not overlap" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "searchSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "matchesAt") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "indicesOf") (EVar "n")) (EVar "h"))))) (EVar "searchNeedles")))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "n") (PVar "h") (PVar "ps")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "stringLength") (EVar "n"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "p")) (EBinOp "+" (EVar "p") (EVar "m"))) (EVar "h")) (EVar "n")))) (EVar "ps")) (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EApp (EApp (EDictApp "all") (ELam ((PVar "q")) (EBinOp "||" (EBinOp "<=" (EVar "q") (EVar "p")) (EBinOp ">=" (EVar "q") (EBinOp "+" (EVar "p") (EVar "m")))))) (EVar "ps")))) (EVar "ps"))))))
+(DTypeSig false "askedBy" (TyFun (TyFun (TyFun (TyCon "Char") (TyEffect ("Clock") None (TyCon "Bool"))) (TyEffect ("Clock") None (TyVar "a"))) (TyEffect ("Clock") None (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "Char"))))))
+(DFunDef false "askedBy" ((PVar "walk")) (EBlock (DoLet false false (PVar "asked") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Char"))))) (DoLet false true (PVar "isA") (ELam ((PVar "c")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "asked")) (EBinOp "::" (EVar "c") (EUnOp "!" (EVar "asked"))))) (DoExpr (EBinOp "==" (EVar "c") (ELit (LChar "a"))))))) (DoLet false false (PVar "answer") (EApp (EVar "walk") (EVar "isA"))) (DoExpr (ETuple (EVar "answer") (EApp (EVar "L.reverse") (EUnOp "!" (EVar "asked")))))))
+(DTest false "a prefix walk stops asking at the first character that fails" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "aa")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "dropWhile")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "bab")) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "span")) (EApp (EApp (EVar "expectEqual") (ETuple (ETuple (ELit (LString "aa")) (ELit (LString "bab"))) (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.span") (EVar "p")) (ELit (LString "aabab"))))))) (ETuple (ELit (LString "all")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EListLit (ELit (LChar "a")) (ELit (LChar "a")) (ELit (LChar "b"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.all") (EVar "p")) (ELit (LString "aabab"))))))))))
+(DTest false "a search stops asking at the first character that satisfies" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "any")) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.any") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "find")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LChar "a"))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.find") (EVar "p")) (ELit (LString "bab"))))))) (ETuple (ELit (LString "findIndex")) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.findIndex") (EVar "p")) (ELit (LString "bab"))))))))))
+(DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))

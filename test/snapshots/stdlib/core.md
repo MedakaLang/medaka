@@ -2209,7 +2209,7 @@ result onErr _ (Err e) = onErr e
    > mapErr (e => "failed: " ++ e) (Err "boom" : Result String Int)
    Err "failed: boom" -}
 export
-mapErr : (e -> f) -> Result e a -> Result f a
+mapErr : (e -> <x> f) -> Result e a -> <x> Result f a
 mapErr f (Err e) = Err (f e)
 mapErr _ (Ok a) = Ok a
 
@@ -3121,7 +3121,7 @@ export extern data VmValue
 (DTypeSig true "result" (TyFun (TyFun (TyVar "e") (TyEffect () (Some "eff") (TyVar "c"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "eff") (TyVar "c"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "eff") (TyVar "c"))))))
 (DFunDef false "result" (PWild (PVar "onOk") (PCon "Ok" (PVar "x"))) (EApp (EVar "onOk") (EVar "x")))
 (DFunDef false "result" ((PVar "onErr") PWild (PCon "Err" (PVar "e"))) (EApp (EVar "onErr") (EVar "e")))
-(DTypeSig true "mapErr" (TyFun (TyFun (TyVar "e") (TyVar "f")) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "f")) (TyVar "a")))))
+(DTypeSig true "mapErr" (TyFun (TyFun (TyVar "e") (TyEffect () (Some "x") (TyVar "f"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "x") (TyApp (TyApp (TyCon "Result") (TyVar "f")) (TyVar "a"))))))
 (DFunDef false "mapErr" ((PVar "f") (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EApp (EVar "f") (EVar "e"))))
 (DFunDef false "mapErr" (PWild (PCon "Ok" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
 (DTypeSig true "identity" (TyFun (TyVar "a") (TyVar "a")))
@@ -3610,7 +3610,7 @@ export extern data VmValue
 (DTypeSig true "result" (TyFun (TyFun (TyVar "e") (TyEffect () (Some "eff") (TyVar "c"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "eff") (TyVar "c"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "eff") (TyVar "c"))))))
 (DFunDef false "result" (PWild (PVar "onOk") (PCon "Ok" (PVar "x"))) (EApp (EVar "onOk") (EVar "x")))
 (DFunDef false "result" ((PVar "onErr") PWild (PCon "Err" (PVar "e"))) (EApp (EVar "onErr") (EVar "e")))
-(DTypeSig true "mapErr" (TyFun (TyFun (TyVar "e") (TyVar "f")) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyVar "f")) (TyVar "a")))))
+(DTypeSig true "mapErr" (TyFun (TyFun (TyVar "e") (TyEffect () (Some "x") (TyVar "f"))) (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "x") (TyApp (TyApp (TyCon "Result") (TyVar "f")) (TyVar "a"))))))
 (DFunDef false "mapErr" ((PVar "f") (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EApp (EVar "f") (EVar "e"))))
 (DFunDef false "mapErr" (PWild (PCon "Ok" (PVar "a"))) (EApp (EVar "Ok") (EVar "a")))
 (DTypeSig true "identity" (TyFun (TyVar "a") (TyVar "a")))

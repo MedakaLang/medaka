@@ -231,7 +231,7 @@ The capacity is kept.
 ### `mapInPlace`
 
 ```
-mapInPlace : (a -> a) -> Vector a -> Unit
+mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
 mapInPlace f _
 ```
 

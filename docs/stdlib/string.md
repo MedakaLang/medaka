@@ -1277,7 +1277,7 @@ Unchanged when the string is already at least `n` long.
 ### `takeWhile`
 
 ```
-takeWhile : (Char -> Bool) -> String -> String
+takeWhile : (Char -> <e> Bool) -> String -> <e> String
 takeWhile p s
 ```
 
@@ -1293,7 +1293,7 @@ The longest prefix of `s` whose characters all satisfy `p`.
 ### `dropWhile`
 
 ```
-dropWhile : (Char -> Bool) -> String -> String
+dropWhile : (Char -> <e> Bool) -> String -> <e> String
 dropWhile p s
 ```
 
@@ -1309,7 +1309,7 @@ What is left of `s` after `takeWhile p s`.
 ### `span`
 
 ```
-span : (Char -> Bool) -> String -> (String, String)
+span : (Char -> <e> Bool) -> String -> <e> (String, String)
 span p s
 ```
 
@@ -1323,7 +1323,7 @@ span p s
 ### `takeWhileEnd`
 
 ```
-takeWhileEnd : (Char -> Bool) -> String -> String
+takeWhileEnd : (Char -> <e> Bool) -> String -> <e> String
 takeWhileEnd p s
 ```
 
@@ -1339,7 +1339,7 @@ The longest suffix of `s` whose characters all satisfy `p`.
 ### `dropWhileEnd`
 
 ```
-dropWhileEnd : (Char -> Bool) -> String -> String
+dropWhileEnd : (Char -> <e> Bool) -> String -> <e> String
 dropWhileEnd p s
 ```
 
@@ -1353,7 +1353,7 @@ What is left of `s` after `takeWhileEnd p s`.
 ### `all`
 
 ```
-all : (Char -> Bool) -> String -> Bool
+all : (Char -> <e> Bool) -> String -> <e> Bool
 all p s
 ```
 
@@ -1371,7 +1371,7 @@ False
 ### `any`
 
 ```
-any : (Char -> Bool) -> String -> Bool
+any : (Char -> <e> Bool) -> String -> <e> Bool
 any p s
 ```
 
@@ -1389,7 +1389,7 @@ False
 ### `find`
 
 ```
-find : (Char -> Bool) -> String -> Option Char
+find : (Char -> <e> Bool) -> String -> <e> Option Char
 find p s
 ```
 
@@ -1405,7 +1405,7 @@ None
 ### `findIndex`
 
 ```
-findIndex : (Char -> Bool) -> String -> Option Int
+findIndex : (Char -> <e> Bool) -> String -> <e> Option Int
 findIndex p s
 ```
 
@@ -1424,7 +1424,7 @@ None
 ### `countWhere`
 
 ```
-countWhere : (Char -> Bool) -> String -> Int
+countWhere : (Char -> <e> Bool) -> String -> <e> Int
 countWhere p s
 ```
 

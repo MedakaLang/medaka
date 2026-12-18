@@ -2258,3 +2258,73 @@ matchesAt n h ps =
   let m = stringLength n
   all (p => stringSlice p (p + m) h == n) ps
     && all (p => all (q => q <= p || q >= p + m) ps) ps
+
+-- # Effectful predicates
+
+-- The characters a walk handed to its predicate, in call order, with the
+-- walk's answer. The predicate sleeps for no time, which gives it an effect
+-- its type shows.
+askedBy : ((Char -> <Clock> Bool) -> <Clock> a) -> <Clock> (a, List Char)
+askedBy walk =
+  let asked : Ref (List Char) = Ref []
+  let isA c =
+    sleepMs 0
+    asked := c :: !asked
+    c == 'a'
+  let answer = walk isA
+  (answer, L.reverse !asked)
+
+test "a prefix walk stops asking at the first character that fails" = expectEach
+  [
+    (
+      "takeWhile",
+      expectEqual ("aa", ['a', 'a', 'b']) (askedBy (p => S.takeWhile p "aabab")),
+    ),
+    (
+      "dropWhile",
+      expectEqual
+        ("bab", ['a', 'a', 'b'])
+        (askedBy (p => S.dropWhile p "aabab")),
+    ),
+    (
+      "span",
+      expectEqual
+        (("aa", "bab"), ['a', 'a', 'b'])
+        (askedBy (p => S.span p "aabab")),
+    ),
+    (
+      "all",
+      expectEqual (False, ['a', 'a', 'b']) (askedBy (p => S.all p "aabab")),
+    ),
+  ]
+
+test "a search stops asking at the first character that satisfies" = expectEach
+  [
+    ("any", expectEqual (True, ['b', 'a']) (askedBy (p => S.any p "bab"))),
+    (
+      "find",
+      expectEqual (Some 'a', ['b', 'a']) (askedBy (p => S.find p "bab")),
+    ),
+    (
+      "findIndex",
+      expectEqual (Some 1, ['b', 'a']) (askedBy (p => S.findIndex p "bab")),
+    ),
+  ]
+
+test "a suffix walk and a count ask every character once, from the first" = expectEach
+  [
+    (
+      "takeWhileEnd",
+      expectEqual ("a", ['a', 'b', 'a']) (askedBy (p => S.takeWhileEnd p "aba")),
+    ),
+    (
+      "dropWhileEnd",
+      expectEqual
+        ("ab", ['a', 'b', 'a'])
+        (askedBy (p => S.dropWhileEnd p "aba")),
+    ),
+    (
+      "countWhere",
+      expectEqual (2, ['a', 'b', 'a']) (askedBy (p => S.countWhere p "aba")),
+    ),
+  ]
