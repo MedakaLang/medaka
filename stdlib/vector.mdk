@@ -234,7 +234,7 @@ export
 clearInPlace : Vector a -> Unit
 clearInPlace (Vector _ len) = len := 0
 
-mapInPlaceGo : (a -> a) -> Array a -> Int -> Int -> Unit
+mapInPlaceGo : (a -> <e> a) -> Array a -> Int -> Int -> <e> Unit
 mapInPlaceGo f arr i0 n = go i0
   where
     go i
@@ -248,7 +248,7 @@ mapInPlaceGo f arr i0 n = go i0
    > let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
    [10, 20, 30] -}
 export
-mapInPlace : (a -> a) -> Vector a -> Unit
+mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
 mapInPlace f (Vector backing len) = mapInPlaceGo f !backing 0 !len
 
 -- # Editing and sorting

@@ -213,3 +213,14 @@ test "a HashMap keyed by vectors finds an equal vector built another way" =
 prop "a vector hashes as the list and the array of its elements do" (xs : List Int) =
   hash (V.fromList xs) == hash xs
     && hash (V.fromList xs) == hash (arrayFromList xs)
+
+test "mapInPlace runs an effectful function once per element, in index order" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [3, 1, 2]
+  -- Sleeping for no time gives the function an effect its type shows.
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x * 10
+  V.mapInPlace noting v
+  expectEqual ([30, 10, 20], [2, 1, 3]) (toList v, !seen)

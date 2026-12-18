@@ -244,11 +244,11 @@ putRaw key val buckets count =
    answers `Some 710`. -}
 export
 insertWithInPlace : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   k ->
   v ->
   HashMap k v ->
-  Unit
+  <e> Unit
 insertWithInPlace f key val m = match get key m
   Some old => insertInPlace key (f val old) m
   None => insertInPlace key val m
@@ -258,7 +258,11 @@ insertWithInPlace f key val m = match get key m
    Nothing happens when the key is absent. With `m` holding `1 => 10`, after
    `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`. -}
 export
-adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace : (Eq k, Hashable k) =>
+  (v -> <e> v) ->
+  k ->
+  HashMap k v ->
+  <e> Unit
 adjustInPlace f key m = match get key m
   Some old => insertInPlace key (f old) m
   None => ()
@@ -309,20 +313,20 @@ union a b = unionWith const a b
    Some 7 -}
 export
 unionWith : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   HashMap k v ->
   HashMap k v ->
-  HashMap k v
+  <e> HashMap k v
 unionWith f a b =
   let m = fromList (entries b)
   insertAllWith f (entries a) m
   m
 
 insertAllWith : (Eq k, Hashable k) =>
-  (v -> v -> v) ->
+  (v -> v -> <e> v) ->
   List (k, v) ->
   HashMap k v ->
-  Unit
+  <e> Unit
 insertAllWith f xs0 m = go xs0
   where
     go [] = ()
@@ -350,17 +354,17 @@ difference a b = fromList (filter ((k, _) => not (has k b)) (entries a))
    [(1, 7)] -}
 export
 intersectionWith : (Eq k, Hashable k) =>
-  (v -> w -> x) ->
+  (v -> w -> <e> x) ->
   HashMap k v ->
   HashMap k w ->
-  HashMap k x
+  <e> HashMap k x
 intersectionWith f a b = fromList (intersectEntries f (entries a) b)
 
 intersectEntries : (Eq k, Hashable k) =>
-  (v -> w -> x) ->
+  (v -> w -> <e> x) ->
   List (k, v) ->
   HashMap k w ->
-  List (k, x)
+  <e> List (k, x)
 intersectEntries f xs b =
   filterMap ((k, v) => map (w => (k, f v w)) (get k b)) xs
 

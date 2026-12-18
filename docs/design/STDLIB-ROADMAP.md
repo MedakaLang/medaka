@@ -468,8 +468,11 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
 
-Adopted under decision triage in the audit of 2026-12-17, none built, each still owed a
-surface review and overturnable in one line:
+Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
+Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,
+and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace` and
+`core.mapErr`. Not built: the callbacks of `fs`, the abstract containers, and the `int`,
+`float` and `char` modules.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.
