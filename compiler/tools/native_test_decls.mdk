@@ -206,9 +206,9 @@ heldOffer backend target tsrc tests = do
   let member = groupMemberSource offer.goNonce offer.goMember tsrc tests
   if offerHolds offer member then Some offer else None
 
--- Whether a group probe holds every `test "…"` of [target] compiled.  The
--- group's build is strict, so a held member typechecks as the target's own
--- probe would.
+-- Whether a group probe holds every `test "…"` of [target] compiled, or the
+-- target alone when [tests] is empty.  The group's build is strict, so a held
+-- member typechecks as the target's own probe would.
 export
 testsHeldByGroup : ProbeBackend ->
   String ->
@@ -516,12 +516,14 @@ probeSource tsrc section =
 -- function of the program arguments in place of `main`, which the group's
 -- dispatcher owns.  The lines above the entry are `probeSource`'s, so a
 -- position in the member is the position it has in the probe built alone.
+-- With no test there is no probe to write: the member is the target alone.
 export
 groupMemberSource : String ->
   Int ->
   String ->
   List (String, Int, Expr) ->
   String
+groupMemberSource _ _ tsrc [] = joinNl (withTarget [] tsrc)
 groupMemberSource nonce member tsrc tests =
   let section = testSection nonce 0 tests
   let arguments = groupArgumentsName nonce

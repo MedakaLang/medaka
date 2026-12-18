@@ -2,10 +2,18 @@
 -- group.  Nothing here reads a file or builds a probe.
 
 import test.{expectEqual}
+import frontend.ast.{Expr(..), Lit(..)}
 import tools.test_groups.{Candidate(..), evenParts, groupedMembers}
 
+-- A file with one test.
 candidate : String -> String -> Candidate
-candidate home name = Candidate home "\{home}/\{name}" "\{home}/\{name}" "" []
+candidate home name = Candidate home "\{home}/\{name}" "\{home}/\{name}" "" [
+  ("t", 1, ELit (LBool True)),
+]
+
+-- A file with nothing to run.
+bare : String -> String -> Candidate
+bare home name = Candidate home "\{home}/\{name}" "\{home}/\{name}" "" []
 
 names : List (List Candidate) -> List (List String)
 names groups = map (group => map (c => c.cdTarget) group) groups
@@ -57,3 +65,24 @@ test "a part of one file is left to build alone" =
         candidate "/t" "b",
         candidate "/t" "c",
       ]))
+
+test "files with nothing to run have a group apart from the files with tests" =
+  expectEqual
+    [["/t/a", "/t/c"], ["/t/x", "/t/y"]]
+    (names
+      (groupedMembers 16 [
+        candidate "/t" "a",
+        bare "/t" "x",
+        candidate "/t" "c",
+        bare "/t" "y",
+      ]))
+
+test "one file of either kind is left alone" =
+  expectEqual [] (names (groupedMembers 16 [candidate "/t" "a", bare "/t" "x"]))
+
+test "a group of files with nothing to run holds eight times as many" =
+  expectEqual
+    [16, 16]
+    (map
+      length
+      (groupedMembers 2 (map (i => bare "/t" (intToString i)) [1..=32])))

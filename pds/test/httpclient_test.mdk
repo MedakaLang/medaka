@@ -23,7 +23,6 @@ import mut_bytes.{thaw}
 import string.{repeat}
 import test.{
   expectAtMost,
-  expectEach,
   expectEqual,
   expectOkThen,
   expectTrue,
@@ -61,27 +60,16 @@ allocForParse input =
   after - before
 
 test "chunked-body parse cost grows linearly, not quadratically, with chunk count" =
-  let small = chunkedResponseOf 10
-  let medium = chunkedResponseOf 100
-  let large = chunkedResponseOf 1000
-  let costSmall = allocForParse small
+  let medium = chunkedResponseOf 1000
+  let large = chunkedResponseOf 10000
   let costMedium = allocForParse medium
   let costLarge = allocForParse large
-  -- 100x more chunks: a quadratic accumulator would cost roughly 100x*100x =
-  -- 10,000x more than the 10-chunk baseline; a linear one costs roughly 100x.
-  -- The bound below is generous (300x, not 100x) to absorb fixed per-call
-  -- overhead at the smallest size without absorbing anything close to the
-  -- quadratic shape it is meant to catch.
-  expectEach [
-    (
-      "100 chunks cost no more than 300x the 10-chunk baseline",
-      expectAtMost (costSmall * 300.0) costMedium,
-    ),
-    (
-      "1000 chunks cost no more than 300x the 100-chunk baseline",
-      expectAtMost (costMedium * 300.0) costLarge,
-    ),
-  ]
+  -- 10x more chunks: a linear parse costs roughly 10x more and a quadratic
+  -- one roughly 100x, so the bound sits between them. The baseline is 1000
+  -- chunks because the collector counts a block at a time: a parse that
+  -- allocates only a few kilobytes can be served from blocks already counted
+  -- and measure zero.
+  expectAtMost (costMedium * 30.0) costLarge
 
 -- # Where a response ends
 
