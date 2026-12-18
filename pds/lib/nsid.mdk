@@ -5,7 +5,7 @@
 
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
-import regex.{Regex, isFullMatchBytes, mustCompile}
+import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import string.{asciiLowerCode}
 import u8 as U8
 
@@ -36,10 +36,10 @@ byteAt bytes i = U8.toInt bytes[i]
 -- Each rule below reports its own cause, so only the character-set SCANS are
 -- patterns; the length, hyphen and first-byte rules stay separate.
 authorityCharsRe : Regex
-authorityCharsRe = mustCompile "[a-zA-Z0-9-]*"
+authorityCharsRe = compileOrPanic "[a-zA-Z0-9-]*"
 
 nameCharsRe : Regex
-nameCharsRe = mustCompile "[a-zA-Z0-9]*"
+nameCharsRe = compileOrPanic "[a-zA-Z0-9]*"
 
 validateAuthoritySegment : Bytes -> Int -> Int -> Bool -> Result NsidError Unit
 validateAuthoritySegment bytes start end first =

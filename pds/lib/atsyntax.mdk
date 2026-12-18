@@ -8,7 +8,7 @@
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
-import regex.{Regex, isFullMatchBytes, mustCompile}
+import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import string.{contains, indexOf, split, take, byteLength}
 import u8 as U8
 import lib.nsid.{nsidErrorMessage, validateNsid}
@@ -47,7 +47,7 @@ byteAt bytes i = U8.toInt bytes[i]
 -- handle ------------------------------------------------------------------------
 
 handleLabelRe : Regex
-handleLabelRe = mustCompile "[a-zA-Z0-9-]*"
+handleLabelRe = compileOrPanic "[a-zA-Z0-9-]*"
 
 validateHandleLabel : Bytes -> Int -> Int -> Bool -> Result String Unit
 validateHandleLabel bytes start end isFinal =
@@ -93,7 +93,7 @@ validateHandle handle =
 -- did ---------------------------------------------------------------------------
 
 didIdentifierRe : Regex
-didIdentifierRe = mustCompile "[a-zA-Z0-9._:%-]*"
+didIdentifierRe = compileOrPanic "[a-zA-Z0-9._:%-]*"
 
 didLastByte : Int -> Bool
 didLastByte byte =
@@ -155,7 +155,7 @@ validateAtIdentifier id =
 -- record key ------------------------------------------------------------------
 
 recordKeyRe : Regex
-recordKeyRe = mustCompile "[a-zA-Z0-9_~.:-]*"
+recordKeyRe = compileOrPanic "[a-zA-Z0-9_~.:-]*"
 
 {- | Validate a record key: 1..512 bytes of `[a-zA-Z0-9_~.:-]`, excluding the
    literal values `.` and `..`. -}
