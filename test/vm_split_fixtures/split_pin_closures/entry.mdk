@@ -19,8 +19,8 @@ main =
   println (toList (A.sortBy (a b => compare b a) (A.fromList [3, 1, 2])))
   println (toList (A.sortBy (a b => compare (a + k) (b + k)) (A.fromList [3, 1, 2])))
   let m = M.fromList [(1, 2), (3, 4)]
-  println (M.foldlWithKey (acc key v => acc + key * v + k) 0 m)
-  println (M.foldrWithKey (key v acc => acc * 2 + key + v) 0 m)
+  println (M.foldWithKey (acc key v => acc + key * v + k) 0 m)
+  println (M.foldRightWithKey (key v acc => acc * 2 + key + v) 0 m)
   -- a closure made by native `>>`, called by the VM
   let g = (x => x + 1) >> (x => x * k)
   println (g 4)

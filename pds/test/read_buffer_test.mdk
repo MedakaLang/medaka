@@ -1,5 +1,5 @@
 {- | Direct unit coverage for `ReadBuffer`'s capacity arithmetic
-   (`pds/shell/server.mdk`), for the `vector.pushArray`/`vector.rawParts` it
+   (`pds/shell/server.mdk`), for the `vector.pushArrayInPlace`/`vector.rawParts` it
    is built from (#2859), and for the process-wide budget that bounds those
    buffers in aggregate (#2951).
 
@@ -51,38 +51,38 @@ import shell.server.{
 }
 import u8 as U8
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail, pass}
-import vector.{capacity, fromArray, get, new, pushArray, rawParts}
+import vector.{capacity, fromArray, get, new, pushArrayInPlace, rawParts}
 
--- # `vector.pushArray`/`vector.rawParts` directly
+-- # `vector.pushArrayInPlace`/`vector.rawParts` directly
 
-test "pushArray into an empty vector allocates the smallest doubling that fits" =
+test "pushArrayInPlace into an empty vector allocates the smallest doubling that fits" =
   let v = new ()
-  let () = pushArray (fromList [1]) v
+  let () = pushArrayInPlace (fromList [1]) v
   expectEqual 1 (capacity v)
 
-test "pushArray doubles past the requested size, not to it" =
+test "pushArrayInPlace doubles past the requested size, not to it" =
   let v = new ()
-  let () = pushArray (fromList [1, 2, 3]) v
+  let () = pushArrayInPlace (fromList [1, 2, 3]) v
   expectEqual 4 (capacity v)
 
-test "pushArray of nothing into nothing allocates nothing" =
+test "pushArrayInPlace of nothing into nothing allocates nothing" =
   let v = new ()
-  let () = pushArray (fromList []) v
+  let () = pushArrayInPlace (fromList []) v
   expectEqual 0 (capacity v)
 
 -- 128 is the smallest doubling of 1 that is at least 80: a single call
 -- crosses every boundary from 1 to 128 (1, 2, 4, 8, 16, 32, 64, 128) in one
 -- grow, not seven. `push`'s own doubling can never need more than one `* 2`
 -- step per call because it adds one element at a time; this is the case
--- that distinguishes `pushArray` from a naive "call `push` `n` times."
-test "pushArray spanning many doubling boundaries in one call grows once, to the smallest doubling that holds it" =
+-- that distinguishes `pushArrayInPlace` from a naive "call `push` `n` times."
+test "pushArrayInPlace spanning many doubling boundaries in one call grows once, to the smallest doubling that holds it" =
   let v = new ()
-  let () = pushArray (arrayMakeWith 80 (i => i)) v
+  let () = pushArrayInPlace (arrayMakeWith 80 (i => i)) v
   expectAll [expectEqual 128 (capacity v), expectEqual 80 (length v)]
 
 test "rawParts reports the live length, not the backing capacity" =
   let v = new ()
-  let () = pushArray (fromList [1, 2, 3]) v
+  let () = pushArrayInPlace (fromList [1, 2, 3]) v
   let (_, liveLen) = rawParts v
   expectEqual 3 liveLen
 

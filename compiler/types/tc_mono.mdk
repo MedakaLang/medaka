@@ -740,7 +740,7 @@ effectRowRoots row roots =
 export
 authRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 authRowRoots row roots =
-  IdMap.foldlWithKey
+  IdMap.foldWithKey
     (acc id _ => IdMap.set id () acc)
     roots
     (authRowCells row Tip)
@@ -916,7 +916,7 @@ authTermCells q acc =
 export
 authRoots : Mono -> Map Int Unit -> Map Int Unit
 authRoots t roots =
-  IdMap.foldlWithKey (acc id _ => IdMap.set id () acc) roots (authCellsIn t Tip)
+  IdMap.foldWithKey (acc id _ => IdMap.set id () acc) roots (authCellsIn t Tip)
 
 export
 substMono : GraphCtx ->

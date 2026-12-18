@@ -478,10 +478,10 @@ test "indexed counts from zero" = expectAll [
   expectEqual ([] : List (Int, Int)) (S.toList (S.indexed (S.fromList []))),
 ]
 
-test "scanLeft yields the seed and each running value" = expectAll [
-  expectEqual [0, 1, 3, 6] (S.toList (S.scanLeft (+) 0 (S.fromList [1, 2, 3]))),
-  expectEqual [7] (S.toList (S.scanLeft (+) 7 (S.fromList []))),
-  expectEqual [0, 1, 2, 3] (S.toList (S.take 4 (S.scanLeft (+) 0 (S.repeat 1)))),
+test "scan yields the seed and each running value" = expectAll [
+  expectEqual [0, 1, 3, 6] (S.toList (S.scan (+) 0 (S.fromList [1, 2, 3]))),
+  expectEqual [7] (S.toList (S.scan (+) 7 (S.fromList []))),
+  expectEqual [0, 1, 2, 3] (S.toList (S.take 4 (S.scan (+) 0 (S.repeat 1)))),
 ]
 
 test "chunks groups in source order and the last group is shorter" = expectAll [
@@ -558,10 +558,8 @@ test "zip pairs a hundred thousand elements" =
 test "indexed numbers a hundred thousand elements" =
   expectEqual bigN (length (S.indexed (S.range 0 bigN)))
 
-test "scanLeft runs over a hundred thousand elements" =
-  expectEqual
-    (bigN + 1)
-    (length (S.scanLeft (acc _ => acc + 1) 0 (S.range 0 bigN)))
+test "scan runs over a hundred thousand elements" =
+  expectEqual (bigN + 1) (length (S.scan (acc _ => acc + 1) 0 (S.range 0 bigN)))
 
 test "chunks collects a hundred thousand groups of one thousand" =
   expectEqual 100 (length (S.chunks 1000 (S.range 0 bigN)))
@@ -649,7 +647,7 @@ test "building a transformer pulls nothing and runs no callback" = expectAll [
   expectEqual (0, 0) (costOfBuilding (_ src => S.indexed src)),
   expectEqual
     (0, 0)
-    (costOfBuilding (note src => S.scanLeft (acc x => note (acc + x)) 0 src)),
+    (costOfBuilding (note src => S.scan (acc x => note (acc + x)) 0 src)),
   expectEqual (0, 0) (costOfBuilding (_ src => S.chunks 2 src)),
   expectEqual
     (0, 0)
@@ -670,7 +668,7 @@ test "one next pulls only what that step needs" = expectAll [
   expectEqual 1 (pullsForOneNext (S.flatMap (x => S.fromList [x, x]))),
   expectEqual 1 (pullsForOneNext (S.takeWhile (< 9))),
   expectEqual 1 (pullsForOneNext (src => S.zip src (S.repeat 'a'))),
-  expectEqual 0 (pullsForOneNext (S.scanLeft (+) 0)),
+  expectEqual 0 (pullsForOneNext (S.scan (+) 0)),
 ]
 
 test "each transformer gives the same list when traversed twice" =
@@ -682,7 +680,7 @@ test "each transformer gives the same list when traversed twice" =
     agree (twice (S.dropWhile (< 4) fiveElements)),
     agree (twice (S.zip fiveElements fiveElements)),
     agree (twice (S.indexed fiveElements)),
-    agree (twice (S.scanLeft (+) 0 fiveElements)),
+    agree (twice (S.scan (+) 0 fiveElements)),
     agree (twice (S.chunks 2 fiveElements)),
     agree (twice (S.flatMap (x => S.fromList [x, x]) fiveElements)),
   ]
@@ -702,9 +700,9 @@ prop "zip agrees with the list's" (xs : List Int) (ys : List Int) =
 prop "indexed agrees with the list's" (xs : List Int) =
   S.toList (S.indexed (S.fromList xs)) == L.indexed xs
 
-prop "scanLeft agrees with the list's" (xs : List Int) =
-  S.toList (S.scanLeft (acc x => acc * 3 - x) 7 (S.fromList xs))
-    == L.scanLeft (acc x => acc * 3 - x) 7 xs
+prop "scan agrees with the list's" (xs : List Int) =
+  S.toList (S.scan (acc x => acc * 3 - x) 7 (S.fromList xs))
+    == L.scan (acc x => acc * 3 - x) 7 xs
 
 prop "chunks agrees with the list's" (n : Int) (xs : List Int) =
   S.toList (S.chunks n (S.fromList xs)) == L.chunks n xs

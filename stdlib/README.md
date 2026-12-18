@@ -180,7 +180,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
 3. **Data-last is the default, with a stated exception for resource handles
    and run/parse subjects.** A resource handle (`net`'s `Connection`), the
    subject of a `run`/`parse` verb (`byteparser.runBP`, `args.parseArgs`),
-   or a `memmove`-shaped bulk copy (`array.blit`) takes its principal
+   or a `memmove`-shaped bulk copy (`array.blitInPlace`) takes its principal
    argument first — the pipeline idiom data-last serves does not fit any of
    the three.
 4. **A `runtime` extern returning a raw tuple should have a typed library
@@ -196,7 +196,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    `isSubsetOf`. Every operation that builds a table or set returns a fresh
    one. `elems` is not added: `values` and `keys` already read a table.
    `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax` and any
-   order-promising `foldlWithKey`/`foldrWithKey` are not added either — they
+   order-promising `foldWithKey`/`foldRightWithKey` are not added either — they
    are meaningless without an order.
 6. **`toml` has no renderer, deferred behind #2240, on the record.** The
    asymmetry with `json` (parse + stringify) is real and acknowledged;
@@ -224,12 +224,15 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    collector, not a reintroduction of the removed export. A module
    re-introducing two family names with an identical signature is the
    synonym drift that ruling closed.
-10. **A `*InPlace` suffix is the mutation contract on a container that also
-    has a persistent name.** `hash_map`/`hash_set`/`array`/`vector`'s
-    mutating writers are `insertInPlace`/`setInPlace`/`deleteInPlace`;
-    persistent containers keep the bare `insert`/`set`/`delete`. The suffix
-    is what tells a reader "this mutates the receiver" without reading the
-    signature.
+10. **Every function that mutates its argument ends in `InPlace`.**
+    `vector.pushInPlace`, `array.swapInPlace`, `hash_map.insertInPlace`. A
+    bare name never mutates: `heap.push` and `map.insert` return a new
+    container. Mutation carries no effect label, so the name is the
+    reader's only signal. There is no exception for a container whose whole
+    purpose is mutation. Two names are still owed, `mut_bytes.fill` and
+    `mut_bytes.blit`: `fill` is called from a file that
+    `pds/test/constant_time_signing.sh` compares byte for byte, and the
+    module's names move together.
 11. **`repeat` and `replicate` are a ratified same-English-word exception,
     not drift.** `string.repeat` (concatenation) and `<container>.replicate`
     (element repetition into a container) are different operations that
@@ -254,3 +257,10 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     context string is the only enforcement available, because the linter has
     no type environment and so cannot tell a reachable panic from an
     unreachable one.
+15. **An unmarked name works left to right; `Right` is the only direction
+    suffix.** `fold`/`foldRight`, `scan`/`scanRight`,
+    `mapAccum`/`mapAccumRight`, `map.foldWithKey`/`foldRightWithKey`. No
+    name carries `Left`, `L` or `l`, and none spells right as `R` or `r`.
+16. **`By` takes the caller's binary function; `On` takes a key
+    projection.** `sortBy`, `maximumBy` and `groupBy` take a comparator or a
+    relation. `sortOn`, `map.countOn` and `map.groupOn` take an `a -> k`.

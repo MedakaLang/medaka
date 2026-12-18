@@ -68,9 +68,9 @@ Operations on `Array a`.
 - [`zipWith`](array.md#zipwith): `(a -> b -> <e> c) -> Array a -> Array b -> <e> Array c`
 - [`unzip`](array.md#unzip): `Array (a, b) -> (Array a, Array b)`
 - [`setInPlace`](array.md#setinplace): `Int -> a -> Array a -> Unit`
-- [`swap`](array.md#swap): `Int -> Int -> Array a -> Unit`
-- [`fill`](array.md#fill): `a -> Array a -> Unit`
-- [`blit`](array.md#blit): `Array a -> Int -> Array a -> Int -> Int -> Unit`
+- [`swapInPlace`](array.md#swapinplace): `Int -> Int -> Array a -> Unit`
+- [`fillInPlace`](array.md#fillinplace): `a -> Array a -> Unit`
+- [`blitInPlace`](array.md#blitinplace): `Array a -> Int -> Array a -> Int -> Int -> Unit`
 - [`sortInPlaceBy`](array.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Array a -> <e> Unit`
 - [`sortInPlace`](array.md#sortinplace): `Ord a => Array a -> Unit`
 - [`sortBy`](array.md#sortby): `(a -> a -> <e> Ordering) -> Array a -> <e> Array a`
@@ -852,7 +852,7 @@ Operations on `List a`.
 - [`transpose`](list.md#transpose): `List (List a) -> List (List a)`
 - [`subsequences`](list.md#subsequences): `List a -> List (List a)`
 - [`permutations`](list.md#permutations): `List a -> List (List a)`
-- [`scanLeft`](list.md#scanleft): `(b -> a -> <e> b) -> b -> List a -> <e> List b`
+- [`scan`](list.md#scan): `(b -> a -> <e> b) -> b -> List a -> <e> List b`
 - [`scanRight`](list.md#scanright): `(a -> b -> <e> b) -> b -> List a -> <e> List b`
 - [`reduce`](list.md#reduce): `(a -> a -> <e> a) -> List a -> <e> Option a`
 - [`maximumBy`](list.md#maximumby): `(a -> a -> <e> Ordering) -> List a -> <e> Option a`
@@ -865,8 +865,8 @@ Operations on `List a`.
 - [`findMap`](list.md#findmap): `(a -> <e> Option b) -> List a -> <e> Option b`
 - [`mapWithIndex`](list.md#mapwithindex): `(Int -> a -> <e> b) -> List a -> <e> List b`
 - [`indexed`](list.md#indexed-1): `List a -> List (Int, a)`
-- [`mapAccumL`](list.md#mapaccuml): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
-- [`mapAccumR`](list.md#mapaccumr): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
+- [`mapAccum`](list.md#mapaccum): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
+- [`mapAccumRight`](list.md#mapaccumright): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
 - [`insertAt`](list.md#insertat): `Int -> a -> List a -> List a`
 - [`updateAt`](list.md#updateat): `Int -> a -> List a -> List a`
 - [`removeAt`](list.md#removeat): `Int -> List a -> List a`
@@ -935,8 +935,8 @@ An immutable map from keys to values, ordered by key.
 - [`getMax`](map.md#getmax): `Map k v -> Option (k, v)`
 - [`deleteMin`](map.md#deletemin): `Map k v -> Map k v`
 - [`deleteMax`](map.md#deletemax): `Map k v -> Map k v`
-- [`foldrWithKey`](map.md#foldrwithkey): `(k -> v -> b -> <e> b) -> b -> Map k v -> <e> b`
-- [`foldlWithKey`](map.md#foldlwithkey): `(b -> k -> v -> <e> b) -> b -> Map k v -> <e> b`
+- [`foldRightWithKey`](map.md#foldrightwithkey): `(k -> v -> b -> <e> b) -> b -> Map k v -> <e> b`
+- [`foldWithKey`](map.md#foldwithkey): `(b -> k -> v -> <e> b) -> b -> Map k v -> <e> b`
 - [`entries`](map.md#entries): `Map k v -> List (k, v)`
 - [`entriesFrom`](map.md#entriesfrom): `Ord k => Option k -> Option Int -> Map k v -> List (k, v)`
 - [`toSeq`](map.md#toseq): `Map k v -> Seq (k, v)`
@@ -951,8 +951,8 @@ An immutable map from keys to values, ordered by key.
 - [`difference`](map.md#difference): `Ord k => Map k v -> Map k w -> Map k v`
 - [`intersectionWith`](map.md#intersectionwith): `Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x`
 - [`intersection`](map.md#intersection): `Ord k => Map k v -> Map k w -> Map k v`
-- [`countBy`](map.md#countby): `Ord k => (a -> k) -> List a -> Map k Int`
-- [`groupByKey`](map.md#groupbykey): `Ord k => (a -> k) -> List a -> Map k (List a)`
+- [`countOn`](map.md#counton): `Ord k => (a -> k) -> List a -> Map k Int`
+- [`groupOn`](map.md#groupon): `Ord k => (a -> k) -> List a -> Map k (List a)`
 - [`wellFormed`](map.md#wellformed): `Ord k => Map k v -> Bool`
 
 ## [`math`](math.md)
@@ -1411,7 +1411,7 @@ Lazy, reusable sequences of values.
 - [`dropWhile`](seq.md#dropwhile): `(a -> Bool) -> Seq a -> Seq a`
 - [`zip`](seq.md#zip): `Seq a -> Seq b -> Seq (a, b)`
 - [`indexed`](seq.md#indexed): `Seq a -> Seq (Int, a)`
-- [`scanLeft`](seq.md#scanleft): `(b -> a -> b) -> b -> Seq a -> Seq b`
+- [`scan`](seq.md#scan): `(b -> a -> b) -> b -> Seq a -> Seq b`
 - [`chunks`](seq.md#chunks): `Int -> Seq a -> Seq (List a)`
 - [`flatMap`](seq.md#flatmap): `(a -> Seq b) -> Seq a -> Seq b`
 - [`toList`](seq.md#tolist): `Seq a -> List a`
@@ -1812,16 +1812,16 @@ A growable, mutable array.
 - [`first`](vector.md#first): `Vector a -> Option a`
 - [`last`](vector.md#last): `Vector a -> Option a`
 - [`toArray`](vector.md#toarray): `Vector a -> Array a`
-- [`push`](vector.md#push): `a -> Vector a -> Unit`
-- [`pop`](vector.md#pop): `Vector a -> Option a`
+- [`pushInPlace`](vector.md#pushinplace): `a -> Vector a -> Unit`
+- [`popInPlace`](vector.md#popinplace): `Vector a -> Option a`
 - [`setInPlace`](vector.md#setinplace): `Int -> a -> Vector a -> Unit`
-- [`swap`](vector.md#swap): `Int -> Int -> Vector a -> Unit`
-- [`clear`](vector.md#clear): `Vector a -> Unit`
+- [`swapInPlace`](vector.md#swapinplace): `Int -> Int -> Vector a -> Unit`
+- [`clearInPlace`](vector.md#clearinplace): `Vector a -> Unit`
 - [`mapInPlace`](vector.md#mapinplace): `(a -> a) -> Vector a -> Unit`
 - [`insertAtInPlace`](vector.md#insertatinplace): `Int -> a -> Vector a -> Unit`
 - [`removeAtInPlace`](vector.md#removeatinplace): `Int -> Vector a -> Unit`
 - [`sortInPlaceBy`](vector.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Vector a -> <e> Unit`
 - [`sortInPlace`](vector.md#sortinplace): `Ord a => Vector a -> Unit`
-- [`pushArray`](vector.md#pusharray): `Array a -> Vector a -> Unit`
+- [`pushArrayInPlace`](vector.md#pusharrayinplace): `Array a -> Vector a -> Unit`
 - [`rawParts`](vector.md#rawparts): `Vector a -> (Array a, Int)`
 

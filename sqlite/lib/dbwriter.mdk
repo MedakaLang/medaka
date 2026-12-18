@@ -82,10 +82,10 @@
 -- byteparser`), there is just one module identity for them and the shared
 -- import resolves cleanly.  Sequential byte encoders (`buildFileHeader`,
 -- `encodeLeafCell`) use the `bytebuilder` Builder for append-only emission;
--- random-access page layout stays on `Array` (`page[i] := v`/blit) because
+-- random-access page layout stays on `Array` (`page[i] := v`/blitInPlace) because
 -- Builder cannot express positional writes.
 
-import array.{blit, sliceClamped}
+import array.{blitInPlace, sliceClamped}
 import bytebuilder.{
   newBuilder,
   emitU8,
@@ -290,7 +290,7 @@ packCells page xs0 cpStart contentTop0 floor i0 errMsg = go xs0 contentTop0 i0
         Err errMsg
       else
         -- Blit the cell bytes into the page at newTop.
-        blit cell 0 page newTop clen
+        blitInPlace cell 0 page newTop clen
         -- Write the page-relative pointer (u16, big-endian) for cell i.
         let ptrOff = cpStart + i * 2
         page[ptrOff] := bitAnd (newTop / 256) 255
@@ -443,7 +443,7 @@ chainGo spill firstPage i0 total acc0 = go i0 acc0
         let next = if i == total - 1 then 0 else firstPage + i + 1
         let page = arrayMake pageSize 0
         setU32BE page 0 next
-        blit spill off page 4 chunk
+        blitInPlace spill off page 4 chunk
         go (i + 1) (page :: acc)
 
 -- | Assign overflow pages to every spilling row in `rows`, patching each cell's
@@ -823,7 +823,7 @@ assembleImageWithIndexes plans indexPlans = do
     (e => "sqlite_master overflow: \{e}")
     (buildLeafPage fileHeaderSize (map prowCell masterRows))
   let fileHdr = buildFileHeader (endPage - 1)
-  let _ = blit fileHdr 0 page1 0 fileHeaderSize
+  let _ = blitInPlace fileHdr 0 page1 0 fileHeaderSize
   Ok (concatPageList (page1 :: tablePages ++ indexPages ++ reverse ovRev))
 
 -- The sqlite_master pending rows: one per table (rowids 1..T, rootpages walked
@@ -971,7 +971,7 @@ blitPages : List (Array Int) -> Array Int -> Int -> Array Int
 blitPages [] file _ = file
 blitPages (p :: rest) file off =
   let n = arrayLength p
-  blit p 0 file off n
+  blitInPlace p 0 file off n
   blitPages rest file (off + n)
 
 -- ---------------------------------------------------------------------------

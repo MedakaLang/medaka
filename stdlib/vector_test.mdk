@@ -41,9 +41,9 @@ test "insertAtInPlace into an empty vector" =
 test "insertAtInPlace keeps working once the backing array must grow" =
   let v = V.fromList [1, 2]
   V.insertAtInPlace 1 0 v
-  V.push 7 v
-  V.push 8 v
-  V.push 9 v
+  V.pushInPlace 7 v
+  V.pushInPlace 8 v
+  V.pushInPlace 9 v
   V.insertAtInPlace 0 5 v
   expectEqual [5, 1, 0, 2, 7, 8, 9] (toList v)
 
@@ -156,12 +156,12 @@ test "compare orders vectors lexicographically with a prefix first" =
     ]
 
 -- The elements `[1, 2, 3]` twice: `a` has capacity 3, `b` grew from two
--- elements by a push and has capacity 4.
+-- elements by a pushInPlace and has capacity 4.
 sameElementsOtherCapacity : Unit -> (V.Vector Int, V.Vector Int)
 sameElementsOtherCapacity () =
   let a = V.fromList [1, 2, 3]
   let b = V.fromList [1, 2]
-  V.push 3 b
+  V.pushInPlace 3 b
   (a, b)
 
 test "equal vectors of different capacity compare Eq" =
@@ -206,8 +206,8 @@ test "a HashMap keyed by vectors finds an equal vector built another way" =
   HM.setInPlace (V.fromList [1, 2, 3]) "x" m
   HM.setInPlace (V.fromList [3, 2, 1]) "y" m
   let probe = V.fromList [1]
-  V.push 2 probe
-  V.push 3 probe
+  V.pushInPlace 2 probe
+  V.pushInPlace 3 probe
   expectEqual (Some "x", None) (HM.get probe m, HM.get (V.fromList [1, 2]) m)
 
 prop "a vector hashes as the list and the array of its elements do" (xs : List Int) =

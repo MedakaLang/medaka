@@ -312,11 +312,11 @@ foldAccIndex : String -> Option Int
 foldAccIndex "fold" = Some 0
 foldAccIndex "foldThen" = Some 0
 foldAccIndex "foldlSet" = Some 0
-foldAccIndex "foldlWithKey" = Some 0
+foldAccIndex "foldWithKey" = Some 0
 foldAccIndex "foldWithIndex" = Some 0
 foldAccIndex "foldRight" = Some 1
 foldAccIndex "foldrSet" = Some 1
-foldAccIndex "foldrWithKey" = Some 2
+foldAccIndex "foldRightWithKey" = Some 2
 foldAccIndex _ = None
 
 lamAppends : Int -> Expr -> Bool
@@ -442,11 +442,11 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DFunDef false "foldAccIndex" ((PLit (LString "fold"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldThen"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldlSet"))) (EApp (EVar "Some") (ELit (LInt 0))))
-(DFunDef false "foldAccIndex" ((PLit (LString "foldlWithKey"))) (EApp (EVar "Some") (ELit (LInt 0))))
+(DFunDef false "foldAccIndex" ((PLit (LString "foldWithKey"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldWithIndex"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldRight"))) (EApp (EVar "Some") (ELit (LInt 1))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldrSet"))) (EApp (EVar "Some") (ELit (LInt 1))))
-(DFunDef false "foldAccIndex" ((PLit (LString "foldrWithKey"))) (EApp (EVar "Some") (ELit (LInt 2))))
+(DFunDef false "foldAccIndex" ((PLit (LString "foldRightWithKey"))) (EApp (EVar "Some") (ELit (LInt 2))))
 (DFunDef false "foldAccIndex" (PWild) (EVar "None"))
 (DTypeSig false "lamAppends" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "lamAppends" ((PVar "k") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELam" (PVar "ps") (PVar "body")) () (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PCon "PVar" (PVar "acc") PWild PWild)) () (EApp (EApp (EVar "tailAppends") (EVar "acc")) (EVar "body"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
@@ -550,11 +550,11 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DFunDef false "foldAccIndex" ((PLit (LString "fold"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldThen"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldlSet"))) (EApp (EVar "Some") (ELit (LInt 0))))
-(DFunDef false "foldAccIndex" ((PLit (LString "foldlWithKey"))) (EApp (EVar "Some") (ELit (LInt 0))))
+(DFunDef false "foldAccIndex" ((PLit (LString "foldWithKey"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldWithIndex"))) (EApp (EVar "Some") (ELit (LInt 0))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldRight"))) (EApp (EVar "Some") (ELit (LInt 1))))
 (DFunDef false "foldAccIndex" ((PLit (LString "foldrSet"))) (EApp (EVar "Some") (ELit (LInt 1))))
-(DFunDef false "foldAccIndex" ((PLit (LString "foldrWithKey"))) (EApp (EVar "Some") (ELit (LInt 2))))
+(DFunDef false "foldAccIndex" ((PLit (LString "foldRightWithKey"))) (EApp (EVar "Some") (ELit (LInt 2))))
 (DFunDef false "foldAccIndex" (PWild) (EVar "None"))
 (DTypeSig false "lamAppends" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "lamAppends" ((PVar "k") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELam" (PVar "ps") (PVar "body")) () (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PCon "PVar" (PVar "acc") PWild PWild)) () (EApp (EApp (EVar "tailAppends") (EVar "acc")) (EVar "body"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))

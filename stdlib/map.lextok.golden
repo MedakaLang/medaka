@@ -2379,7 +2379,7 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 COLON
 LPAREN
 IDENT "k"
@@ -2405,14 +2405,14 @@ IDENT "e"
 GT
 IDENT "b"
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "_f"
 IDENT "z"
 UPPER "Tip"
 EQUAL
 IDENT "z"
 NEWLINE
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "f"
 IDENT "z"
 LPAREN
@@ -2424,24 +2424,27 @@ IDENT "l"
 IDENT "r"
 RPAREN
 EQUAL
-IDENT "foldrWithKey"
+INDENT
+IDENT "foldRightWithKey"
 IDENT "f"
 LPAREN
 IDENT "f"
 IDENT "k"
 IDENT "v"
 LPAREN
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 IDENT "f"
 IDENT "z"
 IDENT "r"
 RPAREN
 RPAREN
 IDENT "l"
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 COLON
 LPAREN
 IDENT "b"
@@ -2467,14 +2470,14 @@ IDENT "e"
 GT
 IDENT "b"
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "_f"
 IDENT "z"
 UPPER "Tip"
 EQUAL
 IDENT "z"
 NEWLINE
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 IDENT "z"
 LPAREN
@@ -2486,12 +2489,12 @@ IDENT "l"
 IDENT "r"
 RPAREN
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 LPAREN
 IDENT "f"
 LPAREN
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 IDENT "f"
 IDENT "z"
 IDENT "l"
@@ -4020,7 +4023,7 @@ LEQ
 IDENT "size"
 IDENT "a"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4043,7 +4046,7 @@ LEQ
 IDENT "size"
 IDENT "b"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4432,7 +4435,7 @@ IDENT "size"
 IDENT "a"
 EQUAL
 INDENT
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -4465,7 +4468,7 @@ LEQ
 IDENT "size"
 IDENT "b"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 IDENT "k"
@@ -5192,7 +5195,7 @@ IDENT "f"
 IDENT "z"
 IDENT "m"
 EQUAL
-IDENT "foldlWithKey"
+IDENT "foldWithKey"
 LPAREN
 IDENT "acc"
 UNDERSCORE
@@ -5210,7 +5213,7 @@ IDENT "f"
 IDENT "z"
 IDENT "m"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 UNDERSCORE
 IDENT "v"
@@ -5555,7 +5558,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "countBy"
+IDENT "countOn"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -5573,7 +5576,7 @@ UPPER "Map"
 IDENT "k"
 UPPER "Int"
 NEWLINE
-IDENT "countBy"
+IDENT "countOn"
 IDENT "key"
 IDENT "xs"
 EQUAL
@@ -5598,7 +5601,7 @@ IDENT "xs"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "groupByKey"
+IDENT "groupOn"
 COLON
 UPPER "Ord"
 IDENT "k"
@@ -5619,7 +5622,7 @@ UPPER "List"
 IDENT "a"
 RPAREN
 NEWLINE
-IDENT "groupByKey"
+IDENT "groupOn"
 IDENT "key"
 IDENT "xs"
 EQUAL
@@ -6583,7 +6586,7 @@ IDENT "naiveUnion"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 IDENT "v"
@@ -6627,7 +6630,7 @@ IDENT "f"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 IDENT "v"
@@ -6663,7 +6666,7 @@ IDENT "naiveDifference"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "k"
 UNDERSCORE
@@ -6706,7 +6709,7 @@ IDENT "f"
 IDENT "a"
 IDENT "b"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "naiveIntersectStep"
 IDENT "f"
@@ -6807,7 +6810,7 @@ IDENT "naiveFilterWithKey"
 IDENT "p"
 IDENT "m"
 EQUAL
-IDENT "foldrWithKey"
+IDENT "foldRightWithKey"
 LPAREN
 IDENT "naiveFilterStep"
 IDENT "p"

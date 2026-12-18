@@ -171,7 +171,7 @@ Err "app.toml: expected 1 occurrence of `line`, found 2"
 ### Count what is in a repository
 
 `walkFiles root` lists every file under a directory in a stable order, and `glob`
-takes a pattern such as `"tree/**/*.mdk"`. `countBy` turns a list into a map from
+takes a pattern such as `"tree/**/*.mdk"`. `countOn` turns a list into a map from
 each key to its count. Sorting by `Down` count puts the biggest first, and the
 second element of the key breaks ties by name. `toFixed` writes a float with a given
 number of places (`toSignificant` a given number of significant digits, as `'%.6g'`
@@ -181,7 +181,7 @@ does), and `groupThousands` puts commas in an integer:
 import fs.{glob, mkdirAll, walkFiles}
 import io.{readLines}
 import list.{Down(..), sortOn}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{extname}
 import string.{groupThousands, padLeft, padRight, repeat, toFixed}
 
@@ -209,7 +209,7 @@ main =
   makeTree ()
   let files = resultOrPanic "walk" (walkFiles "tree")
   let ranked =
-    sortOn (kv => (Down (snd kv), fst kv)) (entries (countBy extname files))
+    sortOn (kv => (Down (snd kv), fst kv)) (entries (countOn extname files))
   println "ext         files   share"
   each println (map (row (length files)) ranked)
   let total = fold (n p => n + lineCount p) 0 files
@@ -518,7 +518,7 @@ and `csv.render` writes rows of fields as CSV, quoting where it must:
 import csv as C
 import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
 import list.{partitionResults}
-import map.{entries, groupByKey}
+import map.{entries, groupOn}
 import math.{mean, median, percentile, roundInt}
 import string.{dedent, toFixed}
 
@@ -566,7 +566,7 @@ main =
   let (bad, parsed) = partitionResults (parseLines (dedent log))
   let (unusable, reqs) = partitionResults (map request parsed)
   let times = map (r => r.ms) reqs
-  let byStatus = entries (groupByKey (r => r.status) reqs)
+  let byStatus = entries (groupOn (r => r.status) reqs)
   let stats = jObject [
     ("mean", whole (mean times)),
     ("median", whole (median times)),
@@ -582,7 +582,7 @@ main =
   println (pretty 2 report)
   println (debug (atPath ["by_status", "200"] report))
   println (debug (atPath ["ms", "max"] report))
-  let byPath = entries (groupByKey (r => r.path) reqs)
+  let byPath = entries (groupOn (r => r.path) reqs)
   print (C.render (["path", "count", "mean_ms"] :: map pathRow byPath))
 ```
 
@@ -742,7 +742,7 @@ Most of what scripts need is not in the prelude. Where the common names live:
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
   which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
-- `map`: `countBy`, `groupByKey`, `entries`, and for one key `get`, `getOr`, `has`,
+- `map`: `countOn`, `groupOn`, `entries`, and for one key `get`, `getOr`, `has`,
   `set` and `delete`, where Haskell and Python have `lookup`, `member`, `insert`
   and `remove`. `set` has `has`, `insert` and `delete`. An empty map or set is
   `empty`, from the prelude.
@@ -1480,7 +1480,7 @@ import fs.{copyFile, mkdirAll}
 import io.{getEnvOr, readLines}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{basename}
 import regex as R
 import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
@@ -1542,7 +1542,7 @@ main =
 | `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")` |
 | `json.loads(s)["a"]["b"]` | 679 | `println (debug (atPath ["a", "b"] doc))` |
 | `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
-| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countBy (x => x) ["a", "b", "a"])))` |
+| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countOn (x => x) ["a", "b", "a"])))` |
 | `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
 | `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
 | `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |

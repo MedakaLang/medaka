@@ -711,7 +711,7 @@ measureFanIn count owner firstId =
   (failures, length (tailIds sink), operations, allocation)
 
 -- The operation counter observes `rowFlat` visits, not balanced-map work:
--- `Map.foldlWithKey`, `Map.set`, `Map.has` and `Map.size` do not call `opBump`.
+-- `Map.foldWithKey`, `Map.set`, `Map.has` and `Map.size` do not call `opBump`.
 -- The operation assertion below therefore pins the visible graph traversal but
 -- cannot detect a propagation loop that repeatedly scans an accumulated leaf map.
 -- Allocation is the fail-capable metric for that mutation: rebuilding a persistent

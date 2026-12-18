@@ -19,7 +19,7 @@ import types.invocation_basis.{publishInvocationView}
 -- (`InterfaceKey`) names what an on-disk copy was built from; the caller
 -- hashes the source texts and supplies the compiler identity.
 import frontend.ast.{Ty, TabKey, DataVis, Variant}
-import list.{mapAccumL, zip}
+import list.{mapAccum, zip}
 import map as M
 import map.{Map(..), entries}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromPairs}
@@ -75,7 +75,7 @@ public export data GraphRunSeed = GraphRunSeed {
 -- Every mono of a value rebuilt over fresh cells, one cell per id.  Frozen and
 -- thawed values both come out of this, so neither shares a cell with its source.
 zonkMonoList : ZState -> List Mono -> (ZState, List Mono)
-zonkMonoList = mapAccumL zonkMono
+zonkMonoList = mapAccum zonkMono
 
 export
 zonkSlot : PredicateSlot -> PredicateSlot

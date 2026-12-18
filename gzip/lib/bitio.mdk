@@ -27,7 +27,7 @@
 -- not hypothetical) and returns `Err`, never garbage, never a hang.
 
 import array.{make}
-import vector.{Vector, new, push, toArray}
+import vector.{Vector, new, pushInPlace, toArray}
 import bytes as B
 import bytes.{Bytes}
 import u8 as U8
@@ -133,7 +133,7 @@ getBytesAlignedGo n0 r out = go n0
       | n <= 0 = Ok (B.fromArrayAssumeByteDomain (toArray out))
       | otherwise = do
         b <- getBits 8 r
-        let _ = push b out
+        let _ = pushInPlace b out
         go (n - 1)
 
 -- ---------------------------------------------------------------------------
@@ -158,7 +158,7 @@ newBitWriter _ = BitWriter { buf = new (), hold = Ref 0, count = Ref 0 }
 flushBytes : BitWriter -> Unit
 flushBytes w =
   if w.count.value >= 8 then
-    push (bitAnd w.hold.value 255) w.buf
+    pushInPlace (bitAnd w.hold.value 255) w.buf
     w.hold := shiftRight w.hold.value 8
     w.count := w.count.value - 8
     flushBytes w
@@ -171,10 +171,10 @@ flushBytes w =
 --   PROGRAMMER bug (a computed width, not adversarial stream data — unlike
 --   `getBits`, which is reading a possibly-truncated file), so it `panic`s
 --   immediately rather than silently overflowing Medaka's 63-bit `Int` (a
---   leftover few bits from a prior `putBits` plus a wide push can wrap
+--   leftover few bits from a prior `putBits` plus a wide pushInPlace can wrap
 --   without this guard) — a loud crash at the call site beats a silently
 --   wrong compressed stream, which is the whole point of this module's
---   error-path discipline. Same pattern as `Array.setInPlace`/`Array.blit`/
+--   error-path discipline. Same pattern as `Array.setInPlace`/`Array.blitInPlace`/
 --   `Vector.setInPlace` panicking on an out-of-bounds index rather than
 --   returning `Result`. Bits of `v` above position `n - 1` are masked off,
 --   not validated — only the WIDTH is a hard precondition.
@@ -231,7 +231,7 @@ putBytesAlignedGo bytes i0 n w = go i0
       | i >= n = ()
       | otherwise = match B.get i bytes
         Some b =>
-          push (U8.toInt b) w.buf
+          pushInPlace (U8.toInt b) w.buf
           go (i + 1)
         None => ()
 

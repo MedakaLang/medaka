@@ -296,7 +296,7 @@ different slug, that is noted.
 
 ### R45: a cost contract is the bound, not the mechanism
 
-- **Instance:** the `pushArray` doc in `stdlib/vector.mdk`: "Amortized `O(1)` per element. The backing store grows at most once, to the smallest doubling that holds the result, so appending many elements costs one copy of the live prefix … not one grow per element."
+- **Instance:** the `pushArrayInPlace` doc in `stdlib/vector.mdk`: "Amortized `O(1)` per element. The backing store grows at most once, to the smallest doubling that holds the result, so appending many elements costs one copy of the live prefix … not one grow per element."
 - **Ruling:** "b". Keep "Amortized O(1) per element". The growth policy and copy counts are implementation narration, a positive. Fixture RB-0491 was flipped on this ruling.
 - **Class:** `doc.register`.
 - **Amends:** R29, refining where a cost contract ends.

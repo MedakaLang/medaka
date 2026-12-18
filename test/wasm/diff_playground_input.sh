@@ -428,10 +428,10 @@ main =
   A.sortInPlace arr
   println arr
   let v = V.new ()
-  V.push "a" v
-  V.push "b" v
+  V.pushInPlace "a" v
+  V.pushInPlace "b" v
   println (length v)
-  println (V.pop v)
+  println (V.popInPlace v)
 EOF2
 printf '%s\n' '[|99, 1, 2|]' '1' '[|1, 2, 99|]' '2' 'Some b' > "$WORK/expected"
 check_imports_program arrays-vectors

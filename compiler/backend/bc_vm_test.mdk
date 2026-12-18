@@ -1493,7 +1493,7 @@ nativeFold f = fold f 0 [1, 2, 3, 4]
 nativeSort : (Int -> Int -> Ordering) -> Array Int
 nativeSort f = A.sortBy f (A.fromList [3, 17, 5, 1, 20, 8, 14, 2, 19, 6, 12, 4, 18, 7, 16, 9, 15, 10, 13, 11])
 nativeMapFold : (Int -> Int -> Int -> Int) -> Int
-nativeMapFold f = M.foldlWithKey f 0 (M.fromList [(3, 30), (1, 10), (2, 20)])
+nativeMapFold f = M.foldWithKey f 0 (M.fromList [(3, 30), (1, 10), (2, 20)])
 main =
   let a = nativeMap (x => x)
   let b = nativeFold (x y => x + y)

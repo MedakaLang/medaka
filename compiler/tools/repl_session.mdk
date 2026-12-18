@@ -603,7 +603,7 @@ bareImport _ = False
 export
 sessionBindings : ReplSession -> List (String, PubScheme)
 sessionBindings state =
-  M.foldrWithKey
+  M.foldRightWithKey
     (name b acc => (name, (b : Binding).scheme) :: acc)
     []
     state.scope
@@ -768,14 +768,14 @@ inputDecls state local =
         [UseMember origin False noDeclLoc alias]
         grouped
   let grouped =
-    M.foldrWithKey (name b acc => add acc name b) omEmpty state.scope
+    M.foldRightWithKey (name b acc => add acc name b) omEmpty state.scope
   let ownTypes = flatMap (declaredTypes "") local
   let ownCtors = flatMap ((_, d) => (d : Declared).declaredCtors) ownTypes
   let visible name d =
     not (any (t => fst t == name) ownTypes)
       && not (any (c => elem c ownCtors) (d : Declared).declaredCtors)
   let typed =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name d acc =>
         if visible name d then
           M.insertWith (++) (d : Declared).declaredIn [d.declaredMember] acc
@@ -784,7 +784,7 @@ inputDecls state local =
       grouped
       state.sessionTypes
   let named =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name owner acc =>
         if omHasKey name values || omHasKey name methods then
           acc
@@ -793,7 +793,7 @@ inputDecls state local =
       typed
       state.sessionMethods
   let imported =
-    M.foldrWithKey
+    M.foldRightWithKey
       (owner members ds =>
         DUse False (UseGroup [owner] members) noDeclLoc :: ds)
       []
@@ -812,7 +812,7 @@ inputDecls state local =
   let opened =
     filter (d => not (any (sameImport d) ownImports)) state.importedModules
   let carried =
-    M.foldrWithKey
+    M.foldRightWithKey
       (name (path, member) acc =>
         if omHasKey name values
           || omHasKey name methods

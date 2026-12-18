@@ -15,7 +15,7 @@ import types.effect_authority.{Authority(..), Authvar(..), authNorm, authvarId}
 import types.effect_rows.{Atom(..), EffLabel(..), atomsUnion}
 import types.effect_param_decode.{dtopIn}
 import types.effect_domain.{Param}
-import list.{mapAccumL}
+import list.{mapAccum}
 import map as M
 import map.{Map(..)}
 
@@ -68,7 +68,7 @@ publishManifests domains resolveOps inputs =
       Some ops => invocationSummary ops scheme
       None => panic "validated invocation owner is missing"
     let (_, manifests) =
-      mapAccumL
+      mapAccum
         (state (ManifestEntryInput request owner scheme wrappers) =>
           let atoms = summary owner scheme
           let charged = match request.protocol
@@ -98,7 +98,7 @@ freezeAtomsWith : List (String, Param) ->
   Map Int FrozenVariable ->
   List Atom ->
   (Map Int FrozenVariable, List FrozenAtom)
-freezeAtomsWith domains = mapAccumL
+freezeAtomsWith domains = mapAccum
   (state (Atom (EffLabel label origin) authority) =>
     let (more, frozen) = freezeAuthority state (authNorm authority)
     (
@@ -116,11 +116,11 @@ freezeAuthority : Map Int FrozenVariable ->
   (Map Int FrozenVariable, FrozenAuthority)
 freezeAuthority state (AConst p) = (state, FrozenConst p)
 freezeAuthority state (AJoin members) =
-  let (more, frozen) = mapAccumL freezeAuthority state members
+  let (more, frozen) = mapAccum freezeAuthority state members
   (more, FrozenJoin frozen)
 freezeAuthority state (AProduct axes) =
   let (more, frozen) =
-    mapAccumL
+    mapAccum
       (s (name, authority) =>
         let (next, value) = freezeAuthority s authority
         (next, (name, value)))

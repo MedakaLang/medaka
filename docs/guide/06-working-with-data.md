@@ -35,10 +35,10 @@ main =
   println arr
   println (toList arr)
   let v = V.new ()
-  V.push "a" v
-  V.push "b" v
+  V.pushInPlace "a" v
+  V.pushInPlace "b" v
   println (length v)
-  println (V.pop v)
+  println (V.popInPlace v)
 ```
 
 ```medaka-expect

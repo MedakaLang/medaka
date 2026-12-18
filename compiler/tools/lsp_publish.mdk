@@ -138,7 +138,7 @@ closing uri opens ledger =
     lgStated =
       fold (acc path => retracting owner path acc) ledger.lgStated files,
   }
-  let open = M.groupByKey fst opens
+  let open = M.groupOn fst opens
   let looked =
     map
       (path =>
@@ -187,7 +187,7 @@ retracting owner path stated =
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
 mergePaths files =
-  let byPath = M.groupByKey fst files
+  let byPath = M.groupOn fst files
   map
     (path => (path, flatMap snd (M.getOr [] path byPath)))
     (dedupBy (s => s) (map fst files))
@@ -206,7 +206,7 @@ publications : Ledger ->
   List (String, String) ->
   (List (String, List Diag), Ledger)
 publications before after opens =
-  let open = M.groupByKey fst opens
+  let open = M.groupOn fst opens
   let judged =
     M.entries after.lgOwners
       |> filter (entry => fst (snd entry) > before.lgTurn)
@@ -278,7 +278,7 @@ shownAt open ledger path uri = match M.get path open
   None =>
     M.getOr (M.fromList []) path ledger.lgStated
       |> M.entries
-      |> M.groupByKey (statement => questionOf (fst statement))
+      |> M.groupOn (statement => questionOf (fst statement))
       |> M.entries
       |> flatMap ((question, statements) => answerOf question statements)
 

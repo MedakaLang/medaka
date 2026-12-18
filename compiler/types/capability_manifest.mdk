@@ -4,7 +4,7 @@ import types.effect_domain.{Param(..), domainKey, isSubTop}
 import support.util.{lenKey}
 import map as M
 import map.{Map(..)}
-import list.{mapAccumL}
+import list.{mapAccum}
 
 public export data EntryKey = EntryKey { moduleId : String, binding : String }
 public export data InvocationProtocol = HostInvocation | ExecutedMain
@@ -81,7 +81,7 @@ findManifest request (m :: rest) =
 export
 validateManifest : CapabilityManifest -> List ManifestDefect
 validateManifest manifest =
-  let (_, defects) = mapAccumL validateAtom (Tip, Tip) manifest.atoms
+  let (_, defects) = mapAccum validateAtom (Tip, Tip) manifest.atoms
   problem (manifest.request.entry.binding == "") "empty entry binding"
     ++ flatMap identity defects
 
@@ -121,7 +121,7 @@ paramProblems _ = []
 axisNames : List String -> List ManifestDefect
 axisNames names =
   let (_, defects) =
-    mapAccumL
+    mapAccum
       (seen name => (
         M.set name () seen,
         problem (name == "" || M.has name seen) "empty or repeated product axis",
@@ -158,7 +158,7 @@ validateAuthority top variables (FrozenVar v) =
       ++ metadata,
   )
 validateAuthority top variables (FrozenJoin members) =
-  let (more, defects) = mapAccumL (validateAuthority top) variables members
+  let (more, defects) = mapAccum (validateAuthority top) variables members
   (more, flatMap identity defects)
 validateAuthority (PProduct schema) variables (FrozenProduct axes) =
   let (more, defects) = validateAxes schema variables axes

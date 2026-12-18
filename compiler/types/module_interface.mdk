@@ -52,7 +52,7 @@ import frontend.ast.{
   TabKey, DataVis, Variant, EvTable, Ident, Decl(..), EvEntry(..), EvVal(..),
   EvId(..), IfaceMethod(..), declBinderNames
 }
-import list.{drop, take, mapAccumL}
+import list.{drop, take, mapAccum}
 import map as M
 import map.{Map(..)}
 import support.ordmap.{
@@ -192,7 +192,7 @@ fileKeysFromDigests digest format prelude compiler modules =
     fkCompiler = compiler,
     fkFormat = format,
   }
-  snd (mapAccumL (keyOne digest template) omEmpty modules)
+  snd (mapAccum (keyOne digest template) omEmpty modules)
 
 -- [template] with the module's own id, source digest and import digests filled in.
 keyOne : (String -> String) ->
@@ -356,7 +356,7 @@ newPrefix after before = take (listLen after - listLen before) after
 
 zonkObls : List (k, List VecObl) -> List (k, List VecObl)
 zonkObls rows =
-  map (row => (fst row, snd (mapAccumL zonkVecObl emptyZonk (snd row)))) rows
+  map (row => (fst row, snd (mapAccum zonkVecObl emptyZonk (snd row)))) rows
 
 freezeExport : ExportBinding -> FrozenExport
 freezeExport xb =

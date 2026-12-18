@@ -215,11 +215,11 @@ indexed source = zip (iterate (+ 1) 0) source
    It is one element longer than a finite source, and it works on an infinite
    one. The function runs only when the corresponding element is requested.
 
-   > toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+   > toList (scan (acc n => acc + n) 0 (fromList [1, 2, 3]))
    [0, 1, 3, 6] -}
 export
-scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
-scanLeft f seed source = Seq (_ => Some (seed, scanRest f seed source))
+scan : (b -> a -> b) -> b -> Seq a -> Seq b
+scan f seed source = Seq (_ => Some (seed, scanRest f seed source))
 
 scanRest : (b -> a -> b) -> b -> Seq a -> Seq b
 scanRest f acc source = Seq (_ =>

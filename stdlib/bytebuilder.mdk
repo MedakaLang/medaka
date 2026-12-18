@@ -75,7 +75,7 @@ emitU8 v (Builder backing len) =
     len := !len + 1
   else
     -- Capacity doubles, so the blit cost amortizes to O(1) per byte, exactly
-    -- as `vector.push`'s does.
+    -- as `vector.pushInPlace`'s does.
     let oldBlock = !backing
     let oldLen = !len
     let newCap = if oldLen == 0 then 1 else oldLen * 2

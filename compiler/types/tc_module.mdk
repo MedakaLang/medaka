@@ -1622,7 +1622,7 @@ reportUnsolvedExport : ModuleCtx ->
   (String, Map Int Unit) ->
   Map Int Unit
 reportUnsolvedExport mctx grouped seen (name, ids) =
-  if IdMap.foldlWithKey (acc id _ => acc && IdMap.has id seen) True ids then
+  if IdMap.foldWithKey (acc id _ => acc && IdMap.has id seen) True ids then
     seen
   else
     let loc = match clausesOf name grouped
@@ -1686,7 +1686,7 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidEffvarsRef :=
     fold
       (roots member =>
-        IdMap.foldlWithKey
+        IdMap.foldWithKey
           (acc id _ => IdMap.set id () acc)
           roots
           member.smDeclaredRoots.value)
@@ -1695,7 +1695,7 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef :=
     fold
       (roots member =>
-        IdMap.foldlWithKey
+        IdMap.foldWithKey
           (acc id _ => IdMap.set id () acc)
           roots
           member.smDeclaredAuths.value)
@@ -3032,7 +3032,7 @@ mainSpellingsOf mctx envs marked =
     else
       []
   let imported =
-    IdMap.foldlWithKey
+    IdMap.foldWithKey
       (acc local definer =>
         if optionOr local (omLookup local origins) == "main" then
           MainSpelling { msName = local, msOwner = Some definer } :: acc

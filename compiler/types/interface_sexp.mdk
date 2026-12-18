@@ -100,7 +100,7 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{isSortedBy, mapAccumL, reverse, sortOn}
+import list.{isSortedBy, mapAccum, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -477,7 +477,7 @@ zonkSlotArgs : PredicateSlot -> PredicateSlot
 zonkSlotArgs s = match s.psArgs
   PSArgsUnknown => s
   PSArgsKnown args =>
-    { s | psArgs = PSArgsKnown (snd (mapAccumL zonkMono emptyZonk args)) }
+    { s | psArgs = PSArgsKnown (snd (mapAccum zonkMono emptyZonk args)) }
 
 surfaceTySExp : Ty -> SExp
 surfaceTySExp = surfaceNode
@@ -500,8 +500,8 @@ export
 recordInfoSExp : RecordInfo -> SExp
 recordInfoSExp (RecordInfo ids authIds result fields index) =
   let (z1, result1) = zonkMono emptyZonk result
-  let (z2, fields1) = mapAccumL zonkNamed z1 fields
-  let (_, index1) = mapAccumL zonkNamed z2 (IdMap.entries index)
+  let (z2, fields1) = mapAccum zonkNamed z1 fields
+  let (_, index1) = mapAccum zonkNamed z2 (IdMap.entries index)
   recordNode (RecordInfo ids authIds result1 fields1 (IdMap.fromList index1))
 
 export

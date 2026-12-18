@@ -1445,7 +1445,7 @@ moduleTextRows (m, ls) =
 
 keyCountRows : List String -> List String
 keyCountRows keys =
-  M.countBy (k => k) keys |> M.entries |> map ((k, n) => "\{k}\t\{n}")
+  M.countOn (k => k) keys |> M.entries |> map ((k, n) => "\{k}\t\{n}")
 
 generatedNameRows : List (String, List String) -> List String
 generatedNameRows mods =
