@@ -1851,8 +1851,8 @@ haskellValueAliases = [
 ]
 
 -- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
--- it, or as `validation` spells the pair it shares with the prelude.  The
--- answer is the bare did-you-mean: no one language owns these names.
+-- it, or under the name `validation` gives its own conversion of that shape.
+-- The answer is the bare did-you-mean: no one language owns these names.
 foreignValueAliases : List (String, String)
 foreignValueAliases = [
   ("len", "length"),
