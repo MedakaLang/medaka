@@ -269,6 +269,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`debug`](core.md#debug): `Debug a => a -> String`
 - [`Display`](core.md#display): `interface Display a`
   - [`display`](core.md#display): `Display a => a -> String`
+- [`derivedDisplayWrap`](core.md#deriveddisplaywrap): `String -> String`
 - [`derivedShowWrap`](core.md#derivedshowwrap): `String -> String`
 - [`derivedDebugWrap`](core.md#deriveddebugwrap): `String -> String`
 - [`Hashable`](core.md#hashable): `interface Hashable a`
@@ -408,8 +409,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Rep`](core.md#rep): `data Rep`
 - [`RField`](core.md#rfield): `data RField`
 - [`Generic`](core.md#generic): `interface Generic a`
-  - [`to_rep`](core.md#generic): `Generic a => a -> Rep`
-  - [`from_rep`](core.md#generic): `Generic a => Rep -> a`
+  - [`toRep`](core.md#generic): `Generic a => a -> Rep`
+  - [`fromRep`](core.md#generic): `Generic a => Rep -> a`
 - [`Process`](core.md#process): `extern data Process (p : Authority Exec)`
 - [`LaunchTicket`](core.md#launchticket): `extern data LaunchTicket (p : Authority Exec)`
 - [`VmProgram`](core.md#vmprogram): `extern data VmProgram`

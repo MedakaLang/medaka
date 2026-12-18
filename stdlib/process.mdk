@@ -196,14 +196,14 @@ public export data LaunchProgress process =
 
 -- A ticket and a process are claims on a child, with no text of their own.
 export impl Debug (StartError ticket) where
-  debug (StartRejected e) = "StartRejected \{derivedShowWrap (debug e)}"
+  debug (StartRejected e) = "StartRejected \{derivedDisplayWrap (debug e)}"
   debug (StartCleanupPending e _) =
-    "StartCleanupPending \{derivedShowWrap (debug e)} <ticket>"
+    "StartCleanupPending \{derivedDisplayWrap (debug e)} <ticket>"
 
 export impl Debug (LaunchProgress process) where
   debug LaunchPending = "LaunchPending"
   debug (LaunchStarted _) = "LaunchStarted <process>"
-  debug (LaunchFailed e) = "LaunchFailed \{derivedShowWrap (debug e)}"
+  debug (LaunchFailed e) = "LaunchFailed \{derivedDisplayWrap (debug e)}"
   debug LaunchAborted = "LaunchAborted"
 
 {- | The error as a sentence: the step that failed and, where the host gave
