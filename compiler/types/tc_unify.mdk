@@ -91,16 +91,16 @@ import types.tc_env.{
   declTopFnNames, domainHasPatterns, qualKey, tabNameLookup, tyTabKey
 }
 import types.tc_diag.{
-  firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
-  recordTypeError
+  firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
+  pushTypeErrorHelpFixAt, recordTypeError
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityTermTextIn,
   closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
   deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
-  indexRowMismatchMsg, joinMismatchMsg, optionOfOtherHint,
-  paramVarianceMismatchMsg, patternIndexMsg, renderFlatRow, residualFailureMsg,
-  sameSpellingHint, starSpelling
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
+  shapeMismatchHint, starSpelling
 }
 import types.effect_authority.{
   Authority(..),
@@ -313,10 +313,18 @@ performEffect mctx cur eff =
 
 -- Most performed rows carry no atom of their own (a pure call, a row that
 -- is one tail variable), and those cost nothing here: the key is built only
--- for an atom that is present.
+-- for an atom that is present.  A row that is only a tail already solved
+-- carries the atoms it was solved to, as `runAsync`'s row does once its
+-- argument has fixed it, and is followed.
 recordEffectSites : ModuleCtx -> EffRow -> Unit
-recordEffectSites _mctx (EffRow [] _) = ()
-recordEffectSites mctx eff =
+recordEffectSites _mctx (EffRow [] None) = ()
+recordEffectSites mctx (eff@(EffRow [] (Some cell))) = match cell.value
+  EUnbound _ _ => ()
+  _ => recordAtomSites mctx eff
+recordEffectSites mctx eff = recordAtomSites mctx eff
+
+recordAtomSites : ModuleCtx -> EffRow -> Unit
+recordAtomSites mctx eff =
   fold
     (_ atom =>
       let key = effectSiteKey mctx.mcCells.currentFn.value (atomKey atom)
@@ -1609,7 +1617,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
       dyn.dcModule
       TTypeMismatch
       dyn.dcModule.mcLoc
-      "type mismatch: \{ppMono a} vs \{ppMono b}; \{elselessIfHelp}"
+      "type mismatch: \{ppMono a} vs \{ppMono b}"
       elselessIfHelp
       None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
@@ -1618,7 +1626,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+        "type mismatch: \{ppMono a} vs \{ppMono b}"
         help
         None
     _ => typeMismatchReportRest dyn a b
@@ -1653,6 +1661,8 @@ ifacesConstrainingVar mctx id =
   let onVar = filter (o => anyList (sameRootId id) o.pred.args) pending
   dedup (map (o => o.pred.iface.irName) onVar)
 
+-- Each mismatch is reported at its own site, with or without a help line, so two
+-- calls that clash the same way are two diagnostics.
 typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportRest dyn a b = match activeDo dyn
   Some doCtx => typeMismatchInDo dyn.dcModule a b doCtx
@@ -1664,7 +1674,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+        "type mismatch: \{ppMono a} vs \{ppMono b}"
         help
         fix
     None => match sameSpellingHint a b
@@ -1672,33 +1682,27 @@ typeMismatchReportRest dyn a b = match activeDo dyn
       -- identical sides (`Type mismatch: T vs T`) — true, and useless without
       -- this hint.
       Some help =>
-        pushTypeErrorHelpFixAt
+        pushTypeErrorHelp
           dyn.dcModule
           TTypeMismatch
-          dyn.dcModule.mcLoc
-          "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+          "type mismatch: \{ppMono a} vs \{ppMono b}"
           help
-          None
       None => match (
         argumentNote dyn a b,
-        orElseOpt (importedCalleeHelp dyn) (optionOfOtherHint a b),
+        orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
       )
         (Some note, Some help) =>
-          pushTypeErrorHelpFixAt
+          pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            dyn.dcModule.mcLoc
             "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
             help
-            None
         (None, Some help) =>
-          pushTypeErrorHelpFixAt
+          pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            dyn.dcModule.mcLoc
-            "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
+            "type mismatch: \{ppMono a} vs \{ppMono b}"
             help
-            None
         (Some note, None) =>
           pushTypeError
             dyn.dcModule

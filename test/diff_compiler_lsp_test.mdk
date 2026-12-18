@@ -3986,7 +3986,9 @@ test "parse diagnostic carries typed code and UTF-16 edit" =
           (
             "message",
             expectEqual
-              (Some (JString "unexpected `!=`; did you mean `/=`?"))
+              (Some
+                (JString
+                  "unexpected `!=`; did you mean `/=`?\nhelp: replace `!=` with `/=`"))
               (get "message" d),
           ),
           (
@@ -4244,6 +4246,14 @@ test "non-parse suggestion keeps its code help and fix on wire" =
         [d] => expectEach [
           ("process", expectEqual [] errors),
           ("code", expectEqual (Some (JString "R-UNBOUND")) (get "code" d)),
+          (
+            "message",
+            expectEqual
+              (Some
+                (JString
+                  "unbound variable `printl`\nhelp: did you mean `print`?"))
+              (get "message" d),
+          ),
           (
             "help",
             expectEqual (Some (JString "did you mean `print`?")) (get "help" d),

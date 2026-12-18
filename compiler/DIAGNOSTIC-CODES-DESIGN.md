@@ -321,6 +321,7 @@ The tables below stay as narrative.
 | `E-FATAL-SIGNAL` | runtime | fatal signal caught by the C runtime |
 | `E-OUT-OF-MEMORY` | runtime | the allocator could not satisfy a request (reported by the C runtime) |
 | `E-STDOUT-WRITE` | runtime | a write to standard output failed for a reason other than a reader that went away; reported as the program exits, which then exits 1 (reported by the C runtime) |
+| `E-STDIN-READ` | runtime | a read from standard input failed (it is a directory or a closed descriptor) rather than reaching the end of input; the program exits 1 (reported by the C runtime) |
 <!-- registry:end -->
 
 ---

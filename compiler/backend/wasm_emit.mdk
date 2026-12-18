@@ -2035,6 +2035,7 @@ noteWasmUse emit UseEPut = setRef emit.useEPut True
 noteWasmUse emit UseByteBlock = setRef emit.useByteBlock True
 noteWasmUse _ UseArgs = ()
 noteWasmUse emit UseFileBytes = setRef emit.useFileBytes True
+noteWasmUse _ UseStdinBytes = ()
 noteWasmUse _ UseClock = ()
 noteWasmUse emit UseStrToInt = setRef emit.useStrToInt True
 noteWasmUse emit UseStrReverse = setRef emit.useStrReverse True
@@ -6326,6 +6327,11 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
       emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_read_all_io" 0]
     go "readAll" _ =
       gapLP prog "wasm: readAll takes exactly one (Unit) argument"
+    go "readAllBytes" [u] =
+      emitRefExpr prog env d u
+        ++ ["drop", rtCallW prog "mdk_read_all_bytes_io" 0]
+    go "readAllBytes" _ =
+      gapLP prog "wasm: readAllBytes takes exactly one (Unit) argument"
     go "readExactly" [n] =
       emitRefExpr prog env d n
         ++ [unboxIntW prog, rtCallW prog "mdk_read_exactly_io" 1]

@@ -1,5 +1,6 @@
 import async.{
-  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent
+  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent,
+  spawnTask, await
 }
 import list.{replicate}
 import process.{
@@ -9,11 +10,12 @@ import process.{
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
-  Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
+  CancelToken, Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
   WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..), exitWaits
+  StopResult(..), exitWaits, drainUntil, DrainResult(..)
 }
 import bytes.{encodeUtf8, decodeUtf8}
+import bytes as B
 import string.{repeat, trim}
 import time.{millis, monotonic}
 import test.{expectEqual, expectTrue, fail, labelFail}
@@ -528,3 +530,152 @@ test "an expired deadline still observes the child reaped by Kill" =
           Killed _ => True
           _ => False))
     Err why => fail why
+
+-- What `drainUntil` answers for the standard output of `sh -c script`, read
+-- with `limit` and a deadline `ms` from now while `prepare` runs beside it;
+-- the child is then killed.
+drainShell : String ->
+  Option Int ->
+  Int ->
+  (CancelToken -> Async <Clock, Exec "/bin/sh"> Unit) ->
+  <Clock, Exec "/bin/sh"> Result String DrainResult
+drainShell script limit ms prepare =
+  let opts = { options | argv = ["-c", script], stdout = Piped }
+  let deadline = runAsync (after (millis ms))
+  match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+    Ok (Started p) =>
+      let token = newCancelToken ()
+      let drained =
+        runAsync
+          (deferThen (spawn (prepare token)) (_ =>
+            drainUntil p ChildStdout limit deadline token))
+      let later = runAsync (after (millis 2000))
+      bestEffort
+        "the child is killed only to clean up"
+        (runAsync (terminateUntil p (millis 0) later))
+      bestEffort "the child is already collected" (dispose p)
+      mapErr debug drained
+    _ => Err "the child did not start"
+
+test "a launch into a missing directory names it" =
+  let deadline = runAsync (after (millis 5000))
+  let opts = { options | cwd = "/medaka-no-such-dir" }
+  expectEqual
+    "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
+    (match runAsync (startUntil "/bin/true" opts deadline (newCancelToken ()))
+      Err e => display e
+      Ok _ => "the launch did not fail")
+
+test "a launch carries many arguments, many variables and a long argument" =
+  let deadline = runAsync (after (millis 5000))
+  let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
+  let opts = { options |
+    argv = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
+    env = map (i => ("V\{intToString i}", "y")) [0..300],
+  }
+  let result =
+    match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+      Ok (Started p) =>
+        let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+        match dispose p
+          Ok _ => debug exited
+          Err e => "dispose failed: \{debug e}"
+      Ok _ => "the launch ended without a child"
+      Err e => debug e
+  expectEqual
+    (debug (Ok (ChildExited (Exited 0)) : Result ProcessError WaitResult))
+    result
+
+drainedText : Result String DrainResult -> Result String String
+drainedText r = match r
+  Ok (Drained b) => Ok "Drained \{text b}"
+  Ok (DrainLimited b) => Ok "DrainLimited \{text b}"
+  Ok (DrainTimedOut b) => Ok "DrainTimedOut \{text b}"
+  Ok (DrainCancelled b) => Ok "DrainCancelled \{text b}"
+  Err e => Err e
+  where
+    text b = option "?" identity (decodeUtf8 b)
+
+test "a drain reads a stream to its end" =
+  expectEqual
+    (Ok "Drained hello world")
+    (drainedText
+      (drainShell "printf hello; printf ' world'" None 5000 (_ =>
+        deferPure ())))
+
+test "a drain keeps exactly the limit, and says so only when the child wrote more" =
+  expectEqual
+    [
+      Ok "Drained hello",
+      Ok "DrainLimited hello",
+      Ok "DrainLimited ",
+      Ok "Drained ",
+    ]
+    [
+      drainedText (drainShell "printf hello" (Some 5) 5000 (_ => deferPure ())),
+      drainedText
+        (drainShell "printf hello; printf ' world'" (Some 5) 5000 (_ =>
+          deferPure ())),
+      drainedText (drainShell "printf hello" (Some 0) 5000 (_ => deferPure ())),
+      drainedText (drainShell "true" (Some 0) 5000 (_ => deferPure ())),
+    ]
+
+test "a drain of more than one read's worth answers every byte" = expectEqual
+  (Ok 200005)
+  (match drainShell "head -c 200005 /dev/zero" None 5000 (_ => deferPure ())
+    Ok (Drained b) => Ok (B.length b)
+    other => Err (debug other))
+
+test "a drain stopped by its deadline or its token answers what it had read" =
+  expectEqual
+    [Ok "DrainTimedOut ab", Ok "DrainCancelled ab"]
+    [
+      drainedText
+        (drainShell "printf ab; exec sleep 5" None 300 (_ => deferPure ())),
+      drainedText
+        (drainShell
+          "printf ab; exec sleep 5"
+          None
+          5000
+          (token =>
+            deferThen (sleep (millis 200)) (_ => liftIO (_ => cancel token)))),
+    ]
+
+-- The pattern `drainUntil`'s documentation gives: each stream drained in a
+-- task of its own while the child is waited for.  The child writes more than
+-- a pipe holds to both, so it finishes only if both are read at once.
+test "draining both streams in tasks of their own collects a child that fills both" =
+  let opts = { options |
+    argv = ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
+    stdout = Piped,
+    stderr = Piped,
+  }
+  let deadline = runAsync (after (millis 10000))
+  let token = newCancelToken ()
+  let collected = match runAsync (startUntil "/bin/sh" opts deadline token)
+    Ok (Started p) =>
+      let run = deferThen (spawnTask
+        (drainUntil
+          p
+          ChildStdout
+          None
+          deadline
+          token)) (outTask => deferThen (spawnTask
+        (drainUntil
+          p
+          ChildStderr
+          None
+          deadline
+          token)) (errTask => deferThen (waitUntil
+        p
+        deadline
+        token) (ended => deferThen (await outTask) (out => deferThen (await
+        errTask) (err => deferPure (ended, out, err))))))
+      let answer = runAsync run
+      bestEffort "the child is already collected" (dispose p)
+      match answer
+        (Ok (ChildExited (Exited 0)), Ok (Drained out), Ok (Drained err)) =>
+          Ok (B.length out, B.length err)
+        other => Err (debug other)
+    _ => Err "the child did not start"
+  expectEqual (Ok (200000, 150000)) collected

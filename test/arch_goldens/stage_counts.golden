@@ -11,8 +11,8 @@ check_hello.typecheck.drive	1
 check_hello.typecheck.module	1
 check_three_mod.exit	0
 check_three_mod.desugar	6
-check_three_mod.exhaust.guards	4
-check_three_mod.exhaust.oracle	8
+check_three_mod.exhaust.guards	3
+check_three_mod.exhaust.oracle	7
 check_three_mod.lex.pairs	3
 check_three_mod.load.located	1
 check_three_mod.parse.prescan	3
@@ -44,8 +44,8 @@ run_hello.typecheck.drive	1
 run_hello.typecheck.module	1
 check_startup4.exit	0
 check_startup4.desugar	13
-check_startup4.exhaust.guards	2
-check_startup4.exhaust.oracle	4
+check_startup4.exhaust.guards	1
+check_startup4.exhaust.oracle	3
 check_startup4.lex.pairs	1
 check_startup4.load.located	1
 check_startup4.parse.prescan	1
@@ -189,8 +189,8 @@ build_vm.typecheck.drive	1
 build_vm.typecheck.module	1
 check_vmm.exit	0
 check_vmm.desugar	2
-check_vmm.exhaust.guards	3
-check_vmm.exhaust.oracle	6
+check_vmm.exhaust.guards	2
+check_vmm.exhaust.oracle	5
 check_vmm.lex.pairs	2
 check_vmm.load.located	1
 check_vmm.parse.prescan	2
@@ -267,8 +267,8 @@ manifest_hello.typecheck.drive	1
 manifest_hello.typecheck.module	1
 check_target_three.exit	0
 check_target_three.desugar	6
-check_target_three.exhaust.guards	7
-check_target_three.exhaust.oracle	14
+check_target_three.exhaust.guards	6
+check_target_three.exhaust.oracle	13
 check_target_three.lex.pairs	3
 check_target_three.load.located	1
 check_target_three.parse.prescan	3

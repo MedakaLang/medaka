@@ -4582,7 +4582,7 @@ whereEol e = defer
   p <- getPos
   expectTok TWhere
   recordUnitStart 5 p
-  expectTok TIndent
+  expectWhereIndent
   binds <- parseWhereBindings
   expectTok TDedent
   deferPure (ELetGroup (coalesceClauses binds) e)
@@ -4593,12 +4593,26 @@ whereTail e = defer
   p <- getPos
   expectTok TWhere
   recordUnitStart 5 p
-  expectTok TIndent
+  expectWhereIndent
   binds <- parseWhereBindings
   expectTok TDedent
   skipNewlines
   expectTok TDedent
   deferPure (ELetGroup (coalesceClauses binds) e)
+
+-- The definitions of a `where` go on the lines after it, indented deeper than
+-- the `where` itself. Haskell also takes them at the column of `where`, so a
+-- line break or a dedent here says so rather than only naming the token.
+expectWhereIndent : Parser Unit
+expectWhereIndent = defer
+  t <- peekP
+  whereIndentFor t
+
+whereIndentFor : Token -> Parser Unit
+whereIndentFor (t@(TNewline | TDedent)) =
+  failP
+    "\{unexpectedTokenMsg t} after `where`: the definitions of a `where` go on the lines after it, indented deeper than the `where`"
+whereIndentFor _ = expectTok TIndent
 
 parseWhereBindings : Parser (List (String, List Pat, Expr, Loc))
 parseWhereBindings = defer
@@ -5404,7 +5418,37 @@ mkLocated src index toks offs ends kind pos =
           RawStringAfterDot
           lit)
     None =>
-      ParseError (locateTokenDiagnostic index toks offs ends srcLen kind pos)
+      let said = leadingColonKind src toks offs srcLen kind pos
+      ParseError (locateTokenDiagnostic index toks offs ends srcLen said pos)
+
+-- A signature whose `:` begins the next line, as Haskell writes `::`, fails
+-- wherever the layout ends the name's line; the fix is the line break's
+-- place, which no expectation names.
+leadingColonKind : String ->
+  Array Token ->
+  Array Int ->
+  Int ->
+  ParseDiagnosticKind ->
+  Int ->
+  ParseDiagnosticKind
+leadingColonKind src toks offs srcLen (GenericParse base) pos
+  | peekTok toks pos == TColon
+    && isSome (leadingIndentAt src (locateOffset toks offs srcLen pos)) =
+    let name = optionOr "f" (nameBefore toks (pos - 1))
+    GenericParse
+      "\{base}; a line cannot start with `:`, so put it at the end of the previous line, as in `\{name} :` then the indented type"
+leadingColonKind _ _ _ _ kind _ = kind
+
+-- The name the line before ends with, past the layout tokens between.
+nameBefore : Array Token -> Int -> Option String
+nameBefore toks i
+  | i < 0 = None
+  | otherwise = match peekTok toks i
+    TIdent n => Some n
+    TNewline => nameBefore toks (i - 1)
+    TIndent => nameBefore toks (i - 1)
+    TDedent => nameBefore toks (i - 1)
+    _ => None
 
 -- Is the char at `offset` the first non-whitespace character on its line?  If
 -- so, return `Some col` where `col` is its (0-based, tab-not-expanded — same

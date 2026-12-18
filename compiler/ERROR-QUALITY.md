@@ -55,12 +55,12 @@ the head rather than inventing a sibling:
 | Family | Head |
 |---|---|
 | resolve | ``unbound variable `x` `` · ``unknown type `T` `` · ``unknown constructor `C` `` · ``unknown module `m` `` · ``unknown effect `E` `` · ``module `m` has no export `x` `` · ``duplicate definition of `x` `` |
-| suggestion | ``...; did you mean `y`?`` · ``...; add `import list.{x}` `` |
+| suggestion | the help ``did you mean `y`?`` · a message with no help ``...; add `import list.{x}` `` |
 | types | `type mismatch: A vs B` · `no impl of I for T` · ``the body of `f` requires `C a`, which its signature does not declare; add `C a =>` `` |
 | application | `` `f` takes 1 argument but is applied to 2`` · `` `n` has type Int and is not a function`` |
 | records | ``no field `f` in `R` `` · ``missing field `f` in `R` `` |
 | effects | `performs <Stdout> where only <> is allowed` |
-| exhaustiveness | ``non-exhaustive match on `T`: missing `P`; add a `P => ...` arm`` · ``non-exhaustive clauses of `f`: missing `P` `` · `unreachable match arm` |
+| exhaustiveness | ``non-exhaustive match on `T`: missing `P` `` · ``non-exhaustive clauses of `f`: missing `P` `` · `unreachable match arm` |
 | syntax | ``unexpected `tok` `` · `unterminated string literal` · `unterminated character literal` · `unterminated block comment` · ``invalid escape sequence `\q` `` |
 | foreign syntax | ``Medaka has no `while`; write a recursive function`` |
 | deriving | ``cannot derive `X` for `T`; supported: Eq, Ord, ...`` |
@@ -475,7 +475,10 @@ These need a human call before implementation; do not decide unilaterally.
 2. ~~**`help:` line format.**~~ **DECIDED + SHIPPED** — a diagnostic's `help` is both
    the JSON `help` field and one `  help: <text>` line after the caret block in
    the plain output (`ppDiagCliLines`, `compiler/driver/diagnostics.mdk`); a
-   diagnostic without `help` renders unchanged.
+   diagnostic without `help` renders unchanged. The message does not repeat the
+   help: a hint is written once, as the `help`. The LSP, whose editors show only
+   `message`, appends it there as `\nhelp: <text>` (`fields`,
+   `compiler/tools/lsp_diagnostics.mdk`) and keeps the `help` key as well.
 
 3. ~~**Machine `fix` scope.**~~ **DECIDED + SHIPPED** — yes, structured `fix` objects
    (range + replacement) are emitted; `cjDiagnostic` (`compiler/driver/diagnostics.mdk:769`)

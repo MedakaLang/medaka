@@ -4,9 +4,10 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
-  fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably, namePath,
-  replaceDurably, stat, walkDir, walkFiles, walkFilesSkipping
+  FileKind(..), WalkProblem(..), copyFile, copyTree, editFile, entryKind,
+  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
+  mkdirAllDurably, namePath, replaceDurably, replaceDurablyBytes, stat, walkDir,
+  walkFiles, walkFilesLenient, walkFilesSkipping, walkTree
 }
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
@@ -145,7 +146,7 @@ test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
 test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
   (dir =>
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "file.txt/sub"}: Not a directory")
       (mkdirAll (joinPath dir "file.txt/sub")))
 
 test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
@@ -176,7 +177,7 @@ test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = wit
   (dir => expectAll [
     expectEqual "ENOENT" (codeOf (mkdirAllDurably (joinPath dir "dangling/x"))),
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "dangling/x"}: No such file or directory")
       (mkdirAllDurably (joinPath dir "dangling/x")),
   ])
 
@@ -186,7 +187,7 @@ test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdi
       "ENOENT"
       (codeOf (mkdirAllDurably (joinPath dir "dangling/x/y"))),
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "dangling/x/y"}: No such file or directory")
       (mkdirAllDurably (joinPath dir "dangling/x/y")),
   ])
 
@@ -204,10 +205,10 @@ test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixt
 test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
   (dir => expectAll [
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "file.txt/sub"}: Not a directory")
       (mkdirAllDurably (joinPath dir "file.txt/sub")),
     expectEqual
-      (Err "ENOTDIR: Not a directory")
+      (Err "ENOTDIR: \{joinPath dir "tofile/x/y"}: Not a directory")
       (mkdirAllDurably (joinPath dir "tofile/x/y")),
   ])
 
@@ -418,6 +419,30 @@ test "walkFiles of a missing root is an Err naming the root and the host's messa
   (dir =>
     let root = joinPath dir "absent"
     expectErrContains "\{root}: " (walkFiles root))
+
+-- `ok.txt`, and a file named by the one byte 0xff, which is not UTF-8 and
+-- which no `String` can spell, so `sh` makes it and, since `removeTree`
+-- leaves such an entry in place, removes it again.
+withByteNamedFile : (String -> <Exec "sh", FileRead, FileWrite> Expectation) ->
+  <Exec "sh", FileRead, FileWrite> Expectation
+withByteNamedFile check = withScratchDir (dir =>
+  let script = "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""
+  match runVerb "sh" ["-c", script, "sh", dir]
+    Ok (0, _, _) =>
+      let result = check dir
+      match runVerb "sh" ["-c", "rm -f \"$1\"/*", "sh", dir]
+        Ok (0, _, _) => result
+        other => fail "cleanup failed: \{debug other}"
+    other => fail "setup failed: \{debug other}")
+
+test "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" = withByteNamedFile
+  (dir =>
+    let said =
+      "EILSEQ: \{joinPath dir "\u{fffd}"}: the name of this entry is not UTF-8, so no path names it"
+    expectAll [
+      expectEqual (Err said) (walkFiles dir),
+      expectEqual ([joinPath dir "ok.txt"], [said]) (walkFilesLenient dir),
+    ])
 
 test "walkFilesSkipping of a missing root is an Err naming the root" = withGlobTree
   (dir =>
@@ -835,10 +860,59 @@ test "fixtureFilesIn names the entry it cannot examine" = withDangling (dir =>
     (Err "ENOENT: \{joinPath deep "broken"}: No such file or directory")
     (fixtureFilesIn deep))
 
+test "examining a missing path names it" = withGlobTree (dir =>
+  let absent = joinPath dir "absent"
+  let named = "ENOENT: \{absent}: No such file or directory"
+  expectEqual
+    [Err named, Err named, Err named]
+    [isDir absent, isFile absent, map (_ => False) (stat absent)])
+
+test "a failed primitive names the path it failed on" = withScratchDir (dir =>
+  let absent = joinPath dir "absent"
+  let below = joinPath absent "x"
+  let named = e => Err "\{e}: \{absent}: No such file or directory"
+  let belowNamed = Err "ENOENT: \{below}: No such file or directory"
+  expectAll [
+    expectEqual
+      [named "ENOENT", named "ENOENT", named "ENOENT", named "ENOENT"]
+      [
+        map (_ => ()) (readFile absent),
+        map (_ => ()) (readFileBytes absent),
+        map (_ => ()) (statFile absent),
+        map (_ => ()) (listDir absent),
+      ],
+    expectEqual
+      [belowNamed, belowNamed, belowNamed]
+      [
+        writeFile below "a",
+        writeFileBytes below [|1|],
+        makeDir below,
+      ],
+    expectEqual
+      [named "ENOENT", named "ENOENT"]
+      [removeFile absent, rename absent (joinPath dir "other")],
+    expectEqual
+      (Err "EISDIR: \{dir}: Is a directory")
+      (map (_ => ()) (readFile dir)),
+    expectEqual
+      (Err "EISDIR: \{dir}: Is a directory")
+      (map (_ => ()) (readFileBytes dir)),
+  ])
+
+test "an error that already names the path is not named twice" =
+  let refused =
+    "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"
+  expectEqual
+    [refused, "ENOENT: cfg/y: No such file or directory"]
+    [
+      namePath "cfg/../x" refused,
+      namePath "cfg/y" "ENOENT: No such file or directory",
+    ]
+
 test "fixtureFilesIn of a missing directory is the host's listDir Err" = withGlobTree
   (dir =>
     expectEqual
-      (Err "ENOENT: No such file or directory")
+      (Err "ENOENT: \{joinPath dir "absent"}: No such file or directory")
       (fixtureFilesIn (joinPath dir "absent")))
 
 -- The source tree of the `copyTree` rows: `buildGlobTree`'s, which holds an
@@ -1269,6 +1343,33 @@ test "replaceDurably does not carry the set-user-ID bit over" = withScratchDir
       ]
       other => fail "setup failed: \{debug other}")
 
+test "replaceDurablyBytes writes bytes that are not UTF-8 and keeps the mode" = withScratchDir
+  (dir =>
+    let target = joinPath dir "bytes"
+    let payload = [|0, 10, 195, 40, 254, 255|]
+    match writeFileMode target 420 "v1"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual
+          (Ok ())
+          (replaceDurablyBytes (joinPath dir "bytes.tmp") target payload),
+        expectEqual (Ok payload) (readFileBytes target),
+        expectEqual (Ok 420) (fileMode target),
+        expectFalse (fileExists (joinPath dir "bytes.tmp")),
+      ])
+
+test "replaceDurablyBytes does not widen a leftover staged file" = withScratchDir
+  (dir =>
+    let target = joinPath dir "narrow"
+    let staged = joinPath dir "narrow.tmp"
+    match writeFileMode staged 511 "left over"
+      Err e => fail "setup failed: \{e}"
+      Ok _ => expectAll [
+        expectEqual (Ok ()) (replaceDurablyBytes staged target [|1, 2|]),
+        expectEqual (Ok [|1, 2|]) (readFileBytes target),
+        expectEqual (Ok ownerOnlyMode) (fileMode target),
+      ])
+
 test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
   (dir =>
     let target = joinPath dir "new"
@@ -1277,3 +1378,161 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
       expectEqual (Ok "v1") (readFile target),
       expectEqual (Ok ownerOnlyMode) (fileMode target),
     ])
+
+-- # walkTree
+
+-- `tree/`, a directory holding `file.txt`, `dir/inner.txt`, `lnfile` (a link to
+-- the file), `lndir` (a link to the directory), `dangling` (a link to nothing)
+-- and `dir/up` (a link to its own parent).
+buildTreeKinds : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+buildTreeKinds root = do
+  () <- mkdirAll (joinPath root "tree/dir")
+  () <- writeFile (joinPath root "tree/file.txt") "x"
+  () <- writeFile (joinPath root "tree/dir/inner.txt") "i"
+  _ <- runVerb "ln" ["-s", "file.txt", joinPath root "tree/lnfile"]
+  _ <- runVerb "ln" ["-s", "dir", joinPath root "tree/lndir"]
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "tree/dangling"]
+  _ <- runVerb "ln" ["-s", "..", joinPath root "tree/dir/up"]
+  Ok ()
+
+withTreeKinds : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTreeKinds check = withBuilt buildTreeKinds check
+
+test "walkTree lists each entry with its kind, a link never followed" = withTreeKinds
+  (dir =>
+    let root = joinPath dir "tree"
+    expectEqual
+      (
+        [
+          (joinPath root "dangling", SymbolicLink),
+          (joinPath root "dir", Directory),
+          (joinPath root "dir/inner.txt", RegularFile),
+          (joinPath root "dir/up", SymbolicLink),
+          (joinPath root "file.txt", RegularFile),
+          (joinPath root "lndir", SymbolicLink),
+          (joinPath root "lnfile", SymbolicLink),
+        ],
+        [],
+      )
+      (walkTree (_ => True) root))
+
+test "walkTree lists the files in the order walkFilesLenient does" = withGlobTree
+  (dir =>
+    let (entries, problems) = walkTree (_ => True) dir
+    let files = map fst (filter ((_, kind) => kind == RegularFile) entries)
+    expectAll [
+      expectEqual (fst (walkFilesLenient dir)) files,
+      expectEqual [] problems,
+      expectEqual
+        (rooted dir [
+          "a.txt", "empty", "empty/inner", "m.mdk", "sub", "sub/b.txt",
+          "sub/deep", "sub/deep/d.mdk", "sub/x.mdk", "zed", "zed/e.txt"
+        ])
+        (map fst entries),
+    ])
+
+test "walkTree sorts a name that sorts before the slash ahead of the directory" = withScratchDir
+  (dir => match buildTricky dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ =>
+      expectEqual
+        (rooted dir ["a b", "a-d", "a.c", "a", "a/x"])
+        (map fst (fst (walkTree (_ => True) dir))))
+
+test "walkTree does not enter a directory keep refuses" = withTreeKinds (dir =>
+  let root = joinPath dir "tree"
+  let dirPath = joinPath root "dir"
+  expectEqual
+    (
+      [
+        (joinPath root "dangling", SymbolicLink),
+        (joinPath root "file.txt", RegularFile),
+        (joinPath root "lndir", SymbolicLink),
+        (joinPath root "lnfile", SymbolicLink),
+      ],
+      [],
+    )
+    (walkTree (/= dirPath) root))
+
+test "walkTree reports no problem for a dangling link, kept or refused" = withTreeKinds
+  (dir =>
+    let root = joinPath dir "tree"
+    let broken = joinPath root "dangling"
+    expectAll [
+      expectEqual [] (snd (walkTree (/= broken) root)),
+      expectEqual [] (snd (walkTree (_ => True) root)),
+    ])
+
+test "walkTree never tests the root" = withTreeKinds (dir =>
+  let root = joinPath dir "tree"
+  let only = joinPath root "file.txt"
+  expectEqual [only] (map fst (fst (walkTree (== only) root))))
+
+test "walkTree of a missing root is no entries and one problem naming the root" = withScratchDir
+  (dir =>
+    let root = joinPath dir "absent"
+    match walkTree (_ => True) root
+      ([], [problem]) => expectAll [
+        expectEqual root problem.path,
+        expectEqual "ENOENT" problem.code,
+        expectEqual "No such file or directory" problem.detail,
+      ]
+      other => fail "unexpected: \{debug other}")
+
+test "walkTree keeps a path that holds a colon and a space intact" = withScratchDir
+  (dir =>
+    let sub = joinPath dir "x: y"
+    match mkdirAll sub
+      Err e => fail "setup failed: \{e}"
+      Ok _ => match writeFile (joinPath sub "a: b.txt") "t"
+        Err e => fail "setup failed: \{e}"
+        Ok _ =>
+          expectEqual
+            (
+              [(sub, Directory), (joinPath sub "a: b.txt", RegularFile)],
+              [],
+            )
+            (walkTree (_ => True) dir))
+
+-- A directory with no permission bits is unreadable, except for root, which
+-- ignores the mode, so the test passes without asserting when it runs as root.
+test "walkTree lists a directory it cannot read and reports it" = withScratchDir
+  (dir =>
+    let sub = joinPath dir "closed"
+    match (
+      mkdirAll sub,
+      runVerb "chmod" ["000", sub],
+      runVerb "id" ["-u"],
+    )
+      (Ok _, Ok _, Ok (0, uid, _)) =>
+        let result =
+          if uid == "0\n" then
+            pass
+          else match walkTree (_ => True) dir
+            ([(path, Directory)], [problem]) => expectAll [
+              expectEqual sub path,
+              expectEqual sub problem.path,
+              expectEqual "EACCES" problem.code,
+            ]
+            other => fail "unexpected: \{debug other}"
+        match runVerb "chmod" ["755", sub]
+          Ok _ => result
+          Err e => fail "cleanup failed: \{e}"
+      _ => fail "setup failed")
+
+test "walkTree names an entry whose name is not UTF-8 as EILSEQ and goes on" = withByteNamedFile
+  (dir =>
+    let bad = joinPath dir "\u{fffd}"
+    expectEqual
+      (
+        [(joinPath dir "ok.txt", RegularFile)],
+        [
+          WalkProblem {
+            path = bad,
+            code = "EILSEQ",
+            detail = "the name of this entry is not UTF-8, so no path names it",
+          },
+        ],
+      )
+      (walkTree (_ => True) dir))

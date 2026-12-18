@@ -1046,6 +1046,14 @@ static int call_processDisposeRaw(const mdk_vm_word *args, mdk_vm_word *result, 
   return 1;
 }
 
+extern long long mdk_process_pid(long long);
+static int call_processPidRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  *result = mdk_process_pid(args[0]);
+  return 1;
+}
+
 extern long long mdk_process_poll_exit(long long);
 static int call_processPollExitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1194,6 +1202,14 @@ static int call_readAll(const mdk_vm_word *args, mdk_vm_word *result, const stru
   (void)source;
   if (!mdk_vm_native_word(args[0], "Unit")) return 0;
   *result = mdk_read_all(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_all_bytes(long long);
+static int call_readAllBytes(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_read_all_bytes(args[0]);
   return 1;
 }
 
@@ -1802,6 +1818,7 @@ static const mdk_vm_extern externs[] = {
   {"processCheckStartRaw", 1, call_processCheckStartRaw, 0},
   {"processCloseStdinRaw", 1, call_processCloseStdinRaw, 0},
   {"processDisposeRaw", 1, call_processDisposeRaw, 0},
+  {"processPidRaw", 1, call_processPidRaw, 0},
   {"processPollExitRaw", 1, call_processPollExitRaw, 0},
   {"processRetryStartRaw", 1, call_processRetryStartRaw, 0},
   {"processSignalRaw", 2, call_processSignalRaw, 0},
@@ -1818,6 +1835,7 @@ static const mdk_vm_extern externs[] = {
   {"randomInt", 2, call_randomInt, 0},
   {"randomState", 1, call_randomState, 0},
   {"readAll", 1, call_readAll, 0},
+  {"readAllBytes", 1, call_readAllBytes, 0},
   {"readExactly", 1, call_readExactly, 0},
   {"readFile", 2, call_readFile, 0},
   {"readFileBytes", 2, call_readFileBytes, 0},

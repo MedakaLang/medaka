@@ -1,5 +1,5 @@
 # META
-source_lines=4037
+source_lines=4051
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -62,6 +62,7 @@ import frontend.resolve.{
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorHelp,
   resErrorIsPrivateName,
   resolvedModuleErrors,
   resolveFile,
@@ -221,19 +222,26 @@ didYouMeanFix e bad sug (Loc f sl sc el ec) =
     Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
 
 -- Build the (help, fix) pair for a resolve error's structured suggestion.  Only
--- did-you-mean yields both today: `help` is prose; `fix` replaces the misspelled
--- identifier's OWN span (its loc start, end = start + name length) with the
--- suggested name — an exact, single-span, agent-applicable edit.
+-- did-you-mean yields both today: `help` is prose (`resErrorHelp`, the one place
+-- the suggestion is written); `fix` replaces the misspelled identifier's OWN
+-- span (its loc start, end = start + name length) with the suggested name — an
+-- exact, single-span, agent-applicable edit.
 export
 resErrorHelpFix : ResError -> (Option String, Option Fix)
 resErrorHelpFix e = match resErrorDidYouMean e
   Some (bad, sug) =>
-    let help = Some "did you mean `\{sug}`?"
+    let help = resErrorHelp e
     let fix = do
       l <- resErrorLoc e
       didYouMeanFix e bad sug l
     (help, fix)
   None => (None, None)
+
+-- A resolve error as one text for a verb that prints no caret block: the
+-- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+resDiagText : ResError -> String
+resDiagText e = "\{ppResError e}\{helpLine (resErrorHelp e)}"
 
 -- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
 export
@@ -3927,11 +3935,17 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
   diSibling = sibling,
 }
 
--- The message of every type error in [report], module by module.
+-- A type error as one text for a verb that prints no caret block: the message,
+-- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+tcDiagText : TcDiag -> String
+tcDiagText (TcDiag _ _ _ msg help _) = "\{msg}\{helpLine help}"
+
+-- The text of every type error in [report], module by module.
 export
 reportErrorMessages : TcReport -> List String
 reportErrorMessages report =
-  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
+  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
 
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names
@@ -4051,7 +4065,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -4078,7 +4092,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
-(DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "help") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (ETuple (EVar "None") (EVar "None")))))
+(DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "help") (EApp (EVar "resErrorHelp") (EVar "e"))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (ETuple (EVar "None") (EVar "None")))))
+(DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
+(DFunDef false "resDiagText" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "e"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")))))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -4708,8 +4724,10 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "siblingPairsOf" ((PVar "roots") (PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EVar "path")))) (EVar "mods")))
 (DTypeSig true "preludeDriveInputs" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyCon "DriveInputs"))))))))
 (DFunDef false "preludeDriveInputs" ((PVar "profile") (PVar "rsrc") (PVar "csrc") (PVar "flatEntry") (PVar "owned") (PVar "sibling")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "profile")) (EVar "flatEntry")) (EVar "owned")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))) (fa "diSibling" (EVar "sibling")))))
+(DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
+(DFunDef false "tcDiagText" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PVar "help") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))
@@ -4739,7 +4757,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -4766,7 +4784,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
-(DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "help") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (ETuple (EVar "None") (EVar "None")))))
+(DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "help") (EApp (EVar "resErrorHelp") (EVar "e"))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (ETuple (EVar "None") (EVar "None")))))
+(DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
+(DFunDef false "resDiagText" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "e"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")))))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -5396,8 +5416,10 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "siblingPairsOf" ((PVar "roots") (PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EVar "path")))) (EVar "mods")))
 (DTypeSig true "preludeDriveInputs" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyCon "DriveInputs"))))))))
 (DFunDef false "preludeDriveInputs" ((PVar "profile") (PVar "rsrc") (PVar "csrc") (PVar "flatEntry") (PVar "owned") (PVar "sibling")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "profile")) (EVar "flatEntry")) (EVar "owned")) ((fa "diOwnershipKnown" (EVar "True")) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))) (fa "diSibling" (EVar "sibling")))))
+(DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
+(DFunDef false "tcDiagText" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PVar "help") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))

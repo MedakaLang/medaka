@@ -7,6 +7,7 @@ ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
 noImplFoundMsgHinted : ModuleCtx -> IfaceRef -> String -> List Mono -> (String, Option String)
 noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
 noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
+noImplHintNamed : ModuleCtx -> IfaceRef -> String -> Mono -> Option String
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
 pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> Unit
@@ -22,6 +23,7 @@ pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 recordTypeError : ModuleCtx -> TcDiag -> Unit
 recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
+seenWithHelp : ModuleCtx -> String -> Option String -> Bool
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool

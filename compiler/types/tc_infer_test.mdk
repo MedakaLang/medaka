@@ -191,6 +191,10 @@ warningCodes m =
 warningMessages : ModuleCtx -> List String
 warningMessages m = reverse (map tcMsg m.mcCells.matchWarnings.value)
 
+-- The helps of the match warnings [m] holds.
+warningHelps : ModuleCtx -> List (Option String)
+warningHelps m = reverse (map tcHelp m.mcCells.matchWarnings.value)
+
 -- The type `T` of `shapes`, and the arm `c` with an empty body.
 tyT : Mono
 tyT = tconFrom (OriginModule "m") "T"
@@ -327,9 +331,7 @@ test "the condition of an if must be a Bool" =
 
 test "an if without else is a Unit and names the missing branch" = expectAll [
   checks "main = if True then ()" "Unit" [],
-  says "main = if True then 'a'" "Char" [
-    "type mismatch: Char vs Unit; an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit",
-  ],
+  says "main = if True then 'a'" "Char" ["type mismatch: Char vs Unit"],
 ]
 
 test "the arms of a match join to one type" = expectAll [
@@ -532,10 +534,14 @@ test "a refutable binding pattern warns in the words of a binding, not of a matc
   expectAll [
     expectEqual ["W-NONEXHAUSTIVE"] (warningCodes m),
     expectEqual
-      [
-        "Warning: refutable binding pattern on `T`: missing `Tb`; handle `Tb` with a `match` or an `if let` instead of binding the pattern directly",
-      ]
+      ["Warning: refutable binding pattern on `T`: missing `Tb`"]
       (warningMessages m),
+    expectEqual
+      [
+        Some
+          "handle `Tb` with a `match` or an `if let` instead of binding the pattern directly",
+      ]
+      (warningHelps m),
   ]
 
 -- ── lists, tuples, ranges, annotations and blocks ─────────────────────────
@@ -1644,11 +1650,18 @@ test "a field the receiver's record does not declare is rejected by code" = expe
     recShows "" "main = (P { a = 1, b = True }).z" "a" ["T-UNKNOWN-FIELD"],
   ]
 
-test "a near miss of a declared field is offered as the fix" = recSays
-  ""
-  "main = (Cfg { name = \"n\", count = 1 }).nmae"
-  "a"
-  ["no field `nmae` in `Cfg`; did you mean `name`?"]
+test "a near miss of a declared field is offered as the fix" =
+  let m = scopedWith recordShapes
+  let env = envWithData m recordShapes
+  withMain m "main = (Cfg { name = \"n\", count = 1 }).nmae" (e =>
+    let t = inferDeclared m env e
+    expectEqual
+      ("a", ["no field `nmae` in `Cfg`"], [Some "did you mean `name`?"])
+      (
+        ppMono t,
+        messagesOf m,
+        map tcHelp (reverse (wAll m.mcCells.typeErrors)),
+      ))
 
 test "a field that no record declares is unknown at an unknown receiver" = recSays
   ""

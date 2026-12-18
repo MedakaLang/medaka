@@ -67,7 +67,6 @@ import frontend.resolve.{
   internalGuardFor,
   openWalk,
   ownClasses,
-  ppResError,
   resErrorLoc,
   resolveFile,
   ResolveWalk,
@@ -178,7 +177,7 @@ import tools.doctest.{
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_test_decls.{runNativeTests}
-import tools.native_props.{runNativePlannedPropRequests}
+import tools.native_props.{propLines, runNativePlannedPropRequests}
 import tools.native_probe.{
   NativeArmResults(..),
   NativePropLeaf,
@@ -270,10 +269,11 @@ import tools.test_pins_report.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import tools.test_runner.{
-  collectTests, exprLine, runOneTestEnv, hasTests, uncapableExternsEnv
+  collectTests, runOneTestEnv, hasTests, uncapableExternsEnv
 }
 import driver.diagnostics.{
   frontEnd,
+  resDiagText,
   FrontInput(..),
   FrontDriveIn(..),
   FrontOutput(..),
@@ -324,14 +324,14 @@ import support.util.{
   reverseL,
   anyList,
 }
-import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf, hostTextAt}
 import support.stage_count.{forwardStageLines, stageExit, failWith}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, zipWith}
+import list.{take, drop, nub, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -1180,7 +1180,7 @@ resErrorLines examples errs =
   firstMessagePerLine (located ++ unlocated)
 
 resErrorText : ResError -> String
-resErrorText e = "name error: \{ppResError e}"
+resErrorText e = "name error: \{resDiagText e}"
 
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
@@ -2633,6 +2633,7 @@ reportDoctests report target result =
     Tally {
       tallyPassed = runPassed result,
       tallyFailed = runFailed result + runErrors result,
+      tallyErrors = runErrors result,
       tallyKnownRed = 0,
     },
   )
@@ -2640,20 +2641,29 @@ reportDoctests report target result =
 -- One phase's rows as the report's total line counts them: passed, failed
 -- (failures and errors), known-red.  They are the numbers `--json` `summary`
 -- carries, so the two cannot disagree.
-data Tally = Tally { tallyPassed : Int, tallyFailed : Int, tallyKnownRed : Int }
+-- `tallyErrors` counts the rows of `tallyFailed` that errored rather than
+-- failed, so the total line can split them as each section's line does.
+data Tally = Tally {
+  tallyPassed : Int,
+  tallyFailed : Int,
+  tallyErrors : Int,
+  tallyKnownRed : Int,
+}
 
 noTally : Tally
-noTally = Tally { tallyPassed = 0, tallyFailed = 0, tallyKnownRed = 0 }
+noTally =
+  Tally { tallyPassed = 0, tallyFailed = 0, tallyErrors = 0, tallyKnownRed = 0 }
 
 tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally {
+tallyAdd (Tally p f e k) (Tally p2 f2 e2 k2) = Tally {
   tallyPassed = p + p2,
   tallyFailed = f + f2,
+  tallyErrors = e + e2,
   tallyKnownRed = k + k2,
 }
 
 tallyRows : Tally -> Int
-tallyRows (Tally p f k) = p + f + k
+tallyRows (Tally p f _ k) = p + f + k
 
 -- Closes a report that shows more than one section, or one section under more
 -- than one engine: those print several summary lines, and a failure that
@@ -2668,8 +2678,8 @@ printTotalLine engines target tallies =
     putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
 
 totalLineText : String -> Tally -> String
-totalLineText target (Tally p f k) =
-  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
+totalLineText target (Tally p f e k) =
+  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix (f - e) e k
 
 -- The `<target>: P/T passed` line: `plainKind` for one section's summary,
 -- `totalKind` for the closing total.
@@ -2686,6 +2696,9 @@ plainKind = ""
 
 totalKind : String
 totalKind = "total "
+
+propertyKind : String
+propertyKind = "properties "
 
 summaryCounts : Int -> Int -> String
 summaryCounts passed total =
@@ -2704,10 +2717,15 @@ propRowLead = "Testing \""
 propRowArrow : String
 propRowArrow = "] ... "
 
-totalLineSuffix : Int -> Int -> String
-totalLineSuffix 0 0 = ""
-totalLineSuffix f 0 = " (\{intToString f} failed)"
-totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
+totalLineSuffix : Int -> Int -> Int -> String
+totalLineSuffix 0 0 0 = ""
+totalLineSuffix f e k =
+  let parts = [
+    if f > 0 || e == 0 then Some "\{intToString f} failed" else None,
+    if e > 0 then Some "\{intToString e} errors" else None,
+    if k > 0 then Some "\{intToString k} known-red" else None,
+  ]
+  " (\{joinWith ", " (somes parts)})"
 
 -- ── prop phase ───────────────────────────────────────────────────────────────
 -- Only runs (and prints) if the file declares props — mirrors the OCaml short
@@ -2720,13 +2738,7 @@ totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
 -- match, not to (b)'s duplicate-name repair — a duplicate prop name is left
 -- as is.
 propLineTests : String -> List (String, Int)
-propLineTests tsrc = collectPropLines (targetDesugared tsrc)
-
-collectPropLines : List Decl -> List (String, Int)
-collectPropLines [] = []
-collectPropLines ((DProp _ name _ body) :: rest) =
-  (name, exprLine body) :: collectPropLines rest
-collectPropLines (_ :: rest) = collectPropLines rest
+propLineTests tsrc = propLines (targetDesugared tsrc)
 
 -- ── #1292: elaborate, then rename cross-unit-colliding constructors ──────────
 -- `eval.evalModulesRootEnvFacts` / `evalModulesWith` apply this rename themselves,
@@ -2813,14 +2825,36 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               file
               index))
       let ok = printGradedPropRows None (quietPropRows report rows)
+      printPropSummary target rows
       (
         ok,
         Tally {
           tallyPassed = cliCountPassedGradedProps rows,
           tallyFailed = cliCountFailedGradedProps rows,
+          tallyErrors = 0,
           tallyKnownRed = knownRedCountProps rows,
         },
       )
+
+-- The `<target>: properties P/T passed` line that closes the property phase,
+-- as the doctest and `test` phases close with theirs; under `--quiet` it is
+-- the only line a passing property leaves.
+printPropSummary : String -> List GradedProp -> <IO> Unit
+printPropSummary _ [] = ()
+printPropSummary target rows =
+  putStr
+    ("\n"
+      ++ summaryLineText
+        target
+        propertyKind
+        (cliCountPassedGradedProps rows)
+        (listLen rows))
+  putStr
+    (gradedTestSummarySuffix
+      (cliCountFailedGradedProps rows)
+      0
+      (knownRedCountProps rows))
+  putStr "\n"
 
 -- `told` is the long detail the rows above last printed in full, with the
 -- name of the property that printed it.  A file that does not build gives
@@ -2946,6 +2980,7 @@ runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt 
       Tally {
         tallyPassed = cliCountPassedGradedTests rows,
         tallyFailed = cliCountFailedGradedTests rows,
+        tallyErrors = snd (gradedTestHumanFailureCounts rows),
         tallyKnownRed = knownRedCountTests rows,
       },
     )
@@ -5700,7 +5735,8 @@ adoptTestPolicy a engines = match flagValue "--policy" a
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
     else match readFile path
-      Err reason => Err "cannot read the policy \{path}: \{reason}"
+      Err reason =>
+        Err "cannot read the policy \{path}: \{hostTextAt path reason}"
       Ok text => match readPolicy path text
         Err reason => Err "the policy \{reason}"
         Ok _ =>
@@ -6384,13 +6420,12 @@ childDied file code out
   | otherwise =
     code /= 1 || not (anyList (reportClosingLine file) (splitNl out))
 
--- A summary line for `file`, or a property result row (the prop phase prints
--- no summary line, and its rows are the report).
+-- A summary line for `file`, or a property result row.
 reportClosingLine : String -> String -> Bool
 reportClosingLine file line =
   anyList
       (kind => summaryLineFor (summaryLead file kind) line)
-      [plainKind, totalKind]
+      [plainKind, totalKind, propertyKind]
     || startsWith propRowLead line && substringMatch propRowArrow line
 
 summaryLineFor : String -> String -> Bool

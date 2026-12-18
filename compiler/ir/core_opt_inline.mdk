@@ -45,6 +45,7 @@ import ir.core_walk.{
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
 import ir.core_opt_simplify.{
   SimplifyFacts(..),
+  coreOtherwise,
   programFacts,
   simpleComponent,
   simplifyExpr,
@@ -53,7 +54,6 @@ import list.{drop, findMap, get, indexed, last, take, zip}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
-import support.symbol_encoding.{encodePair}
 import string.{indexOf}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
@@ -935,9 +935,6 @@ dropOtherwise : CExpr -> CExpr
 dropOtherwise (CIf (CVar o _) taken _)
   | o == coreOtherwise = taken
 dropOtherwise e = e
-
-coreOtherwise : String
-coreOtherwise = encodePair "core" "otherwise"
 
 -- ── the callee table ──────────────────────────────────────────────────────
 

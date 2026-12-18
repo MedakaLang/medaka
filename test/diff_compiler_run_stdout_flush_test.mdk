@@ -309,6 +309,32 @@ lostScript : String
 lostScript =
   "\"$1\" run \"$2\" 1< /dev/null; echo \"run=$?\" >&2; \"$3\" 1< /dev/null; echo \"bin=$?\" >&2"
 
+-- A read of standard input that fails (a directory is opened as standard
+-- input) stops the program with a report, where empty input reads as empty.
+readSource : String -> String
+readSource expr = "main = println (debug (\{expr}))\n"
+
+unreadableScript : String
+unreadableScript =
+  "\"$1\" run \"$2\" < /; echo \"run=$?\" >&2; \"$3\" < /; echo \"bin=$?\" >&2"
+
+emptyInputScript : String
+emptyInputScript =
+  "\"$1\" run \"$2\" < /dev/null; echo \"run=$?\" >&2; \"$3\" < /dev/null; echo \"bin=$?\" >&2"
+
+unreadableExpectation : Result String (String, String) -> Expectation
+unreadableExpectation (Err e) = fail e
+unreadableExpectation (Ok (out, err)) = expectAll [
+  expectEqual "" out,
+  expectTextContainsAll
+    [
+      "[E-STDIN-READ]: a read from standard input failed: ",
+      "run=1",
+      "bin=1",
+    ]
+    err,
+]
+
 goneSource : String
 goneSource =
   "import string.{repeat}\n\nmain =\n  putStr (repeat 100000 \"gone\\n\")\n  ePutStr \"END\"\n"
@@ -365,6 +391,34 @@ streamExpectations dir =
       (
         "gone",
         goneExpectation (streamRun dir "gone" goneSource goneScript),
+      ),
+      (
+        "unreadable bytes",
+        unreadableExpectation
+          (streamRun
+            dir
+            "unreadable_bytes"
+            (readSource "readAllBytes ()")
+            unreadableScript),
+      ),
+      (
+        "unreadable line",
+        unreadableExpectation
+          (streamRun
+            dir
+            "unreadable_line"
+            (readSource "readLineOpt ()")
+            unreadableScript),
+      ),
+      (
+        "empty input",
+        expectEqual
+          (Ok ("[||]\n[||]\n", "run=0\nbin=0\n"))
+          (streamRun
+            dir
+            "empty_input"
+            (readSource "readAllBytes ()")
+            emptyInputScript),
       ),
       (
         "pipeline",

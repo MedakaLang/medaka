@@ -1,5 +1,5 @@
 # META
-source_lines=493
+source_lines=503
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -49,7 +49,7 @@ import frontend.ast.{
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
-import types.publish.{tcCode, tcMsg}
+import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
@@ -171,6 +171,16 @@ codesOf m = reverse (map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors))
 export
 messagesOf : ModuleCtx -> List String
 messagesOf m = reverse (map tcMsg (wAll m.mcCells.typeErrors))
+
+-- The diagnostics pushed to [m] so far as a reader sees them, oldest first: the
+-- message, then its help on a line of its own.
+export
+shownOf : ModuleCtx -> List String
+shownOf m = reverse (map shownDiag (wAll m.mcCells.typeErrors))
+
+shownDiag : TcDiag -> String
+shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _) = msg
 
 -- The type of every signature among [ds], in source order.
 export
@@ -508,7 +518,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
@@ -540,6 +550,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "codesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig true "messagesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "messagesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
+(DTypeSig true "shownOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "shownOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EVar "shownDiag")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
+(DTypeSig false "shownDiag" (TyFun (TyCon "TcDiag") (TyCon "String")))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild)) (EVar "msg"))
 (DTypeSig true "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "sigsOf" ((PList)) (EListLit))
 (DFunDef false "sigsOf" ((PCons (PCon "DTypeSig" PWild PWild (PVar "t") PWild) (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "sigsOf") (EVar "rest"))))
@@ -650,7 +665,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
@@ -682,6 +697,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "codesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig true "messagesOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "messagesOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
+(DTypeSig true "shownOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "shownOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EVar "shownDiag")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
+(DTypeSig false "shownDiag" (TyFun (TyCon "TcDiag") (TyCon "String")))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild)) (EVar "msg"))
 (DTypeSig true "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "sigsOf" ((PList)) (EListLit))
 (DFunDef false "sigsOf" ((PCons (PCon "DTypeSig" PWild PWild (PVar "t") PWild) (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "sigsOf") (EVar "rest"))))

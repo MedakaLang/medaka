@@ -1,5 +1,5 @@
 # META
-source_lines=1411
+source_lines=1425
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -57,8 +57,18 @@ extern readLine : Unit -> <Stdin> String
 extern readLineOpt : Unit -> <Stdin> Option String
 
 -- | Reads all of standard input. Bytes that are not valid UTF-8 read as
--- U+FFFD, one per ill-formed sequence.
+-- U+FFFD, one per ill-formed sequence. A read that fails, rather than reaching
+-- the end of input, stops the program with the runtime error `E-STDIN-READ`;
+-- so do the other readers here.
 extern readAll : Unit -> <Stdin> String
+
+-- | Reads all of standard input as bytes, one `Int` from 0 to 255 per byte,
+-- with no decoding. This is `readAll` without the UTF-8 step: every byte
+-- arrives as written, ill-formed sequences and NUL bytes included. Empty input
+-- gives `[||]`; a read that fails, from a directory or a closed descriptor,
+-- stops the program with `E-STDIN-READ`. `bytes.fromArrayAssumeByteDomain` turns the result
+-- into `bytes.Bytes`, which `bytes.decodeUtf8` decodes.
+extern readAllBytes : Unit -> <Stdin> Array Int
 
 -- | Reads exactly the given number of bytes from standard input, or `None`
 -- at end of input or on a short read. Like every string read from outside the
@@ -285,6 +295,7 @@ extern setModifiedTime : (path : String) ->
 
 -- | The command-line arguments after the program name. Bytes that are not
 -- valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+export
 extern args : Unit -> List String
 
 -- | The value of an environment variable, or `None` when it is unset.
@@ -1374,6 +1385,9 @@ extern processStreamFdRaw : Process p ->
   Int ->
   <Exec p> Result (Int, Int, String) Int
 
+-- | The primitive behind `process.pid`.
+extern processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
+
 -- # Standard streams as a channel
 
 -- `stdioOpenRaw` is the only producer and `stdioReleaseRaw` ends it. Err
@@ -1422,6 +1436,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "readAll" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
+(DExtern false "readAllBytes" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Array") (TyCon "Int")))))
 (DExtern false "readExactly" (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern true "Ref" (TyFun (TyVar "a") (TyApp (TyCon "Ref") (TyVar "a"))))
 (DExtern false "setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
@@ -1462,7 +1477,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DExtern true "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -1679,6 +1694,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryReadRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock"))))))))
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
+(DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))
@@ -1694,6 +1710,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLine" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
 (DExtern false "readLineOpt" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "readAll" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyCon "String"))))
+(DExtern false "readAllBytes" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyCon "Array") (TyCon "Int")))))
 (DExtern false "readExactly" (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern true "Ref" (TyFun (TyVar "a") (TyApp (TyCon "Ref") (TyVar "a"))))
 (DExtern false "setRef" (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
@@ -1734,7 +1751,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "setModifiedTime" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Float") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DExtern true "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -1951,6 +1968,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryReadRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock"))))))))
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
+(DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))

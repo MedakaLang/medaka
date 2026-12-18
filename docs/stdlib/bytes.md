@@ -31,10 +31,10 @@ Several names here (`length`, `isEmpty`, `fold`, `map`, `forEach`,
 `array` (`concat`). Import the module qualified, as `import bytes as B`,
 in a file that also imports one of those modules.
 
-Under the interpreter (`medaka run`, `medaka test`), an operation that
-walks the bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte
-string longer than about 25,000 bytes. Compiled programs have no such
-limit.
+Under the tree evaluator (`--engine eval`), an operation that walks the
+bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte string
+longer than about 25,000 bytes. The VM, which `medaka run` uses by
+default, and compiled programs have no such limit.
 
 ## `Bytes`
 
@@ -67,6 +67,9 @@ fromArray arr
 
 The byte string holding the elements of `arr`, or `None` when any element
 falls outside `0` to `255`.
+
+A constant is written with `fromU8Array`, which needs no `Option`:
+`fromU8Array [|50, 48, 255|]`.
 
 ```medaka
 > option [||] toArray (fromArray [|104, 105|])

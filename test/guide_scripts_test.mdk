@@ -98,12 +98,15 @@ gradedAs recorded name body = withBinAndFile
 graded name body = gradedAs name name body
 
 -- The program `name` under `body` must fail with stderr containing `needle`.
-rejected name body needle = withBinAndFile
+rejected name body needle = rejectedAll name body [needle]
+
+-- As `rejected`, with every one of `needles` in the stderr.
+rejectedAll name body needles = withBinAndFile
   name
   (bin file => match spawnBody bin file body
     Err e => fail e
     Ok (0, out, _) => fail "\{name} was accepted: stdout \{debug out}"
-    Ok (_, _, err) => expectTextContainsAll [needle] err)
+    Ok (_, _, err) => expectTextContainsAll needles err)
 
 pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
   Err e => Err "cannot read \{pageRel}: \{e}"
@@ -122,33 +125,49 @@ overflowMessage =
 noMainMessage : String
 noMainMessage = "no `main` in this file; add `main = ...`"
 
-rejections : List (String, String)
+rejections : List (String, List String)
 rejections = [
   (
     "bad/do_block",
-    "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+    [
+      "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+      "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+    ],
   ),
   (
     "bad/result_statement",
-    "this statement's value (`Result String Unit`) is discarded; only a `Unit` expression may stand alone as a statement",
+    [
+      "this statement's value (`Result String Unit`) is discarded; only a `Unit` expression may stand alone as a statement",
+    ],
   ),
-  ("bad/effect_row", "performs <Stdout> where only <> is allowed"),
+  ("bad/effect_row", ["performs <Stdout> where only <> is allowed"]),
   (
     "bad/top_level_value",
-    "top-level value `home` performs <Env {\"HOME\"}> when it is initialised",
+    ["top-level value `home` performs <Env {\"HOME\"}> when it is initialised"],
   ),
-  ("bad/bare_import", "unbound variable `walkDir`; add `import fs.{walkDir}`"),
+  (
+    "bad/bare_import",
+    ["unbound variable `walkDir`; add `import fs.{walkDir}`"],
+  ),
   (
     "bad/show",
-    "unbound variable `show`; did you mean `debug`? (Haskell's `show` is `debug` in Medaka)",
+    [
+      "unbound variable `show`",
+      "did you mean `debug`? (Haskell's `show` is `debug` in Medaka)",
+    ],
   ),
   (
     "bad/concat_map",
-    "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+    [
+      "unbound variable `concatMap`",
+      "did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+    ],
   ),
   (
     "bad/match_text",
-    "ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text`",
+    [
+      "ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text`",
+    ],
   ),
 ]
 
@@ -313,7 +332,8 @@ test "the page shows the policy of each program that starts a process" =
           (built ++ supervising))
 
 test "each rejected program fails with the message the page quotes" =
-  expectEach (map ((n, needle) => (n, rejected n (runIn "") needle)) rejections)
+  expectEach
+    (map ((n, needle) => (n, rejectedAll n (runIn "") needle)) rejections)
 
 -- # Script forms
 
@@ -467,7 +487,7 @@ test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
   "stdin_bytes"
   (bin file =>
     expectEqual
-      (Ok "\"a�b\"\n")
+      (Ok "\"a\u{fffd}b\"\n")
       (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
 
 test "medaka run /dev/stdin does not run a program that arrives through a pipe" =
@@ -665,7 +685,7 @@ test "the page quotes every compiler message the programs produce" =
     Ok page =>
       expectTextContainsAll
         ([runCommandMessage, overflowMessage, noMainMessage]
-          ++ map snd rejections)
+          ++ flatMap snd rejections)
         page
 
 -- The cheat sheet: the setup before the `-- cells` marker is shown whole, and

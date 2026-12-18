@@ -1142,23 +1142,32 @@ inferBinopE : TcEnv -> String -> Expr -> Expr -> Ref Route -> Mono
 inferBinopE env op l r dref =
   let lt = infer env l
   let rt = infer env r
-  -- The binop node carries no `ELoc` (the parser wraps its operands), so its
-  -- own checks name the whole `l <op> r` span (l's start .. r's end): the
-  -- Num-obligation errors and the comparison/Eq/Ord `typeMismatch` binop
-  -- errors squiggle the operator expression rather than a lone operand.
+  -- The binop node carries no `ELoc`, so its own checks name the whole
+  -- `l <op> r` span (l's start .. r's end): the Num-obligation errors and the
+  -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
+  -- expression rather than a lone operand.
   let at = envAtIfSome (binopSpanLoc l r) env
   recordBinopGoals at.teDyn.dcModule op dref lt
   if op == "|>" then pipeOp at l r lt rt else inferBinop at.teDyn op lt rt
 
 -- Synthesize the whole-binop span from its operand Exprs: file + start of the
--- left operand, end of the right operand.  Falls back to whichever single
--- operand loc is available (None only when neither operand is ELoc-wrapped).
+-- left operand, end of the right operand.  An operand the parser leaves
+-- unwrapped, such as an application, spans its located parts.  Falls back to
+-- whichever single operand span is available (None only when neither has one).
 binopSpanLoc : Expr -> Expr -> Option Loc
-binopSpanLoc l r = match (exprLoc l, exprLoc r)
+binopSpanLoc l r = match (operandSpan l, operandSpan r)
   (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
   (Some ll, None) => Some ll
   (None, Some rr) => Some rr
   (None, None) => None
+
+-- An operand's span: its own `ELoc`, or the span of an application's located
+-- parts.  An unwrapped operator operand is not walked: in `a + b + c + ...`
+-- the left operand is the whole chain so far, so walking it at every operator
+-- is quadratic in the chain's length.
+operandSpan : Expr -> Option Loc
+operandSpan (e@(EApp _ _)) = exprSpanLoc e
+operandSpan e = exprLoc e
 
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual
@@ -2749,9 +2758,9 @@ armIsUnguarded (_ :: _) = False
 -- head name.  Falls back to the generic wording if no witness is recoverable
 -- (keeps the warning firing whenever `useful` should, never naming a wrong
 -- constructor).  Actionable-fix hint (F dimension): when a witness IS
--- recoverable, append a concrete-edit suggestion using the witness string
--- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) and return it
--- as the `Some` help so `--json`'s `help` field carries it too.  #159: returns
+-- recoverable, return a concrete-edit suggestion using the witness string
+-- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) as the
+-- `Some` help, which the message does not repeat.  #159: returns
 -- `(message, Option help)` so the caller can stash both in the warning's TcDiag —
 -- no more message-keyed help side channel.
 nonExhaustiveMsg : ModuleCtx ->
@@ -2779,7 +2788,7 @@ nonExhaustiveMsg mctx _oracle scrutTy rows binder =
           else
             "add a `\{witnessStr} => ...` arm or a `_` wildcard"
         let msg =
-          "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`; \{hint}"
+          "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`"
         (msg, Some hint)
     _ => (nonExhaustiveMatchWarning, None)
 

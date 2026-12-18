@@ -13,10 +13,19 @@ import frontend.parse_diagnostic.{
   diagnosticLoc, diagnosticEdits
 }
 import json.{Json(..), jObject, jArray}
+import string.{contains}
 
 severityCode : Severity -> Int
 severityCode SevError = 1
 severityCode SevWarning = 2
+
+-- Editors show only `message`, so the help follows it on its own line, unless
+-- the message already says it.
+lspMessage : String -> Option String -> String
+lspMessage msg (Some h)
+  | contains h msg = msg
+  | otherwise = "\{msg}\nhelp: \{h}"
+lspMessage msg None = msg
 
 fields : Json -> Diag -> List (String, Json)
 fields range (Diag sev code msg _ help _) =
@@ -24,7 +33,7 @@ fields range (Diag sev code msg _ help _) =
       ("range", range),
       ("severity", JInt (severityCode sev)),
       ("source", JString "medaka"),
-      ("message", JString msg),
+      ("message", JString (lspMessage msg help)),
       ("code", JString (diagIdText code)),
     ]
     ++ (match help

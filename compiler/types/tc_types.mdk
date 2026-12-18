@@ -2632,6 +2632,7 @@ public export data DoCtx = DoCtx {
 public export data GroupCtx = GroupCtx {
   gcPendingEscapes : Ref (List PendingEscape),
   gcDeferredEscapes : Ref (List (String, List Atom)),
+  gcBodyRows : Ref (List (String, EffRow)),
 }
 
 -- One finding of the escape walk: the member, where it is reported, the

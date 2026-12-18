@@ -346,6 +346,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_ARRAY_LENGTH] = &&array_length,
     [MDK_BC_ARRAY_MAKE_WITH] = &&array_make_with,
     [MDK_BC_ARRAY_GET_UNSAFE] = &&array_access, [MDK_BC_ARRAY_SET_UNSAFE] = &&array_access,
+    [MDK_BC_ARRAY_INDEX] = &&array_index,
     [MDK_BC_STRING_LENGTH] = &&string_length, [MDK_BC_STRING_BYTE_LENGTH] = &&string_length,
     [MDK_BC_CHAR_CODE] = &&char_code,
     [MDK_BC_INT_MIN] = &&int_bound, [MDK_BC_INT_MAX] = &&int_bound,
@@ -995,6 +996,22 @@ array_access:
     mdk_vm_word *cell = (mdk_vm_word *)(uintptr_t)array;
     if (count == 3) { cell[(size_t)at_index + 1] = stack.words[base + 1]; value = 1; }
     else value = cell[(size_t)at_index + 1];
+    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+  }
+  goto push;
+/* `xs[i]` on an Array: the read, or the index error located at the read's
+   site, as the prelude's `arrayIndexAt` reports it. */
+array_index:
+  {
+    size_t base = stack.word_count - 2, length;
+    mdk_vm_word array = stack.words[base], index = stack.words[base + 1];
+    if (!mdk_vm_array(array, &length) || !(index & 1)) {
+      reason = "invalid array or index"; goto failed;
+    }
+    long long at_index = (index - 1) / 2;
+    if (at_index < 0 || (uint64_t)at_index >= length)
+      mdk_oob_at_source(at_index, OPERAND(0) ? &program->sites[OPERAND(0)] : NULL);
+    value = ((mdk_vm_word *)(uintptr_t)array)[(size_t)at_index + 1];
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
   }
   goto push;

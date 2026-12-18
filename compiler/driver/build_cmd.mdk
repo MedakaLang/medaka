@@ -24,7 +24,7 @@
 -- unemittable construct → `panic: … gap …`) or empty IR aborts the build with
 -- the emitter's own diagnostic surfaced.
 
-import support.path.{hostText}
+import support.path.{hostText, hostTextAt}
 import fs.{mkdirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr}
@@ -268,7 +268,7 @@ readPreludeText : String -> <IO> Result String String
 readPreludeText path = match readFile path
   Err e =>
     Err
-      "error: cannot read the stdlib prelude at `\{path}`: \{hostText e}; set MEDAKA_ROOT to your medaka checkout"
+      "error: cannot read the stdlib prelude at `\{path}`: \{hostTextAt path e}; set MEDAKA_ROOT to your medaka checkout"
   Ok src => Ok src
 
 validatedPrelude : String -> String -> Result String String
@@ -475,9 +475,7 @@ writeProbeShim : ScratchProbe -> <IO> Result String String
 writeProbeShim probe =
   let dir = joinPath probe.spTmpDir probe.spRuntimeDep
   match mkdirAll dir
-    Err e =>
-      Err
-        "native probe scratch manifest: could not create \{dir}: \{hostText e}"
+    Err e => Err "native probe scratch manifest: could not create \{hostText e}"
     Ok _ => match firstWriteError [
       (
         joinPath dir "medaka.toml",
@@ -977,7 +975,7 @@ keepIrOutcome path contents = match writeFile path contents
       mkDiag
         SevWarning
         keepIrFailedCode
-        "could not keep IR at \{path}: \{hostText e}"
+        "could not keep IR at \{path}: \{hostTextAt path e}"
         None,
     ],
   )
@@ -1719,7 +1717,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
   match readFile hostSrc
     Err e =>
       Some
-        "error: cannot read the wasm host module at `\{hostSrc}`: \{hostText e}; set MEDAKA_ROOT to your medaka checkout"
+        "error: cannot read the wasm host module at `\{hostSrc}`: \{hostTextAt hostSrc e}; set MEDAKA_ROOT to your medaka checkout"
     Ok host =>
       let base = chopExt outPath
       firstWriteError [
@@ -1730,7 +1728,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 
 -- The build error for an artifact that could not be written; [what] names it.
 couldNotWrite : String -> String -> String
-couldNotWrite what e = "error: could not write \{what}: \{hostText e}"
+couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
 
 firstWriteError : List (String, String) -> <IO> Option String
 firstWriteError [] = None

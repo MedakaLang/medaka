@@ -36,7 +36,7 @@ readUp name = readFile ("cfg/sub/../" ++ name)
 said : Result String a -> String
 said (Ok _) = "Ok"
 said (Err e) =
-  if contains "is outside the granted authority" e then
+  if contains "the granted authority" e then
     "Err \{e}"
   else
     "Err (host)"

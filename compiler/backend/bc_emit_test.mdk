@@ -928,9 +928,9 @@ test "runtime constants remain values instead of zero-argument closures" = withO
   ])
 
 test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = withObject
-  "main = arrayGetUnsafe 0 [|42|]\n"
+  "main = floatToInt 1.5\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 29 [1, 2]) (instructions object 0)),
+    expectTrue (elem (Instruction 29 [1, 1]) (instructions object 0)),
     expectEqual
       0
       (count
@@ -939,7 +939,19 @@ test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = 
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "partial runtime applications become closures that make the exact runtime call" = withObject
+test "a saturated call of an operandless runtime opcode runs it in place" = withObject
+  "main = arrayGetUnsafe 0 [|42|]\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 74 []) (instructions object 0)),
+    expectEqual
+      0
+      (count
+        ((Instruction opcode _) => opcode == 29 || opcode == 33)
+        (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "partial runtime applications become closures that run the runtime opcode" = withObject
   "main = arrayGetUnsafe 0\n"
   (object => expectAll [
     expectEqual
@@ -950,7 +962,7 @@ test "partial runtime applications become closures that make the exact runtime c
       [
         Instruction 0 [0],
         Instruction 1 [0],
-        Instruction 33 [2, 2],
+        Instruction 74 [],
         Instruction 35 [],
       ]
       (instructions object 1),

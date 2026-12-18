@@ -1705,6 +1705,7 @@ processSCC outer sigs grouped0 members =
   let groupCtx = GroupCtx {
     gcPendingEscapes = Ref [],
     gcDeferredEscapes = Ref [],
+    gcBodyRows = Ref [],
   }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed
@@ -2010,7 +2011,7 @@ inferMembers outer sigs grouped xs0 = go xs0
       -- A value signature constrains the returned value, not the cost of forcing
       -- its initializer. That cost travels on the binding and is checked at uses.
       match member.smForce
-        None => checkEffectEscape env.teDyn sigs m effs
+        None => checkEffectEscape env.teDyn sigs m effs member.smOwned.bsBody
         Some _ => ()
       go rest
 

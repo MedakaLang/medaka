@@ -560,18 +560,18 @@ heapSuite opt dir = match buildProbe dir opt
       dir
       "main : Int\nmain = arrayGetUnsafe 0 [|40, 2|] + arrayLength [|7, 8|]\n"
       42
-      2,
+      1,
     checkSource dir "main = match \"éx\"\n  \"éx\" => 42\n  _ => 0\n" 42 1,
     checkSource
       dir
       "main : Int\nmain =\n  let a = [|1, 2|]\n  let _ = arraySetUnsafe 1 42 a\n  arrayGetUnsafe 1 a\n"
       42
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = stringLength \"é🐟\" * 10 + stringByteLength \"é🐟\"\n"
       26
-      2,
+      1,
     checkSource
       dir
       "main = match (\"hé\" ++ \"llo\")\n  \"héllo\" => 42\n  _ => 0\n"

@@ -1,0 +1,8 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/tuple_past_prelude_impls.mdk:1:16: no impl of Debug for (Int, String, String, String, String, String)
+  |
+1 | main = println (debug (1, "a", "b", "c", "d", "e"))
+  |                 ^
+  help: the prelude's `Debug` impls for tuples stop at 5 elements and this tuple has 6; keep the values in a record with `deriving (Debug)`, or nest a tuple

@@ -96,10 +96,10 @@ main = match runCommand "/bin/echo" ["hi"]
 ```
 $ medaka run echo.mdk
 error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
-help: run it under a policy that grants it, `medaka run --policy <file> echo.mdk`, or build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
+  help: run it under a policy that grants it, `medaka run --policy <file> echo.mdk`, or build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
 ```
 
 The refusal comes before anything runs, and it names the chain of calls from

@@ -37,7 +37,7 @@ import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.run_policy.{readPolicy}
-import support.path.{hostText}
+import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.parser.{parseResult}
@@ -239,9 +239,10 @@ data RunInvocation =
 -- at the target's real path, as `check` does, before any probe is built.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
-runVmProbeCmd _ ["run", path] = match executeVmProbe path
-  Ok () => ()
-  Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd _ ("run" :: path :: arguments) =
+  match executeVmProbe path arguments
+    Ok () => ()
+    Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources
@@ -262,7 +263,7 @@ readPolicyFile : String -> <IO> String
 readPolicyFile path = match readFile path
   Ok text => text
   Err reason =>
-    dieMsg "error: cannot read the policy \{path}: \{hostText reason}"
+    dieMsg "error: cannot read the policy \{path}: \{hostTextAt path reason}"
     ""
 
 -- What the object a run prepares, and the warnings it prints first, are a

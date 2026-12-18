@@ -28,13 +28,15 @@ import driver.diagnostics.{
   internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
   GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
   diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
-  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef
+  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef, resDiagText,
+  resErrorHelpFix
 }
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.resolve.{
-  ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
-  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules,
-  resolveGraph, resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
+  ResError(..), ResolvedModule, ResolveWalk(..), noClasses, assembleResolved,
+  ppResError, resolvedModuleErrors, resolveModuleIn, resolvedExports,
+  resolvedModules, resolveGraph, resolveLastAgain, resolvedErrorsByModule,
+  ResolvedProgram
 }
 import frontend.desugar.{desugar}
 import frontend.decl_heads.{declHeads}
@@ -1033,12 +1035,18 @@ withPreludeOr unread k = match (
 withPrelude : (String -> String -> <IO> Expectation) -> <IO> Expectation
 withPrelude = withPreludeOr (fail "could not read the prelude pair")
 
--- The diagnostics of the single-file program [src] whose text contains [needle].
+-- The diagnostics of the single-file program [src] whose text, help included,
+-- contains [needle].
 diagsContaining : String -> String -> String -> String -> List String
 diagsContaining needle rsrc csrc src =
   analyzeFrom noStdlibExports "main" rsrc csrc (parseLocated src)
-    |> map diagText
+    |> map diagTextWithHelp
     |> filter (contains needle)
+
+diagTextWithHelp : Diag -> String
+diagTextWithHelp (d@(Diag _ _ _ _ (Some help) _)) =
+  "\{diagText d}\nhelp: \{help}"
+diagTextWithHelp d = diagText d
 
 -- [want] diagnostics of [src] contain [needle].
 expectDiags : String -> Int -> String -> <IO> Expectation
@@ -2272,3 +2280,15 @@ test "a module is read for the values and the types it exports, not its construc
         ("broken", "export data = ="),
         ("other", "export\nfar : Int\nfar = 1\n"),
       ])
+
+test "a resolve error's suggestion is its help, written once" =
+  let typo = UnboundVariable "getArgs" None (Some "args")
+  expectAll [
+    expectEqual
+      "unbound variable `getArgs`\n  help: did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)"
+      (resDiagText typo),
+    expectEqual
+      (Some "did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)")
+      (fst (resErrorHelpFix typo)),
+    expectEqual "unknown module `m`" (resDiagText (UnknownModule "m" None)),
+  ]

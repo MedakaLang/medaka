@@ -9,7 +9,12 @@
 
    A flag with a value accepts both `--flag v` and `--flag=v`. Every name
    in a flag's `names` list is accepted; the first is the canonical name
-   the query functions use. -}
+   the query functions use.
+
+   Single-letter flags can share one token, as `-in` gives `-i` and `-n`,
+   and a single-letter flag with a value takes the rest of its token, as
+   `-C3` gives `-C` the value `3`. A token is read this way only when its
+   first letter is a declared flag. -}
 
 -- See `docs/design/ARGS-DESIGN.md` for the decision and the rejected shapes.
 -- `helpBlockOf` and `flagLabel` exist as part of the frozen API surface but
@@ -32,7 +37,8 @@
 -- `docs/ops/CLI-CONFORMANCE.md` (C2 unknown flag, C3 exit code 1).  They are
 -- rendered here and nowhere else.
 
-import string.{startsWith, indexOf, join, toInt, repeat}
+import string.{startsWith, indexOf, join, toInt, toFloat, repeat}
+import math.{isFinite}
 
 -- # Specifications
 
@@ -40,7 +46,8 @@ import string.{startsWith, indexOf, join, toInt, repeat}
 
    `Switch` takes no value. The others take one, and carry the name shown
    for it in help, such as `PATH` or `N`. `OneOf` also carries the set the
-   value must belong to; `IntValue` requires the value to be an integer;
+   value must belong to; `IntValue` requires the value to be an integer and
+   `FloatValue` a finite number;
    `ValueList` is a comma-separated list, shown in help as `--flag=<M>` and
    split by the caller. -}
 public export data Arity =
@@ -49,6 +56,7 @@ public export data Arity =
   | ValueList String
   | OneOf (List String) String
   | IntValue String
+  | FloatValue String
   deriving (Eq, Debug)
 
 -- | Whether a flag appears in `helpBlockOf`. Both kinds appear in
@@ -188,6 +196,21 @@ export
 intValue : List String -> String -> String -> FlagSpec
 intValue ns m s =
   FlagSpec { names = ns, arity = IntValue m, summary = s, visibility = Public }
+
+{- | A flag whose value must be a finite number, such as `0.5` or `2`.
+
+   The values "nan" and "inf", and a number too large for a `Float`, are refused.
+
+   > flagLabel (floatValue ["--factor"] "F" "growth per attempt")
+   "--factor <F>" -}
+export
+floatValue : List String -> String -> String -> FlagSpec
+floatValue ns m s = FlagSpec {
+  names = ns,
+  arity = FloatValue m,
+  summary = s,
+  visibility = Public,
+}
 
 {- | The flag hidden from help.
 
@@ -342,7 +365,7 @@ export
 missingValueMessage : ArgSpec -> String -> String
 missingValueMessage sp flg = "\{commandOf sp}: \{flg} requires a value"
 
-{- | The error for a value a `OneOf` or `IntValue` flag does not accept.
+{- | The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept.
 
    > invalidValueMessage (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) "--engine" "zzz"
    "medaka test: --engine: unrecognized value 'zzz' (known: eval, native)"
@@ -359,6 +382,8 @@ arityValueMessage vb flg v (OneOf ms _) =
   "\{vb}: \{flg}: unrecognized value '\{v}' (known: \{knownSet ms})"
 arityValueMessage vb flg v (IntValue _) =
   "\{vb}: \{flg}: expected an integer, got '\{v}'"
+arityValueMessage vb flg v (FloatValue _) =
+  "\{vb}: \{flg}: expected a finite number, got '\{v}'"
 arityValueMessage vb flg v _ = "\{vb}: \{flg}: unrecognized value '\{v}'"
 
 {- | The flag table of a help message: one row per public flag, in two
@@ -389,6 +414,7 @@ flagLabel f =
     ValueList m => "\{ns}=<\{m}>"
     OneOf _ m => "\{ns} <\{m}>"
     IntValue m => "\{ns} <\{m}>"
+    FloatValue m => "\{ns} <\{m}>"
 
 publicFlags : List FlagSpec -> List FlagSpec
 publicFlags [] = []
@@ -497,7 +523,26 @@ operandsAllowed _ _ = Ok ()
 -- > map (a => a.positionals) (parseArgs (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
 -- Ok ["-zzz", "f.mdk"]
 --
--- `OneOf` and `IntValue` check the value they took, in either spelling:
+-- Declared single-letter flags share a token, and a value flag takes the
+-- rest of its token; a later letter nothing declares rejects the token:
+-- > map (a => (flag "--ignore" a, flag "--number" a)) (parseArgs (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
+-- Ok (True, True)
+-- > map (a => flagValue "--context" a) (parseArgs (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
+-- Ok (Some "3")
+-- > map (a => (flag "--ignore" a, flagValue "--context" a)) (parseArgs (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
+-- Ok (False, Some "3")
+-- > map (a => flagValue "-D" a) (parseArgs (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
+-- Ok (Some "mode=fast")
+-- > map (_ => "ok") (parseArgs (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
+-- Err "medaka g: unrecognized flag '-iz' (known: --ignore, -i)"
+-- > map (_ => "ok") (parseArgs (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
+-- Err "medaka g: -C: expected an integer, got 'x'"
+-- > map (a => flagValue "--factor" a) (parseArgs (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
+-- Ok (Some "1.5")
+-- > map (_ => "ok") (parseArgs (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor=inf"])
+-- Err "medaka r: --factor: expected a finite number, got 'inf'"
+--
+-- `OneOf`, `IntValue` and `FloatValue` check the value they took, in either spelling:
 -- > map (a => flagValue "--engine" a) (parseArgs (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
 -- Ok (Some "native")
 -- > map (_ => "ok") (parseArgs (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine=zzz"])
@@ -560,8 +605,12 @@ isFlagToken sp t
 
 isDeclaredShort : ArgSpec -> String -> Bool
 isDeclaredShort sp t = match splitEq t
-  Some (nm, _) => declares nm sp.flags
-  None => declares t sp.flags
+  Some (nm, _) => declares nm sp.flags || declares (leadLetter t) sp.flags
+  None => declares t sp.flags || declares (leadLetter t) sp.flags
+
+-- The single-letter flag a `-xyz` token starts with: `-x`.
+leadLetter : String -> String
+leadLetter t = stringSlice 0 2 t
 
 declares : String -> List FlagSpec -> Bool
 declares nm fs = isSome (findFlag nm fs)
@@ -584,8 +633,42 @@ scanFlag : ArgSpec -> String -> List String -> Scan
 scanFlag sp t rest = match findFlag t sp.flags
   Some f => scanKnown sp t f rest
   None => match splitEq t
-    Some (nm, v) => scanEqForm sp t nm v rest
-    None => scanUnclaimed sp t rest
+    Some (nm, v) if declares nm sp.flags => scanEqForm sp t nm v rest
+    _ =>
+      if isBundle sp t then
+        scanBundle sp t rest
+      else match splitEq t
+        Some (nm, v) => scanEqForm sp t nm v rest
+        None => scanUnclaimed sp t rest
+
+-- A single-dash token of several letters whose first is a declared flag.
+isBundle : ArgSpec -> String -> Bool
+isBundle sp t =
+  not (startsWith "--" t)
+    && stringLength t > 2
+    && declares (leadLetter t) sp.flags
+
+-- `-abc`: a switch `-a` and then `-bc`, or `-a` with the value `bc`.  A
+-- later letter no flag declares rejects the token as it is written.
+scanBundle : ArgSpec -> String -> List String -> Scan
+scanBundle sp t rest = go (stringSlice 1 (stringLength t) t)
+  where
+    go letters = match findFlag ("-" ++ stringSlice 0 1 letters) sp.flags
+      None => scanUnclaimed sp t rest
+      Some f =>
+        let more = stringSlice 1 (stringLength letters) letters
+        let short = "-" ++ stringSlice 0 1 letters
+        match f.arity
+          Switch =>
+            consGiven
+              (canonical f, None)
+              (if more == "" then scanArgs sp rest else go more)
+          arity =>
+            if more == "" then
+              scanKnown sp short f rest
+            else do
+              _ <- checkValue sp short arity more
+              consGiven (canonical f, Some more) (scanArgs sp rest)
 
 -- The space spelling: `--flag` on its own, or `--flag v`.
 scanKnown : ArgSpec -> String -> FlagSpec -> List String -> Scan
@@ -625,6 +708,9 @@ checkValue sp flg (OneOf ms _) v =
 checkValue sp flg (IntValue _) v = match toInt v
   Some _ => Ok ()
   None => Err (invalidValueMessage sp flg v)
+checkValue sp flg (FloatValue _) v = match toFloat v
+  Some x if isFinite x => Ok ()
+  _ => Err (invalidValueMessage sp flg v)
 checkValue _ _ _ _ = Ok ()
 
 findFlag : String -> List FlagSpec -> Option FlagSpec

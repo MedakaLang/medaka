@@ -2649,6 +2649,12 @@ emitFileExtern e env "readAll" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_read_all" (i64Ops [u]))
     (r, LTStr)
   _ => panic "llvm: readAll takes one (Unit) argument"
+emitFileExtern e env "readAllBytes" args = match emitArgs e env args
+  [u] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_read_all_bytes" (i64Ops [u]))
+    (r, LTCon)
+  _ => panic "llvm: readAllBytes takes one (Unit) argument"
 emitFileExtern e env "readExactly" args = match emitArgs e env args
   [n] =>
     let r = freshReg e
@@ -2878,6 +2884,12 @@ emitNetExtern e env "processStreamFdRaw" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_process_stream_fd" (i64Ops [a, b]))
     (r, LTCon)
   _ => panic "llvm: processStreamFdRaw takes 2 arguments"
+emitNetExtern e env "processPidRaw" args = match emitArgs e env args
+  [a] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_process_pid" (i64Ops [a]))
+    (r, LTCon)
+  _ => panic "llvm: processPidRaw takes 1 arguments"
 emitNetExtern e env "stdioOpenRaw" args = match emitArgs e env args
   [a] =>
     let r = freshReg e

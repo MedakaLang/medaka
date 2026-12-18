@@ -7,11 +7,9 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
 }
-import frontend.resolve.{
-  ResolveWalk(..), ResError, keyedWalk, ownClasses, ppResError
-}
+import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{preludeDriveInputs}
+import driver.diagnostics.{preludeDriveInputs, resDiagText, tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{
   EntryTrust(..), loadProgramFilesLocatedCachedSourcesNotesE, loadErrorMessage,
@@ -34,7 +32,6 @@ import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
-import types.typecheck.{tcMsg}
 import tools.repl.{replResultScheme, needsMore, printParseErr}
 import list.{lookup, nub, span}
 import string.{
@@ -141,11 +138,11 @@ expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
 reportLines : TcReport -> List String
 reportLines report =
   nub
-    (flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
-      ++ map (e => tcMsg (snd e)) report.trResidual)
+    (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+      ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a
-resolveLines result = mapErr (map ppResError) result
+resolveLines result = mapErr (map resDiagText) result
 
 oneLine : Result String a -> Result (List String) a
 oneLine result = mapErr (reason => [reason]) result

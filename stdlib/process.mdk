@@ -62,10 +62,10 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    choose each stream's connection, and `group` its process group.
 
    The options are refused with `InvalidSpawn` when the program or `cwd` is
-   not an absolute path, or when any string holds a NUL character. `submit`,
-   which copies them into a slot of its queue, also refuses more than 256
-   arguments, more than 256 variables, and strings that together come to
-   64 KiB or more; `start` and `run` have no such limits. -}
+   not an absolute path, when any string holds a NUL character, or when the
+   strings together pass the system's limit on a program's arguments and
+   environment (`ARG_MAX`, commonly 2 MiB). Every way of starting a child
+   applies the same rules. -}
 public export data SpawnOptions = SpawnOptions {
   argv : List String,
   cwd : String,
@@ -75,6 +75,29 @@ public export data SpawnOptions = SpawnOptions {
   stderr : PipeChoice,
   group : GroupChoice,
 } deriving (Eq, Debug)
+
+{- | The options a child starts from: no arguments, the working directory `/`,
+   an empty environment, this program's own three streams, and this
+   program's process group.
+
+   Update the fields a launch needs:
+   `{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+
+   > spawnOptions.cwd
+   "/"
+   > spawnOptions.argv
+   [] -}
+export
+spawnOptions : SpawnOptions
+spawnOptions = SpawnOptions {
+  argv = [],
+  cwd = "/",
+  env = [],
+  stdin = Inherit,
+  stdout = Inherit,
+  stderr = Inherit,
+  group = SameGroup,
+}
 
 -- # Results
 
@@ -104,8 +127,10 @@ public export data ProcessOperation =
 
    Where an `Int` and a `String` are carried, the `Int` is the host's error
    number (`0` when there is none) and the `String` names the step or host
-   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`. It
-   is not the host's message text: read the number for the reason.
+   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
+   after `launchPaths` the path that call was given, as in
+   `"chdir /no/such"`. It is not the host's message text: read the number
+   for the reason.
 
    - `InvalidSpawn`: the options were refused before any child was created.
    - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -293,13 +318,31 @@ rawError (16, _, _) = SubmissionQueueFull
 rawError (17, _, _) = ProcessBusy
 rawError _ = panic "process: invalid error code"
 
-startResult : Result (Int, Int, String, Option (LaunchTicket p)) (Process p) ->
+startResult : (ProcessError -> ProcessError) ->
+  Result (Int, Int, String, Option (LaunchTicket p)) (Process p) ->
   Result (StartError (LaunchTicket p)) (Process p)
-startResult (Ok p) = Ok p
-startResult (Err (op, err, msg, None)) =
-  Err (StartRejected (rawError (op, err, msg)))
-startResult (Err (op, err, msg, Some ticket)) =
-  Err (StartCleanupPending (rawError (op, err, msg)) ticket)
+startResult _ (Ok p) = Ok p
+startResult named (Err (op, err, msg, None)) =
+  Err (StartRejected (named (rawError (op, err, msg))))
+startResult named (Err (op, err, msg, Some ticket)) =
+  Err (StartCleanupPending (named (rawError (op, err, msg))) ticket)
+
+{- | The error, naming the path its failed launch step was given: the working
+   directory when entering it failed, the program when running it failed.
+   Any other error is answered as it is.
+
+   `start` and `run` already name them; this is for a launch whose outcome
+   came from `checkStart`, which does not hold the options.
+
+   > display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
+   "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
+export
+launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
+launchPaths _ opts (SpawnFailed Chdir number _) =
+  SpawnFailed Chdir number "chdir \{opts.cwd}"
+launchPaths program _ (SpawnFailed ExecImage number _) =
+  SpawnFailed ExecImage number "execve \{program}"
+launchPaths _ _ e = e
 
 progressResult : Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String)) ->
   Result ProcessError (LaunchProgress (Process p))
@@ -350,6 +393,7 @@ start : (program : String) ->
   <Exec program> Result (StartError (LaunchTicket program)) (Process program)
 start program opts =
   startResult
+    (launchPaths program opts)
     (processStartRaw
       program
       opts.argv
@@ -368,7 +412,7 @@ start program opts =
 export
 retryStart : LaunchTicket p ->
   <Exec p> Result (StartError (LaunchTicket p)) (Process p)
-retryStart ticket = startResult (processRetryStartRaw ticket)
+retryStart ticket = startResult identity (processRetryStartRaw ticket)
 
 {- | Where the launch behind `ticket` stands, without waiting.
 
@@ -499,6 +543,15 @@ export
 exitFd : Process p -> <Exec p> Result ProcessError Int
 exitFd p = mapErr rawError (processStreamFdRaw p 3)
 
+{- | The child's operating-system process id, as a process listing shows it.
+
+   The answer is `Ok` while the child's exit has not been collected. Once
+   `pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
+   because the number may by then name another process. -}
+export
+pid : Process p -> <Exec p> Result ProcessError Int
+pid p = mapErr rawError (processPidRaw p)
+
 -- # Running to the end
 
 {- | What `run` is asked to do, read from `runOptions` and changed field by
@@ -507,9 +560,10 @@ exitFd p = mapErr rawError (processStreamFdRaw p 3)
    `arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
    mean in `SpawnOptions`: the arguments after the program name, the child's
    working directory as an absolute path, and its whole environment, so an
-   empty list starts it with no variables. `input` is text written to the
-   child's standard input, after which the input is closed; `None` connects
-   standard input to the null device. `timeoutMs` is the time limit in
+   empty list starts it with no variables. `input` is the bytes written to
+   the child's standard input, after which the input is closed, so text is
+   given as `Some (encodeUtf8 text)`; `None` connects standard input to the
+   null device. `timeoutMs` is the time limit in
    milliseconds, counted from the start of the child; `None` sets no limit,
    and a limit of zero or less ends the child at the first look.
 
@@ -523,7 +577,7 @@ public export data RunOptions = RunOptions {
   arguments : List String,
   workDir : String,
   environment : List (String, String),
-  input : Option String,
+  input : Option Bytes,
   timeoutMs : Option Int,
   outputLimit : Option Int,
 } deriving (Eq, Debug)
@@ -963,7 +1017,6 @@ drive : Process p ->
   (OutputStream -> Bytes -> List Bytes -> <e> List Bytes) ->
   <Exec p, Clock | e> Result ProcessError (RunEnd, Watch)
 drive child spawn opts sink =
-  let input = map B.encodeUtf8 opts.input
   let t0 = monotonicSec ()
   let limit = map (ms => t0 + intToFloat ms / 1000.0) opts.timeoutMs
   do
@@ -973,7 +1026,7 @@ drive child spawn opts sink =
       sink
       fds
       limit
-      (watchOf spawn input opts.outputLimit)
+      (watchOf spawn opts.input opts.outputLimit)
     let (status, w) = ended
     Ok (runEnd status w, w)
 

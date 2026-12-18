@@ -1,5 +1,5 @@
 # META
-source_lines=680
+source_lines=681
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -41,7 +41,7 @@ import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.run_policy.{readPolicy}
-import support.path.{hostText}
+import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.parser.{parseResult}
@@ -243,9 +243,10 @@ data RunInvocation =
 -- at the target's real path, as `check` does, before any probe is built.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
-runVmProbeCmd _ ["run", path] = match executeVmProbe path
-  Ok () => ()
-  Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd _ ("run" :: path :: arguments) =
+  match executeVmProbe path arguments
+    Ok () => ()
+    Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
   (ProbeBuild target roots output)
   sources
@@ -266,7 +267,7 @@ readPolicyFile : String -> <IO> String
 readPolicyFile path = match readFile path
   Ok text => text
   Err reason =>
-    dieMsg "error: cannot read the policy \{path}: \{hostText reason}"
+    dieMsg "error: cannot read the policy \{path}: \{hostTextAt path reason}"
     ""
 
 -- What the object a run prepares, and the warnings it prints first, are a
@@ -706,7 +707,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("types" "target_profile") ((mem "runProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "RunTerms" true) (mem "RunAsker" true) (mem "runRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
@@ -750,14 +751,14 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "tripleHasDiags" (PWild) (EVar "True"))
 (DData Private "RunInvocation" () ((variant "UserRun" (ConPos)) (variant "ProbeBuild" (ConNamed (field "sourceTarget" (TyCon "String")) (field "extraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "output" (TyCon "String"))))) ())
 (DTypeSig true "runVmProbeCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runVmProbeCmd" (PWild (PList (PLit (LString "run")) (PVar "path"))) (EMatch (EApp (EVar "executeVmProbe") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
+(DFunDef false "runVmProbeCmd" (PWild (PCons (PLit (LString "run")) (PCons (PVar "path") (PVar "arguments")))) (EMatch (EApp (EApp (EVar "executeVmProbe") (EVar "path")) (EVar "arguments")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build-held")) (PCons (PVar "policy") (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots"))))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (ELit (LString "--policy")) (EVar "policy") (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
 (DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
+(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
 (DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DTypeSig false "runSlot" (TyFun (TyCon "RunSlotFacts") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runSlot" ((PVar "facts")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runCacheDir") (ELit LUnit))) (ELam ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "binaryIdentity") (ELit LUnit))) (ELam ((PVar "binary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "moduleField")) (EFieldAccess (EVar "facts") "slotModules"))) (ELam ((PVar "modules")) (ELet false (PVar "replayable") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK_REPORT"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LISTING"))) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "isNone") (EUnOp "!" (EVar "selectedProfile")))) (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0)))) (EIf (EVar "replayable") (EApp (EVar "Some") (ETuple (EVar "dir") (EApp (EVar "runCacheKey") (EListLit (EVar "binary") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotFlags")) (EApp (EVar "framedFields") (EMatch (EFieldAccess (EVar "facts") "slotPolicy") (arm (PCon "Some" (PVar "text")) () (EListLit (EVar "text"))) (arm (PCon "None") () (EListLit)))) (EFieldAccess (EVar "facts") "slotTarget") (EFieldAccess (EVar "facts") "slotStdlib") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotRoots")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK"))) (ELit (LString ""))) (EApp (EVar "boolField") (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotSourcesMatch")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnCoreSrc")) (EApp (EVar "framedFields") (EVar "modules")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotTrusted")) (EApp (EVar "classesField") (EFieldAccess (EVar "facts") "slotClasses")) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotFlatStdlib")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotOwnedStdlib")) (EApp (EVar "framedFields") (EApp (EApp (EVar "flatMap") (ELam ((PVar "pair")) (EListLit (EFieldAccess (EVar "pair") "spSibling") (EFieldAccess (EVar "pair") "spSubject")))) (EFieldAccess (EVar "facts") "slotSiblings"))))))) (EVar "None"))))))))))
@@ -802,7 +803,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("types" "target_profile") ((mem "runProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "RunTerms" true) (mem "RunAsker" true) (mem "runRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
@@ -846,14 +847,14 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "tripleHasDiags" (PWild) (EVar "True"))
 (DData Private "RunInvocation" () ((variant "UserRun" (ConPos)) (variant "ProbeBuild" (ConNamed (field "sourceTarget" (TyCon "String")) (field "extraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "output" (TyCon "String"))))) ())
 (DTypeSig true "runVmProbeCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runVmProbeCmd" (PWild (PList (PLit (LString "run")) (PVar "path"))) (EMatch (EApp (EVar "executeVmProbe") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
+(DFunDef false "runVmProbeCmd" (PWild (PCons (PLit (LString "run")) (PCons (PVar "path") (PVar "arguments")))) (EMatch (EApp (EApp (EVar "executeVmProbe") (EVar "path")) (EVar "arguments")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "runAbort") (EBinOp "++" (ELit (LString "VM test probe: ")) (EVar "reason"))))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build-held")) (PCons (PVar "policy") (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots"))))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (ELit (LString "--policy")) (EVar "policy") (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" ((PVar "sources") (PCons (PLit (LString "build")) (PCons (PVar "entry") (PCons (PVar "output") (PCons (PVar "target") (PVar "roots")))))) (EApp (EApp (EApp (EVar "runInvocation") (EApp (EApp (EApp (EVar "ProbeBuild") (EVar "target")) (EVar "roots")) (EVar "output"))) (EVar "sources")) (EListLit (ELit (LString "--engine")) (ELit (LString "vm")) (ELit (LString "--allow-internal")) (EVar "entry"))))
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
 (DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
+(DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
 (DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DTypeSig false "runSlot" (TyFun (TyCon "RunSlotFacts") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runSlot" ((PVar "facts")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runCacheDir") (ELit LUnit))) (ELam ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "binaryIdentity") (ELit LUnit))) (ELam ((PVar "binary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "moduleField")) (EFieldAccess (EVar "facts") "slotModules"))) (ELam ((PVar "modules")) (ELet false (PVar "replayable") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK_REPORT"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LISTING"))) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "isNone") (EUnOp "!" (EVar "selectedProfile")))) (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0)))) (EIf (EVar "replayable") (EApp (EVar "Some") (ETuple (EVar "dir") (EApp (EVar "runCacheKey") (EListLit (EVar "binary") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotFlags")) (EApp (EVar "framedFields") (EMatch (EFieldAccess (EVar "facts") "slotPolicy") (arm (PCon "Some" (PVar "text")) () (EListLit (EVar "text"))) (arm (PCon "None") () (EListLit)))) (EFieldAccess (EVar "facts") "slotTarget") (EFieldAccess (EVar "facts") "slotStdlib") (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotRoots")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_VM_LINK"))) (ELit (LString ""))) (EApp (EVar "boolField") (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotSourcesMatch")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EFieldAccess (EVar "facts") "slotPrelude") "pnCoreSrc")) (EApp (EVar "framedFields") (EVar "modules")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotTrusted")) (EApp (EVar "classesField") (EFieldAccess (EVar "facts") "slotClasses")) (EApp (EVar "boolField") (EFieldAccess (EVar "facts") "slotFlatStdlib")) (EApp (EVar "framedFields") (EFieldAccess (EVar "facts") "slotOwnedStdlib")) (EApp (EVar "framedFields") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "pair")) (EListLit (EFieldAccess (EVar "pair") "spSibling") (EFieldAccess (EVar "pair") "spSubject")))) (EFieldAccess (EVar "facts") "slotSiblings"))))))) (EVar "None"))))))))))

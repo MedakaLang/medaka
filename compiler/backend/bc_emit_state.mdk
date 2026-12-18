@@ -42,7 +42,7 @@ public export data EmitState = EmitState {
   globalValues : Ref (M.Map String Int),
   globalBinders : Ref (M.Map String BinderId),
   runtimeConstants : Ref (M.Map String (Int, List Int)),
-  integerOpcodes : Ref (M.Map Int Int),
+  inlineOpcodes : Ref (M.Map Int Int),
   runtimeResults : Ref (M.Map String (Int, String)),
   nextFunction : Ref Int,
   constants : Ref (List Constant),

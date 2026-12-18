@@ -29,10 +29,10 @@
    `array` (`concat`). Import the module qualified, as `import bytes as B`,
    in a file that also imports one of those modules.
 
-   Under the interpreter (`medaka run`, `medaka test`), an operation that
-   walks the bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte
-   string longer than about 25,000 bytes. Compiled programs have no such
-   limit. -}
+   Under the tree evaluator (`--engine eval`), an operation that walks the
+   bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte string
+   longer than about 25,000 bytes. The VM, which `medaka run` uses by
+   default, and compiled programs have no such limit. -}
 
 -- The representation is a `ByteBlock`, the runtime's packed byte buffer, and
 -- every operation here reads it directly rather than through an `Array Int`
@@ -61,10 +61,10 @@
 -- silently picks the one below and fails when its `Bytes` pattern meets the
 -- other value.
 --
--- The interpreter walk ceiling the module doc states is issue #3269: the
--- evaluator has no tail-call optimisation, so every loop here recurses, and
--- 25,000 is `E-STACK-OVERFLOW`'s threshold.  Removing it is #2594's arc, not
--- this module's.  It is why every doctest subject here stays small.
+-- The tree evaluator's walk ceiling the module doc states: it has no
+-- tail-call optimisation, so every loop here recurses, and 25,000 is its
+-- `E-STACK-OVERFLOW` threshold.  It is why every doctest subject here stays
+-- small.
 
 import core.{
   Ordering(..),
@@ -102,6 +102,9 @@ byteAt i bb = u8Truncate (byteBlockGetUnsafe i bb)
 
 {- | The byte string holding the elements of `arr`, or `None` when any element
    falls outside `0` to `255`.
+
+   A constant is written with `fromU8Array`, which needs no `Option`:
+   `fromU8Array [|50, 48, 255|]`.
 
    > option [||] toArray (fromArray [|104, 105|])
    [|104, 105|]

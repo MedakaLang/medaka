@@ -255,7 +255,8 @@ anything:
 ```
 $ medaka run run_compare.mdk
 error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
-help: run it under a policy that grants it, `medaka run --policy <file> run_compare.mdk`, or build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
+  …
+  help: run it under a policy that grants it, `medaka run --policy <file> run_compare.mdk`, or build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
 ```
 
 A policy is a TOML file that lists the effects a run may perform. This one lets the
@@ -483,7 +484,9 @@ A piece is what one read returned, so a line can arrive in two pieces, and so ca
 character of several bytes: `forward` hands the bytes on as they are
 (`writeStdoutBytes`, `writeStderrBytes`) and decodes nothing. The two streams
 are separate pipes: a piece of one and a piece of the other can arrive in either order,
-whichever the child wrote first. A script that wants whole lines keeps the bytes left
+whichever the child wrote first, so error lines can show before output the child wrote
+earlier. A wrapper that only passes the output on keeps the child's order with
+`runAttached`, below; `runStreaming` is for a script that reads or captures what passes. A script that wants whole lines keeps the bytes left
 over from the piece before, puts the new piece after them and cuts at the newline with
 `bytes.split`: every piece of the answer but the last is a whole line, and the last is
 the start of the line still to come.
@@ -624,7 +627,8 @@ most of them; the aim here is to save the round trip.
 
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
-`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`; a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
+`` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit` ``,
+with the help `` a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
 
 ```medaka
 main =
@@ -643,7 +647,8 @@ text
 
 Medaka has no `show`: the function is `debug`, which renders a value the way a
 program would write it, strings in quotes. `display` renders the plain text.
-Writing `show` gives `` unbound variable `show`; did you mean `debug`? (Haskell's `show` is `debug` in Medaka) ``.
+Writing `show` gives `` unbound variable `show` `` with the help
+`` did you mean `debug`? (Haskell's `show` is `debug` in Medaka) ``.
 
 ### Results are values, not statements
 
@@ -663,7 +668,7 @@ main =
 
 ```medaka-expect
 hello
-Err "ENOENT: No such file or directory"
+Err "ENOENT: missing.txt: No such file or directory"
 ```
 
 `readFile` returns text, so a file that is not valid UTF-8 is an `Err`:
@@ -749,12 +754,14 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `list`, and reading a number from text is `string.toInt`, which gives an
   `Option Int`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
-  `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
+  `` unbound variable `concatMap` ``, with the help
+  `` did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
 The [library index](../stdlib/index.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
 (`zip`, `-> Array Char`) says where the function lives and how it is called. Search
-it before writing a helper.
+it before writing a helper. Every name the prelude gives with no import is on the
+[`core` page](../stdlib/core.md), and in the index under `core`.
 
 `string.chars` gives a string's characters as a `List Char`, for a function that
 walks them with pattern matching (`string.toChars` gives an `Array Char`). A question
@@ -803,7 +810,7 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-file: No such file or directory"
 Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
@@ -930,7 +937,8 @@ Ok ["a", "b"]
 
 `xs == []` compares elements, so it needs `Eq` for the element type: on a list of
 records that do not derive it, the message is
-``no impl of Eq for Link; add `deriving Eq` to `Link` or write `impl Eq Link` ``.
+``no impl of Eq for Link``, and its help reads
+``add `deriving (Eq)` to `Link` or write `impl Eq Link` ``.
 `isEmpty xs` asks the question of any list, and so does a `match` with a `[]` arm:
 
 ```medaka
@@ -1230,6 +1238,37 @@ of up to five elements have both; past that, compare a record. `medaka test .` r
 every `.mdk` file under the directory, a scratch program kept there included, so
 keep those elsewhere.
 
+Several checks in one test go in a list, `expectAll [...]`, and a failure names
+the member that failed: `member 2 of 3: expected ...`. A `Result` has checks of
+its own. `expectOkThen k r` runs `k` on the `Ok` payload and otherwise fails
+naming the error, `expectErrContains "ENOENT" r` passes on an `Err` whose text
+contains the needle, and `expectOk` and `expectErr` check only which side it is.
+A helper of the test file's own that sets something up and then runs the test's
+body takes the body as a function, as `withScratchDir` does. Its signature carries
+an effect row `e` for whatever the body performs, so the helper does not list it:
+
+```medaka-nocheck: a test file, which needs a module to test
+import test.{Expectation, expectAll, expectEqual, expectErrContains, expectOkThen, fail}
+import test_process.{withScratchDir}
+import main.{double}
+
+-- A scratch directory that already holds `notes.txt`.
+withNotes : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
+withNotes body = withScratchDir (dir =>
+  match writeFile "\{dir}/notes.txt" "one\n"
+    Err e => fail e
+    Ok _ => body dir)
+
+test "notes are read back, and a missing file is an error" = withNotes (dir =>
+  expectAll [
+    expectOkThen (text => expectEqual "one\n" text) (readFile "\{dir}/notes.txt"),
+    expectErrContains "ENOENT" (readFile "\{dir}/missing.txt"),
+    expectEqual 4 (double 2),
+  ])
+```
+
+`Expectation` is imported to be named in the signature.
+
 A test can also run the script as a program and read what it printed.
 `test_process.medakaBin ()` is the `medaka` that is running the tests. The
 test's working directory is the one `medaka test` was started in, so a test that
@@ -1260,6 +1299,8 @@ Env = ["MEDAKA", "MEDAKA_ROOT"]
 
 Without it every test of the file is refused, the ones that start nothing
 included, so tests that run the program are best kept in a file of their own.
+A test that starts the program with `process.run` instead of `runCommand` also
+waits on a clock, so its policy adds `Clock = true`.
 A test of that file that uses `withScratchDir` reads and writes files at a path
 known only when it runs, so the policy grants those too, with `FileRead = true`
 and `FileWrite = true`.

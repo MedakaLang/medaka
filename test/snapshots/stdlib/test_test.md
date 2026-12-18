@@ -1,5 +1,5 @@
 # META
-source_lines=39
+source_lines=47
 stages=DESUGAR,MARK
 # SOURCE
 import test.{Expectation(..), expectEqual, expectTrue}
@@ -35,6 +35,14 @@ test "a long failure gives both values in full on lines of their own" =
     ["expected: \{debug longList}", "got: \{debug changedAt31}"]
     (drop 1 (lines message))
 
+test "a failure too long to print whole gives the lengths instead" =
+  let message = messageOf (expectEqual [1..=2000] [0..=1999])
+  expectEqual
+    [
+      "the printed forms are 10893 and 10890 characters long, too long to print whole",
+    ]
+    (drop 1 (lines message))
+
 test "a long value that the other one starts with differs where the shorter ends" =
   let message = messageOf (expectEqual [1..=60] [1..=59])
   expectTrue (contains "first differ at character" message)
@@ -56,6 +64,7 @@ test "a passing comparison has no message" =
 (DTest false "a short failure is one line naming both values" (EApp (EApp (EVar "expectEqual") (ELit (LString "expected [1, 2] but got [1, 3]"))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "a long failure starts where the two renderings first differ" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (EVar "changedAt31")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "the printed forms first differ at character 113: expected `…21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, …` but got `…21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 0, 32, 33, 34, 35, 36, 37, 38, 39, 40, 4…`")))) (EApp (EVar "head") (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long failure gives both values in full on lines of their own" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (EVar "changedAt31")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "expected: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "longList")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "got: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "changedAt31")))) (ELit (LString ""))))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
+(DTest false "a failure too long to print whole gives the lengths instead" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 2000)) true)) (ERangeList (ELit (LInt 0)) (ELit (LInt 1999)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "the printed forms are 10893 and 10890 characters long, too long to print whole")))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long value that the other one starts with differs where the shorter ends" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)) (ERangeList (ELit (LInt 1)) (ELit (LInt 59)) true)))) (DoExpr (EApp (EVar "expectTrue") (EApp (EApp (EVar "contains") (ELit (LString "first differ at character"))) (EVar "message"))))))
 (DTest false "a passing comparison has no message" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)))))
 # MARK
@@ -73,5 +82,6 @@ test "a passing comparison has no message" =
 (DTest false "a short failure is one line naming both values" (EApp (EApp (EVar "expectEqual") (ELit (LString "expected [1, 2] but got [1, 3]"))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "a long failure starts where the two renderings first differ" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (EVar "changedAt31")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "the printed forms first differ at character 113: expected `…21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, …` but got `…21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 0, 32, 33, 34, 35, 36, 37, 38, 39, 40, 4…`")))) (EApp (EVar "head") (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long failure gives both values in full on lines of their own" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (EVar "changedAt31")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "expected: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "longList")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "got: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "changedAt31")))) (ELit (LString ""))))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
+(DTest false "a failure too long to print whole gives the lengths instead" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 2000)) true)) (ERangeList (ELit (LInt 0)) (ELit (LInt 1999)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "the printed forms are 10893 and 10890 characters long, too long to print whole")))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long value that the other one starts with differs where the shorter ends" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)) (ERangeList (ELit (LInt 1)) (ELit (LInt 59)) true)))) (DoExpr (EApp (EVar "expectTrue") (EApp (EApp (EVar "contains") (ELit (LString "first differ at character"))) (EVar "message"))))))
 (DTest false "a passing comparison has no message" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)))))

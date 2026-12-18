@@ -58,6 +58,7 @@ import frontend.resolve.{
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorHelp,
   resErrorIsPrivateName,
   resolvedModuleErrors,
   resolveFile,
@@ -217,19 +218,26 @@ didYouMeanFix e bad sug (Loc f sl sc el ec) =
     Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
 
 -- Build the (help, fix) pair for a resolve error's structured suggestion.  Only
--- did-you-mean yields both today: `help` is prose; `fix` replaces the misspelled
--- identifier's OWN span (its loc start, end = start + name length) with the
--- suggested name — an exact, single-span, agent-applicable edit.
+-- did-you-mean yields both today: `help` is prose (`resErrorHelp`, the one place
+-- the suggestion is written); `fix` replaces the misspelled identifier's OWN
+-- span (its loc start, end = start + name length) with the suggested name — an
+-- exact, single-span, agent-applicable edit.
 export
 resErrorHelpFix : ResError -> (Option String, Option Fix)
 resErrorHelpFix e = match resErrorDidYouMean e
   Some (bad, sug) =>
-    let help = Some "did you mean `\{sug}`?"
+    let help = resErrorHelp e
     let fix = do
       l <- resErrorLoc e
       didYouMeanFix e bad sug l
     (help, fix)
   None => (None, None)
+
+-- A resolve error as one text for a verb that prints no caret block: the
+-- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+resDiagText : ResError -> String
+resDiagText e = "\{ppResError e}\{helpLine (resErrorHelp e)}"
 
 -- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
 export
@@ -3923,11 +3931,17 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
   diSibling = sibling,
 }
 
--- The message of every type error in [report], module by module.
+-- A type error as one text for a verb that prints no caret block: the message,
+-- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+tcDiagText : TcDiag -> String
+tcDiagText (TcDiag _ _ _ msg help _) = "\{msg}\{helpLine help}"
+
+-- The text of every type error in [report], module by module.
 export
 reportErrorMessages : TcReport -> List String
 reportErrorMessages report =
-  flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
+  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
 
 -- `siblingPairsOf` with the entry's sibling relation read off `path` rather than
 -- off the entry's own file: a scratch build (`medaka test`'s native runners) names

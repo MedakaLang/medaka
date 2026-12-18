@@ -1,5 +1,5 @@
 # META
-source_lines=3586
+source_lines=3584
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_check: the solver boundary judgments and the write side of a binder's dictionary
@@ -2327,17 +2327,15 @@ reportNumOrNoImpl mctx iface args loc
     numlitMismatchPush mctx args loc
   | otherwise = pushNoImplError mctx iface loc args
 
+-- The literals of one join share one cause, and the same text folds to one
+-- report; a literal in no join is its own cause, reported at its own site.
 numlitMismatchPush : ModuleCtx -> List Mono -> Option Loc -> Unit
 numlitMismatchPush mctx args loc =
   let hint = numlitMismatchHint mctx loc args
   let msg = numlitMismatchMsg mctx loc args
-  pushTypeErrorHelpFixAt
-    mctx
-    TTypeMismatch
-    loc
-    (if hint == "" then msg else "\{msg}; \{hint}")
-    hint
-    None
+  match numlitCtxKind mctx loc
+    None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
+    Some _ => pushTypeErrorHelpFixAt mctx TTypeMismatch loc msg hint None
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.
@@ -2358,7 +2356,7 @@ numlitMismatchMsg mctx loc args = match numlitCtxKind mctx loc
   Some JoinCons => "`::` head is Int but the list holds \{ppMonosShared args}"
   _ => "type mismatch: Int literal vs \{ppMonosShared args}"
 
--- Hint appended to `numlitMismatchMsg`.  Only the else-less `if` has a remedy
+-- Help for `numlitMismatchMsg`.  Only the else-less `if` has a remedy
 -- the message itself does not already state; the if/list/cons joins name both
 -- types, so a "make them the same" hint would only repeat the fault.
 numlitMismatchHint : ModuleCtx -> Option Loc -> List Mono -> String
@@ -3831,7 +3829,7 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DTypeSig false "reportNumOrNoImpl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "reportNumOrNoImpl" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "loc")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString "Num"))) (EApp (EApp (EVar "numlitReframeLoc") (EVar "mctx")) (EVar "loc"))) (EApp (EApp (EApp (EVar "numlitMismatchPush") (EVar "mctx")) (EVar "args")) (EVar "loc")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "pushNoImplError") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "numlitMismatchPush" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))
-(DFunDef false "numlitMismatchPush" ((PVar "mctx") (PVar "args") (PVar "loc")) (EBlock (DoLet false false (PVar "hint") (EApp (EApp (EApp (EVar "numlitMismatchHint") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "numlitMismatchMsg") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EIf (EBinOp "==" (EVar "hint") (ELit (LString ""))) (EVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))))) (EVar "hint")) (EVar "None")))))
+(DFunDef false "numlitMismatchPush" ((PVar "mctx") (PVar "args") (PVar "loc")) (EBlock (DoLet false false (PVar "hint") (EApp (EApp (EApp (EVar "numlitMismatchHint") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "numlitMismatchMsg") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoExpr (EMatch (EApp (EApp (EVar "numlitCtxKind") (EVar "mctx")) (EVar "loc")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EVar "msg"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None")))))))
 (DTypeSig false "numlitReframeLoc" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "numlitReframeLoc" ((PVar "mctx") (PCon "Some" (PVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "locEq") (EApp (EVar "snd") (EVar "p"))) (EVar "l")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "ol")) (EApp (EApp (EVar "locEq") (EVar "ol")) (EVar "l")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))))
 (DFunDef false "numlitReframeLoc" ((PVar "_mctx") (PCon "None")) (EVar "False"))
@@ -4207,7 +4205,7 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DTypeSig false "reportNumOrNoImpl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "reportNumOrNoImpl" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "loc")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString "Num"))) (EApp (EApp (EVar "numlitReframeLoc") (EVar "mctx")) (EVar "loc"))) (EApp (EApp (EApp (EVar "numlitMismatchPush") (EVar "mctx")) (EVar "args")) (EVar "loc")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "pushNoImplError") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "numlitMismatchPush" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))
-(DFunDef false "numlitMismatchPush" ((PVar "mctx") (PVar "args") (PVar "loc")) (EBlock (DoLet false false (PVar "hint") (EApp (EApp (EApp (EVar "numlitMismatchHint") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "numlitMismatchMsg") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EIf (EBinOp "==" (EVar "hint") (ELit (LString ""))) (EVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))))) (EVar "hint")) (EVar "None")))))
+(DFunDef false "numlitMismatchPush" ((PVar "mctx") (PVar "args") (PVar "loc")) (EBlock (DoLet false false (PVar "hint") (EApp (EApp (EApp (EVar "numlitMismatchHint") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "numlitMismatchMsg") (EVar "mctx")) (EVar "loc")) (EVar "args"))) (DoExpr (EMatch (EApp (EApp (EVar "numlitCtxKind") (EVar "mctx")) (EVar "loc")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EVar "msg"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None")))))))
 (DTypeSig false "numlitReframeLoc" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
 (DFunDef false "numlitReframeLoc" ((PVar "mctx") (PCon "Some" (PVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "locEq") (EApp (EVar "snd") (EVar "p"))) (EVar "l")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "ol")) (EApp (EApp (EVar "locEq") (EVar "ol")) (EVar "l")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))))
 (DFunDef false "numlitReframeLoc" ((PVar "_mctx") (PCon "None")) (EVar "False"))

@@ -459,6 +459,35 @@ test "VM CLI supports checked indexing and slicing" = expectAll [
   ],
 ]
 
+test "VM CLI reads a located array index in one bounds-checked instruction" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let listing = dir ++ "/listing"
+    let source =
+      "main =\n  let xs = [|10, 20, 30|]\n  println (xs[0] + xs[2])\n  println (xs[3])\n"
+    match writeFile path source
+      Err reason => fail reason
+      Ok () => match boundedVerb "env" [
+        "MEDAKA_VM_LISTING=\{listing}",
+        underRoot "medaka",
+        "run",
+        path,
+      ]
+        Err reason => fail reason
+        Ok (code, out, err) =>
+          expectOkThen
+            (text => expectAll [
+              expectEqual (1, "40\n") (code, out),
+              expectTextContainsAll
+                [
+                  "main.mdk:4:11: runtime error [E-INDEX-OOB]: index 3 out of bounds",
+                ]
+                err,
+              expectTextContainsAll [" ARRAY_INDEX site "] text,
+              expectTrue (not (contains "arrayIndexAt" text)),
+            ])
+            (readFile listing))
+
 trapCase : String ->
   Int ->
   List String ->
@@ -712,6 +741,62 @@ test "stdin allocation failure is not reported as EOF" = withScratchDir (dir =>
               ],
           ))
           ["eval", "vm"]))
+
+-- The bytes `ff fe 00 41 0a`: ill-formed UTF-8, a NUL and ASCII.
+readAllBytesProgram : String
+readAllBytesProgram = "main = println (readAllBytes ())\n"
+
+-- Feeds the file `input` to the built program `binary` as its standard input.
+nativeWithInput : String ->
+  String ->
+  <IO, Exec> Result String (Int, String, String)
+nativeWithInput binary input = boundedVerb "sh" [
+  "-c",
+  "exec \"$1\" < \"$2\"",
+  "native-input",
+  binary,
+  input,
+]
+
+test "readAllBytes returns every stdin byte undecoded on eval, VM and native" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let bin = dir ++ "/main.bin"
+    let raw = dir ++ "/raw"
+    let empty = dir ++ "/empty"
+    let setup = do
+      _ <- writeFileBytes raw [|255, 254, 0, 65, 10|]
+      _ <- writeFileBytes empty [||]
+      _ <- writeFile path readAllBytesProgram
+      boundedVerbSeconds 300 (underRoot "medaka") ["build", path, "-o", bin]
+    match setup
+      Err reason => fail reason
+      Ok _ =>
+        let rows = [
+          ("raw", raw, "[|255, 254, 0, 65, 10|]\n"),
+          ("empty", empty, "[||]\n"),
+        ]
+        expectEach
+          (flatMap
+            ((label, input, shown) => [
+              (
+                "eval " ++ label,
+                expectEqual
+                  (Ok (0, shown, ""))
+                  (runWithInput "eval" path input (underRoot "medaka")),
+              ),
+              (
+                "vm " ++ label,
+                expectEqual
+                  (Ok (0, shown, ""))
+                  (runWithInput "vm" path input (underRoot "medaka")),
+              ),
+              (
+                "native " ++ label,
+                expectEqual (Ok (0, shown, "")) (nativeWithInput bin input),
+              ),
+            ])
+            rows))
 
 test "VM CLI reads environment values without losing empty or Unicode text" = withScratchDir
   (dir =>

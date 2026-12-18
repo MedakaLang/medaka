@@ -5,20 +5,41 @@
 -- search to the start of the subject, and alternation branches keep their
 -- source order.
 
+import bytes.{Bytes}
 import bytes as B
 import regex.{
   Match,
   Regex,
   codesOf,
+  compile,
   find,
   findAll,
+  findAllBytes,
   findBytes,
+  findBytesFrom,
+  findFrom,
   isMatch,
+  matchOnce,
   mkMatch,
+  mkMatchWith,
   mustCompile,
   searchFrom,
+  searchWindow,
+  atOffsets,
+  bytesIn,
+  clampWindow,
+  windowCodes,
 }
+import list.{get, reverse}
+import string.{fromUtf8, join, repeat, sliceClamped}
 import test.{expectEqual}
+import u8 as U8
+
+-- The message of a pattern that does not compile; `Ok ()` for one that does.
+compileMessage : String -> Result String Unit
+compileMessage pattern = match compile pattern
+  Ok _ => Ok ()
+  Err e => Err e.message
 
 foundText : String -> String -> Option String
 foundText pattern subject =
@@ -36,6 +57,45 @@ test "the f, v and a escapes are the form feed, the vertical tab and the bell" =
       foundText "[\\f\\v]" "a\u{0b}b",
       foundText "[\\f\\v\\a]" "a b",
     ]
+
+test "x with braces names a codepoint, as u with braces does" =
+  expectEqual
+    [Some "é", Some "é", Some "A", Some "🐟"]
+    [
+      foundText "\\x{e9}" "café",
+      foundText "[\\x{e0}-\\x{ff}]" "café",
+      foundText "\\x{41}" "BAC",
+      foundText "\\x{1F41F}" "a 🐟",
+    ]
+
+test "a bad braced x escape names x in its message" =
+  expectEqual
+    [
+      Err "\\x{} needs at least one hexadecimal digit",
+      Err "\\x{ is missing its closing brace",
+    ]
+    [compileMessage "\\x{}", compileMessage "\\x{4"]
+
+-- # Classes
+
+test "a bracket first in a class is a member" =
+  expectEqual
+    [Some "]", Some "a", None, Some "b", Some "]]"]
+    [
+      foundText "[]a]" "x]y",
+      foundText "[]a]" "xay",
+      foundText "[^]a]" "]a",
+      foundText "[^]a]" "]ab",
+      foundText "[]]+" "x]]",
+    ]
+
+test "a class holding only a bracket still needs its closing bracket" =
+  expectEqual
+    [
+      Err "character class is missing a closing ]",
+      Err "character class is missing a closing ]",
+    ]
+    [compileMessage "[]", compileMessage "[^]"]
 
 -- # Anchors
 
@@ -116,9 +176,9 @@ matchStart : Regex -> B.Bytes -> Int -> Int -> Option Int
 matchStart re bytes lo hi =
   map (m => (m : Match).start) (findBytes re bytes lo hi)
 
-test "a byte subject is searched for the literals' codes, in order, inside the window" =
+test "a byte subject is read as UTF-8 and searched in order inside the window" =
   expectEqual
-    [Some 1, Some 4, None, None, None, None, Some 0]
+    [None, Some 4, None, Some 0, Some 0, None, Some 0]
     [
       matchStart
         (mustCompile "é")
@@ -175,3 +235,230 @@ test "looking for the required literal first changes no answer" =
       "\\bab",
       "cab*",
     ])
+
+-- # Searching from a position
+
+-- `findFrom` decodes a window that starts one character before the position
+-- and grows it while the search reaches its end; the answer is the one a
+-- search over the whole subject gives.
+fromPatterns : List String
+fromPatterns = [
+  "a+",
+  "b",
+  "a+$",
+  "^a",
+  "(?m)^b",
+  "(?m)a$",
+  "\\ba",
+  "a\\b",
+  "\\Bb",
+  "(a|ab)(c|bcd)?",
+  "a*?b",
+  "éa",
+  "x",
+]
+
+-- The subject repeats a short generated text, so it is longer than the first
+-- window and a match can cross the window's end.
+fromSubject : List Int -> String
+fromSubject xs =
+  let alphabet = ["a", "b", " ", "\n", "é"]
+  repeat
+    40
+    (join "" (map (x => optionOr "a" (get ((x % 5 + 5) % 5) alphabet)) xs))
+
+prop "a search from a position finds what a search of the whole subject finds" (xs : List Int) =
+  let s = fromSubject xs
+  let n = stringLength s
+  let starts = [0, 1, 2, n / 3, n / 2, n - 1, n, n + 3]
+  all
+    (p =>
+      let re = mustCompile p
+      all
+        (at =>
+          findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
+        starts)
+    fromPatterns
+
+-- `findBytes` unpacks its window in growing pieces; the answer is the one a
+-- search of the whole window unpacked at once gives.
+wholeWindowFind : Regex -> B.Bytes -> Int -> Int -> Option Match
+wholeWindowFind re bytes start end =
+  let (lo, hi) = clampWindow (B.length bytes) start end
+  let (codes, offsets) = windowCodes bytes lo hi hi
+  map
+    (slots =>
+      mkMatchWith
+        (from to => fromUtf8 (bytesIn bytes from to))
+        re
+        (atOffsets offsets slots))
+    (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+
+prop "a byte search finds what a search of the whole window finds" (xs : List Int) =
+  let bytes = B.encodeUtf8 (fromSubject xs)
+  let n = B.length bytes
+  let windows = [
+    (0, n),
+    (1, n),
+    (n / 3, n),
+    (n / 2, n / 2 + 300),
+    (0, n - 1),
+    (n - 1, n),
+    (-2, n + 3),
+    (n, n),
+  ]
+  all
+    (p =>
+      let re = mustCompile p
+      all
+        (w =>
+          let (start, end) = w
+          findBytes re bytes start end == wholeWindowFind re bytes start end)
+        windows)
+    fromPatterns
+
+prop "a byte search finds the text a string search finds, at its byte offset" (xs : List Int) =
+  let s = fromSubject xs
+  let bytes = B.encodeUtf8 s
+  all
+    (p =>
+      let re = mustCompile p
+      let onBytes = findBytes re bytes 0 (B.length bytes)
+      let onText = find re s
+      map (m => (m : Match).text) onBytes == map (m => (m : Match).text) onText
+        && map (m => (m : Match).start) onBytes
+          == map
+            (m => B.length (B.encodeUtf8 (sliceClamped 0 (m : Match).start s)))
+            onText)
+    fromPatterns
+
+-- A match as its byte offsets and text, for comparing searches.
+spanOf : Match -> (Int, Int, String)
+spanOf m = (m.start, m.end, m.text)
+
+-- The matches a loop of `findBytesFrom` finds, each search from where the
+-- last match ended, one codepoint on after an empty match.
+loopBytesFrom : Regex -> Bytes -> List Match
+loopBytesFrom re bytes = go 0 (-1) []
+  where
+    n = B.length bytes
+    go at prevEnd acc
+      | at > n = reverse acc
+      | otherwise = match findBytesFrom at re bytes 0 n
+        None => reverse acc
+        Some m =>
+          let keep = not (m.end == m.start && m.start == prevEnd)
+          let next = if m.end == m.start then nextStart bytes m.start else m.end
+          go next m.end (if keep then m :: acc else acc)
+
+-- The offset of the codepoint after the one at `at`, in valid UTF-8.
+nextStart : Bytes -> Int -> Int
+nextStart bytes at
+  | at >= B.length bytes = at + 1
+  | otherwise =
+    let b = U8.toInt bytes[at]
+    at
+      + (if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4)
+
+prop "findAllBytes finds what findAll finds in the text, at byte offsets" (xs : List Int) =
+  let s = fromSubject xs
+  let bytes = B.encodeUtf8 s
+  let byteAt i = B.length (B.encodeUtf8 (sliceClamped 0 i s))
+  all
+    (p =>
+      let re = mustCompile p
+      map spanOf (findAllBytes re bytes 0 (B.length bytes))
+        == map
+          (m => (
+            byteAt (m : Match).start,
+            byteAt (m : Match).end,
+            (m : Match).text,
+          ))
+          (findAll re s))
+    fromPatterns
+
+prop "a loop of findBytesFrom finds what findAllBytes finds" (xs : List Int) =
+  let bytes = B.encodeUtf8 (fromSubject xs)
+  all
+    (p =>
+      let re = mustCompile p
+      map spanOf (loopBytesFrom re bytes)
+        == map spanOf (findAllBytes re bytes 0 (B.length bytes)))
+    fromPatterns
+
+test "a search from a position keeps the window's anchors" =
+  expectEqual
+    [Some 0, None, Some 2]
+    [
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 0 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6),
+      map
+        (m => (m : Match).start)
+        (findBytesFrom 1 (mustCompile "(?m)^b") (B.encodeUtf8 "a\nb") 0 3),
+    ]
+
+-- Pieces of bytes, valid and not: a stray continuation byte, a lead with no
+-- continuation, and a sequence cut off after its first two bytes.
+invalidPieces : List (List Int)
+invalidPieces = [[97], [98], [255], [128], [195], [226, 130], [226, 130, 172]]
+
+prop "a byte search reads bytes that are not UTF-8 as decodeUtf8Lossy reads them" (xs : List Int) =
+  let bytes =
+    B.fromArrayAssumeByteDomain
+      (arrayFromList
+        (flatMap (x => optionOr [97] (get ((x % 7 + 7) % 7) invalidPieces)) xs))
+  let text = B.decodeUtf8Lossy bytes
+  all
+    (p =>
+      let re = mustCompile p
+      map (m => (m : Match).text) (findBytes re bytes 0 (B.length bytes))
+        == map (m => (m : Match).text) (find re text))
+    ["a.b", "a..b", "\\u{FFFD}+", "€", "a\\u{FFFD}b", "^.", ".$", "b.*a"]
+
+test "a literal outside ASCII is found in bytes, past the required-literal check" =
+  expectEqual
+    (Some (3, 8, "café"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile "café") (B.encodeUtf8 "un café") 0 9))
+
+test "a codepoint across the first piece's end is read whole" =
+  let bytes = B.encodeUtf8 (repeat 255 "a" ++ "éb")
+  expectEqual
+    (Some (255, 258, "éb"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile "éb") bytes 0 258))
+
+test "a window that starts inside a codepoint reads its first byte as U+FFFD" =
+  expectEqual
+    (Some (1, 2, "\u{fffd}"))
+    (map
+      (m => (m.start, m.end, m.text))
+      (findBytes (mustCompile ".") (B.encodeUtf8 "é") 1 2))
+
+test "a byte match may run past the first piece of its window" =
+  let bytes = B.encodeUtf8 (repeat 1000 "a")
+  expectEqual
+    [Some (3, 1000), Some (0, 1000), Some (3, 700), Some (999, 1000)]
+    [
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a+$") bytes 3 1000),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a+") bytes 0 1000),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "^a+$") bytes 3 700),
+      map (m => (m.start, m.end)) (findBytes (mustCompile "a$") bytes 999 1000),
+    ]
+
+test "a match from a position may run past the first window" =
+  let s = repeat 1000 "a"
+  expectEqual
+    [Some (3, 1000), Some (0, 1000), None, Some (999, 1000)]
+    [
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "a+$") s),
+      map (m => (m.start, m.end)) (findFrom 0 (mustCompile "a+") s),
+      map (m => (m.start, m.end)) (findFrom 3 (mustCompile "\\ba") s),
+      map (m => (m.start, m.end)) (findFrom 999 (mustCompile "a$") s),
+    ]

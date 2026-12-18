@@ -24,10 +24,12 @@ import driver.build_cmd.{
   wasmEmitterUnset,
   wasmToolsRemedy,
 }
-import tools.probe_transcript.{runUnderSeed, probeBuildWords}
+import tools.probe_transcript.{
+  Splice, probeBuildWords, regionLine, runUnderSeed, spliceLine
+}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
-import support.util.{envOr}
+import support.util.{envOr, joinNl, joinWith, splitNl}
 import string.{
   drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
   toInt
@@ -78,12 +80,7 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
   Some target =>
     let argv =
       probeEnv paths
-        ++ [
-          "MEDAKA_STRICT=1",
-          paths.bpMedaka,
-          "test",
-          "--vm-probe",
-        ]
+        ++ [paths.bpMedaka, "test", "--vm-probe"]
         ++ probeBuildWords ()
         ++ [paths.bpInput, paths.bpOut, target]
         ++ options.boExtraRoots
@@ -99,9 +96,19 @@ runProbe : ProbeBackend ->
   BuildPaths ->
   List String ->
   <IO> Result String (Int, String, String)
-runProbe backend paths extra =
+runProbe backend paths extra = runProbeWith backend paths extra []
+
+-- [runProbe] with [arguments] for the probe program itself: the `args` its
+-- `main` reads.
+export
+runProbeWith : ProbeBackend ->
+  BuildPaths ->
+  List String ->
+  List String ->
+  <IO> Result String (Int, String, String)
+runProbeWith backend paths extra arguments =
   let env = probeEnv paths
-  runUnderSeed (probeRunArgv backend paths (env ++ extra))
+  runUnderSeed (probeRunArgv backend paths (env ++ extra) arguments)
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
 -- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
@@ -115,13 +122,24 @@ probeEnv paths = [
 ]
 
 -- The `env` argument list after the seed assignment: the assignments, then the
--- command.  [root] is the medaka checkout the wasm host script is read from.
-probeRunArgv : ProbeBackend -> BuildPaths -> List String -> List String
-probeRunArgv NativeProbe paths assignments = assignments ++ [paths.bpOut]
-probeRunArgv WasmProbe paths assignments =
-  assignments ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
-probeRunArgv VmProbe paths assignments =
-  assignments ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
+-- command, which hands [arguments] to the probe program.  The wasm host reads
+-- a program's arguments from `MDK_ARGS`, split at spaces, which no argument
+-- here holds.
+probeRunArgv : ProbeBackend ->
+  BuildPaths ->
+  List String ->
+  List String ->
+  List String
+probeRunArgv NativeProbe paths assignments arguments =
+  assignments ++ [paths.bpOut] ++ arguments
+probeRunArgv WasmProbe paths assignments arguments =
+  assignments
+    ++ ["MDK_ARGS=\{joinWith " " arguments}"]
+    ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
+probeRunArgv VmProbe paths assignments arguments =
+  assignments
+    ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
+    ++ arguments
 
 -- How a build failure names the backend: "could not build <file> <this>".
 export
@@ -144,49 +162,83 @@ probeLinksLibraries VmProbe = False
 -- report of building `paths.bpInput` for [backend], which names [target], the
 -- file the user gave.  The probe is a copy in a scratch directory that is gone
 -- when the run ends, so every spelling of its path in the report is rewritten
--- by [probeNamed].
+-- by [probeNamed]; [splice] says where the probe holds the target's source.
 export
 probeBuildFailure : ProbeBackend ->
   BuildPaths ->
+  Splice ->
   String ->
   BuildReport ->
   String
-probeBuildFailure backend paths target rep =
-  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput target (ppBuildReport rep)}"
+probeBuildFailure backend paths splice target rep =
+  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput splice target (ppBuildReport rep)}"
 
 -- [text], from a tool run on the probe at [probePath], with each spelling of
 -- that path rewritten to [target], the file the user gave.  A `:LINE:COL` after
--- the path is a position in the generated probe, which has more lines than the
--- user's file, so it is kept apart from the name: `<target> (in the generated
--- probe, LINE:COL)`.  A path with no position becomes `<target>`.
+-- the path on a line of the probe's copy of the target ([splice]) is that
+-- position in the target: `<target>:LINE:COL`.  Any other position is one in
+-- the generated code around the copy, so it is kept apart from the name:
+-- `<target> (in the generated probe, LINE:COL)`.  A path with no position
+-- becomes `<target>`.  The source line a diagnostic echoes under a position of
+-- the copy is numbered as the target's line (`renumbered`).
 export
-probeNamed : String -> String -> String -> String
-probeNamed probePath target text
+probeNamed : String -> Splice -> String -> String -> String
+probeNamed probePath splice target text
   | probePath == "" = text
-  | otherwise = go text
+  | otherwise = go (renumbered probePath splice text)
   where
     go s = match indexOf probePath s
       None => s
       Some at =>
-        let (position, after) =
-          probePosition (drop (at + stringLength probePath) s)
-        take at s ++ target ++ position ++ go after
+        let (named, after) =
+          probePosition splice target (drop (at + stringLength probePath) s)
+        take at s ++ named ++ go after
 
--- The ` (in the generated probe, LINE:COL)` that a leading `:LINE:COL` of [s]
--- is, and the text after it; `("", s)` when [s] does not begin with one.
-probePosition : String -> (String, String)
-probePosition s = match stripPrefix ":" s
-  None => ("", s)
+-- [target] with the position a leading `:LINE:COL` of [s] names, and the text
+-- after it; `(target, s)` when [s] does not begin with one.
+probePosition : Splice -> String -> String -> (String, String)
+probePosition splice target s = match stripPrefix ":" s
+  None => (target, s)
   Some fromLine =>
     let (line, afterLine) = digitRun fromLine
     match stripPrefix ":" afterLine
-      None => ("", s)
+      None => (target, s)
       Some fromCol =>
         let (col, after) = digitRun fromCol
         if line == "" || col == "" then
-          ("", s)
+          (target, s)
         else
-          (" (in the generated probe, \{line}:\{col})", after)
+          let probeLine = toInt line
+          match andThen probeLine (spliceLine splice)
+            Some n => ("\{target}:\{intToString n}:\{col}", after)
+            None => match andThen probeLine (regionLine splice)
+              Some (n, kind) => (
+                "\{target}:\{intToString n} (in the \{kind} there, reprinted at \{line}:\{col} of the generated probe)",
+                after,
+              )
+              None =>
+                ("\{target} (in the generated probe, \{line}:\{col})", after)
+
+-- [text] with each source line a diagnostic echoes under a position of the
+-- probe's copy of the target numbered as the target's line.  The renderer
+-- (`ppDiagCliLines`) echoes it two lines below its header, as `N | <source>`.
+renumbered : String -> Splice -> String -> String
+renumbered probePath splice text = joinNl (go "" "" (splitNl text))
+  where
+    go _ _ [] = []
+    go header above (line :: rest) =
+      renumberedLine probePath splice header line :: go above line rest
+
+renumberedLine : String -> Splice -> String -> String -> String
+renumberedLine probePath splice header line =
+  let (digits, rest) = digitRun line
+  let echoed =
+    startsWith " | " rest && isSome (indexOf "\{probePath}:\{digits}:" header)
+  if not echoed then
+    line
+  else match andThen (toInt digits) (spliceLine splice)
+    Some n => intToString n ++ rest
+    None => line
 
 -- The line of the first `<probePath>:LINE:` in [text]: where in the generated
 -- probe a tool's message stands.  `None` when [text] names the probe at no

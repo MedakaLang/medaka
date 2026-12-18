@@ -110,6 +110,8 @@ running doctests in total.mdk
 
 total.mdk: 2/2 passed
 Testing "total splits over ++" [native] ... OK (100 tests passed)
+
+total.mdk: properties 1/1 passed
   running total.mdk:12: total of an empty list is 0 [native]
   ok   total.mdk:12: total of an empty list is 0 [native]
 
@@ -119,7 +121,8 @@ total.mdk: total 4/4 passed
 ```
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
-test passed. The last line counts all four. The `main` at the bottom is there
+test passed. Each kind of test closes with its own count, and the last line
+counts all four. The `main` at the bottom is there
 only so the file also runs with `medaka run`. That command executes `main`
 on the bytecode VM. To compare its result with the tree evaluator, run
 `medaka run --engine eval total.mdk`.
@@ -137,12 +140,13 @@ file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 
 On the VM a test that starts a subprocess is refused, as `medaka run` refuses a
-program that does. `--policy <file>` with `--engines vm` holds the run to a policy
-file, the one `medaka run --policy` reads, and a policy that grants `Exec` lets
-those tests run. The flag is an error with any other engine, because a natively
-built test is held to nothing. The policy has to grant everything the tests
-perform, the scratch files a helper writes and the environment variables it
-reads included, and a refusal names what is missing. Writing the report,
+program that does; with no policy, every other effect a test performs runs, as it
+does under `medaka run` with no policy. `--policy <file>` with `--engines vm` holds
+the run to a policy file, the one `medaka run --policy` reads, and a policy that
+grants `Exec` lets those tests run. The flag is an error with any other engine,
+because a natively built test is held to nothing. Once a policy is given it has to
+grant everything the tests perform, the scratch files a helper writes and the
+environment variables it reads included, and a refusal names what is missing. Writing the report,
 marking on standard error where each test starts and drawing the cases of a
 property are the runner's own work, so `Stdout`, `Stderr` and `Rand` are granted
 besides what the file grants.

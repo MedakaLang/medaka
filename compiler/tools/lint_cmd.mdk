@@ -27,7 +27,7 @@ import support.util.{
   listLen,
   lookupAssoc,
 }
-import support.path.{canonicalOrSelf, hostText}
+import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
@@ -1306,7 +1306,7 @@ writeFixedSource target src newSrc n =
       True
     None => match writeFile target newSrc
       Err msg =>
-        ePutStrLn "\{target}: \{hostText msg}"
+        ePutStrLn "\{target}: \{hostTextAt target msg}"
         stageExit 1
         True
       Ok _ =>

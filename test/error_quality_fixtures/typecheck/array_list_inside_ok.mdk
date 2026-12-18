@@ -1,0 +1,6 @@
+import test.{expectEqual}
+
+bytes : Result String (Array Int)
+bytes = Ok [|1, 2|]
+
+test "bytes" = expectEqual (Ok [1, 2]) bytes

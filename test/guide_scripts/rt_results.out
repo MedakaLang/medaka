@@ -1,2 +1,2 @@
 hello
-Err "ENOENT: No such file or directory"
+Err "ENOENT: missing.txt: No such file or directory"

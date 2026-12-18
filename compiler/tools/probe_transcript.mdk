@@ -65,7 +65,7 @@ import frontend.lexer.{
   lineStartsOf,
   offsetToLineColFast,
 }
-import support.util.{joinNl, reverseL, splitNl, startsWith}
+import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{indexOf, replaceAll, toInt, trimAscii}
 import list.{last}
@@ -446,6 +446,90 @@ renameUserMain src =
     heads =>
       blankShebang
         (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
+
+-- Where a probe holds the target's source: the probe line the target's first
+-- line is on, how many lines the target has, and the regions that reprint a
+-- declaration of the target.  The copy keeps every line of the target
+-- (`renameUserMain`), so a probe line inside it is a line of the target.
+public export data Splice = Splice Int Int (List Region) deriving (Eq, Debug)
+
+-- A stretch of the probe that reprints a declaration of the target whose body
+-- is reachable only as an `Expr`, such as a test's: its first probe line, its
+-- line count, the target line the declaration is on, and what the declaration
+-- is ("test", "property").  The reprint does not keep the target's layout, so
+-- a probe line inside it names the declaration's line and no column.
+public export data Region = Region Int Int Int String deriving (Eq, Debug)
+
+-- The splice of a probe that holds no copy of the target.
+export
+noSplice : Splice
+noSplice = Splice 0 0 []
+
+-- [splice] with [regions] as well.
+export
+withRegions : Splice -> List Region -> Splice
+withRegions (Splice first count regions) more =
+  Splice first count (regions ++ more)
+
+-- The probe line the sections' declarations start on: after the target and
+-- the blank line `withTarget` writes after it.
+export
+declsStart : Splice -> Int
+declsStart (Splice first count _) = first + count + 1
+
+-- How many probe lines [decls] take once joined, one per line.
+export
+linesIn : List String -> Int
+linesIn decls = sum (map (d => listLen (splitNl d)) decls)
+
+-- The target line and kind of the declaration whose reprint holds probe line
+-- [line].
+export
+regionLine : Splice -> Int -> Option (Int, String)
+regionLine (Splice _ _ regions) line =
+  map
+    ((Region _ _ source kind) => (source, kind))
+    (find
+      ((Region first count _ _) => line >= first && line < first + count)
+      regions)
+
+-- The regions of [decls], joined one per line from probe line [start], that
+-- reprint a declaration of the target: those [lineOf] gives a target line,
+-- each of kind [kind].
+export
+declRegions : String ->
+  (String -> Option Int) ->
+  Int ->
+  List String ->
+  List Region
+declRegions kind lineOf = go
+  where
+    go _ [] = []
+    go start (d :: rest) =
+      let count = linesIn [d]
+      let more = go (start + count) rest
+      match lineOf d
+        Some line => Region start count line kind :: more
+        None => more
+
+-- A probe's first lines: [header], a blank line, the target's source with its
+-- own `main` renamed, and a blank line.
+export
+withTarget : List String -> String -> List String
+withTarget header src = header ++ ["", renameUserMain src, ""]
+
+-- Where `withTarget header src` puts the target.
+export
+spliceAfter : List String -> String -> Splice
+spliceAfter header src = Splice (listLen header + 2) (listLen (splitNl src)) []
+
+-- The target's line that probe line [line] is, when the probe's copy of the
+-- target holds that line.
+export
+spliceLine : Splice -> Int -> Option Int
+spliceLine (Splice first count _) line
+  | line >= first && line < first + count = Some (line - first + 1)
+  | otherwise = None
 
 -- A `#!` line is only valid at offset 0 of a file, and a probe puts its own
 -- lines in front of the target, so the line is emptied (its newline and every

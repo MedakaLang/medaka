@@ -1,9 +1,10 @@
 # META
-source_lines=530
+source_lines=681
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
-  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent
+  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent,
+  spawnTask, await
 }
 import list.{replicate}
 import process.{
@@ -13,11 +14,12 @@ import process.{
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
-  Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
+  CancelToken, Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
   WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
-  StopResult(..), exitWaits
+  StopResult(..), exitWaits, drainUntil, DrainResult(..)
 }
 import bytes.{encodeUtf8, decodeUtf8}
+import bytes as B
 import string.{repeat, trim}
 import time.{millis, monotonic}
 import test.{expectEqual, expectTrue, fail, labelFail}
@@ -532,13 +534,163 @@ test "an expired deadline still observes the child reaped by Kill" =
           Killed _ => True
           _ => False))
     Err why => fail why
+
+-- What `drainUntil` answers for the standard output of `sh -c script`, read
+-- with `limit` and a deadline `ms` from now while `prepare` runs beside it;
+-- the child is then killed.
+drainShell : String ->
+  Option Int ->
+  Int ->
+  (CancelToken -> Async <Clock, Exec "/bin/sh"> Unit) ->
+  <Clock, Exec "/bin/sh"> Result String DrainResult
+drainShell script limit ms prepare =
+  let opts = { options | argv = ["-c", script], stdout = Piped }
+  let deadline = runAsync (after (millis ms))
+  match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+    Ok (Started p) =>
+      let token = newCancelToken ()
+      let drained =
+        runAsync
+          (deferThen (spawn (prepare token)) (_ =>
+            drainUntil p ChildStdout limit deadline token))
+      let later = runAsync (after (millis 2000))
+      bestEffort
+        "the child is killed only to clean up"
+        (runAsync (terminateUntil p (millis 0) later))
+      bestEffort "the child is already collected" (dispose p)
+      mapErr debug drained
+    _ => Err "the child did not start"
+
+test "a launch into a missing directory names it" =
+  let deadline = runAsync (after (millis 5000))
+  let opts = { options | cwd = "/medaka-no-such-dir" }
+  expectEqual
+    "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
+    (match runAsync (startUntil "/bin/true" opts deadline (newCancelToken ()))
+      Err e => display e
+      Ok _ => "the launch did not fail")
+
+test "a launch carries many arguments, many variables and a long argument" =
+  let deadline = runAsync (after (millis 5000))
+  let script = "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"
+  let opts = { options |
+    argv = ["-c", script, "sh", repeat 100000 "x"] ++ replicate 300 "a",
+    env = map (i => ("V\{intToString i}", "y")) [0..300],
+  }
+  let result =
+    match runAsync (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+      Ok (Started p) =>
+        let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+        match dispose p
+          Ok _ => debug exited
+          Err e => "dispose failed: \{debug e}"
+      Ok _ => "the launch ended without a child"
+      Err e => debug e
+  expectEqual
+    (debug (Ok (ChildExited (Exited 0)) : Result ProcessError WaitResult))
+    result
+
+drainedText : Result String DrainResult -> Result String String
+drainedText r = match r
+  Ok (Drained b) => Ok "Drained \{text b}"
+  Ok (DrainLimited b) => Ok "DrainLimited \{text b}"
+  Ok (DrainTimedOut b) => Ok "DrainTimedOut \{text b}"
+  Ok (DrainCancelled b) => Ok "DrainCancelled \{text b}"
+  Err e => Err e
+  where
+    text b = option "?" identity (decodeUtf8 b)
+
+test "a drain reads a stream to its end" =
+  expectEqual
+    (Ok "Drained hello world")
+    (drainedText
+      (drainShell "printf hello; printf ' world'" None 5000 (_ =>
+        deferPure ())))
+
+test "a drain keeps exactly the limit, and says so only when the child wrote more" =
+  expectEqual
+    [
+      Ok "Drained hello",
+      Ok "DrainLimited hello",
+      Ok "DrainLimited ",
+      Ok "Drained ",
+    ]
+    [
+      drainedText (drainShell "printf hello" (Some 5) 5000 (_ => deferPure ())),
+      drainedText
+        (drainShell "printf hello; printf ' world'" (Some 5) 5000 (_ =>
+          deferPure ())),
+      drainedText (drainShell "printf hello" (Some 0) 5000 (_ => deferPure ())),
+      drainedText (drainShell "true" (Some 0) 5000 (_ => deferPure ())),
+    ]
+
+test "a drain of more than one read's worth answers every byte" = expectEqual
+  (Ok 200005)
+  (match drainShell "head -c 200005 /dev/zero" None 5000 (_ => deferPure ())
+    Ok (Drained b) => Ok (B.length b)
+    other => Err (debug other))
+
+test "a drain stopped by its deadline or its token answers what it had read" =
+  expectEqual
+    [Ok "DrainTimedOut ab", Ok "DrainCancelled ab"]
+    [
+      drainedText
+        (drainShell "printf ab; exec sleep 5" None 300 (_ => deferPure ())),
+      drainedText
+        (drainShell
+          "printf ab; exec sleep 5"
+          None
+          5000
+          (token =>
+            deferThen (sleep (millis 200)) (_ => liftIO (_ => cancel token)))),
+    ]
+
+-- The pattern `drainUntil`'s documentation gives: each stream drained in a
+-- task of its own while the child is waited for.  The child writes more than
+-- a pipe holds to both, so it finishes only if both are read at once.
+test "draining both streams in tasks of their own collects a child that fills both" =
+  let opts = { options |
+    argv = ["-c", "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2"],
+    stdout = Piped,
+    stderr = Piped,
+  }
+  let deadline = runAsync (after (millis 10000))
+  let token = newCancelToken ()
+  let collected = match runAsync (startUntil "/bin/sh" opts deadline token)
+    Ok (Started p) =>
+      let run = deferThen (spawnTask
+        (drainUntil
+          p
+          ChildStdout
+          None
+          deadline
+          token)) (outTask => deferThen (spawnTask
+        (drainUntil
+          p
+          ChildStderr
+          None
+          deadline
+          token)) (errTask => deferThen (waitUntil
+        p
+        deadline
+        token) (ended => deferThen (await outTask) (out => deferThen (await
+        errTask) (err => deferPure (ended, out, err))))))
+      let answer = runAsync run
+      bestEffort "the child is already collected" (dispose p)
+      match answer
+        (Ok (ChildExited (Exited 0)), Ok (Drained out), Ok (Drained err)) =>
+          Ok (B.length out, B.length err)
+        other => Err (debug other)
+    _ => Err "the child did not start"
+  expectEqual (Ok (200000, 150000)) collected
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false) (mem "concurrent" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false) (mem "concurrent" false) (mem "spawnTask" false) (mem "await" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true) (mem "ProcessSignal" true) (mem "signal" false))))
-(DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true) (mem "exitWaits" false))))
+(DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "CancelToken" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true) (mem "exitWaits" false) (mem "drainUntil" false) (mem "DrainResult" true))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
+(DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
 (DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
@@ -607,13 +759,25 @@ test "an expired deadline still observes the child reaped by Kill" =
 (DFunDef false "showResult" ((PCon "KillTimedOut")) (ELit (LString "KillTimedOut")))
 (DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "grace") (ELit (LInt 10000))) (DoExpr (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (EVar "grace"))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EBinOp "<" (EVar "ms") (EVar "grace"))) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))))
 (DTest false "an expired deadline still observes the child reaped by Kill" (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EVar "True")) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))
+(DTypeSig false "drainShell" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)) (TyCon "Unit"))) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "DrainResult"))))))))
+(DFunDef false "drainShell" ((PVar "script") (PVar "limit") (PVar "ms") (PVar "prepare")) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (EVar "script"))) (fa "stdout" (EVar "Piped"))))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms"))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "drained") (EApp (EVar "runAsync") (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EApp (EVar "prepare") (EVar "token")))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStdout")) (EVar "limit")) (EVar "deadline")) (EVar "token")))))) (DoLet false false (PVar "later") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 2000)))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is killed only to clean up"))) (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (ELit (LInt 0)))) (EVar "later"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is already collected"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EApp (EVar "mapErr") (EVar "debug")) (EVar "drained"))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start"))))))))
+(DTest false "a launch into a missing directory names it" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "cwd" (ELit (LString "/medaka-no-such-dir")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"))) (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e"))) (arm (PCon "Ok" PWild) () (ELit (LString "the launch did not fail"))))))))
+(DTest false "a launch carries many arguments, many variables and a long argument" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "script") (ELit (LString "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EBinOp "++" (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "x")))) (EApp (EApp (EVar "replicate") (ELit (LInt 300))) (ELit (LString "a"))))) (fa "env" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "V")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))) (ELit (LString "y"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) false)))))) (DoLet false false (PVar "result") (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "exited") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EApp (EVar "debug") (EVar "exited"))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "dispose failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "e")))) (ELit (LString "")))))))) (arm (PCon "Ok" PWild) () (ELit (LString "the launch ended without a child"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "debug") (EVar "e"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "debug") (EAnnot (EApp (EVar "Ok") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "WaitResult"))))) (EVar "result")))))
+(DTypeSig false "drainedText" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "DrainResult")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "drainedText" ((PVar "r")) (ELetGroup ((lgb "text" (clause ((PVar "b")) (EApp (EApp (EApp (EVar "option") (ELit (LString "?"))) (EVar "identity")) (EApp (EVar "decodeUtf8") (EVar "b")))))) (EMatch (EVar "r") (arm (PCon "Ok" (PCon "Drained" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "Drained ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainLimited" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainLimited ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainTimedOut" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainTimedOut ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainCancelled" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainCancelled ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))
+(DTest false "a drain reads a stream to its end" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "Drained hello world")))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello; printf ' world'"))) (EVar "None")) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit)))))))
+(DTest false "a drain keeps exactly the limit, and says so only when the child wrote more" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "Drained hello"))) (EApp (EVar "Ok") (ELit (LString "DrainLimited hello"))) (EApp (EVar "Ok") (ELit (LString "DrainLimited "))) (EApp (EVar "Ok") (ELit (LString "Drained "))))) (EListLit (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello"))) (EApp (EVar "Some") (ELit (LInt 5)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello; printf ' world'"))) (EApp (EVar "Some") (ELit (LInt 5)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello"))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "true"))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit))))))))
+(DTest false "a drain of more than one read's worth answers every byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 200005)))) (EMatch (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "head -c 200005 /dev/zero"))) (EVar "None")) (ELit (LInt 5000))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Drained" (PVar "b"))) () (EApp (EVar "Ok") (EApp (EVar "B.length") (EVar "b")))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EVar "debug") (EVar "other")))))))
+(DTest false "a drain stopped by its deadline or its token answers what it had read" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "DrainTimedOut ab"))) (EApp (EVar "Ok") (ELit (LString "DrainCancelled ab"))))) (EListLit (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf ab; exec sleep 5"))) (EVar "None")) (ELit (LInt 300))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf ab; exec sleep 5"))) (EVar "None")) (ELit (LInt 5000))) (ELam ((PVar "token")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 200))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "cancel") (EVar "token"))))))))))))
+(DTest false "draining both streams in tasks of their own collects a child that fills both" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2")))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped"))))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 10000)))))) (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "collected") (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EVar "token"))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "run") (EApp (EApp (EVar "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStdout")) (EVar "None")) (EVar "deadline")) (EVar "token")))) (ELam ((PVar "outTask")) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStderr")) (EVar "None")) (EVar "deadline")) (EVar "token")))) (ELam ((PVar "errTask")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EVar "token"))) (ELam ((PVar "ended")) (EApp (EApp (EVar "deferThen") (EApp (EVar "await") (EVar "outTask"))) (ELam ((PVar "out")) (EApp (EApp (EVar "deferThen") (EApp (EVar "await") (EVar "errTask"))) (ELam ((PVar "err")) (EApp (EVar "deferPure") (ETuple (EVar "ended") (EVar "out") (EVar "err")))))))))))))) (DoLet false false (PVar "answer") (EApp (EVar "runAsync") (EVar "run"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is already collected"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EMatch (EVar "answer") (arm (PTuple (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" (PCon "Drained" (PVar "out"))) (PCon "Ok" (PCon "Drained" (PVar "err")))) () (EApp (EVar "Ok") (ETuple (EApp (EVar "B.length") (EVar "out")) (EApp (EVar "B.length") (EVar "err"))))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EVar "debug") (EVar "other")))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LInt 200000)) (ELit (LInt 150000))))) (EVar "collected")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false) (mem "concurrent" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false) (mem "concurrent" false) (mem "spawnTask" false) (mem "await" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true) (mem "ProcessSignal" true) (mem "signal" false))))
-(DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true) (mem "exitWaits" false))))
+(DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "CancelToken" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true) (mem "exitWaits" false) (mem "drainUntil" false) (mem "DrainResult" true))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
+(DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
 (DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
@@ -682,3 +846,14 @@ test "an expired deadline still observes the child reaped by Kill" =
 (DFunDef false "showResult" ((PCon "KillTimedOut")) (ELit (LString "KillTimedOut")))
 (DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "grace") (ELit (LInt 10000))) (DoExpr (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (EVar "grace"))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EBinOp "<" (EVar "ms") (EVar "grace"))) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))))
 (DTest false "an expired deadline still observes the child reaped by Kill" (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EVar "True")) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))
+(DTypeSig false "drainShell" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)) (TyCon "Unit"))) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "DrainResult"))))))))
+(DFunDef false "drainShell" ((PVar "script") (PVar "limit") (PVar "ms") (PVar "prepare")) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (EVar "script"))) (fa "stdout" (EVar "Piped"))))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms"))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "drained") (EApp (EVar "runAsync") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EApp (EVar "prepare") (EVar "token")))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStdout")) (EVar "limit")) (EVar "deadline")) (EVar "token")))))) (DoLet false false (PVar "later") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 2000)))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is killed only to clean up"))) (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (ELit (LInt 0)))) (EVar "later"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is already collected"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EApp (EApp (EVar "mapErr") (EMethodRef "debug")) (EVar "drained"))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start"))))))))
+(DTest false "a launch into a missing directory names it" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "cwd" (ELit (LString "/medaka-no-such-dir")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"))) (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e"))) (arm (PCon "Ok" PWild) () (ELit (LString "the launch did not fail"))))))))
+(DTest false "a launch carries many arguments, many variables and a long argument" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "script") (ELit (LString "[ $# -eq 301 ] && [ ${#1} -eq 100000 ] && [ \"$V299\" = y ]"))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EBinOp "++" (EListLit (ELit (LString "-c")) (EVar "script") (ELit (LString "sh")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "x")))) (EApp (EApp (EVar "replicate") (ELit (LInt 300))) (ELit (LString "a"))))) (fa "env" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "V")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))) (ELit (LString "y"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 300)) false)))))) (DoLet false false (PVar "result") (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "exited") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoExpr (EMatch (EApp (EVar "dispose") (EVar "p")) (arm (PCon "Ok" PWild) () (EApp (EMethodRef "debug") (EVar "exited"))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "dispose failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "e")))) (ELit (LString "")))))))) (arm (PCon "Ok" PWild) () (ELit (LString "the launch ended without a child"))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "debug") (EVar "e"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "debug") (EAnnot (EApp (EVar "Ok") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "WaitResult"))))) (EVar "result")))))
+(DTypeSig false "drainedText" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "DrainResult")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "drainedText" ((PVar "r")) (ELetGroup ((lgb "text" (clause ((PVar "b")) (EApp (EApp (EApp (EVar "option") (ELit (LString "?"))) (EVar "identity")) (EApp (EVar "decodeUtf8") (EVar "b")))))) (EMatch (EVar "r") (arm (PCon "Ok" (PCon "Drained" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "Drained ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainLimited" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainLimited ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainTimedOut" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainTimedOut ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "DrainCancelled" (PVar "b"))) () (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (ELit (LString "DrainCancelled ")) (EApp (EVar "$core.display") (EApp (EVar "text") (EVar "b")))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))
+(DTest false "a drain reads a stream to its end" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "Drained hello world")))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello; printf ' world'"))) (EVar "None")) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit)))))))
+(DTest false "a drain keeps exactly the limit, and says so only when the child wrote more" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "Drained hello"))) (EApp (EVar "Ok") (ELit (LString "DrainLimited hello"))) (EApp (EVar "Ok") (ELit (LString "DrainLimited "))) (EApp (EVar "Ok") (ELit (LString "Drained "))))) (EListLit (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello"))) (EApp (EVar "Some") (ELit (LInt 5)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello; printf ' world'"))) (EApp (EVar "Some") (ELit (LInt 5)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf hello"))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "true"))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit))))))))
+(DTest false "a drain of more than one read's worth answers every byte" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 200005)))) (EMatch (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "head -c 200005 /dev/zero"))) (EVar "None")) (ELit (LInt 5000))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Drained" (PVar "b"))) () (EApp (EVar "Ok") (EApp (EVar "B.length") (EVar "b")))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EMethodRef "debug") (EVar "other")))))))
+(DTest false "a drain stopped by its deadline or its token answers what it had read" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "DrainTimedOut ab"))) (EApp (EVar "Ok") (ELit (LString "DrainCancelled ab"))))) (EListLit (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf ab; exec sleep 5"))) (EVar "None")) (ELit (LInt 300))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit))))) (EApp (EVar "drainedText") (EApp (EApp (EApp (EApp (EVar "drainShell") (ELit (LString "printf ab; exec sleep 5"))) (EVar "None")) (ELit (LInt 5000))) (ELam ((PVar "token")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 200))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "cancel") (EVar "token"))))))))))))
+(DTest false "draining both streams in tasks of their own collects a child that fills both" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "head -c 200000 /dev/zero; head -c 150000 /dev/zero >&2")))) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped"))))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 10000)))))) (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "collected") (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "opts")) (EVar "deadline")) (EVar "token"))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "run") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStdout")) (EVar "None")) (EVar "deadline")) (EVar "token")))) (ELam ((PVar "outTask")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "drainUntil") (EVar "p")) (EVar "ChildStderr")) (EVar "None")) (EVar "deadline")) (EVar "token")))) (ELam ((PVar "errTask")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EVar "token"))) (ELam ((PVar "ended")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "await") (EVar "outTask"))) (ELam ((PVar "out")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "await") (EVar "errTask"))) (ELam ((PVar "err")) (EApp (EMethodRef "deferPure") (ETuple (EVar "ended") (EVar "out") (EVar "err")))))))))))))) (DoLet false false (PVar "answer") (EApp (EVar "runAsync") (EVar "run"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is already collected"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EMatch (EVar "answer") (arm (PTuple (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" (PCon "Drained" (PVar "out"))) (PCon "Ok" (PCon "Drained" (PVar "err")))) () (EApp (EVar "Ok") (ETuple (EApp (EVar "B.length") (EVar "out")) (EApp (EVar "B.length") (EVar "err"))))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EMethodRef "debug") (EVar "other")))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LInt 200000)) (ELit (LInt 150000))))) (EVar "collected")))))

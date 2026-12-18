@@ -3,7 +3,11 @@
 
 import test.{expectAll, expectEqual}
 import map as M
-import tools.native_doctest.{bindingLines, exampleBlames, probeBindingName}
+import tools.doctest.{Example(..)}
+import tools.native_doctest.{
+  bindingLines, doctestRendered, exampleBlames, probeBindingName
+}
+import tools.probe_backend.{ProbeBackend(..)}
 
 -- A probe of three examples as `probeSource` lays it out: the import, the
 -- target's source, one binding per example, then `main`.
@@ -81,3 +85,15 @@ test "an error outside every example's binding blames no example" = expectAll [
     None
     (map M.entries (exampleBlames owners "/tmp/p/dt_a.mdk" "clang: not found")),
 ]
+
+test "a module that fails as it is initialised is told once, at the first example" =
+  let examples = [Example "f 1" (Some "1") 3, Example "f 2" (Some "2") 6]
+  let panic = "m.mdk:2:4: runtime error [E-PANIC]: boom"
+  expectEqual
+    (Ok [
+      Err
+        "native doctest run ended (probe exit 1) before its first example: a top-level value failed as the module was initialised, so no example ran — \{panic}",
+      Err
+        "not run: the module failed as it was initialised (told at the first example)",
+    ])
+    (doctestRendered NativeProbe "n" examples [Ok [], Ok []] 1 "" "\{panic}\n")

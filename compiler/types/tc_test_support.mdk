@@ -45,7 +45,7 @@ import frontend.ast.{
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
-import types.publish.{tcCode, tcMsg}
+import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
@@ -167,6 +167,16 @@ codesOf m = reverse (map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors))
 export
 messagesOf : ModuleCtx -> List String
 messagesOf m = reverse (map tcMsg (wAll m.mcCells.typeErrors))
+
+-- The diagnostics pushed to [m] so far as a reader sees them, oldest first: the
+-- message, then its help on a line of its own.
+export
+shownOf : ModuleCtx -> List String
+shownOf m = reverse (map shownDiag (wAll m.mcCells.typeErrors))
+
+shownDiag : TcDiag -> String
+shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _) = msg
 
 -- The type of every signature among [ds], in source order.
 export

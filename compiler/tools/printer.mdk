@@ -994,13 +994,15 @@ byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
 
 -- Written raw, the character cannot be seen in source, moves the text around
--- it, or ends the line: a control (C0, DEL, C1), the soft hyphen, the zero
--- width space, a directional mark or control, a line or paragraph separator,
--- the word joiner and the invisible operators, the byte order mark, an
--- interlinear annotation character. The printer writes a literal from its
+-- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
+-- the soft hyphen, the zero width space, a directional mark or control, a line
+-- or paragraph separator, the word joiner and the invisible operators, the
+-- byte order mark, an interlinear annotation character, the object
+-- replacement and replacement characters. The printer writes a literal from its
 -- value, so this decides the spelling whatever the author wrote. The ranges
 -- are tests in the function, not a table: a top-level value of this module is
 -- initialised after the globals of modules that reach the printer.
+export
 hiddenInSource : Int -> Bool
 hiddenInSource n
   | n < 127 = n < 32
@@ -1014,7 +1016,7 @@ hiddenInSource n
       || within 0x2028 0x202E n
       || within 0x2060 0x206F n
       || n == 0xFEFF
-      || within 0xFFF9 0xFFFB n
+      || within 0xFFF9 0xFFFD n
 
 -- Also hidden when it is a char literal's whole content, though it belongs
 -- raw in running text: a space other than U+0020, a joiner (emoji sequences,
@@ -1551,8 +1553,12 @@ printExprRaw _ (EDictApp n) = text n
 printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
 printExprRaw _ (ELam pats body) =
   Cat (sepBy (text " ") (map printPatAtom pats)) (sepBody " =>" body)
-printExprRaw _ (ELet _ isf pat rhs e2) = printELet isf pat rhs e2
-printExprRaw _ (ELetGroup bindings body) = letRecInDoc bindings body
+printExprRaw _ (e@(ELet _ isf pat rhs e2)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => printELet isf pat rhs e2
+printExprRaw _ (e@(ELetGroup bindings body)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => letRecInDoc bindings body
 printExprRaw _ (EIf c t e) = printIf c t e
 printExprRaw _ (EBinOp op l r rf) = printBinOp (EBinOp op l r rf)
 printExprRaw _ (EUnOp op e _) =
@@ -1748,7 +1754,47 @@ stmtPiece st = match stmtSpan st
     (s2, sc2) => Piece s2 sc2 en ec (_ => printDoStmt st)
 
 printBlock : List DoStmt -> Doc
-printBlock stmts = indentBlock (joinHard (pieceDocsHard (map stmtPiece stmts)))
+printBlock stmts = printBlockPieces (map stmtPiece stmts)
+
+printBlockPieces : List Piece -> Doc
+printBlockPieces pieces = indentBlock (joinHard (pieceDocsHard pieces))
+
+-- A `let … in` chain whose innermost body is a block, as the pieces of one
+-- block with each binding a `let` statement: the parser opens a block after
+-- `=` or `=>`, never after `in`, so `let … in` followed by a block on the next
+-- lines does not read back.  Desugar makes this shape from a `where` over a
+-- block body.
+letBlockPieces : Expr -> Option (List Piece)
+letBlockPieces (ELoc _ e) = letBlockPieces e
+letBlockPieces (EBlock stmts) = Some (map stmtPiece stmts)
+letBlockPieces (ELet site isf pat rhs body) =
+  map (stmtPiece (DoLet False isf pat rhs site) :: _) (letBlockPieces body)
+letBlockPieces (ELetGroup binds body) = do
+  heads <- letRecPieces binds
+  rest <- letBlockPieces body
+  pure (heads ++ rest)
+-- Any other node ends the chain on a body that is not a block.
+-- lint-disable-next-line rule-walker-wildcard
+letBlockPieces _ = None
+
+-- One `let rec name args = rhs` statement per binding; a binding of several
+-- clauses has no one-statement spelling, so the group stays `let rec … in`.
+letRecPieces : List LetBind -> Option (List Piece)
+letRecPieces [] = Some []
+letRecPieces ((LetBind name [FunClause pats rhs] _ _) :: rest) =
+  map (letRecPiece name pats rhs :: _) (letRecPieces rest)
+letRecPieces _ = None
+
+letRecPiece : String -> List Pat -> Expr -> Piece
+letRecPiece name pats rhs = match exprSpan rhs
+  (s, sc, en, ec) => Piece s sc en ec (_ =>
+    Cat
+      (text "let rec ")
+      (Cat
+        (text name)
+        (Cat
+          (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))
+          (sepBody " =" rhs))))
 
 printDoStmt : DoStmt -> Doc
 printDoStmt (DoBind pat e) =
@@ -1858,12 +1904,22 @@ annotSuffixDoc ty = Cat (text " : ") (printType ty)
 
 letInDoc : Doc -> Expr -> Expr -> Doc
 letInDoc headD rhs e2 =
-  let rhsD = noClaimDoc (_ => printExprBody rhs)
+  let rhsD = closedBeforeIn rhs (noClaimDoc (_ => printExprBody rhs))
   let bodyD = soloDoc e2 (_ => printExprBody e2)
   group
     (Cat
       headD
       (Cat (text " = ") (Cat rhsD (Cat (text " in") (nest (Cat Line bodyD))))))
+
+-- The right side of `let … = rhs in`, bracketed when it breaks over lines and
+-- its last line sits inside a block it opens (`endsInLayoutBlock`): `in` on
+-- that line would join the block's last arm or statement.
+closedBeforeIn : Expr -> Doc -> Doc
+closedBeforeIn rhs rhsD =
+  if docHasHardline rhsD && endsInLayoutBlock rhs then
+    Cat (text "(") (Cat rhsD (text ")"))
+  else
+    rhsD
 
 unwrapLams : List Pat -> Expr -> (List Pat, Expr)
 unwrapLams acc (ELoc _ e) = unwrapLams acc e
@@ -1894,7 +1950,9 @@ letRecInDocWith final xs0 body = go xs0
                 (text name)
                 (concatD (map (p => Cat (text " ") (printPatAtom p)) pats)))
           let rhsD =
-            withBound (spanStart (exprSpan body)) (_ => printExprBody rhs)
+            closedBeforeIn
+              rhs
+              (withBound (spanStart (exprSpan body)) (_ => printExprBody rhs))
           group
             (Cat
               headD
@@ -3072,6 +3130,14 @@ exprToString e = render (printExpr precTop e)
 export
 exprToLexableString : Expr -> String
 exprToLexableString e = spellGenerated (exprToString e)
+
+-- The right-hand side of a top-level definition, ` = body` with its `where`
+-- block, for text the lexer reads again.  The bindings of a `where` see each
+-- other and may bind values, which nested `let rec … in` cannot say, so a body
+-- that carries one is printed as a definition's, not as an expression.
+export
+defRhsToLexableString : Expr -> String
+defRhsToLexableString e = spellGenerated (render (printDefRhs e))
 
 spellGenerated : String -> String
 spellGenerated text =

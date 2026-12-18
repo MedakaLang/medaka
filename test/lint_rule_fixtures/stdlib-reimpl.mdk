@@ -15,6 +15,18 @@ export
 sortL : Ord a => List a -> List a
 sortL xs = sort xs
 
+-- NEGATIVE fixtures: a body that calls the matched stdlib function as one
+-- part of a larger computation builds on it.  `errorLines` keeps some of the
+-- lines `lines` gives, and `linesOf` answers no lines for a blank text; the
+-- second reaches `lines` through a module alias.
+import string as S
+
+errorLines : String -> List String
+errorLines text = filter (l => S.trim l /= "") (S.lines text)
+
+linesOf : String -> List String
+linesOf text = if S.trim text == "" then [] else S.lines (S.trim text)
+
 -- POSITIVE fixture for rule-stdlib-reimpl's delegation exemption (#2620): an
 -- argument REORDER is not a delegation — it is the `listContains`/`elemInt`
 -- flipped-twin class (#2312) — so the rule must keep firing even though the
@@ -135,19 +147,19 @@ countOf s = stringLength s
 import grapheme as G
 graphemeCount : String -> Int
 -- expect-next-line rule-stdlib-reimpl
-graphemeCount s = G.count s + 0
+graphemeCount s = stringLength s
 
 countGraphemes : String -> Int
 -- expect-next-line rule-stdlib-reimpl
-countGraphemes s = G.count s + 0
+countGraphemes s = stringLength s
 
 splitGraphemes : String -> List String
 -- expect-next-line rule-stdlib-reimpl
-splitGraphemes s = G.split s ++ []
+splitGraphemes s = [s]
 
 graphemeSplit : String -> List String
 -- expect-next-line rule-stdlib-reimpl
-graphemeSplit s = G.split s ++ []
+graphemeSplit s = [s]
 
 -- Another module's split remains a candidate under its usual naming rules.
 splitParts : String -> String -> List String
@@ -177,3 +189,16 @@ unescape s = s
 
 trimmed : String -> String
 trimmed s = s
+
+-- An export of a domain module matches only a function that names its domain:
+-- a JSON string escape shares `regex.escape`'s `String -> String` and does
+-- other work, and the stem of a word is not `path.stem`.
+escapeString : String -> String
+escapeString s = s ++ ""
+
+stemWord : String -> String
+stemWord s = s ++ ""
+
+regexEscape : String -> String
+-- expect-next-line rule-stdlib-reimpl
+regexEscape s = s ++ ""

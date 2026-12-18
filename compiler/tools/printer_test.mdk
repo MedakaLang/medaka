@@ -5,11 +5,20 @@
 -- Then the layout of a declaration's `where`: whose comments are whose, and
 -- where the body goes.
 
+import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
-import string.{join}
-import test.{Expectation, expectEach, expectEqual}
+import frontend.parser.{parse, parseWithPositionsOpt}
+import string.{contains, join}
+import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
-import tools.printer.{escStringLit, escapeByteLit, escapeCharLit, hiddenAlone}
+import tools.printer.{
+  escStringLit,
+  escapeByteLit,
+  escapeCharLit,
+  defRhsToLexableString,
+  exprToLexableString,
+  hiddenAlone,
+}
 
 -- The one-character string of a code point.
 one : Int -> String
@@ -57,6 +66,10 @@ test "a string literal escapes what cannot be seen and keeps running text" = exp
     (
       "byte order mark",
       expectEqual "\"\\u{feff}\"" (escStringLit (one 0xFEFF)),
+    ),
+    (
+      "replacement character",
+      expectEqual "\"h\\u{fffd}i\"" (escStringLit "h\{one 0xFFFD}i"),
     ),
     ("joiner", expectEqual "\"\{couple}\"" (escStringLit couple)),
     (
@@ -136,6 +149,29 @@ test "the formatter writes a hidden character of a literal as its escape" = expe
     (
       "joiner in a string",
       expectEqual "x = \"\{couple}\"\n" (formatSource "x = \"\{couple}\"\n"),
+    ),
+  ]
+
+test "the formatter keeps a string literal's escapes as the author spelled them" = expectEach
+  [
+    (
+      "a no-break space, a combining accent, a plain letter",
+      expectEqual
+        "main = println [\"a\\u{a0}b\", \"cafe\\u{301}\", \"\\u{78}\"]\n"
+        (formatSource
+          "main =   println [\"a\\u{a0}b\",\"cafe\\u{301}\",\"\\u{78}\"]\n"),
+    ),
+    (
+      "interpolated",
+      expectEqual
+        "f x = \"\\u{1f600} \\{x}\"\n"
+        (formatSource "f x =  \"\\u{1f600} \\{x}\"\n"),
+    ),
+    (
+      "beside a hidden character written raw, which is escaped",
+      expectEqual
+        "x = \"a\\u{200b}\u{a0}\"\n"
+        (formatSource "x = \"a\{one 0x200B}\\u{a0}\"\n"),
     ),
   ]
 
@@ -351,3 +387,98 @@ test "a scrutinee that hugs a list reaches its layout in one run" = expectEach [
     "      Ok _ => 2",
   ],
 ]
+
+-- A `where` under a `prop` reaches the probe as an expression, `let rec … in`,
+-- and the probe spells it after `name params = `. A `match` on the right of
+-- `=` keeps `in` off its last arm.
+propBodyText : String -> String
+propBodyText src = match parse src
+  [DProp _ _ _ body] => exprToLexableString body
+  _ => panic "propBodyText: expected one prop"
+
+-- The probe spells a prop as a definition: a head and the body's right-hand
+-- side, its `where` block included.
+propDefText : String -> String
+propDefText src = match parse src
+  [DProp _ _ _ body] => "g x" ++ defRhsToLexableString body
+  _ => panic "propDefText: expected one prop"
+
+test "a where of several bindings, or of a value, stays a where in the probe" =
+  let forward =
+    propDefText
+      (join "\n" [
+        "prop \"p\" (x : Int) = first x == x",
+        "  where",
+        "    first y = second y",
+        "    second y = y",
+        "",
+      ])
+  let value =
+    propDefText
+      (join "\n" [
+        "prop \"p\" (x : Int) =",
+        "  let n = length tree",
+        "  n >= 0",
+        "  where",
+        "    tree = [x]",
+        "",
+      ])
+  expectEach [
+    ("the group keeps its where", expectTrue (contains "\n  where\n" forward)),
+    ("the group takes no let rec", expectFalse (contains "let rec" forward)),
+    (
+      "the forward reference parses",
+      expectTrue (isSome (parseWithPositionsOpt "\{forward}\n")),
+    ),
+    ("the value takes no let rec", expectFalse (contains "let rec" value)),
+    (
+      "the value binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "\{value}\n")),
+    ),
+  ]
+
+-- A `where` over a block body: after `in` a block does not open, so the binding
+-- becomes the block's first statement.
+test "a let rec over a block body reads back as one block" =
+  let printed =
+    propBodyText
+      (join "\n" [
+        "prop \"p\" (xs : List Int) =",
+        "  let ys = map (x => Some x) xs",
+        "  length (keep ys) == length xs",
+        "  where",
+        "    keep zs = flatMap (o => match o",
+        "      Some x => [x]",
+        "      None => []) zs",
+        "",
+      ])
+  expectEach [
+    (
+      "the binding leads the block",
+      expectTrue (contains "\n  let rec keep zs =" printed),
+    ),
+    ("no `in` is left", expectFalse (contains " in\n" printed)),
+    (
+      "the probe binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "g xs = \{printed}\n")),
+    ),
+  ]
+
+test "a let rec whose right side ends in a match reads back" =
+  let printed =
+    propBodyText
+      (join "\n" [
+        "prop \"p\" (x : Int) = ok x",
+        "  where",
+        "    ok y = match y",
+        "      0 => True",
+        "      _ => False",
+        "",
+      ])
+  expectEach [
+    ("the match is bracketed", expectTrue (contains "= (match y" printed)),
+    (
+      "the probe binding parses",
+      expectTrue (isSome (parseWithPositionsOpt "g x = \{printed}\n")),
+    ),
+  ]

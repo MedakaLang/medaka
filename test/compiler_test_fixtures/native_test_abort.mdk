@@ -1,7 +1,7 @@
--- #2588: the native arm's ABORT RULE.  The probe binary dies inside test 2 of
--- 4, so tests 2, 3 and 4 have no complete output.  They must be reported
--- `Errored` naming the abort — never dropped, never counted as passing.  Test 1
--- already printed its result and is still judged normally.
+-- #2588: the native arm's ABORT RULE.  The probe dies inside test 2 of 4, so
+-- test 2 is reported `Errored` naming the abort — never dropped, never counted
+-- as passing.  Test 1 is judged normally, and tests 3 and 4 run in a second run
+-- of the same probe that starts after test 2.
 --
 -- The `panic` sits INSIDE the test body rather than in a top-level binding: the
 -- native backend forces a top-level nullary binding before `main` runs, which

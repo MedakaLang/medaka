@@ -67,6 +67,11 @@ test "`export public` is told which word comes first" =
     "`public` goes before `export`: write `public export data`"
     (parseMsg "export public data T = A\n")
 
+test "definitions at the column of `where` are told to go deeper" =
+  expectEqual
+    "unexpected line break after `where`: the definitions of a `where` go on the lines after it, indented deeper than the `where`"
+    (parseMsg "total xs = go xs\n  where\n  go ys = ys\n")
+
 -- Reverting to eager rendering leaves these equal; they pin the TEXT, which
 -- must not move when rendering is deferred.
 test "expect failure text: layout tokens" =
@@ -1616,3 +1621,14 @@ test "a real pattern in a lambda, do bind or guard bind still parses" =
         ),
         ("nested set-literal pun", "f = (B { k }) => k\n"),
       ])
+
+test "a signature whose colon begins the next line says where the colon goes" =
+  expectEqual
+    [
+      "unexpected `:`; expected the end of the block; a line cannot start with `:`, so put it at the end of the previous line, as in `double :` then the indented type",
+      "expected a type",
+    ]
+    [
+      parseMsg "double\n  : Int -> Int\ndouble x = x * 2\n",
+      parseMsg "main = 1 : 2\n",
+    ]

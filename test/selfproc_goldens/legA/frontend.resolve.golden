@@ -28,6 +28,7 @@ ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
+backticked : String -> String
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
 bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String
@@ -153,6 +154,7 @@ firstDeclaringIface : String -> List (String, List String) -> Option String
 firstExprLoc : Expr -> Option Loc
 firstLocList : List Expr -> Option Loc
 firstLocOrExpr : Option Loc -> Expr -> Option Loc
+firstOwnDecl : String -> List Decl -> Option OwnDecl
 firstStmtLoc : List DoStmt -> Option Loc
 foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
@@ -186,7 +188,7 @@ importChoices : String -> List String -> String
 importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
-importOwnNameErrors : NameScope -> List ResError
+importOwnNameErrors : List Decl -> NameScope -> List ResError
 importedCtorDecls : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> List Decl -> List Decl
 importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
 importedCtorDeclsStep : Option ModuleExports -> ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
@@ -272,6 +274,8 @@ originName : (String, String, List String) -> String
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
 ownClasses : TrustClass -> TrustClasses
+ownDeclOf : String -> Decl -> Option OwnDecl
+ownDeclText : Option OwnDecl -> String
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
@@ -320,9 +324,11 @@ renderBinderSet : List String -> String
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
+resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
 resErrorSexp : ResError -> String
+resSuggestionAdvice : ResError -> String -> String -> String
 reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
@@ -371,6 +377,7 @@ scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
 sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
+spannedLine : Loc -> Option Int
 splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
@@ -481,6 +488,7 @@ useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
 valueBinderNames : Decl -> List String
+variantName : Variant -> String
 whenL : Bool -> List a -> List a
 withResErrorLoc : Loc -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError

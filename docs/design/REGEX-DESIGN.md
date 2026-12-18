@@ -203,9 +203,13 @@ Notes:
   hold a `String`. The VM therefore runs over an integer code sequence with
   a `(start, end)` window, and `String` is one front door over it (`toChars`
   then `charCode`). A byte front door (`isFullMatchBytes : Regex -> Array
-  Int -> Int -> Int -> Bool`, and a `findBytes` peer) treats each byte as a
-  code 0..255, which is exactly right for the ASCII grammars those sites
-  validate (RFC 7230 tokens, DNS labels, DIDs). One engine, two front
+  Int -> Int -> Int -> Bool`, and a `findBytes` peer) first treated each
+  byte as a code 0..255, which is exactly right for the ASCII grammars those
+  sites validate (RFC 7230 tokens, DNS labels, DIDs). It now reads the bytes
+  as UTF-8, as Go's `regexp` and Rust's `regex::bytes` do, so a non-ASCII
+  literal matches its encoding; bytes that are not valid UTF-8 read as one
+  U+FFFD per maximal invalid subpart, as `string.fromUtf8` decodes them, and
+  the ASCII grammars are unaffected. One engine, two front
   doors, not two engines. Whether the byte door ships in v1 or v2 is the
   implementer's call after measuring `http.mdk`; the VM shape must allow it
   from the start.

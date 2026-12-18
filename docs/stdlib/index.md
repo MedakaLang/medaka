@@ -16,6 +16,7 @@ A command-line argument parser.
 - [`valueList`](args.md#valuelist): `List String -> String -> String -> FlagSpec`
 - [`oneOf`](args.md#oneof): `List String -> List String -> String -> FlagSpec`
 - [`intValue`](args.md#intvalue): `List String -> String -> String -> FlagSpec`
+- [`floatValue`](args.md#floatvalue): `List String -> String -> String -> FlagSpec`
 - [`internal`](args.md#internal): `FlagSpec -> FlagSpec`
 - [`spec`](args.md#spec): `String -> List FlagSpec -> ArgSpec`
 - [`script`](args.md#script): `String -> List FlagSpec -> ArgSpec`
@@ -501,6 +502,7 @@ Scoped binary file access with explicit read and write failures.
 - [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
 - [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
+- [`readBytes`](file.md#readbytes): `(path : String) -> <FileRead path> Result FileError Bytes`
 
 ## [`file_mode`](file_mode.md)
 
@@ -527,6 +529,7 @@ Filesystem helpers built on the host file primitives.
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result String Unit`
+- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
 - [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
@@ -534,6 +537,8 @@ Filesystem helpers built on the host file primitives.
 - [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
 - [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
 - [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> Bool) -> String -> <FileRead> (List String, List String)`
+- [`WalkProblem`](fs.md#walkproblem): `data WalkProblem`
+- [`walkTree`](fs.md#walktree): `(String -> Bool) -> String -> <FileRead> (List (String, FileKind), List WalkProblem)`
 - [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
 - [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`
@@ -1079,12 +1084,14 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`GroupChoice`](process.md#groupchoice): `data GroupChoice`
 - [`ProcessSignal`](process.md#processsignal): `data ProcessSignal`
 - [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions`
+- [`spawnOptions`](process.md#spawnoptions-1): `SpawnOptions`
 - [`ProcessOperation`](process.md#processoperation): `data ProcessOperation`
 - [`ProcessError`](process.md#processerror): `data ProcessError`
 - [`OutputStream`](process.md#outputstream): `data OutputStream`
 - [`ExitStatus`](process.md#exitstatus): `data ExitStatus`
 - [`StartError`](process.md#starterror): `data StartError ticket`
 - [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process`
+- [`launchPaths`](process.md#launchpaths): `String -> SpawnOptions -> ProcessError -> ProcessError`
 - [`submit`](process.md#submit): `(program : String) -> SpawnOptions -> <Exec program> Result ProcessError (LaunchTicket program)`
 - [`start`](process.md#start): `(program : String) -> SpawnOptions -> <Exec program> Result (StartError (LaunchTicket program)) (Process program)`
 - [`retryStart`](process.md#retrystart): `LaunchTicket p -> <Exec p> Result (StartError (LaunchTicket p)) (Process p)`
@@ -1099,6 +1106,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`tryWrite`](process.md#trywrite): `Process p -> Bytes -> Int -> Int -> <Exec p> Result ProcessError (Option Int)`
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
 - [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
+- [`pid`](process.md#pid): `Process p -> <Exec p> Result ProcessError Int`
 - [`RunOptions`](process.md#runoptions): `data RunOptions`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
@@ -1116,6 +1124,7 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`Deadline`](process_async.md#deadline): `data Deadline (e : Effect)  -- abstract: the constructors are not exported`
 - [`CancelToken`](process_async.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
 - [`ReadResult`](process_async.md#readresult): `data ReadResult`
+- [`DrainResult`](process_async.md#drainresult): `data DrainResult`
 - [`WriteResult`](process_async.md#writeresult): `data WriteResult`
 - [`WaitResult`](process_async.md#waitresult): `data WaitResult`
 - [`newCancelToken`](process_async.md#newcanceltoken): `Unit -> CancelToken`
@@ -1126,6 +1135,7 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`deadlineWait`](process_async.md#deadlinewait): `Deadline e -> Wait e`
 - [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
 - [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
+- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
 - [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
 - [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
 - [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
@@ -1168,6 +1178,8 @@ Regular expressions, matched in linear time.
 - [`findAll`](regex.md#findall): `Regex -> String -> List Match`
 - [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Regex -> Bytes -> Int -> Int -> Bool`
 - [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
+- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Regex -> Bytes -> Int -> Int -> Option Match`
+- [`findAllBytes`](regex.md#findallbytes): `Regex -> Bytes -> Int -> Int -> List Match`
 - [`replace`](regex.md#replace): `Regex -> String -> String -> String`
 - [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`
@@ -1185,6 +1197,7 @@ The host primitives.
 - [`readLine`](runtime.md#readline): `Unit -> <Stdin> String`
 - [`readLineOpt`](runtime.md#readlineopt): `Unit -> <Stdin> Option String`
 - [`readAll`](runtime.md#readall): `Unit -> <Stdin> String`
+- [`readAllBytes`](runtime.md#readallbytes): `Unit -> <Stdin> Array Int`
 - [`readExactly`](runtime.md#readexactly): `Int -> <Stdin> Option String`
 - [`Ref`](runtime.md#ref): `a -> Ref a`
 - [`readFile`](runtime.md#readfile): `(path : String) -> <FileRead path> Result String String`
@@ -1362,6 +1375,7 @@ The host primitives.
 - [`processTryReadRaw`](runtime.md#processtryreadraw): `Process p -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option ByteBlock)`
 - [`processTryWriteRaw`](runtime.md#processtrywriteraw): `Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option Int)`
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw): `Process p -> Int -> <Exec p> Result (Int, Int, String) Int`
+- [`processPidRaw`](runtime.md#processpidraw): `Process p -> <Exec p> Result (Int, Int, String) Int`
 - [`StdioToken`](runtime.md#stdiotoken): `extern data StdioToken`
 - [`stdioOpenRaw`](runtime.md#stdioopenraw): `Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken`
 - [`stdioTryReadRaw`](runtime.md#stdiotryreadraw): `StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)`

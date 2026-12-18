@@ -1,8 +1,8 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `Monad`; did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)
+error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `Monad`
   |
 1 | f : Monad -> Int
   |     ^
-  help: did you mean `Thenable`?
+  help: did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)

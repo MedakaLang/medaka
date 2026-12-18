@@ -2323,17 +2323,15 @@ reportNumOrNoImpl mctx iface args loc
     numlitMismatchPush mctx args loc
   | otherwise = pushNoImplError mctx iface loc args
 
+-- The literals of one join share one cause, and the same text folds to one
+-- report; a literal in no join is its own cause, reported at its own site.
 numlitMismatchPush : ModuleCtx -> List Mono -> Option Loc -> Unit
 numlitMismatchPush mctx args loc =
   let hint = numlitMismatchHint mctx loc args
   let msg = numlitMismatchMsg mctx loc args
-  pushTypeErrorHelpFixAt
-    mctx
-    TTypeMismatch
-    loc
-    (if hint == "" then msg else "\{msg}; \{hint}")
-    hint
-    None
+  match numlitCtxKind mctx loc
+    None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
+    Some _ => pushTypeErrorHelpFixAt mctx TTypeMismatch loc msg hint None
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.
@@ -2354,7 +2352,7 @@ numlitMismatchMsg mctx loc args = match numlitCtxKind mctx loc
   Some JoinCons => "`::` head is Int but the list holds \{ppMonosShared args}"
   _ => "type mismatch: Int literal vs \{ppMonosShared args}"
 
--- Hint appended to `numlitMismatchMsg`.  Only the else-less `if` has a remedy
+-- Help for `numlitMismatchMsg`.  Only the else-less `if` has a remedy
 -- the message itself does not already state; the if/list/cons joins name both
 -- types, so a "make them the same" hint would only repeat the fault.
 numlitMismatchHint : ModuleCtx -> Option Loc -> List Mono -> String

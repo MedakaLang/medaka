@@ -1,1 +1,1 @@
-warning: non-exhaustive match on `Bool`: missing `False`; add a `False => ...` arm or a `_` wildcard
+warning: non-exhaustive match on `Bool`: missing `False`

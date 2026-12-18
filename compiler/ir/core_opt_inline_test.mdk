@@ -22,7 +22,6 @@ import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
   InlineReach(..),
-  coreOtherwise,
   coreSize,
   inheritCalls,
   fallsThrough,
@@ -32,7 +31,7 @@ import ir.core_opt_inline.{
   settledByLiterals,
   skipOtherwise,
 }
-import ir.core_opt_simplify.{SimplifyFacts(..), simplifyProgram}
+import ir.core_opt_simplify.{SimplifyFacts(..), coreOtherwise, simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -419,17 +418,25 @@ test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
     ]),
 ]
 
--- Without the otherwise arm decided, the settled body still reaches the
--- sentinel, which at a call site would resume the caller's next clause.
+-- A last guard the literals fail leaves the settled body reaching the
+-- sentinel, which at a call site would resume the caller's next clause.  The
+-- trial settles an otherwise arm itself, so that body does not.
 test "a body that can still fall through is not inlined" = expectAll [
-  expectTrue (fallsThrough intFacts omEmpty (shiftWith shiftBody) amountThree),
-  expectFalse
-    (fallsThrough
-      intFacts
-      omEmpty
-      (shiftWith (skipOtherwise shiftBody))
-      amountThree),
+  expectTrue
+    (fallsThrough intFacts omEmpty (shiftWith boundedBody) amountThree),
+  expectFalse (fallsThrough intFacts omEmpty (shiftWith shiftBody) amountThree),
 ]
+
+-- `shiftBody` with its last guard `k > 9` in place of `otherwise`.
+boundedBody : CExpr
+boundedBody =
+  CIf
+    (CBinPrim "<" (CVar "k" AGlobal) (CLit (LInt 0)) "Int" noDeclLoc)
+    (mkApp (CVar "panic" AGlobal) [CLit (LString "negative shift")])
+    (CIf
+      (CBinPrim ">" (CVar "k" AGlobal) (CLit (LInt 9)) "Int" noDeclLoc)
+      (mkApp (CVar "kern" AGlobal) [CVar "x" AGlobal, CVar "k" AGlobal])
+      (mkApp (CVar fallthroughName AGlobal) [CLit LUnit]))
 
 -- `h 3` fails `h`'s only guard; inlined, the sentinel would resume `g`'s second
 -- clause and answer 42 instead of failing.

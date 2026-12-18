@@ -7,8 +7,8 @@ borrowedEffectCells : ModuleCtx -> Mono -> Map Int (Ref Effvar) -> Map Int (Ref 
 checkArgEffVarCoverage : ModuleCtx -> Option String -> List (String, List Kind) -> String -> Ty -> Unit
 checkArgEffVars : ModuleCtx -> Option String -> String -> Ty -> List (String, List Atom) -> List (String, List Atom) -> List String -> Unit
 checkEffVarAtoms : ModuleCtx -> String -> List (String, List Atom) -> List (String, Ref Effvar) -> Option Loc -> Unit
-checkEffectEscape : DynCtx -> List (String, Ty) -> String -> List Atom -> Unit
-checkEffectEscapeIn : ModuleCtx -> GroupCtx -> List (String, Ty) -> String -> List Atom -> Unit
+checkEffectEscape : DynCtx -> List (String, Ty) -> String -> List Atom -> EffRow -> Unit
+checkEffectEscapeIn : ModuleCtx -> GroupCtx -> List (String, Ty) -> String -> List Atom -> EffRow -> Unit
 checkIfaceMethodEffs : ModuleCtx -> String -> List (String, List Kind) -> List IfaceMethod -> Unit
 checkImplEffVarRigidity : ModuleCtx -> String -> List (String, List Kind) -> Ty -> List (String, Ref Effvar) -> Bool -> List String -> Option Loc -> Unit
 checkIndexOnlyEffVarsOpen : ModuleCtx -> String -> Option Loc -> List String -> Unit
@@ -65,6 +65,7 @@ notePerformSite : TcEnv -> EffRow -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
 pairRowCells : Mono -> Mono -> List (Int, Int)
 pairRows : EffRow -> EffRow -> List (Int, Int)
+passedRow : ModuleCtx -> Ty -> Option String
 performSiteIn : Option (Ref (List (Ref Effvar, Option Loc))) -> Mono -> Option Loc
 recordEffectBody : ModuleCtx -> EffRow -> EffRow -> Unit
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
@@ -77,6 +78,6 @@ reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure Obligation
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
-signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom)
+signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom, Option String)
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String

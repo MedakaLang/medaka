@@ -6,13 +6,13 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
 `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
 `canonicalizePath`, and for links, permission bits and file times
-`isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
-and `setModifiedTime`. This module adds a `FileStat` record over
+`isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
+`setFileMode` and `setModifiedTime`. This module adds a `FileStat` record over
 `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
 the composed operations `copyFile`, `editFile`,
-`replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
+`replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
 `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
-`glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+`walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
@@ -22,8 +22,11 @@ helpers for tests that walk a directory of fixtures: `fixtureFiles`
 Every operation returns `Result String a`, with the host's error message
 in `Err`. A message may open with an error token, `E` and then upper-case
 letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
-`walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
+reads it. An operation on a path names it in its message, and the token
+stays first: `"ENOENT: <path>: No such file or directory"`. That holds for
+the primitives (`readFile`, `listDir`, `rename`, …) as for the operations
+built on them. A failed `rename` names its first path, and a failed
+`copyFile` the source until it has been read and the destination after.
 
 A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
 judged or any file is touched, and `fileExists` answers `False`.
@@ -124,7 +127,7 @@ Ok Directory
 > entryKind "stdlib/fs.mdk"
 Ok RegularFile
 > entryKind "stdlib/no-such-entry-doctest"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-entry-doctest: No such file or directory"
 ```
 
 ## Programs
@@ -273,9 +276,32 @@ it later lists must remove that residue itself. The directory holding
 `staged` is not flushed, and neither is the entry of `target`'s
 directory in its own parent; `mkdirAllDurably` covers that.
 
+When `target` is a symbolic link, the rename replaces the link with a
+regular file and the file it named is left as it was. To rewrite that
+file instead, pass `canonicalizePath target` as `target`.
+
 ```medaka
 > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
+```
+
+### `replaceDurablyBytes`
+
+```
+replaceDurablyBytes : String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit
+replaceDurablyBytes staged target content
+```
+
+Replaces `target` with the bytes `content`, `0` to `255` each, as
+`replaceDurably` replaces it with a string: a crash leaves either the old
+file or the new one, the new file has the permission bits `target` already
+has or `0600` when it is new, `staged` must be on the same filesystem as
+`target`, and a `target` that is a symbolic link is replaced, not written
+through.
+
+```medaka
+> replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
+Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
 ```
 
 ### `mkdirAll`
@@ -291,7 +317,8 @@ A directory that already exists, or a link to one, is not an error. A
 path that holds anything else (a regular file, a dangling link, a link to
 a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
 reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
-below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`.
+below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. The
+`Err` names `path`, as `"<TOKEN>: <path>: <message>"`.
 
 ### `mkdirAllDurably`
 
@@ -314,9 +341,9 @@ flush, so a crash after that can still lose it.
 
 ```medaka
 > mkdirAllDurably "/dev/null"
-Err "EEXIST: File exists"
+Err "EEXIST: /dev/null: File exists"
 > mkdirAllDurably "/dev/null/sub"
-Err "ENOTDIR: Not a directory"
+Err "ENOTDIR: /dev/null/sub: Not a directory"
 ```
 
 ### `walkDir`
@@ -350,10 +377,14 @@ does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
 the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token. A dangling link
-is such an entry, so a tree an editor works in (whose lock files are
-dangling links) needs `walkFilesLenient`, which goes on past an entry it
-cannot read and does not enter a link to a directory;
+`"<path>: <message>"` when the host text has no token.
+
+A working tree can hold two kinds of entry that cannot be examined. A
+dangling link is one, which an editor leaves as a lock file. An entry whose name
+is not UTF-8 is the other: no `String` path names it, and its `Err` is
+`EILSEQ`, naming it as `listDir` spells it. A tree that may hold either
+needs `walkFilesLenient`, which goes on past an entry it cannot read and
+does not enter a link to a directory;
 `walkFilesLenientSkipping` also skips directories.
 
 ```medaka
@@ -395,7 +426,8 @@ in the same order. A message has the shape of a `walkFiles` `Err`,
 `"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
 directory that cannot be read, an entry that cannot be examined and a
 symbolic link whose target cannot be examined (a dangling link) are each
-reported, and the walk goes on. A symbolic link to a file is listed as a
+reported, and the walk goes on; so is an entry whose name is not UTF-8,
+as `EILSEQ`. A symbolic link to a file is listed as a
 file. A symbolic link to a directory is neither listed nor entered, so a
 link that points at its own parent cannot trap the walk. A `root` that
 cannot be read gives no files and one message.
@@ -420,6 +452,56 @@ directory adds no files and no messages.
 ```medaka
 > walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
 ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+```
+
+### `WalkProblem`
+
+```
+data WalkProblem
+  = WalkProblem { path : String, code : String, detail : String }
+```
+
+One thing a `walkTree` could not read: the path, the host's error token
+and the host's message.
+
+`path` is the path as the walk joined it onto the root. `code` is the token
+`errCode` reads, or `""` when the host gave none. `detail` is the host's
+text with neither the token nor the path.
+
+Instances: `Eq`, `Debug`
+
+### `walkTree`
+
+```
+walkTree : (String -> Bool) -> String -> <FileRead> (List (String, FileKind), List WalkProblem)
+walkTree keep root
+```
+
+Every entry under `root` with its `FileKind`, and a `WalkProblem` for each
+part of the tree that could not be read.
+
+The entries come in the order `walkFilesLenient` lists files: sorted as
+`walkFiles` sorts, a directory ahead of its contents, each path joined onto
+`root`. `root` itself is not listed. A kind is judged as `entryKind` judges
+it, without following a link. A directory is listed and then entered. A
+symbolic link is listed and never followed, whatever it points at, so a
+dangling link is a listed `SymbolicLink`, not a problem, and a link to its
+own parent cannot trap the walk.
+
+`keep` sees each entry's joined path before the entry is examined, and
+`root` is never tested. An entry that `keep` refuses is not listed, not
+examined and not entered, and it adds no problem.
+
+A problem is an entry that could not be examined, a directory that could
+not be read, or a `root` that cannot be read, which gives no entries and one
+problem. An entry whose name is not UTF-8 is `EILSEQ`. The problems are in
+walk order.
+
+```medaka
+> fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
+[]
+> map (p => (p.path, p.code)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
+[("stdlib/no-such-walk-doctest-dir", "ENOENT")]
 ```
 
 ### `removeTree`
@@ -551,7 +633,7 @@ joined with a file's name.
 
 ```medaka
 > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 ```
 
 ### `fixtureDirs`
@@ -570,7 +652,7 @@ Every result is a path under `root`.
 
 ```medaka
 > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
 Ok True
 ```

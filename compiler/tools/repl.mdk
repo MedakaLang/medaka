@@ -34,13 +34,13 @@ import frontend.parser.{
 import frontend.desugar.{desugar}
 import frontend.resolve.{
   ResolveWalk(..), TrustClass(..), ownClasses, openWalk, resolveFile,
-  resolvedErrors, ppResError
+  resolvedErrors
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
+import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{loadErrorText}
+import driver.diagnostics.{loadErrorText, resDiagText, tcDiagText}
 import driver.loader.{
   EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
 }
@@ -229,7 +229,7 @@ runPipeline combined =
       combined
   let resErrs = resolvedErrors resolved
   match resErrs
-    e :: _ => (map ppResError resErrs, [], [])
+    e :: _ => (map resDiagText resErrs, [], [])
     [] =>
       -- One drive yields the diagnostics, the entry's own schemes and the
       -- elaborated trees.  The prelude stays whole: a session definition
@@ -246,7 +246,7 @@ runPipeline combined =
       let diagsE = elab.erPerModule
       let tcErrs = flatMap (d => fst (snd d)) diagsE
       match tcErrs
-        e :: _ => (map tcMsg tcErrs, [], [])
+        e :: _ => (map tcDiagText tcErrs, [], [])
         [] =>
           let (coreM, modulesM) = mangleCtorCollisionsPair [] (coreE, modulesE)
           let facts = factsOfElab elab

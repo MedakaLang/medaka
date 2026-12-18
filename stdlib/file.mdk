@@ -521,3 +521,24 @@ sameBlocks ra rb = go empty empty
 -- The bytes held over from the last round, or else the next block of the file.
 nextBlock : Reader p -> Bytes -> <FileRead p> Result FileError Bytes
 nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
+
+{- | The whole file at `path` as bytes, links followed.
+
+   The file is opened, read to its end and closed, on every path. A missing
+   path is an `Err` of kind `NotFound`, and a directory one of kind
+   `WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
+   or one too large to hold, is what `withReader` and `read` are for. -}
+export
+readBytes : (path : String) -> <FileRead path> Result FileError Bytes
+readBytes path = withReader path (reader => readToEnd reader [])
+
+-- The rest of the reader's file, appended to the blocks already read (held
+-- newest first).
+readToEnd : Reader p -> List Bytes -> <FileRead p> Result FileError Bytes
+readToEnd reader blocks = match read reader 65536
+  Err e => Err e
+  Ok block =>
+    if B.length block == 0 then
+      Ok (B.concat (reverse blocks))
+    else
+      readToEnd reader (block :: blocks)

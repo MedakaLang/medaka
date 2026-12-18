@@ -1195,6 +1195,7 @@ sourceRoots source str clos keys js acc =
         (UseCharFromCode, "charFromCodeRuntimeLines"),
         (UseCharClass, "charClassRuntimeLines"),
         (UseEPut, "stderrRuntimeLines"),
+        (UseStdinBytes, "ioReadAllBytesLines"),
       ]
   let acc =
     if hasUse source UseStrLeaf && hasUse source UseList then
@@ -1912,6 +1913,7 @@ helperOrder = [
   "ioGetEnvLines",
   "ioReadLineLines",
   "ioReadAllLines",
+  "ioReadAllBytesLines",
   "ioReadExactlyLines",
   "ioExecutablePathLines",
   "jsffiArrayLines",
@@ -2258,6 +2260,10 @@ helperManifestWith _ _ _ "ioReadAllLines" =
   helperFunctions
     [("mdk_read_all_io", 0)]
     ["mdk_read_all", "mdk_io_result_to_str"]
+helperManifestWith _ _ _ "ioReadAllBytesLines" =
+  helperFunctions
+    [("mdk_read_all_bytes_io", 0)]
+    ["mdk_read_all", "mdk_result_len", "mdk_result_byte"]
 helperManifestWith _ _ _ "ioReadExactlyLines" =
   helperFunctions
     [("mdk_read_exactly_io", 1)]
@@ -2563,6 +2569,7 @@ helperNamedUses _ "hashRuntimeLines" = []
 helperNamedUses _ "floatRemRuntimeLines" = []
 helperNamedUses _ "charClassRuntimeLines" = []
 helperNamedUses _ "ioReadAllLines" = []
+helperNamedUses _ "ioReadAllBytesLines" = [(WasmType "arr", 3)]
 helperNamedUses _ "ioExecutablePathLines" = []
 helperNamedUses _ "trapIntRuntimeLines" = []
 helperNamedUses _ "intRuntimeLines" = []
@@ -2646,6 +2653,7 @@ helperDependencies _ "ioCreatePrivateEntryLines" =
 helperDependencies _ "ioMakeDirLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioReadAllLines" = ["ioResultLines"]
+helperDependencies _ "ioReadAllBytesLines" = ["ioResultLines"]
 helperDependencies _ "ioReadExactlyLines" = ["ioResultLines"]
 helperDependencies _ "ioReadFileLines" = [
   "ioPushGrantLines", "ioPushPathLines", "ioResultLines",
@@ -2736,6 +2744,8 @@ helperHostKeys "ioPushGrantMoreLines" = ["mdk_grant_push"]
 helperHostKeys "ioPushPathLines" = ["mdk_path_push", "mdk_path_reset"]
 helperHostKeys "ioPushPathMoreLines" = ["mdk_path_push"]
 helperHostKeys "ioReadAllLines" = ["mdk_read_all"]
+helperHostKeys "ioReadAllBytesLines" =
+  ["mdk_read_all", "mdk_result_byte", "mdk_result_len"]
 helperHostKeys "ioReadExactlyLines" = ["mdk_read_exactly"]
 helperHostKeys "ioReadFileLines" = ["mdk_read_file"]
 helperHostKeys "ioReadLineLines" = ["mdk_read_line"]
@@ -2809,6 +2819,7 @@ helperTypes "ioWriteFileModeLines" = ["C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "jsffiArrayLines" = ["arr"]
 helperTypes "jsffiResultStrLines" = ["str", "u8arr"]
 helperTypes "osEntropyLines" = ["arr"]
+helperTypes "ioReadAllBytesLines" = ["arr"]
 helperTypes "randomFloatRuntimeLines" = ["float"]
 helperTypes "copyFileLines" =
   ["C_Err", "C_Ok", "T_Result", "arr", "str", "u8arr"]

@@ -12,10 +12,57 @@ When more than one of those is true at once, cancellation is reported
 first, then the deadline.
 
 `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
-through its pipes, `waitUntil` waits for it to exit, and `terminateUntil`
-stops it. The `process` module holds the types they share and the forms
+through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
+waits for it to exit, and `terminateUntil` stops it. The `process` module holds the types they share and the forms
 that do not wait. Like `process`, this works in a program built with
 `medaka build` and under `medaka run --policy <file>`.
+
+A child's output is read while it runs: each stream is drained in a task
+of its own, so a child that fills one pipe while the other is being read
+cannot stall, and the child is waited for meanwhile.
+
+```medaka
+import async.{runAsync, spawnTask, await, liftIO}
+import process.{
+  spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
+  dispose
+}
+import process_async.{
+  after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
+  DrainResult, WaitResult
+}
+import time.{seconds}
+
+capture : String ->
+  <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
+capture script = runAsync (defer
+  deadline <- after (seconds 10)
+  let token = newCancelToken ()
+  let opts = {
+    spawnOptions |
+    argv = ["-c", script],
+    stdin = Null,
+    stdout = Piped,
+    stderr = Piped,
+    group = OwnGroup,
+  }
+  started <- startUntil "/bin/sh" opts deadline token
+  match started
+    Ok (Started p) => defer
+      out <- spawnTask (drainUntil p ChildStdout None deadline token)
+      err <- spawnTask (drainUntil p ChildStderr None deadline token)
+      ended <- waitUntil p deadline token
+      o <- await out
+      e <- await err
+      _ <- liftIO (u => dispose p)
+      deferPure (Some (ended, o, e))
+    _ => deferPure None)
+
+main = println (debug (capture "echo out; echo err >&2; exit 3"))
+```
+
+A wait that answers `WaitTimedOut` or `WaitCancelled` leaves the child
+running; stop it with `terminateUntil` before `process.dispose`.
 
 ## Deadlines and cancellation
 
@@ -55,6 +102,22 @@ data ReadResult
 
 How a read ended: `Read` with the bytes that arrived, `EndOfStream`
 when the other side closed the stream, or the reason it stopped early.
+
+Instances: `Eq`, `Debug`
+
+### `DrainResult`
+
+```
+data DrainResult
+  = Drained Bytes
+  | DrainLimited Bytes
+  | DrainTimedOut Bytes
+  | DrainCancelled Bytes
+```
+
+How `drainUntil` ended, with the bytes it read: `Drained` when the
+stream ended, `DrainLimited` when the child wrote more than the limit, or
+the reason it stopped early.
 
 Instances: `Eq`, `Debug`
 
@@ -109,7 +172,11 @@ on it wake. A token cannot be reset.
 cancelled : CancelToken -> Bool
 ```
 
-Whether the token has been cancelled.
+Whether the token has been cancelled, as of when the call is evaluated.
+
+A check written where a list of tasks is built runs once, then: put a
+check that should see a later `cancel` inside the task, or wait on the
+token with `cancelWait`.
 
 ### `cancelWait`
 
@@ -166,6 +233,26 @@ the pipe is full.
 A write that stops early reports how many bytes it had written, and so
 does a failed one, in the second half of its `Err`. To resume, write the
 rest of `bytes`, from that count on.
+
+### `drainUntil`
+
+```
+drainUntil : Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
+drainUntil p stream limit deadline token
+```
+
+Reads `stream` to its end and answers everything it held.
+
+`limit` is the most bytes kept: when the child writes more, reading
+stops and the answer is `DrainLimited` with the first `limit` bytes,
+with the rest left in the pipe. A limit of zero or less stops at the
+first byte, and `None` keeps everything. A drain that stops early
+answers the bytes read before it stopped.
+
+To run a child and collect its output, start it with standard output
+and standard error piped, drain each stream in a task of its own
+(`async.spawnTask`), and `waitUntil` it: a child that fills a pipe
+nobody reads waits for ever.
 
 ## Waiting and stopping
 

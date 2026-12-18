@@ -297,6 +297,8 @@ $ medaka test ledger_test.mdk
 running doctests in ledger_test.mdk
   (no doctests found)
 Testing "total of one expense is its amount" [native] ... OK (100 tests passed)
+
+ledger_test.mdk: properties 1/1 passed
   running ledger_test.mdk:4: an empty payee is not valid [native]
   ok   ledger_test.mdk:4: an empty payee is not valid [native]
   running ledger_test.mdk:7: expense refuses a non-positive amount [native]

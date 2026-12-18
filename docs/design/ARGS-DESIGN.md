@@ -136,6 +136,13 @@ outlived the plan:
   rejects if unclaimed; a SINGLE-dash token is flag-shaped only when the spec declares it, so an
   undeclared `-zzz` stays a positional exactly as `cliFlagGo` leaves it today. Rejecting
   leading-dash positionals is `runRunCmd`'s AS-FILENAME question (#219), decided there.
+* Single-letter flags bundle as getopt bundles them (adopted under decision-triage,
+  2026-12-16, from a dogfood report): `-in` is `-i -n`, and a single-letter value flag takes the
+  rest of its token (`-C3`, `-Dmode=fast`). Settled by Q2: getopt, clap and argparse do this, and
+  Go's `flag`, which does not, is the gap `pflag` exists to fill. A token is read this way only
+  when its first letter is a declared flag, so the classification rule above is unchanged: an
+  undeclared `-zzz` is still a positional. A later letter no flag declares rejects the whole
+  token as written.
 
 ---
 

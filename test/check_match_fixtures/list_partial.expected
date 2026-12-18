@@ -1,1 +1,1 @@
-Warning: non-exhaustive match on `List`: missing `_ :: _`; add a `_ :: _ => ...` arm or a `_` wildcard
+Warning: non-exhaustive match on `List`: missing `_ :: _`

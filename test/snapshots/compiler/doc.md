@@ -1,5 +1,5 @@
 # META
-source_lines=1968
+source_lines=1996
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -77,7 +77,8 @@ import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
 import set as S
-import string.{countWhere, split, toLowerAscii, trimAscii}
+import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
+import string as Str
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
@@ -275,8 +276,8 @@ unescapeGtPrefix line =
   if startsWith "\\> " line then dsub 1 (dlen line) line else line
 
 -- Expand a comment into table rows.  Block comments expand to one row per
--- inner line (bare trimmed), all tagged with the block's start line.  Line
--- comments → [(line, docLineBody text, 0)].
+-- inner line, all tagged with the block's start line.  Line comments →
+-- [(line, docLineBody text, 0)].
 expandComment : Comment -> List CommentRow
 expandComment c =
   let t = commentText c
@@ -285,15 +286,42 @@ expandComment c =
     -- OCaml String.sub t 2 (n-4): start 2, LENGTH n-4 → end index n-2.
     -- stringSlice takes (start, end), so end = n-2 (drops the 2-char `-}`).
     let inner = if n >= 4 then dsub 2 (n - 2) t else ""
-    expandBlockLines (commentLine c) 0 (splitNl inner)
+    expandBlockLines (commentLine c) 0 None (splitNl inner)
   else
     [(commentLine c, docLineBody t, 0)]
 
-expandBlockLines : Int -> Int -> List String -> List CommentRow
-expandBlockLines _ _ [] = []
-expandBlockLines baseLine i (line :: rest) =
-  (baseLine + i, trimAscii line, baseLine)
-    :: expandBlockLines baseLine (i + 1) rest
+-- A prose line is trimmed.  Inside a fenced code block a line keeps its
+-- indentation past the opening fence's, as CommonMark reads a fence, so an
+-- indented example renders as written.  [fence] is the open fence's marker
+-- and indentation.
+expandBlockLines : Int ->
+  Int ->
+  Option (String, Int) ->
+  List String ->
+  List CommentRow
+expandBlockLines _ _ _ [] = []
+expandBlockLines baseLine i fence (line :: rest) =
+  let t = trimAscii line
+  let (text, next) = match fence
+    None => match fenceMarker t
+      Some marker => (t, Some (marker, leadingSpaces line))
+      None => (t, None)
+    Some (marker, indent) =>
+      if startsWith marker t then
+        (t, None)
+      else
+        (trimRight (Str.drop (min indent (leadingSpaces line)) line), fence)
+  (baseLine + i, text, baseLine) :: expandBlockLines baseLine (i + 1) next rest
+
+-- The run of backticks or tildes, three or more, that opens a fence.
+fenceMarker : String -> Option String
+fenceMarker t
+  | startsWith "```" t = Some (Str.takeWhile (== '`') t)
+  | startsWith "~~~" t = Some (Str.takeWhile (== '~') t)
+  | otherwise = None
+
+leadingSpaces : String -> Int
+leadingSpaces line = stringLength (Str.takeWhile (== ' ') line)
 
 -- splitNl → support/util.mdk (imported above; #242 dedup of the splitNl cluster).
 
@@ -1988,7 +2016,8 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
+(DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
@@ -2033,10 +2062,14 @@ loadFailureText filename roots =
 (DTypeSig false "unescapeGtPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unescapeGtPrefix" ((PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\\> "))) (EVar "line")) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (EApp (EVar "dlen") (EVar "line"))) (EVar "line")) (EVar "line")))
 (DTypeSig false "expandComment" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "CommentRow"))))
-(DFunDef false "expandComment" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "commentText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EVar "t")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "dlen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandBlockLines") (EApp (EVar "commentLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))) (EListLit (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "docLineBody") (EVar "t")) (ELit (LInt 0))))))))
-(DTypeSig false "expandBlockLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentRow"))))))
-(DFunDef false "expandBlockLines" (PWild PWild (PList)) (EListLit))
-(DFunDef false "expandBlockLines" ((PVar "baseLine") (PVar "i") (PCons (PVar "line") (PVar "rest"))) (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EApp (EVar "trimAscii") (EVar "line")) (EVar "baseLine")) (EApp (EApp (EApp (EVar "expandBlockLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "expandComment" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "commentText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EVar "t")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "dlen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "expandBlockLines") (EApp (EVar "commentLine") (EVar "c"))) (ELit (LInt 0))) (EVar "None")) (EApp (EVar "splitNl") (EVar "inner"))))) (EListLit (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "docLineBody") (EVar "t")) (ELit (LInt 0))))))))
+(DTypeSig false "expandBlockLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentRow")))))))
+(DFunDef false "expandBlockLines" (PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "expandBlockLines" ((PVar "baseLine") (PVar "i") (PVar "fence") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PTuple (PVar "text") (PVar "next")) (EMatch (EVar "fence") (arm (PCon "None") () (EMatch (EApp (EVar "fenceMarker") (EVar "t")) (arm (PCon "Some" (PVar "marker")) () (ETuple (EVar "t") (EApp (EVar "Some") (ETuple (EVar "marker") (EApp (EVar "leadingSpaces") (EVar "line")))))) (arm (PCon "None") () (ETuple (EVar "t") (EVar "None"))))) (arm (PCon "Some" (PTuple (PVar "marker") (PVar "indent"))) () (EIf (EApp (EApp (EVar "startsWith") (EVar "marker")) (EVar "t")) (ETuple (EVar "t") (EVar "None")) (ETuple (EApp (EVar "trimRight") (EApp (EApp (EVar "Str.drop") (EApp (EApp (EVar "min") (EVar "indent")) (EApp (EVar "leadingSpaces") (EVar "line")))) (EVar "line"))) (EVar "fence")))))) (DoExpr (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EVar "text") (EVar "baseLine")) (EApp (EApp (EApp (EApp (EVar "expandBlockLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EVar "rest"))))))
+(DTypeSig false "fenceMarker" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "fenceMarker" ((PVar "t")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "```"))) (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "`"))))) (EVar "t"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "~~~"))) (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "~"))))) (EVar "t"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "leadingSpaces" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "leadingSpaces" ((PVar "line")) (EApp (EVar "stringLength") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar " "))))) (EVar "line"))))
 (DTypeSig false "buildCommentTbl" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "CommentRow"))))
 (DFunDef false "buildCommentTbl" ((PVar "comments")) (EApp (EApp (EVar "concatMapDoc") (EVar "expandComment")) (EVar "comments")))
 (DTypeSig false "concatMapDoc" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))
@@ -2470,7 +2503,8 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
+(DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
@@ -2515,10 +2549,14 @@ loadFailureText filename roots =
 (DTypeSig false "unescapeGtPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unescapeGtPrefix" ((PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\\> "))) (EVar "line")) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (EApp (EVar "dlen") (EVar "line"))) (EVar "line")) (EVar "line")))
 (DTypeSig false "expandComment" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "CommentRow"))))
-(DFunDef false "expandComment" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "commentText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EVar "t")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "dlen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandBlockLines") (EApp (EVar "commentLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))) (EListLit (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "docLineBody") (EVar "t")) (ELit (LInt 0))))))))
-(DTypeSig false "expandBlockLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentRow"))))))
-(DFunDef false "expandBlockLines" (PWild PWild (PList)) (EListLit))
-(DFunDef false "expandBlockLines" ((PVar "baseLine") (PVar "i") (PCons (PVar "line") (PVar "rest"))) (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EApp (EVar "trimAscii") (EVar "line")) (EVar "baseLine")) (EApp (EApp (EApp (EVar "expandBlockLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "expandComment" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "commentText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "{-"))) (EVar "t")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "dlen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "expandBlockLines") (EApp (EVar "commentLine") (EVar "c"))) (ELit (LInt 0))) (EVar "None")) (EApp (EVar "splitNl") (EVar "inner"))))) (EListLit (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "docLineBody") (EVar "t")) (ELit (LInt 0))))))))
+(DTypeSig false "expandBlockLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CommentRow")))))))
+(DFunDef false "expandBlockLines" (PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "expandBlockLines" ((PVar "baseLine") (PVar "i") (PVar "fence") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PTuple (PVar "text") (PVar "next")) (EMatch (EVar "fence") (arm (PCon "None") () (EMatch (EApp (EVar "fenceMarker") (EVar "t")) (arm (PCon "Some" (PVar "marker")) () (ETuple (EVar "t") (EApp (EVar "Some") (ETuple (EVar "marker") (EApp (EVar "leadingSpaces") (EVar "line")))))) (arm (PCon "None") () (ETuple (EVar "t") (EVar "None"))))) (arm (PCon "Some" (PTuple (PVar "marker") (PVar "indent"))) () (EIf (EApp (EApp (EVar "startsWith") (EVar "marker")) (EVar "t")) (ETuple (EVar "t") (EVar "None")) (ETuple (EApp (EVar "trimRight") (EApp (EApp (EVar "Str.drop") (EApp (EApp (EMethodRef "min") (EVar "indent")) (EApp (EVar "leadingSpaces") (EVar "line")))) (EVar "line"))) (EVar "fence")))))) (DoExpr (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EVar "text") (EVar "baseLine")) (EApp (EApp (EApp (EApp (EVar "expandBlockLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EVar "rest"))))))
+(DTypeSig false "fenceMarker" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "fenceMarker" ((PVar "t")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "```"))) (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "`"))))) (EVar "t"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "~~~"))) (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "~"))))) (EVar "t"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "leadingSpaces" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "leadingSpaces" ((PVar "line")) (EApp (EVar "stringLength") (EApp (EApp (EVar "Str.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar " "))))) (EVar "line"))))
 (DTypeSig false "buildCommentTbl" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "CommentRow"))))
 (DFunDef false "buildCommentTbl" ((PVar "comments")) (EApp (EApp (EVar "concatMapDoc") (EVar "expandComment")) (EVar "comments")))
 (DTypeSig false "concatMapDoc" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))

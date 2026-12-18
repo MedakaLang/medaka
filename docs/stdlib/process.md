@@ -95,12 +95,32 @@ an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
 choose each stream's connection, and `group` its process group.
 
 The options are refused with `InvalidSpawn` when the program or `cwd` is
-not an absolute path, or when any string holds a NUL character. `submit`,
-which copies them into a slot of its queue, also refuses more than 256
-arguments, more than 256 variables, and strings that together come to
-64 KiB or more; `start` and `run` have no such limits.
+not an absolute path, when any string holds a NUL character, or when the
+strings together pass the system's limit on a program's arguments and
+environment (`ARG_MAX`, commonly 2 MiB). Every way of starting a child
+applies the same rules.
 
 Instances: `Eq`, `Debug`
+
+### `spawnOptions`
+
+```
+spawnOptions : SpawnOptions
+```
+
+The options a child starts from: no arguments, the working directory `/`,
+an empty environment, this program's own three streams, and this
+program's process group.
+
+Update the fields a launch needs:
+`{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+
+```medaka
+> spawnOptions.cwd
+"/"
+> spawnOptions.argv
+[]
+```
 
 ## Results
 
@@ -154,8 +174,10 @@ Why a process operation failed.
 
 Where an `Int` and a `String` are carried, the `Int` is the host's error
 number (`0` when there is none) and the `String` names the step or host
-call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`. It
-is not the host's message text: read the number for the reason.
+call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
+after `launchPaths` the path that call was given, as in
+`"chdir /no/such"`. It is not the host's message text: read the number
+for the reason.
 
 - `InvalidSpawn`: the options were refused before any child was created.
 - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -235,6 +257,25 @@ carries the running process, which the caller now owns. `LaunchFailed`
 and `LaunchAborted` are final, and leave nothing to clean up.
 
 Instances: `Debug`
+
+### `launchPaths`
+
+```
+launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
+launchPaths program opts e
+```
+
+The error, naming the path its failed launch step was given: the working
+directory when entering it failed, the program when running it failed.
+Any other error is answered as it is.
+
+`start` and `run` already name them; this is for a launch whose outcome
+came from `checkStart`, which does not hold the options.
+
+```medaka
+> display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
+"could not start the program: entering its working directory failed (chdir /no/such): no such file or directory"
+```
 
 ## Starting a process
 
@@ -425,13 +466,26 @@ The descriptor that reads as ready once the child has exited, for
 The number is only for waiting: `pollExit` collects the exit, and after
 that there is no descriptor and the answer is an `Err`.
 
+### `pid`
+
+```
+pid : Process p -> <Exec p> Result ProcessError Int
+pid p
+```
+
+The child's operating-system process id, as a process listing shows it.
+
+The answer is `Ok` while the child's exit has not been collected. Once
+`pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
+because the number may by then name another process.
+
 ## Running to the end
 
 ### `RunOptions`
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option String, timeoutMs : Option Int, outputLimit : Option Int }
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
@@ -440,9 +494,10 @@ field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 `arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
 mean in `SpawnOptions`: the arguments after the program name, the child's
 working directory as an absolute path, and its whole environment, so an
-empty list starts it with no variables. `input` is text written to the
-child's standard input, after which the input is closed; `None` connects
-standard input to the null device. `timeoutMs` is the time limit in
+empty list starts it with no variables. `input` is the bytes written to
+the child's standard input, after which the input is closed, so text is
+given as `Some (encodeUtf8 text)`; `None` connects standard input to the
+null device. `timeoutMs` is the time limit in
 milliseconds, counted from the start of the child; `None` sets no limit,
 and a limit of zero or less ends the child at the first look.
 

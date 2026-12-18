@@ -1,0 +1,6 @@
+withLog : (Unit -> <e> Int) -> Int
+withLog body =
+  println "start"
+  body ()
+
+main = println (debug (withLog (_ => 1)))

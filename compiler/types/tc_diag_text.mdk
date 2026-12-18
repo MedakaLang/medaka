@@ -22,6 +22,7 @@ import types.tc_mono.{
   findTvName,
   firstIdConflict,
   headIdConflict,
+  headTyconMono,
   headTyconNameMono,
   isPreludeOrigin,
   isUnboundTvar,
@@ -63,6 +64,7 @@ import types.repr.{
   ppTyAtom,
   tupleHeadTagTc,
 }
+import types.registry.{headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
   KeyEntry(..),
@@ -84,6 +86,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  orElseOpt,
   reverseL,
   setRefName,
   sortUniqS,
@@ -499,7 +502,12 @@ instanceQualifiersDifferMsg iface heads goals =
   let cnt = Ref 0
   let head = joinWith " " (ppEach ctx cnt 3 heads)
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
-  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `\{head}`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+  let remedy = match heads
+    [one] =>
+      let bare = joinWith " " (ppEach ctx cnt 0 [one])
+      "annotate the value at `\{bare}` to forget its authority, as in `(e : \{bare})`, or the container holding it at its type, as in `(xs : List \{head})`"
+    _ => "use it at `\{head}`, where an annotation forgets its authority"
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
 
 -- The same report for a goal a constraint in scope answers.
 export
@@ -548,7 +556,6 @@ sameSpellingHint a b
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
 -- role, so the text names neither side as the position.
-export
 optionOfOtherHint : Mono -> Mono -> Option String
 optionOfOtherHint a b
   | isOptionOf a b || isOptionOf b a =
@@ -563,6 +570,27 @@ isOptionOf opt plain = match normalize opt
     TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
     _ => False
   _ => False
+
+-- One side is an `Array`, the other a `List`.  Their literals differ only by
+-- the bars, and `unify` has no expected/actual role, so the text shows both
+-- spellings and both conversions without naming a side as the position.
+arrayListHint : Mono -> Mono -> Option String
+arrayListHint a b
+  | builtinHeadIs "Array" a && builtinHeadIs "List" b
+    || builtinHeadIs "List" a && builtinHeadIs "Array" b =
+    Some
+      "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
+  | otherwise = None
+
+-- [t] is headed by the language's own type [name].
+builtinHeadIs : String -> Mono -> Bool
+builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
+
+-- A hint for a mismatch between two shapes that commonly stand in for each
+-- other: a value and its `Option`, an array and a list.
+export
+shapeMismatchHint : Mono -> Mono -> Option String
+shapeMismatchHint a b = orElseOpt (optionOfOtherHint a b) (arrayListHint a b)
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
@@ -975,9 +1003,9 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`"
 
--- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
+-- Actionable-fix help for `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
 -- `length` of a string is not a walk over its characters: the `string` module
@@ -986,6 +1014,8 @@ export
 containerArgHint : Option String -> String -> String
 containerArgHint (Some "length") "String" =
   "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint (Some "isEmpty") "String" =
+  "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
@@ -1009,7 +1039,7 @@ containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 export
 doBindArgMsg : String -> String
 doBindArgMsg argTy =
-  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`; \{doBindArgHint argTy}"
+  "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`"
 
 export
 doBindArgHint : String -> String
@@ -1022,7 +1052,7 @@ doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 export
 thenableArgMsg : Option String -> String -> String
 thenableArgMsg fn argTy =
-  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`; \{thenableArgHint argTy}"
+  "\{calleeLabel fn} needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `\{argTy}`"
 
 export
 thenableArgHint : String -> String
@@ -1072,13 +1102,10 @@ nonExhaustiveMatchWarning =
 -- match to add an arm to, so the help sends the user to a construct that can handle the case.
 export
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
-binderNonExhaustiveMsg ty witness =
-  let hint =
-    "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly"
-  (
-    "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`; \{hint}",
-    hint,
-  )
+binderNonExhaustiveMsg ty witness = (
+  "Warning: refutable binding pattern\{tyOfMsg ty}: missing `\{witness}`",
+  "handle `\{witness}` with a `match` or an `if let` instead of binding the pattern directly",
+)
 
 -- ── unreachable / redundant match-arm warning (W-UNREACHABLE-ARM) ──────────
 -- An arm is unreachable when an EARLIER *unguarded* arm already covers its pattern
@@ -1459,12 +1486,15 @@ effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
 -- The `help:` line of an effect that a binding performs beyond the closed
--- row of its own signature.
+-- row of its own signature.  [passed] is the row variable its arguments
+-- carry, which the written row must keep open for an argument the body runs.
 export
-signatureRowHelp : String -> List Atom -> List Atom -> String
-signatureRowHelp name [] extras =
+signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
+signatureRowHelp name [] extras None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
-signatureRowHelp name declared _ =
+signatureRowHelp name [] extras (Some row) =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
+signatureRowHelp name declared _ _ =
   "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
 
 renderDeclaredRow : List Atom -> List String -> String
@@ -1672,7 +1702,7 @@ export
 noImplAdvice : String -> String -> Int -> String
 noImplAdvice iface n applied
   | derivableIface iface =
-    "add `deriving \{iface}` to `\{n}` or write `impl \{iface} \{head}`"
+    "add `deriving (\{iface})` to `\{n}` or write `impl \{iface} \{head}`"
   | otherwise = "write `impl \{iface} \{head}`"
   where
     head = implHeadText n applied
@@ -1700,6 +1730,22 @@ export
 derivableIface : String -> Bool
 derivableIface iface =
   contains iface ["Eq", "Ord", "Debug", "Display", "Generic"]
+
+-- The prelude's tuple impls (`stdlib/core.mdk`) are written for two to
+-- [tupleImplArity] elements, for these interfaces.
+export
+tupleImplArity : Int
+tupleImplArity = 5
+
+export
+tupleImplIface : String -> Bool
+tupleImplIface iface =
+  contains iface ["Eq", "Ord", "Debug", "Display", "Hashable", "Arbitrary"]
+
+export
+tupleImplLimitHint : String -> Int -> String
+tupleImplLimitHint iface n =
+  "the prelude's `\{iface}` impls for tuples stop at \{intToString tupleImplArity} elements and this tuple has \{intToString n}; keep the values in a record with `deriving (\{iface})`, or nest a tuple"
 
 quotedNames : List String -> String
 quotedNames names = joinWith ", " (map (n => "`" ++ n ++ "`") names)
@@ -1800,3 +1846,10 @@ export
 helpText : String -> Option String
 helpText "" = None
 helpText help = Some help
+
+-- Two diagnostics with one message and different help are two defects (two
+-- calls of different functions clash the same way), so `pushTypeErrorHelpFixAt`
+-- folds on the message together with its help.
+export
+helpedKey : String -> String -> String
+helpedKey msg help = "\{msg}\t+help\t\{help}"

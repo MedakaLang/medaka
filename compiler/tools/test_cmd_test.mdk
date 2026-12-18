@@ -8,12 +8,12 @@ import tools.doctest.{
   Engine(..), Example(..), ExResult(..), RunResult(..), engineName, exampleLine
 }
 import tools.test_cmd.{
-  treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
-  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
-  childDied, attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs,
-  walkAckLine, childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows,
-  Report(..)
+  totalLineText, Tally(..), treesUnread, childJobsPrefix, childGcMarkersPrefix,
+  helperElabDiags, runTest, besideRuntime, abortEnvelopeTemplate,
+  parseTestEngines, testArgSpec, armResultsFor, noSelectedResult,
+  typecheckFirst, cliGradedTestReportJson, childDied, attributeEvalAbort,
+  abortLine, parseTestQuiet, testChildArgs, walkAckLine, childAckPrefix,
+  quietDoctestRows, quietTestRows, quietPropRows, Report(..)
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{
@@ -2758,6 +2758,32 @@ test "blows up" = panic "kaboom"
 test "never reached" = expectEqual 2 2
 """
 
+propBodyPanicSrc : String
+propBodyPanicSrc =
+  """import test.{expectEqual}
+
+prop "holds" (n : Int) = n == n
+
+prop "body panics" (n : Int) =
+  if n == n then panic "in a prop body" else True
+"""
+
+test "a panic in a property's body names the property's line" =
+  withFixtures
+    [("prop_body_panic.mdk", propBodyPanicSrc)]
+    (dir =>
+      let target = "\{dir}/prop_body_panic.mdk"
+      expectAll
+        (map
+          (engine => withSpawn (seededTest (Some 7) [
+            "--engines", engine, target
+          ]) ((_, out, _) => expectAll [
+            expectTrue
+              (contains "\{target}:6 (in the property there, reprinted at" out),
+            expectTrue (contains "Testing \"holds\" [\{engine}] ... OK" out),
+          ]))
+          ["native", "vm"]))
+
 secondOf3 : (a, b, c) -> b
 secondOf3 (_, b, _) = b
 
@@ -3111,6 +3137,8 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
           [
             "",
             "\{target}: 2/2 passed",
+            "",
+            "\{target}: properties 1/1 passed",
             "  FAIL \{target}:16: third fails [eval]",
             "       expected 1 but got 2",
             "",
@@ -3121,6 +3149,20 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
             "",
           ]
           (lines out)))
+
+test "a run whose filter leaves no property prints no property count" =
+  withFixtures
+    [("quiet_mixed.mdk", quietMixedSrc)]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "eval",
+      "--filter",
+      "third",
+      "\{dir}/quiet_mixed.mdk",
+    ]) ((_, out, _) => expectAll [
+      expectTrue (contains "third fails [eval]" out),
+      expectFalse (contains ": properties " out),
+    ]))
 
 test "--quiet keeps the panicking test named: failing rows on a compiled engine, the runtime's own error under the interpreter" =
   withFixtures
@@ -3160,6 +3202,25 @@ test "--quiet keeps the panicking test named: failing rows on a compiled engine,
           ]),
       ])
 
+test "a test after the one that panicked still runs, and the panic names the test's line" =
+  withFixtures
+    [("quiet_panic.mdk", quietPanicSrc)]
+    (dir =>
+      let target = "\{dir}/quiet_panic.mdk"
+      expectAll
+        (map
+          (engine => withSpawn (seededTest (Some 7) [
+            "--engines", engine, target
+          ]) ((_, out, _) => expectAll [
+            expectTrue
+              (contains "ok   \{target}:7: never reached [\{engine}]" out),
+            expectTrue (contains "FAIL \{target}:5: blows up [\{engine}]" out),
+            expectTrue
+              (contains "\{target}:5 (in the test there, reprinted at" out),
+            expectTrue (contains "2/3 passed" out),
+          ]))
+          ["native", "vm"]))
+
 test "--quiet reaches every file of a directory run" =
   withFixtures
     [("a_quiet_mixed.mdk", quietMixedSrc), ("b_ok.mdk", passTestSrc)]
@@ -3184,3 +3245,24 @@ test "--quiet with --json is a usage error that says the two do not combine" =
       expectEqual "" out,
       expectTrue (contains "--quiet and --json do not combine" err),
     ]))
+
+test "the total line counts errors apart from failures, as each section's line does" =
+  let tally p f e = Tally {
+    tallyPassed = p,
+    tallyFailed = f,
+    tallyErrors = e,
+    tallyKnownRed = 0,
+  }
+  expectEqual
+    [
+      "f: total 0/14 passed (2 failed, 12 errors)",
+      "f: total 1/3 passed (2 errors)",
+      "f: total 2/3 passed (1 failed)",
+      "f: total 3/3 passed",
+    ]
+    [
+      totalLineText "f" (tally 0 14 12),
+      totalLineText "f" (tally 1 2 2),
+      totalLineText "f" (tally 2 1 0),
+      totalLineText "f" (tally 3 0 0),
+    ]

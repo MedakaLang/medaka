@@ -2,7 +2,7 @@
 source_lines=1241
 stages=DESUGAR,MARK
 # SOURCE
-import support.path.{hostText}
+import support.path.{hostText, hostTextAt}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCall}
 import map as M
@@ -1119,7 +1119,7 @@ writeLinkReportFile : String -> String -> <IO> Result String Unit
 writeLinkReportFile file line =
   mapErr
     (reason =>
-      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
+      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostTextAt file reason}")
     (writeFile file line)
 
 -- Writes the listing of the program a run prepared to the file
@@ -1137,7 +1137,7 @@ writeListing prepared = match getEnv "MEDAKA_VM_LISTING"
       (decodeObject prepared.bytes)
     mapErr
       (reason =>
-        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostText reason}")
+        "MEDAKA_VM_LISTING=\{file}: cannot write the listing: \{hostTextAt file reason}")
       (writeFile file (renderListing object))
 
 -- The package interface linked into this binary, or None when it links none.
@@ -1245,7 +1245,7 @@ checkRuntimeExterns ((RuntimeExtern name) :: rest) = do
 checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1431,9 +1431,9 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig false "refuseWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
 (DFunDef false "refuseWith" ((PVar "reason")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportRefused") (EVar "reason")))) (ELam (PWild) (EApp (EVar "Err") (EVar "reason")))))
 (DTypeSig false "writeLinkReportFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
+(DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
 (DTypeSig false "writeListing" (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
+(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
 (DTypeSig false "binaryPackage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PackageInterface")))))))
 (DFunDef false "binaryPackage" (PWild) (EMatch (EApp (EVar "vmPackageInterface") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "decodeInterfaceWithDigest") (EVar "text")) (arm (PCon "Ok" (PVar "pkg")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "pkg")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the package interface linked into this binary does not decode: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
 (DTypeSig false "sourcesFingerprint" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -1452,7 +1452,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "checkRuntimeExterns" ((PCons PWild (PVar "rest"))) (EApp (EVar "checkRuntimeExterns") (EVar "rest")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1638,9 +1638,9 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig false "refuseWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))
 (DFunDef false "refuseWith" ((PVar "reason")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writeLinkReport") (EApp (EVar "ReportRefused") (EVar "reason")))) (ELam (PWild) (EApp (EVar "Err") (EVar "reason")))))
 (DTypeSig false "writeLinkReportFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
+(DFunDef false "writeLinkReportFile" ((PVar "file") (PVar "line")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK_REPORT=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the link report: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "line"))))
 (DTypeSig false "writeListing" (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
+(DFunDef false "writeListing" ((PVar "prepared")) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LISTING"))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "file")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "fault")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": the prepared object does not decode: "))) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ""))))) (EApp (EVar "decodeObject") (EFieldAccess (EVar "prepared") "bytes")))) (ELam ((PVar "object")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LISTING=")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": cannot write the listing: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "reason")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "file")) (EApp (EVar "renderListing") (EVar "object")))))))))
 (DTypeSig false "binaryPackage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PackageInterface")))))))
 (DFunDef false "binaryPackage" (PWild) (EMatch (EApp (EVar "vmPackageInterface") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "decodeInterfaceWithDigest") (EVar "text")) (arm (PCon "Ok" (PVar "pkg")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "pkg")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the package interface linked into this binary does not decode: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
 (DTypeSig false "sourcesFingerprint" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))

@@ -1021,7 +1021,7 @@ gates:
         WASM_ARM: ["1"]
 # END GENERATED SHARDS
 
-# In-language suite (doctests, props, `test` blocks), three shards.
+# In-language suite (doctests, props, `test` blocks), four shards.
 inlang-shard:
   stage: test
   extends: [.medium, .binary, .heavy]
@@ -1033,7 +1033,7 @@ inlang-shard:
     - SKIP_CLI_LINK_IF_FRESH=1 INLANG_SHARD="$SHARD" make test
   parallel:
     matrix:
-      - SHARD: ["1/3", "2/3", "3/3"]
+      - SHARD: ["1/4", "2/4", "3/4", "4/4"]
 
 wasm:
   stage: test
