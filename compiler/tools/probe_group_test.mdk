@@ -1,0 +1,75 @@
+-- Unit tests for probe_group.mdk: the dispatcher a group's members are entered
+-- through and the offer file a walk's child reads.  Nothing here builds a
+-- probe; `test/diff_compiler_test_native_test.mdk` runs a group end to end.
+
+import test.{expectAll, expectEqual, expectNone, expectTextContainsAll}
+import tools.probe_group.{
+  Group(..),
+  GroupMember(..),
+  GroupOffer(..),
+  dispatcherSource,
+  groupBuildArgs,
+  groupEntryName,
+  offerIn,
+  offersText,
+}
+
+members : List GroupMember
+members = [
+  GroupMember 0 "/src/tools/a_test.mdk" "",
+  GroupMember 1 "/src/tools/b.mdk" "",
+]
+
+group : Group
+group = Group "/scratch/g0" "7-7" members
+
+test "the dispatcher imports each member's entry and enters it by number" =
+  expectTextContainsAll
+    [
+      "import tsm_0_test.{__tsg_7_7_0__}",
+      "import tsm_1.{__tsg_7_7_1__}",
+      "    \"0\" :: rest => __tsg_7_7_0__ rest",
+      "    \"1\" :: rest => __tsg_7_7_1__ rest",
+      "    _ => ()",
+    ]
+    (dispatcherSource "7-7" members)
+
+test "a member's entry is named by the group's nonce and the member's number" =
+  expectEqual "__tsg_12_034_3__" (groupEntryName "12-034" 3)
+
+test "a group is built with the packages and roots of its first member" =
+  expectEqual
+    ["--group-probe", "/scratch/g0", "7-7", "/src/tools/a_test.mdk"]
+    (groupBuildArgs group)
+
+-- These paths do not exist, so the real path an offer names a target by is the
+-- path as written.
+test "an offer file has one line for each member" =
+  expectEqual
+    "native\t/src/tools/a_test.mdk\t/scratch/g0\t0\t7-7\nnative\t/src/tools/b.mdk\t/scratch/g0\t1\t7-7\n"
+    (offersText [group])
+
+test "a file's offer names its member, the group's nonce and the group's probe" =
+  expectEqual
+    (Some (
+      1,
+      "7-7",
+      "/scratch/g0/tsm_1.mdk",
+      "/scratch/g0/probe",
+      "/scratch/g0/built",
+    ))
+    (map
+      (o => (o.goMember, o.goNonce, o.goSource, o.goBinary, o.goBuilt))
+      (offerIn "native" "/src/tools/b.mdk" (offersText [group])))
+
+test "a file outside every group, or another backend, has no offer" = expectAll
+  [
+    expectNone
+      (map
+        (o => o.goMember)
+        (offerIn "native" "/src/tools/c_test.mdk" (offersText [group]))),
+    expectNone
+      (map
+        (o => o.goMember)
+        (offerIn "wasm" "/src/tools/b.mdk" (offersText [group]))),
+  ]

@@ -543,7 +543,7 @@ inlang-tools-probe-transcript-test:
 	./medaka test compiler/tools/probe_transcript_test.mdk
 
 inlang-tools-probe-backend-test:
-	./medaka test compiler/tools/probe_backend_test.mdk
+	./medaka test compiler/tools/probe_backend_test.mdk compiler/tools/probe_group_test.mdk compiler/tools/test_groups_test.mdk
 
 inlang-tools-native-doctest-test:
 	./medaka test compiler/tools/native_doctest_test.mdk
