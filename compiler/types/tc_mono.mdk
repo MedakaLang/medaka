@@ -111,7 +111,7 @@ effectRowCells : EffRow -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
 effectRowCells row cells =
   fold
     (acc cell => match !cell
-      EUnbound id _ => IdMap.set id cell acc
+      EUnbound id _ => IdMap.insert id cell acc
       _ => acc)
     cells
     (snd (rowFlat row))
@@ -123,7 +123,7 @@ cellIdSet cells = cellIdSetGo cells Tip
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 cellIdSetGo [] ids = ids
 cellIdSetGo (cell :: cells) ids =
-  cellIdSetGo cells (IdMap.set (effvarId cell) () ids)
+  cellIdSetGo cells (IdMap.insert (effvarId cell) () ids)
 
 export
 containsI : Int -> List Int -> Bool
@@ -256,7 +256,7 @@ rowAuthIds row acc =
 
 authTermIds : Authority -> Map Int Unit -> Map Int Unit
 authTermIds q acc =
-  fold (m cell => IdMap.set (authvarId cell) () m) acc (authVars q)
+  fold (m cell => IdMap.insert (authvarId cell) () m) acc (authVars q)
 
 export
 authvarIdOf : (String, Ref Authvar) -> Int
@@ -732,7 +732,7 @@ effectRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 effectRowRoots row roots =
   fold
     (acc cell => match !cell
-      EUnbound id _ => IdMap.set id () acc
+      EUnbound id _ => IdMap.insert id () acc
       _ => acc)
     roots
     (snd (rowFlat row))
@@ -741,7 +741,7 @@ export
 authRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 authRowRoots row roots =
   IdMap.foldWithKey
-    (acc id _ => IdMap.set id () acc)
+    (acc id _ => IdMap.insert id () acc)
     roots
     (authRowCells row Tip)
 
@@ -890,7 +890,7 @@ dedupIGo (x :: xs) seen result =
   if IdMap.has x seen then
     dedupIGo xs seen result
   else
-    dedupIGo xs (IdMap.set x () seen) (x :: result)
+    dedupIGo xs (IdMap.insert x () seen) (x :: result)
 
 -- Every unbound authority cell reachable in a type: the qualifiers and the
 -- atoms of every row.
@@ -911,12 +911,15 @@ authRowCells row acc =
 
 authTermCells : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authTermCells q acc =
-  fold (m cell => IdMap.set (authvarId cell) cell m) acc (authVars q)
+  fold (m cell => IdMap.insert (authvarId cell) cell m) acc (authVars q)
 
 export
 authRoots : Mono -> Map Int Unit -> Map Int Unit
 authRoots t roots =
-  IdMap.foldWithKey (acc id _ => IdMap.set id () acc) roots (authCellsIn t Tip)
+  IdMap.foldWithKey
+    (acc id _ => IdMap.insert id () acc)
+    roots
+    (authCellsIn t Tip)
 
 export
 substMono : GraphCtx ->

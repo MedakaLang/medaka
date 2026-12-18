@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 -- `data OrdMap a = OEmpty | OMap (Map String a)` wrapper is no longer needed.
 -- The `om*` helpers below keep the String-keyed interface used by compiler callers.
 
-import map.{Map(..), get, has, set, size, delete, keys, mapWithKey}
+import map.{Map(..), get, has, insert, size, delete, keys, mapWithKey}
 
 export type OrdMap a = Map String a
 
@@ -22,7 +22,7 @@ omSize m = size m
 
 export
 omInsert : String -> a -> OrdMap a -> OrdMap a
-omInsert k v m = set k v m
+omInsert k v m = insert k v m
 
 export
 omLookup : String -> OrdMap a -> Option a
@@ -78,14 +78,14 @@ restrictedPairs (k :: ks) m = match omLookup k m
   Some v => (k, v) :: restrictedPairs ks m
   None => restrictedPairs ks m
 # DESUGAR
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "has" false) (mem "set" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "has" false) (mem "insert" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false))))
 (DTypeAlias true "OrdMap" ("a") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyVar "a")))
 (DTypeSig true "omEmpty" (TyApp (TyCon "OrdMap") (TyVar "a")))
 (DFunDef false "omEmpty" () (EVar "Tip"))
 (DTypeSig true "omSize" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "omSize" ((PVar "m")) (EApp (EVar "size") (EVar "m")))
 (DTypeSig true "omInsert" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a"))))))
-(DFunDef false "omInsert" ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EVar "set") (EVar "k")) (EVar "v")) (EVar "m")))
+(DFunDef false "omInsert" ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "v")) (EVar "m")))
 (DTypeSig true "omLookup" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "omLookup" ((PVar "k") (PVar "m")) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")))
 (DTypeSig true "omHasKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyCon "Bool"))))
@@ -108,14 +108,14 @@ restrictedPairs (k :: ks) m = match omLookup k m
 (DFunDef false "restrictedPairs" ((PList) PWild) (EListLit))
 (DFunDef false "restrictedPairs" ((PCons (PVar "k") (PVar "ks")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))))
 # MARK
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "has" false) (mem "set" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "has" false) (mem "insert" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false))))
 (DTypeAlias true "OrdMap" ("a") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyVar "a")))
 (DTypeSig true "omEmpty" (TyApp (TyCon "OrdMap") (TyVar "a")))
 (DFunDef false "omEmpty" () (EVar "Tip"))
 (DTypeSig true "omSize" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "omSize" ((PVar "m")) (EApp (EVar "size") (EVar "m")))
 (DTypeSig true "omInsert" (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a"))))))
-(DFunDef false "omInsert" ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EVar "set") (EVar "k")) (EVar "v")) (EVar "m")))
+(DFunDef false "omInsert" ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "v")) (EVar "m")))
 (DTypeSig true "omLookup" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "omLookup" ((PVar "k") (PVar "m")) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")))
 (DTypeSig true "omHasKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyCon "Bool"))))

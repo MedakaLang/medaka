@@ -198,7 +198,7 @@ import backend.wasm_symbols.{
 }
 import backend.llvm_symbols as LlvmSymbols
 import support.symbol_origin.{SymbolOrigin, originPosition}
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 
 -- ── types ──────────────────────────────────────────────────────────────────
 
@@ -3224,7 +3224,7 @@ cjAllToJsonWith : List (String, Json) ->
   List (String, String, List Diag) ->
   String
 cjAllToJsonWith extra triples =
-  stringify
+  render
     (jObject
       ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
 

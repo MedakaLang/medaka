@@ -358,7 +358,7 @@ startJobs sem tracker jobs0 = go (M.fromList []) jobs0
     go tasks [] = Done tasks
     go tasks ((job, needs) :: rest) = deferThen (spawnTask
       (runJob sem tracker tasks job needs)) (t =>
-      go (M.set job t tasks) rest)
+      go (M.insert job t tasks) rest)
 
 -- Starts every job, then answers each job's value in the order of the list.
 runJobs : Tracker -> List (Int, List Int) -> Semaphore -> Async e (List Int)

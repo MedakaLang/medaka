@@ -33,7 +33,7 @@ import frontend.import_qualifier.{qualifierAliases}
 import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
 import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
-import regex.{Regex, mustCompile, isMatch, find}
+import regex.{Regex, compileOrPanic, isMatch, find}
 import string.{repeat, trimAscii}
 import list.{dropWhileEnd, takeWhile}
 
@@ -229,10 +229,10 @@ clLine (l, _) = l
 -- key on. The slice offset that follows each prefix check is the MATCH'S OWN
 -- end position, not a re-typed literal 5 / 3.
 inputLineRe : Regex
-inputLineRe = mustCompile "^-- > "
+inputLineRe = compileOrPanic "^-- > "
 
 expectedLineRe : Regex
-expectedLineRe = mustCompile "^-- "
+expectedLineRe = compileOrPanic "^-- "
 
 isInputLine : (Int, String) -> Bool
 isInputLine c = isMatch inputLineRe (clText c)
@@ -678,7 +678,7 @@ isUse _ = False
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "takeWhile" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
@@ -738,9 +738,9 @@ isUse _ = False
 (DTypeSig false "clLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "clLine" ((PTuple (PVar "l") PWild)) (EVar "l"))
 (DTypeSig false "inputLineRe" (TyCon "Regex"))
-(DFunDef false "inputLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- > "))))
+(DFunDef false "inputLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- > "))))
 (DTypeSig false "expectedLineRe" (TyCon "Regex"))
-(DFunDef false "expectedLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- "))))
+(DFunDef false "expectedLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- "))))
 (DTypeSig false "isInputLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isInputLine" ((PVar "c")) (EApp (EApp (EVar "isMatch") (EVar "inputLineRe")) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "inputBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
@@ -873,7 +873,7 @@ isUse _ = False
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "find" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "takeWhile" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
@@ -933,9 +933,9 @@ isUse _ = False
 (DTypeSig false "clLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "clLine" ((PTuple (PVar "l") PWild)) (EVar "l"))
 (DTypeSig false "inputLineRe" (TyCon "Regex"))
-(DFunDef false "inputLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- > "))))
+(DFunDef false "inputLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- > "))))
 (DTypeSig false "expectedLineRe" (TyCon "Regex"))
-(DFunDef false "expectedLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- "))))
+(DFunDef false "expectedLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- "))))
 (DTypeSig false "isInputLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isInputLine" ((PVar "c")) (EApp (EApp (EVar "isMatch") (EVar "inputLineRe")) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "inputBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))

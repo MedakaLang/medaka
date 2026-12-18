@@ -197,7 +197,7 @@ test "a truncated file, a flipped digest byte and a foreign format each refuse" 
             "prelude declarations format version 99, this compiler reads \{declsFormatVersion}"
             (why
               (readDeclsFile
-                (S.replace
+                (S.replaceFirst
                   "(medaka-decls \{declsFormatVersion} "
                   "(medaka-decls 99 "
                   text)))),
@@ -207,7 +207,7 @@ test "a truncated file, a flipped digest byte and a foreign format each refuse" 
             "header: expected a medaka-decls header of five fields (prelude declarations)"
             (why
               (readDeclsFile
-                (S.replace "(medaka-decls " "(medaka-elab " text)))),
+                (S.replaceFirst "(medaka-decls " "(medaka-elab " text)))),
         labelFail
           "empty"
           (expectEqual

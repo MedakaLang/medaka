@@ -730,7 +730,7 @@ test "the page covers each first-round-trip topic" = match pageText ()
         "`$1`",
         "(m : R.Match)",
         "../stdlib/ENGINES.md",
-        "`string.replace old new s` replaces only the first occurrence",
+        "`string.replaceFirst old new s` replaces only the first occurrence",
         "`replaceAll`",
         "`replaceOnce`",
         "#!/usr/bin/env -S medaka run",
@@ -783,7 +783,7 @@ cheatRowsText =
   `head -n 2 file` ==> `println (debug (take 2 (lines text)))`
   `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` ==> `resultOrPanic "mkdir" (mkdirAll "a/b/c")`
   `sys.argv[1:]`, `"$@"` ==> `println (debug (args ()))`
-  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.mustCompile r"b+") "B" "abba")`
+  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")`
   `[x * x for x in xs if x % 2 == 0]` ==> `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))`
   `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile "out.txt")`
   `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits "a1b22")))`

@@ -30,7 +30,7 @@ import test_process.{withScratchDir}
 import frontend.ast.{Decl}
 import frontend.parser.{Positions}
 import driver.diagnostics.{Severity(..)}
-import string.{replace}
+import string.{replaceFirst}
 import path.{dirname}
 import support.util.{joinWith, listLen, filterList}
 import tools.printer.{ppTy}
@@ -581,10 +581,10 @@ test "a corrupt row shard is a miss" =
   withScratchDir (damagedCase (_ => "(4 \"x\""))
 
 test "a shard of another format version is a miss" =
-  withScratchDir (damagedCase (replace "(4 " "(3 "))
+  withScratchDir (damagedCase (replaceFirst "(4 " "(3 "))
 
 test "a shard under a forged stamp is a miss" =
-  withScratchDir (damagedCase (replace stampOf "forged-stamp"))
+  withScratchDir (damagedCase (replaceFirst stampOf "forged-stamp"))
 
 test "the second run over an unchanged tree re-lints nothing" =
   withScratchDir secondRunCase

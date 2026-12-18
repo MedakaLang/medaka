@@ -80,7 +80,7 @@ import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
 import string as Str
 import regex.{
-  Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
+  Regex, Match, compileOrPanic, isMatch, replaceAll, escape, find, findAll
 }
 
 -- ── cli surface ──────────────────────────────────────────────────────────
@@ -221,7 +221,7 @@ ppTyDoc t = ppTyP 0 t
 --   "-- foo"        -> "foo"   (3-char `-- ` prefix)
 --   "--foo"         -> "foo"   (len>2, drop first 2)
 dashSpaceRe : Regex
-dashSpaceRe = mustCompile "^-- "
+dashSpaceRe = compileOrPanic "^-- "
 
 commentBody : String -> String
 commentBody t =
@@ -1110,7 +1110,7 @@ markerEligibleAfter : String -> Bool
 markerEligibleAfter line = line == "" || isDecorativeLine line
 
 decorativeLineRe : Regex
-decorativeLineRe = mustCompile "^[^a-zA-Z0-9 ]"
+decorativeLineRe = compileOrPanic "^[^a-zA-Z0-9 ]"
 
 isDecorativeLine : String -> Bool
 isDecorativeLine line = isMatch decorativeLineRe line
@@ -1647,7 +1647,7 @@ anyMentions tyName (s :: rest) =
 mentionsToken : String -> String -> Bool
 mentionsToken needle hay =
   isMatch
-    (mustCompile
+    (compileOrPanic
       ("(?:^|[^A-Za-z0-9_'])" ++ escape needle ++ "(?:$|[^A-Za-z0-9_'])"))
     hay
 
@@ -1717,7 +1717,7 @@ isNoneDoc _ = False
 -- no doc-entry name exercises that distinction, so this is a deliberate,
 -- symmetric replacement rather than a byte-for-byte port.
 nonSlugRunRe : Regex
-nonSlugRunRe = mustCompile "[^a-z0-9_-]+"
+nonSlugRunRe = compileOrPanic "[^a-z0-9_-]+"
 
 slugifyAnchor : String -> String
 slugifyAnchor name =
@@ -1921,10 +1921,10 @@ indexSignature name sig = match splitNl sig
 -- that ends a word, or the first line when there is none.  Newlines inside
 -- the sentence become spaces, since the source wraps at a fixed width.
 periodRe : Regex
-periodRe = mustCompile "\\."
+periodRe = compileOrPanic "\\."
 
 newlineRe : Regex
-newlineRe = mustCompile "\\n"
+newlineRe = compileOrPanic "\\n"
 
 firstSentence : String -> String
 firstSentence prose =
@@ -2018,7 +2018,7 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
@@ -2052,7 +2052,7 @@ loadFailureText filename roots =
 (DTypeSig false "ppTyDoc" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTyDoc" ((PVar "t")) (EApp (EApp (EVar "ppTyP") (ELit (LInt 0))) (EVar "t")))
 (DTypeSig false "dashSpaceRe" (TyCon "Regex"))
-(DFunDef false "dashSpaceRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- "))))
+(DFunDef false "dashSpaceRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- "))))
 (DTypeSig false "commentBody" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "commentBody" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "--"))) (ELit (LString "")) (EIf (EApp (EApp (EVar "isMatch") (EVar "dashSpaceRe")) (EVar "t")) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 3))) (EApp (EVar "dlen") (EVar "t"))) (EVar "t")) (EIf (EBinOp ">" (EApp (EVar "dlen") (EVar "t")) (ELit (LInt 2))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EApp (EVar "dlen") (EVar "t"))) (EVar "t")) (ELit (LString ""))))))
 (DTypeSig false "isDoctestInputText" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2263,7 +2263,7 @@ loadFailureText filename roots =
 (DTypeSig false "markerEligibleAfter" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "markerEligibleAfter" ((PVar "line")) (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EApp (EVar "isDecorativeLine") (EVar "line"))))
 (DTypeSig false "decorativeLineRe" (TyCon "Regex"))
-(DFunDef false "decorativeLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^[^a-zA-Z0-9 ]"))))
+(DFunDef false "decorativeLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[^a-zA-Z0-9 ]"))))
 (DTypeSig false "isDecorativeLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDecorativeLine" ((PVar "line")) (EApp (EApp (EVar "isMatch") (EVar "decorativeLineRe")) (EVar "line")))
 (DData Private "DocSegment" () ((variant "ProseSeg" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "ExampleSeg" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
@@ -2396,7 +2396,7 @@ loadFailureText filename roots =
 (DFunDef false "anyMentions" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyMentions" ((PVar "tyName") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsToken") (EVar "tyName")) (EVar "s")) (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "rest"))))
 (DTypeSig false "mentionsToken" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "mentionsToken" ((PVar "needle") (PVar "hay")) (EApp (EApp (EVar "isMatch") (EApp (EVar "mustCompile") (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "needle"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))) (EVar "hay")))
+(DFunDef false "mentionsToken" ((PVar "needle") (PVar "hay")) (EApp (EApp (EVar "isMatch") (EApp (EVar "compileOrPanic") (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "needle"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))) (EVar "hay")))
 (DTypeSig false "lookupStrDoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lookupStrDoc" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupStrDoc" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupStrDoc") (EVar "k")) (EVar "rest"))))
@@ -2415,7 +2415,7 @@ loadFailureText filename roots =
 (DFunDef false "isNoneDoc" ((PCon "None")) (EVar "True"))
 (DFunDef false "isNoneDoc" (PWild) (EVar "False"))
 (DTypeSig false "nonSlugRunRe" (TyCon "Regex"))
-(DFunDef false "nonSlugRunRe" () (EApp (EVar "mustCompile") (ELit (LString "[^a-z0-9_-]+"))))
+(DFunDef false "nonSlugRunRe" () (EApp (EVar "compileOrPanic") (ELit (LString "[^a-z0-9_-]+"))))
 (DTypeSig false "slugifyAnchor" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLowerAscii") (EVar "name")))))
 (DTypeAlias false "AnchorTable" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "String"))))
@@ -2471,9 +2471,9 @@ loadFailureText filename roots =
 (DTypeSig false "indexSignature" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`"))))))))))
 (DTypeSig false "periodRe" (TyCon "Regex"))
-(DFunDef false "periodRe" () (EApp (EVar "mustCompile") (ELit (LString "\\."))))
+(DFunDef false "periodRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\."))))
 (DTypeSig false "newlineRe" (TyCon "Regex"))
-(DFunDef false "newlineRe" () (EApp (EVar "mustCompile") (ELit (LString "\\n"))))
+(DFunDef false "newlineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\n"))))
 (DTypeSig false "firstSentence" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstSentence" ((PVar "prose")) (EBlock (DoLet false false (PVar "cut") (EApp (EVar "firstSentenceCut") (EVar "prose"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EVar "splitNl") (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 0))) (EVar "cut")) (EVar "prose"))))))))
 (DTypeSig false "firstSentenceCut" (TyFun (TyCon "String") (TyCon "Int")))
@@ -2505,7 +2505,7 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
@@ -2539,7 +2539,7 @@ loadFailureText filename roots =
 (DTypeSig false "ppTyDoc" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTyDoc" ((PVar "t")) (EApp (EApp (EVar "ppTyP") (ELit (LInt 0))) (EVar "t")))
 (DTypeSig false "dashSpaceRe" (TyCon "Regex"))
-(DFunDef false "dashSpaceRe" () (EApp (EVar "mustCompile") (ELit (LString "^-- "))))
+(DFunDef false "dashSpaceRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^-- "))))
 (DTypeSig false "commentBody" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "commentBody" ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (ELit (LString "--"))) (ELit (LString "")) (EIf (EApp (EApp (EVar "isMatch") (EVar "dashSpaceRe")) (EVar "t")) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 3))) (EApp (EVar "dlen") (EVar "t"))) (EVar "t")) (EIf (EBinOp ">" (EApp (EVar "dlen") (EVar "t")) (ELit (LInt 2))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EApp (EVar "dlen") (EVar "t"))) (EVar "t")) (ELit (LString ""))))))
 (DTypeSig false "isDoctestInputText" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2750,7 +2750,7 @@ loadFailureText filename roots =
 (DTypeSig false "markerEligibleAfter" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "markerEligibleAfter" ((PVar "line")) (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EApp (EVar "isDecorativeLine") (EVar "line"))))
 (DTypeSig false "decorativeLineRe" (TyCon "Regex"))
-(DFunDef false "decorativeLineRe" () (EApp (EVar "mustCompile") (ELit (LString "^[^a-zA-Z0-9 ]"))))
+(DFunDef false "decorativeLineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[^a-zA-Z0-9 ]"))))
 (DTypeSig false "isDecorativeLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDecorativeLine" ((PVar "line")) (EApp (EApp (EVar "isMatch") (EVar "decorativeLineRe")) (EVar "line")))
 (DData Private "DocSegment" () ((variant "ProseSeg" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "ExampleSeg" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
@@ -2883,7 +2883,7 @@ loadFailureText filename roots =
 (DFunDef false "anyMentions" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyMentions" ((PVar "tyName") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsToken") (EVar "tyName")) (EVar "s")) (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "rest"))))
 (DTypeSig false "mentionsToken" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "mentionsToken" ((PVar "needle") (PVar "hay")) (EApp (EApp (EVar "isMatch") (EApp (EVar "mustCompile") (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "needle"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))) (EVar "hay")))
+(DFunDef false "mentionsToken" ((PVar "needle") (PVar "hay")) (EApp (EApp (EVar "isMatch") (EApp (EVar "compileOrPanic") (EBinOp "++" (EBinOp "++" (ELit (LString "(?:^|[^A-Za-z0-9_'])")) (EApp (EVar "escape") (EVar "needle"))) (ELit (LString "(?:$|[^A-Za-z0-9_'])"))))) (EVar "hay")))
 (DTypeSig false "lookupStrDoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lookupStrDoc" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupStrDoc" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupStrDoc") (EVar "k")) (EVar "rest"))))
@@ -2902,7 +2902,7 @@ loadFailureText filename roots =
 (DFunDef false "isNoneDoc" ((PCon "None")) (EVar "True"))
 (DFunDef false "isNoneDoc" (PWild) (EVar "False"))
 (DTypeSig false "nonSlugRunRe" (TyCon "Regex"))
-(DFunDef false "nonSlugRunRe" () (EApp (EVar "mustCompile") (ELit (LString "[^a-z0-9_-]+"))))
+(DFunDef false "nonSlugRunRe" () (EApp (EVar "compileOrPanic") (ELit (LString "[^a-z0-9_-]+"))))
 (DTypeSig false "slugifyAnchor" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLowerAscii") (EVar "name")))))
 (DTypeAlias false "AnchorTable" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "String"))))
@@ -2958,9 +2958,9 @@ loadFailureText filename roots =
 (DTypeSig false "indexSignature" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`"))))))))))
 (DTypeSig false "periodRe" (TyCon "Regex"))
-(DFunDef false "periodRe" () (EApp (EVar "mustCompile") (ELit (LString "\\."))))
+(DFunDef false "periodRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\."))))
 (DTypeSig false "newlineRe" (TyCon "Regex"))
-(DFunDef false "newlineRe" () (EApp (EVar "mustCompile") (ELit (LString "\\n"))))
+(DFunDef false "newlineRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\n"))))
 (DTypeSig false "firstSentence" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstSentence" ((PVar "prose")) (EBlock (DoLet false false (PVar "cut") (EApp (EVar "firstSentenceCut") (EVar "prose"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EVar "splitNl") (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 0))) (EVar "cut")) (EVar "prose"))))))))
 (DTypeSig false "firstSentenceCut" (TyFun (TyCon "String") (TyCon "Int")))

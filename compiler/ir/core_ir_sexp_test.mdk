@@ -485,7 +485,7 @@ test "a String literal survives the round trip, control and wide characters incl
 readEscaped : String -> Option String
 readEscaped escaped =
   let text = cprogramToSexp (programOf (CLit (LString "QQQ")))
-  stringOf (bodyOf (parseCProgram (S.replace "QQQ" escaped text)))
+  stringOf (bodyOf (parseCProgram (S.replaceFirst "QQQ" escaped text)))
 
 test "a unicode escape reads in either hex case and any width" = expectAll [
   expectEqual (Some "\u{1f}") (readEscaped "\\u{1f}"),

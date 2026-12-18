@@ -51,8 +51,8 @@ import bytes as B
 import bytes.{Bytes, decodeUtf8}
 import http.{Header, headerName, headerValue, makeHeader}
 import list.{last}
-import map.{Map(..), filterWithKey, get, has, set, size}
-import regex.{Regex, isFullMatch, mustCompile}
+import map.{Map(..), filterWithKey, get, has, insert, size}
+import regex.{Regex, isFullMatch, compileOrPanic}
 import string.{split, trimAscii}
 import lib.nsid.{sameNsidIdentity}
 import lib.resource_limits.{
@@ -233,14 +233,14 @@ step (RateLimitState stateWindow previousTable currentTable handleTable) (Client
     let used = slidingUsed limitClass elapsed previousCounters currentCounters
     if used >= classAllowance limitClass then
       let nextCurrent =
-        if known then set key currentCounters current else current
+        if known then insert key currentCounters current else current
       (RateLimitState windowIdx previous nextCurrent handleTable, Refused)
     else
       (
         RateLimitState
           windowIdx
           previous
-          (set key (bumpClass limitClass currentCounters) current)
+          (insert key (bumpClass limitClass currentCounters) current)
           handleTable,
         Admitted,
       )
@@ -371,7 +371,7 @@ stepHandleUpdate (RateLimitState stateWindow previous current table) did now =
           (map shortWindowOf prior))
         (chargeWindow handleUpdateDayWindowSeconds now (map dayWindowOf prior))
     let next =
-      RateLimitState stateWindow previous current (set did charged live)
+      RateLimitState stateWindow previous current (insert did charged live)
     let over =
       windowOver maxHandleUpdatesPerShortWindow (shortWindowOf charged)
         || windowOver maxHandleUpdatesPerDay (dayWindowOf charged)
@@ -606,7 +606,7 @@ dottedQuad : String
 dottedQuad = "\{decOctet}\\.\{decOctet}\\.\{decOctet}\\.\{decOctet}"
 
 ipv4Re : Regex
-ipv4Re = mustCompile dottedQuad
+ipv4Re = compileOrPanic dottedQuad
 
 {- | Loose on purpose: this only has to reject non-address garbage
    ("not-an-address", empty, punctuation), not validate a fully compliant IPv6
@@ -622,7 +622,7 @@ ipv4Re = mustCompile dottedQuad
    trust flag correctly set. -}
 ipv6Re : Regex
 ipv6Re =
-  mustCompile "[0-9a-fA-F:]*:[0-9a-fA-F:]*|(?:[0-9a-fA-F]*:)+\{dottedQuad}"
+  compileOrPanic "[0-9a-fA-F:]*:[0-9a-fA-F:]*|(?:[0-9a-fA-F]*:)+\{dottedQuad}"
 
 isIPv4Address : String -> Bool
 isIPv4Address token = isFullMatch ipv4Re token

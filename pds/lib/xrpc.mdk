@@ -35,7 +35,7 @@ import http.{
   Response,
 }
 import bytes.{Bytes, encodeUtf8}
-import json.{Json, Json(..), jObject, stringify}
+import json.{Json, Json(..), jObject, render}
 import string.{stripPrefix}
 import lib.lexicon.{hasProtoKey}
 import lib.nsid.{sameNsidIdentity, validateNsid}
@@ -264,8 +264,7 @@ errorResponseWithHeaders : Int ->
 errorResponseWithHeaders status reason code message extraHeaders =
   let body =
     encodeUtf8
-      (stringify
-        (jObject [("error", JString code), ("message", JString message)]))
+      (render (jObject [("error", JString code), ("message", JString message)]))
   resultOrPanic
     "xrpc: internal response construction error"
     (makeResponse status reason (mustJsonHeader :: extraHeaders) body)

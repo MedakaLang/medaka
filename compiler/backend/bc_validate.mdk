@@ -32,8 +32,8 @@ switchEdges : Constant -> SwitchEdges
 switchEdges (SwitchConstant arms fallback) =
   let unique =
     fold
-      (seen (SwitchArm _ target) => M.set target () seen)
-      (M.set fallback () empty)
+      (seen (SwitchArm _ target) => M.insert target () seen)
+      (M.insert fallback () empty)
       arms
   let targets = M.keys unique
   SwitchEdges targets (length targets)
@@ -238,8 +238,8 @@ checkDefinitions tables references =
           index
           (option True (== identity) (M.get key !names))
           "type has conflicting planned identities"
-        let _ = ids := M.set identity key !ids
-        let _ = names := M.set key identity !names
+        let _ = ids := M.insert identity key !ids
+        let _ = names := M.insert key identity !names
         Ok ()
       ConstructorReference _ name ordinal arity => do
         (moduleName, owner, _) <- constructorIdentity tables index index
@@ -259,10 +259,11 @@ checkDefinitions tables references =
             (M.get ordinalKey !constructorOrdinals))
           "constructor ordinal has conflicting metadata"
         let _ =
-          constructorNames := M.set nameKey (ordinal, arity) !constructorNames
+          constructorNames :=
+            M.insert nameKey (ordinal, arity) !constructorNames
         let _ =
           constructorOrdinals :=
-            M.set ordinalKey (name, arity) !constructorOrdinals
+            M.insert ordinalKey (name, arity) !constructorOrdinals
         Ok ()
       _ => Ok ())
     references
@@ -325,7 +326,7 @@ checkConstant tables index (SwitchConstant arms fallback) = do
             index
             (not (M.has identity !seen))
             "duplicate switch constructor"
-          let _ = seen := M.set identity () !seen
+          let _ = seen := M.insert identity () !seen
           Ok ()
         _ =>
           Err
@@ -377,7 +378,7 @@ codeNodes owner instructions = go 0 instructions empty
         Some row =>
           let next = at + 1 + 4 * length operands
           let node = CodeNode at next instruction row (A.fromList operands)
-          go next rest (M.set at node nodes)
+          go next rest (M.insert at node nodes)
 
 checkOperand : Tables ->
   FunctionCode ->
@@ -507,7 +508,8 @@ checkNode tables entry owner nodes checkedSwitches node = do
                 (M.has target nodes)
                 "switch target is not an instruction start")
             tables.switches[node.operands[0]].targets
-          let _ = checkedSwitches := M.set node.operands[0] () !checkedSwitches
+          let _ =
+            checkedSwitches := M.insert node.operands[0] () !checkedSwitches
           Ok ()
       _ =>
         Err
@@ -589,7 +591,7 @@ checkStack tables owner nodes = go [(0, 0)] empty empty
               (flow /= Return && flow /= Tail || height == consumes)
               "return or tail transfer leaves extra operands"
             let nextHeight = height - consumes + produces
-            let visited = M.set at height seen
+            let visited = M.insert at height seen
             if flow == Dispatch then match M.get node.operands[0] dispatched
               Some previous => do
                 require
@@ -605,7 +607,7 @@ checkStack tables owner nodes = go [(0, 0)] empty empty
                 go
                   (pending ++ rest)
                   visited
-                  (M.set node.operands[0] nextHeight dispatched)
+                  (M.insert node.operands[0] nextHeight dispatched)
             else
               let pending =
                 map (target => (target, nextHeight)) (successors tables node)
@@ -628,7 +630,7 @@ checkFunctionNames entries = go 0 entries empty
         0
         (not (M.has (entry : FunctionCode).name seen))
         "duplicate function identity"
-      go (index + 1) rest (M.set (entry : FunctionCode).name () seen)
+      go (index + 1) rest (M.insert (entry : FunctionCode).name () seen)
 
 checkNeeds : Int ->
   List String ->
@@ -638,7 +640,7 @@ checkNeeds _ [] _ = Ok ()
 checkNeeds index (name :: rest) seen = do
   require (-1) index (identityValid name) "invalid required module"
   require (-1) index (not (M.has name seen)) "duplicate required module"
-  checkNeeds (index + 1) rest (M.set name () seen)
+  checkNeeds (index + 1) rest (M.insert name () seen)
 
 checkPackage : Option String -> List String -> Result ValidationFault Unit
 checkPackage None needs =

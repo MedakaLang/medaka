@@ -1644,15 +1644,15 @@ stampVisit : Lowering ->
 stampVisit lowering table rows site x (bid@(BinderId _ n)) =
   if n >= 0 then
     match binderRowIn table bid
-      Some row => rows := BM.set n row !rows
+      Some row => rows := BM.insert n row !rows
       None => match lowering
         TypedLowering => ()
-        UntypedLowering => rows := BM.set n (untypedRow bid x site) !rows
+        UntypedLowering => rows := BM.insert n (untypedRow bid x site) !rows
     bid
   else
     let fresh = freshBinderId ""
     let ord = binderOrdinal fresh
-    rows := BM.set ord (mintedRow fresh x site) !rows
+    rows := BM.insert ord (mintedRow fresh x site) !rows
     fresh
 
 mintedRow : BinderId -> String -> BinderSite -> BinderRow

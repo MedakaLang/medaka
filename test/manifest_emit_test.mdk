@@ -9,7 +9,7 @@ import test_process.{withScratchDir}
 
 import test_process.{medakaBin, underRoot}
 import compiler_cli_test_support.{boundedInTree}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import string as S
 import string.{join, split, trim, lines}
 import test.{
@@ -92,10 +92,10 @@ valueToken label quoted =
   "\{label}=\{S.take (S.length quoted - 2) (S.drop 1 quoted)}"
 
 trueRowRe : Regex
-trueRowRe = mustCompile "^[A-Za-z_][A-Za-z0-9_]* = true$"
+trueRowRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_]* = true$"
 
 valueRowRe : Regex
-valueRowRe = mustCompile "^[A-Za-z_][A-Za-z0-9_]* = \"[^\"]*\"$"
+valueRowRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_]* = \"[^\"]*\"$"
 
 allowTokens : List String -> Option (List String)
 allowTokens [] = Some []

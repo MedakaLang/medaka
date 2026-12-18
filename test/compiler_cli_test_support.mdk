@@ -31,7 +31,7 @@ import string.{
   unlines,
   words,
 }
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import test_process.{
   boundedVerb,
   boundedVerbSeconds,
@@ -222,7 +222,7 @@ boundedVerbsSeconds secs rows =
   map (mapErr (e => "perl: \{e}")) (runCommandBatch "perl" (testJobs ()) argvs)
 
 rejectionRe : Regex
-rejectionRe = mustCompile "(?i)(type error|parse error)|^error:"
+rejectionRe = compileOrPanic "(?i)(type error|parse error)|^error:"
 
 {- | Whether a `check` output line reads as a rejection, case-insensitively.
 

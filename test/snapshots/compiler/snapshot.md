@@ -225,7 +225,7 @@ import support.util.{
 }
 import driver.profile_select.{carryManifestProfile}
 import driver.loader.{loadErrorMessage}
-import regex.{Regex, mustCompile, isFullMatch}
+import regex.{Regex, compileOrPanic, isFullMatch}
 import string.{
   split,
   replaceAll,
@@ -442,7 +442,7 @@ durWord : String -> String
 durWord w = if isDuration w then "<T>" else w
 
 durationRe : Regex
-durationRe = mustCompile "^[0-9]+(\\.[0-9]+)?(ms|s)$"
+durationRe = compileOrPanic "^[0-9]+(\\.[0-9]+)?(ms|s)$"
 
 isDuration : String -> Bool
 isDuration w = isFullMatch durationRe w
@@ -1561,7 +1561,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpperAscii" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
@@ -1617,7 +1617,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "durWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "durWord" ((PVar "w")) (EIf (EApp (EVar "isDuration") (EVar "w")) (ELit (LString "<T>")) (EVar "w")))
 (DTypeSig false "durationRe" (TyCon "Regex"))
-(DFunDef false "durationRe" () (EApp (EVar "mustCompile") (ELit (LString "^[0-9]+(\\.[0-9]+)?(ms|s)$"))))
+(DFunDef false "durationRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[0-9]+(\\.[0-9]+)?(ms|s)$"))))
 (DTypeSig false "isDuration" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDuration" ((PVar "w")) (EApp (EApp (EVar "isFullMatch") (EVar "durationRe")) (EVar "w")))
 (DTypeSig false "tokensOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -1895,7 +1895,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpperAscii" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
@@ -1951,7 +1951,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "durWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "durWord" ((PVar "w")) (EIf (EApp (EVar "isDuration") (EVar "w")) (ELit (LString "<T>")) (EVar "w")))
 (DTypeSig false "durationRe" (TyCon "Regex"))
-(DFunDef false "durationRe" () (EApp (EVar "mustCompile") (ELit (LString "^[0-9]+(\\.[0-9]+)?(ms|s)$"))))
+(DFunDef false "durationRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^[0-9]+(\\.[0-9]+)?(ms|s)$"))))
 (DTypeSig false "isDuration" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDuration" ((PVar "w")) (EApp (EApp (EVar "isFullMatch") (EVar "durationRe")) (EVar "w")))
 (DTypeSig false "tokensOf" (TyFun (TyCon "String") (TyCon "String")))

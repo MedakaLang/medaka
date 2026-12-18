@@ -95,7 +95,7 @@ homing uri dir ledger =
   let left = do
     home <- M.get uri ledger.lgHomes
     if home == dir then None else Some home
-  (left, { ledger | lgHomes = M.set uri dir ledger.lgHomes })
+  (left, { ledger | lgHomes = M.insert uri dir ledger.lgHomes })
 
 -- [owner]'s new diagnostics by real path, replacing everything it stated
 -- before. A file it stated before and leaves is taken back.
@@ -116,7 +116,7 @@ withOwned owner files ledger =
       stated
   { ledger |
     lgTurn = turn,
-    lgOwners = M.set owner (turn, stated) ledger.lgOwners,
+    lgOwners = M.insert owner (turn, stated) ledger.lgOwners,
     lgStated = fold (acc path => retracting owner path acc) restated left,
   }
 
@@ -171,7 +171,7 @@ stating : Owner ->
   M.Map String (M.Map Owner (Int, List Diag))
 stating owner turn path ds stated =
   let statements = M.getOr (M.fromList []) path stated
-  M.set path (M.set owner (turn, ds) statements) stated
+  M.insert path (M.insert owner (turn, ds) statements) stated
 
 retracting : Owner ->
   String ->
@@ -182,7 +182,7 @@ retracting owner path stated =
   if M.isEmpty statements then
     M.delete path stated
   else
-    M.set path statements stated
+    M.insert path statements stated
 
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
@@ -239,7 +239,10 @@ recorded looked ledger =
   let shown =
     fold
       (acc (path, (_, holding)) =>
-        if isEmpty holding then M.delete path acc else M.set path holding acc)
+        if isEmpty holding then
+          M.delete path acc
+        else
+          M.insert path holding acc)
       ledger.lgShown
       looked
   (flatMap (b => fst (snd b)) looked, { ledger | lgShown = shown })

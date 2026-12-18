@@ -18,7 +18,7 @@ witnesses : (FrameRead -> Result EmitFault Unit) -> List FrameRead -> Witnesses
 witnesses read reads =
   Witnesses
     (fold
-      (table entry => M.set (entry : FrameRead).name entry table)
+      (table entry => M.insert (entry : FrameRead).name entry table)
       empty
       reads)
     read
@@ -259,7 +259,7 @@ emitDictionaryMethod read state output node name evidence arguments apply =
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DData Private "Witnesses" () ((variant "Witnesses" (ConNamed (field "reads" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "FrameRead"))) (field "emitRead" (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))) ())
 (DTypeSig false "witnesses" (TyFun (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "FrameRead")) (TyCon "Witnesses"))))
-(DFunDef false "witnesses" ((PVar "read") (PVar "reads")) (EApp (EApp (EVar "Witnesses") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "table") (PVar "entry")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FrameRead")) "name")) (EVar "entry")) (EVar "table")))) (EVar "empty")) (EVar "reads"))) (EVar "read")))
+(DFunDef false "witnesses" ((PVar "read") (PVar "reads")) (EApp (EApp (EVar "Witnesses") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "table") (PVar "entry")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FrameRead")) "name")) (EVar "entry")) (EVar "table")))) (EVar "empty")) (EVar "reads"))) (EVar "read")))
 (DTypeSig false "given" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Witnesses") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "given" ((PVar "output") (PVar "inputs") (PVar "name")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "inputs") "reads")) (arm (PCon "Some" (PVar "read")) () (EApp (EFieldAccess (EVar "inputs") "emitRead") (EVar "read"))) (arm (PCon "None") () (EApp (EApp (EVar "failure") (EVar "output")) (EBinOp "++" (ELit (LString "dictionary has no framed read: ")) (EVar "name"))))))
 (DTypeSig false "project" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
@@ -298,7 +298,7 @@ emitDictionaryMethod read state output node name evidence arguments apply =
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DData Private "Witnesses" () ((variant "Witnesses" (ConNamed (field "reads" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "FrameRead"))) (field "emitRead" (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))) ())
 (DTypeSig false "witnesses" (TyFun (TyFun (TyCon "FrameRead") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "FrameRead")) (TyCon "Witnesses"))))
-(DFunDef false "witnesses" ((PVar "read") (PVar "reads")) (EApp (EApp (EVar "Witnesses") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "table") (PVar "entry")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FrameRead")) "name")) (EVar "entry")) (EVar "table")))) (EMethodRef "empty")) (EVar "reads"))) (EVar "read")))
+(DFunDef false "witnesses" ((PVar "read") (PVar "reads")) (EApp (EApp (EVar "Witnesses") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "table") (PVar "entry")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FrameRead")) "name")) (EVar "entry")) (EVar "table")))) (EMethodRef "empty")) (EVar "reads"))) (EVar "read")))
 (DTypeSig false "given" (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Witnesses") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "given" ((PVar "output") (PVar "inputs") (PVar "name")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "inputs") "reads")) (arm (PCon "Some" (PVar "read")) () (EApp (EFieldAccess (EVar "inputs") "emitRead") (EVar "read"))) (arm (PCon "None") () (EApp (EApp (EVar "failure") (EVar "output")) (EBinOp "++" (ELit (LString "dictionary has no framed read: ")) (EVar "name"))))))
 (DTypeSig false "project" (TyFun (TyCon "FunctionEmit") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))

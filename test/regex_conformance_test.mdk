@@ -32,8 +32,8 @@ import regex.{
   fullMatch,
   isFullMatch,
   isMatch,
-  mustCompile,
-  replace,
+  compileOrPanic,
+  replaceFirst,
   replaceAll,
   replaceAllWith,
   source,
@@ -151,7 +151,7 @@ findRows = [
 ]
 
 runFind : FindRow -> FindRow
-runFind (pat, subj, _) = (pat, subj, spanOf (find (mustCompile pat) subj))
+runFind (pat, subj, _) = (pat, subj, spanOf (find (compileOrPanic pat) subj))
 
 test "find agrees with the RE2 and Go regexp tables on spans and captures" =
   expectEqual findRows (map runFind findRows)
@@ -170,7 +170,7 @@ textRows = [
 ]
 
 runText : TextRow -> TextRow
-runText (pat, subj, _) = (pat, subj, textOf (find (mustCompile pat) subj))
+runText (pat, subj, _) = (pat, subj, textOf (find (compileOrPanic pat) subj))
 
 textOf : Option Match -> Option (String, List String)
 textOf None = None
@@ -204,7 +204,7 @@ allRows = [
 
 runAll : AllRow -> AllRow
 runAll (pat, subj, _) =
-  (pat, subj, map spanPair (findAll (mustCompile pat) subj))
+  (pat, subj, map spanPair (findAll (compileOrPanic pat) subj))
 
 spanPair : Match -> (Int, Int)
 spanPair m = (m.start, m.end)
@@ -232,7 +232,7 @@ splitRows = [
 ]
 
 runSplit : SplitRow -> SplitRow
-runSplit (pat, subj, _) = (pat, subj, split (mustCompile pat) subj)
+runSplit (pat, subj, _) = (pat, subj, split (compileOrPanic pat) subj)
 
 test "split cuts the subject as Go regexp Split does" =
   expectEqual splitRows (map runSplit splitRows)
@@ -262,8 +262,8 @@ replRows = [
 
 runRepl : ReplRow -> ReplRow
 runRepl (pat, repl, subj, _, _) =
-  let re = mustCompile pat
-  (pat, repl, subj, replace re repl subj, replaceAll re repl subj)
+  let re = compileOrPanic pat
+  (pat, repl, subj, replaceFirst re repl subj, replaceAll re repl subj)
 
 test "replace and replaceAll expand $0 to $9 and $$" =
   expectEqual replRows (map runRepl replRows)
@@ -290,7 +290,7 @@ fullRows = [
 
 runFull : FullRow -> FullRow
 runFull (pat, subj, _, _, _) =
-  let re = mustCompile pat
+  let re = compileOrPanic pat
   (pat, subj, spanOf (fullMatch re subj), isFullMatch re subj, isMatch re subj)
 
 test "fullMatch anchors both ends and outranks a shorter preferred alternative" =
@@ -315,7 +315,7 @@ fromRows = [
 
 runFrom : FromRow -> FromRow
 runFrom (pat, from, subj, _) =
-  (pat, from, subj, spanOf (findFrom from (mustCompile pat) subj))
+  (pat, from, subj, spanOf (findFrom from (compileOrPanic pat) subj))
 
 test "findFrom starts the search at an offset without moving the anchors" =
   expectEqual fromRows (map runFrom fromRows)
@@ -348,7 +348,7 @@ globRe : String -> String
 globRe pat = "^" ++ replaceAllWith starRe starOf (escape pat) ++ "$"
 
 starRe : Regex
-starRe = mustCompile "\\\\\\*|\\\\\\?"
+starRe = compileOrPanic "\\\\\\*|\\\\\\?"
 
 starOf : Match -> String
 starOf m = if m.text == "\\*" then ".*" else "."
@@ -357,11 +357,11 @@ test "a glob translated through escape matches like a glob" =
   expectEqual
     [True, True, False, True, False]
     [
-      isFullMatch (mustCompile (globRe "*.mdk")) "a.mdk",
-      isFullMatch (mustCompile (globRe "a?c")) "abc",
-      isFullMatch (mustCompile (globRe "a?c")) "ac",
-      isFullMatch (mustCompile (globRe "a*b*c")) "aXbYc",
-      isFullMatch (mustCompile (globRe "*.mdk")) "a.mdkx",
+      isFullMatch (compileOrPanic (globRe "*.mdk")) "a.mdk",
+      isFullMatch (compileOrPanic (globRe "a?c")) "abc",
+      isFullMatch (compileOrPanic (globRe "a?c")) "ac",
+      isFullMatch (compileOrPanic (globRe "a*b*c")) "aXbYc",
+      isFullMatch (compileOrPanic (globRe "*.mdk")) "a.mdkx",
     ]
 
 -- # Rejected patterns
@@ -433,7 +433,7 @@ test "source returns the pattern the regex was compiled from" =
   expectEqual
     ["a+b", "(?i)^\\d{2,4}$", ""]
     [
-      source (mustCompile "a+b"),
-      source (mustCompile "(?i)^\\d{2,4}$"),
-      source (mustCompile ""),
+      source (compileOrPanic "a+b"),
+      source (compileOrPanic "(?i)^\\d{2,4}$"),
+      source (compileOrPanic ""),
     ]

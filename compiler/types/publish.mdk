@@ -401,7 +401,7 @@ zonkMono z (TVar cell) = match !cell
     Some c => (z, TVar c)
     None =>
       let c = Ref (Unbound id lvl)
-      ({ z | zTys = IdMap.set id c z.zTys }, TVar c)
+      ({ z | zTys = IdMap.insert id c z.zTys }, TVar c)
 zonkMono z (TApp a b) =
   let (z1, a1) = zonkMono z a
   let (z2, b1) = zonkMono z1 b
@@ -431,7 +431,7 @@ zonkAuthority z (AVar cell) = match !cell
     Some c => (z, AVar c)
     None =>
       let c = Ref (AUnbound id lvl top pat name)
-      ({ z | zAuths = IdMap.set id c z.zAuths }, AVar c)
+      ({ z | zAuths = IdMap.insert id c z.zAuths }, AVar c)
 zonkAuthority z (AJoin ms) =
   let (z1, ms1) = mapAccum zonkAuthority z ms
   (z1, AJoin ms1)
@@ -473,7 +473,7 @@ linkedRow z id row = match IdMap.get id z.zLinks
   Some r => (z, r)
   None =>
     let (z1, r) = zonkRow z row
-    ({ z1 | zLinks = IdMap.set id r z1.zLinks }, r)
+    ({ z1 | zLinks = IdMap.insert id r z1.zLinks }, r)
 
 -- A cell in member position (or a row tail that is not a link): the frozen cell
 -- for this id.
@@ -486,23 +486,23 @@ zonkEffCell z cell = match !cell
     None =>
       let (z1, ms) = mapAccum zonkEffCell z members
       let c = Ref (EJoin id lvl ms)
-      ({ z1 | zEffs = IdMap.set id c z1.zEffs }, c)
+      ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
   ELink id row => match IdMap.get id z.zEffs
     Some c => (z, c)
     None =>
       let (z1, r) = linkedRow z id row
       match r
-        EffRow [] (Some t) => ({ z1 | zEffs = IdMap.set id t z1.zEffs }, t)
+        EffRow [] (Some t) => ({ z1 | zEffs = IdMap.insert id t z1.zEffs }, t)
         _ =>
           let c = Ref (ELink id r)
-          ({ z1 | zEffs = IdMap.set id c z1.zEffs }, c)
+          ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
 
 memoEff : ZState -> Int -> Effvar -> (ZState, Ref Effvar)
 memoEff z id v = match IdMap.get id z.zEffs
   Some c => (z, c)
   None =>
     let c = Ref v
-    ({ z | zEffs = IdMap.set id c z.zEffs }, c)
+    ({ z | zEffs = IdMap.insert id c z.zEffs }, c)
 
 export
 zonkVecObl : ZState -> VecObl -> (ZState, VecObl)
@@ -770,7 +770,7 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
     if IdMap.has id seen then
       w
     else
-      let w1 = Walk (IdMap.set id () seen) found
+      let w1 = Walk (IdMap.insert id () seen) found
       let w2 = if member then w1 else push (LinkCell name EffVarK (Some id)) w1
       walkRow name effIds authIds row w2
   EJoin id _ members =>
@@ -780,4 +780,4 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
       foldWalk
         (walkEffCell name effIds authIds True)
         members
-        (Walk (IdMap.set id () seen) found)
+        (Walk (IdMap.insert id () seen) found)

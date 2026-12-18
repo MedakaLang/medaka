@@ -20,7 +20,7 @@
 
 import frontend.ast.{BinderId(..), TyConOrigin(..)}
 import types.repr.{Mono(..), Tyvar(..)}
-import map.{Map(..), get, set}
+import map.{Map(..), get, insert}
 
 -- The runtime-type domain.  Each case is a distinction some emitter draws today
 -- by recovering it from the program's shape; the table states it instead.  The
@@ -83,7 +83,7 @@ emptyBinderTypes = Tip
 -- type cell both times.
 export
 addBinderRow : BinderRow -> BinderTypeTable -> BinderTypeTable
-addBinderRow row table = set (binderOrdinal row.brId) row table
+addBinderRow row table = insert (binderOrdinal row.brId) row table
 
 -- The ordinal of [bid], which no other binder in the process shares.
 export

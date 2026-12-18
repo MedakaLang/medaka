@@ -953,16 +953,16 @@ capitalize s =
 
    Unchanged when `old` is absent or empty.
 
-   > replace "l" "L" "hello"
+   > replaceFirst "l" "L" "hello"
    "heLlo" -}
 export
-replace : String -> String -> String -> String
-replace old new s = if old == "" then s else replaceFirst old new s
-
 replaceFirst : String -> String -> String -> String
-replaceFirst old new s = match indexOf old s
-  None => s
-  Some i => spliceAt i (stringLength old) new s
+replaceFirst old new s =
+  if old == "" then
+    s
+  else match indexOf old s
+    None => s
+    Some i => spliceAt i (stringLength old) new s
 
 spliceAt : Int -> Int -> String -> String -> String
 spliceAt i oldLen new s = stringConcat [

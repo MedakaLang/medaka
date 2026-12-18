@@ -17,7 +17,7 @@
    Each field lookup scans an object's members from the start. Array elements
    and composed decoders run from left to right and stop at the first error. -}
 
-import json.{Json(..), get, stringify}
+import json.{Json(..), get, render}
 import array.{setInPlace}
 import string.{join}
 
@@ -48,12 +48,12 @@ errorMessage (DecodeError path problem) =
   "$\{location}: \{renderProblem problem}"
 
 renderSegment : PathSegment -> String
-renderSegment (Field name) = "[" ++ stringify (JString name) ++ "]"
+renderSegment (Field name) = "[" ++ render (JString name) ++ "]"
 renderSegment (Index i) = "[" ++ intToString i ++ "]"
 
 renderProblem : DecodeProblem -> String
 renderProblem (Expected wanted found) = "expected \{wanted}, found \{found}"
-renderProblem (MissingField name) = "missing field " ++ stringify (JString name)
+renderProblem (MissingField name) = "missing field " ++ render (JString name)
 renderProblem (MissingIndex i) =
   "index " ++ intToString i ++ " is out of bounds"
 renderProblem (CustomFailure message) = message

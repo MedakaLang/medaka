@@ -199,7 +199,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    order-promising `foldWithKey`/`foldRightWithKey` are not added either — they
    are meaningless without an order.
 6. **`toml` has no renderer, deferred behind #2240, on the record.** The
-   asymmetry with `json` (parse + stringify) is real and acknowledged;
+   asymmetry with `json` (parse + render) is real and acknowledged;
    `impl Display Toml` is a debug rendering, not TOML syntax, and not a
    substitute.
 7. **`isEmpty` is a `Foldable` method, not a per-module function.** A

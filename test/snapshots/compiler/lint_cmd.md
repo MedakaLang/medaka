@@ -35,7 +35,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
-import json.{Json(..), jArray, jObject, stringify}
+import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
 import frontend.parser.{ParseError, Positions}
 import driver.loader.{
@@ -323,7 +323,7 @@ ruleRowLine row =
 export
 renderRuleRowsJson : List RuleRow -> String
 renderRuleRowsJson rows =
-  stringify (jObject [("rules", jArray (map ruleRowJson rows))]) ++ "\n"
+  render (jObject [("rules", jArray (map ruleRowJson rows))]) ++ "\n"
 
 ruleRowJson : RuleRow -> Json
 ruleRowJson row =
@@ -1323,7 +1323,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "manifestLintInternal" false) (mem "readSource" false))))
@@ -1400,7 +1400,7 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "ruleRowLine" (TyFun (TyCon "RuleRow") (TyCon "String")))
 (DFunDef false "ruleRowLine" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\t"))) (EListLit (EFieldAccess (EVar "m") "name") (EApp (EVar "scopeText") (EFieldAccess (EVar "m") "scope")) (EApp (EVar "categoryText") (EFieldAccess (EVar "m") "category")) (EApp (EVar "ratchetText") (EFieldAccess (EVar "m") "ratchet")) (EApp (EVar "fixabilityText") (EFieldAccess (EVar "m") "fixability")) (EApp (EVar "tiersText") (EFieldAccess (EVar "row") "rrTiers")) (EFieldAccess (EVar "m") "summary"))))))
 (DTypeSig true "renderRuleRowsJson" (TyFun (TyApp (TyCon "List") (TyCon "RuleRow")) (TyCon "String")))
-(DFunDef false "renderRuleRowsJson" ((PVar "rows")) (EBinOp "++" (EApp (EVar "stringify") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "rules")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "ruleRowJson")) (EVar "rows"))))))) (ELit (LString "\n"))))
+(DFunDef false "renderRuleRowsJson" ((PVar "rows")) (EBinOp "++" (EApp (EVar "render") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "rules")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "ruleRowJson")) (EVar "rows"))))))) (ELit (LString "\n"))))
 (DTypeSig false "ruleRowJson" (TyFun (TyCon "RuleRow") (TyCon "Json")))
 (DFunDef false "ruleRowJson" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "name"))) (ETuple (ELit (LString "summary")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "summary"))) (ETuple (ELit (LString "doc")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "doc"))) (ETuple (ELit (LString "category")) (EApp (EVar "JString") (EApp (EVar "categoryText") (EFieldAccess (EVar "m") "category")))) (ETuple (ELit (LString "scope")) (EApp (EVar "JString") (EApp (EVar "scopeText") (EFieldAccess (EVar "m") "scope")))) (ETuple (ELit (LString "ratchet")) (EApp (EVar "JString") (EApp (EVar "ratchetText") (EFieldAccess (EVar "m") "ratchet")))) (ETuple (ELit (LString "severity")) (EApp (EVar "JString") (EApp (EVar "ppSeverity") (EFieldAccess (EVar "m") "defaultSeverity")))) (ETuple (ELit (LString "fixability")) (EApp (EVar "JString") (EApp (EVar "fixabilityText") (EFieldAccess (EVar "m") "fixability")))) (ETuple (ELit (LString "maxApplicability")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EApp (EVar "JString") (EApp (EVar "applicabilityText") (EVar "a"))))) (EApp (EVar "maxApplicability") (EFieldAccess (EVar "m") "fixability"))))) (ETuple (ELit (LString "needs")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "JString") (EApp (EVar "needText") (EVar "n"))))) (EFieldAccess (EVar "m") "needs")))) (ETuple (ELit (LString "tiers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EVar "JString") (EApp (EVar "tierText") (EVar "t"))))) (EFieldAccess (EVar "row") "rrTiers")))))))))
 (DTypeSig true "explainRule" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
@@ -1554,7 +1554,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "manifestLintInternal" false) (mem "readSource" false))))
@@ -1631,7 +1631,7 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "ruleRowLine" (TyFun (TyCon "RuleRow") (TyCon "String")))
 (DFunDef false "ruleRowLine" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\t"))) (EListLit (EFieldAccess (EVar "m") "name") (EApp (EVar "scopeText") (EFieldAccess (EVar "m") "scope")) (EApp (EVar "categoryText") (EFieldAccess (EVar "m") "category")) (EApp (EVar "ratchetText") (EFieldAccess (EVar "m") "ratchet")) (EApp (EVar "fixabilityText") (EFieldAccess (EVar "m") "fixability")) (EApp (EVar "tiersText") (EFieldAccess (EVar "row") "rrTiers")) (EFieldAccess (EVar "m") "summary"))))))
 (DTypeSig true "renderRuleRowsJson" (TyFun (TyApp (TyCon "List") (TyCon "RuleRow")) (TyCon "String")))
-(DFunDef false "renderRuleRowsJson" ((PVar "rows")) (EBinOp "++" (EApp (EVar "stringify") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "rules")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "ruleRowJson")) (EVar "rows"))))))) (ELit (LString "\n"))))
+(DFunDef false "renderRuleRowsJson" ((PVar "rows")) (EBinOp "++" (EApp (EVar "render") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "rules")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "ruleRowJson")) (EVar "rows"))))))) (ELit (LString "\n"))))
 (DTypeSig false "ruleRowJson" (TyFun (TyCon "RuleRow") (TyCon "Json")))
 (DFunDef false "ruleRowJson" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "name"))) (ETuple (ELit (LString "summary")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "summary"))) (ETuple (ELit (LString "doc")) (EApp (EVar "JString") (EFieldAccess (EVar "m") "doc"))) (ETuple (ELit (LString "category")) (EApp (EVar "JString") (EApp (EVar "categoryText") (EFieldAccess (EVar "m") "category")))) (ETuple (ELit (LString "scope")) (EApp (EVar "JString") (EApp (EVar "scopeText") (EFieldAccess (EVar "m") "scope")))) (ETuple (ELit (LString "ratchet")) (EApp (EVar "JString") (EApp (EVar "ratchetText") (EFieldAccess (EVar "m") "ratchet")))) (ETuple (ELit (LString "severity")) (EApp (EVar "JString") (EApp (EVar "ppSeverity") (EFieldAccess (EVar "m") "defaultSeverity")))) (ETuple (ELit (LString "fixability")) (EApp (EVar "JString") (EApp (EVar "fixabilityText") (EFieldAccess (EVar "m") "fixability")))) (ETuple (ELit (LString "maxApplicability")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EApp (EVar "JString") (EApp (EVar "applicabilityText") (EVar "a"))))) (EApp (EVar "maxApplicability") (EFieldAccess (EVar "m") "fixability"))))) (ETuple (ELit (LString "needs")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "JString") (EApp (EVar "needText") (EVar "n"))))) (EFieldAccess (EVar "m") "needs")))) (ETuple (ELit (LString "tiers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EVar "JString") (EApp (EVar "tierText") (EVar "t"))))) (EFieldAccess (EVar "row") "rrTiers")))))))))
 (DTypeSig true "explainRule" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))

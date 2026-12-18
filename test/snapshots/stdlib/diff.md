@@ -20,7 +20,7 @@ stages=DESUGAR,MARK
 import core.{Eq, Debug}
 import list.{reverse, take, groupBy}
 import string.{split, concat, endsWith}
-import map.{Map, fromList, get, getOr, set, size}
+import map.{Map, fromList, get, getOr, insert, size}
 
 -- # Edit scripts
 
@@ -420,7 +420,7 @@ numbering : List String -> Map String Int -> Map String Int
 numbering [] seen = seen
 numbering (line :: rest) seen = match get line seen
   Some _ => numbering rest seen
-  None => numbering rest (set line (size seen) seen)
+  None => numbering rest (insert line (size seen) seen)
 
 numberOf : String -> Map String Int -> Int
 numberOf line numbers = getOr 0 line numbers
@@ -588,7 +588,7 @@ renderLine sign l =
 (DUse false (UseGroup ("core") ((mem "Eq" false) (mem "Debug" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false) (mem "groupBy" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "concat" false) (mem "endsWith" false))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "fromList" false) (mem "get" false) (mem "getOr" false) (mem "set" false) (mem "size" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "fromList" false) (mem "get" false) (mem "getOr" false) (mem "insert" false) (mem "size" false))))
 (DData Public "Edit" ("a") ((variant "Keep" (ConPos (TyVar "a"))) (variant "Insert" (ConPos (TyVar "a"))) (variant "Delete" (ConPos (TyVar "a")))) ())
 (DImpl true "Eq" ((TyApp (TyCon "Edit") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Keep" (PVar "$der$a0")) (PCon "Keep" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Insert" (PVar "$der$a0")) (PCon "Insert" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Delete" (PVar "$der$a0")) (PCon "Delete" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Edit") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Keep" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Keep ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Insert" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Insert ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Delete" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Delete ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -659,7 +659,7 @@ renderLine sign l =
 (DFunDef false "tagged" (PWild PWild PWild (PVar "acc")) (EApp (EVar "reverse") (EVar "acc")))
 (DTypeSig false "numbering" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "numbering" ((PList) (PVar "seen")) (EVar "seen"))
-(DFunDef false "numbering" ((PCons (PVar "line") (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "get") (EVar "line")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "numbering") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EVar "numbering") (EVar "rest")) (EApp (EApp (EApp (EVar "set") (EVar "line")) (EApp (EVar "size") (EVar "seen"))) (EVar "seen"))))))
+(DFunDef false "numbering" ((PCons (PVar "line") (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "get") (EVar "line")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "numbering") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EVar "numbering") (EVar "rest")) (EApp (EApp (EApp (EVar "insert") (EVar "line")) (EApp (EVar "size") (EVar "seen"))) (EVar "seen"))))))
 (DTypeSig false "numberOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "numberOf" ((PVar "line") (PVar "numbers")) (EApp (EApp (EApp (EVar "getOr") (ELit (LInt 0))) (EVar "line")) (EVar "numbers")))
 (DTypeSig false "presence" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Bool")))))
@@ -732,7 +732,7 @@ renderLine sign l =
 (DUse false (UseGroup ("core") ((mem "Eq" false) (mem "Debug" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false) (mem "groupBy" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "concat" false) (mem "endsWith" false))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "fromList" false) (mem "get" false) (mem "getOr" false) (mem "set" false) (mem "size" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "fromList" false) (mem "get" false) (mem "getOr" false) (mem "insert" false) (mem "size" false))))
 (DData Public "Edit" ("a") ((variant "Keep" (ConPos (TyVar "a"))) (variant "Insert" (ConPos (TyVar "a"))) (variant "Delete" (ConPos (TyVar "a")))) ())
 (DImpl true "Eq" ((TyApp (TyCon "Edit") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Keep" (PVar "$der$a0")) (PCon "Keep" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Insert" (PVar "$der$a0")) (PCon "Insert" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Delete" (PVar "$der$a0")) (PCon "Delete" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Edit") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Keep" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Keep ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Insert" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Insert ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Delete" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Delete ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -803,7 +803,7 @@ renderLine sign l =
 (DFunDef false "tagged" (PWild PWild PWild (PVar "acc")) (EApp (EVar "reverse") (EVar "acc")))
 (DTypeSig false "numbering" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "numbering" ((PList) (PVar "seen")) (EVar "seen"))
-(DFunDef false "numbering" ((PCons (PVar "line") (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "get") (EVar "line")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "numbering") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EVar "numbering") (EVar "rest")) (EApp (EApp (EApp (EVar "set") (EVar "line")) (EApp (EVar "size") (EVar "seen"))) (EVar "seen"))))))
+(DFunDef false "numbering" ((PCons (PVar "line") (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "get") (EVar "line")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "numbering") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EApp (EApp (EVar "numbering") (EVar "rest")) (EApp (EApp (EApp (EVar "insert") (EVar "line")) (EApp (EVar "size") (EVar "seen"))) (EVar "seen"))))))
 (DTypeSig false "numberOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "numberOf" ((PVar "line") (PVar "numbers")) (EApp (EApp (EApp (EVar "getOr") (ELit (LInt 0))) (EVar "line")) (EVar "numbers")))
 (DTypeSig false "presence" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Bool")))))

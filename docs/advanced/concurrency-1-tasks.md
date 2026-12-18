@@ -235,7 +235,7 @@ startAll _ tasks [] = deferPure tasks
 startAll sem tasks (job :: rest) = defer
   let (Job name _) = job
   task <- spawnTask (runJob sem tasks job)
-  startAll sem (M.set name task tasks) rest
+  startAll sem (M.insert name task tasks) rest
 
 jobs : List Job
 jobs = [

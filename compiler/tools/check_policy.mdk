@@ -696,7 +696,7 @@ indexFrozenLabel : Map String (String, Bool) ->
 indexFrozenLabel labels atom =
   let origin = frozenOrigin atom.origin
   let (first, collision) = optionOr (origin, False) (FV.get atom.label labels)
-  FV.set atom.label (first, collision || first /= origin) labels
+  FV.insert atom.label (first, collision || first /= origin) labels
 
 frozenOrigin : TyConOrigin -> String
 frozenOrigin (OriginModule mid) = "module:" ++ mid
@@ -739,7 +739,7 @@ frozenVarName : FrozenVariable -> String
 frozenVarName v = optionOr ("k" ++ intToString v.localId) v.sourceName
 
 frozenVars : FrozenAuthority -> Map Int FrozenVariable -> Map Int FrozenVariable
-frozenVars (FrozenVar v) vars = FV.set v.localId v vars
+frozenVars (FrozenVar v) vars = FV.insert v.localId v vars
 frozenVars (FrozenJoin members) vars =
   fold (acc a => frozenVars a acc) vars members
 frozenVars (FrozenProduct axes) vars =

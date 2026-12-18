@@ -329,7 +329,7 @@ import support.stage_count.{forwardStageLines, stageExit, failWith}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
-import json.{Json(..), jObject, jArray, stringify}
+import json.{Json(..), jObject, jArray, render}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
 import list.{take, drop, nub, indexed, zipWith, somes}
 import test_process.{testJobs}
@@ -4189,21 +4189,21 @@ workerPositionals : String ->
   List String
 workerPositionals target filterOpt requests =
   target
-    :: stringify (optionOr JNull (map JString filterOpt))
-    :: stringify (JString (intToString (length (workerPropRequests requests))))
+    :: render (optionOr JNull (map JString filterOpt))
+    :: render (JString (intToString (length (workerPropRequests requests))))
     :: workerRequestPositionals requests
 
 workerRequestPositionals : List EvalWorkerRequest -> List String
 workerRequestPositionals [] = []
 workerRequestPositionals ((EvalPropRequest (PropRequest name seed cases)) :: rest) =
-  stringify (JString name)
-    :: stringify (JString (intToString seed))
-    :: stringify (JString (intToString cases))
+  render (JString name)
+    :: render (JString (intToString seed))
+    :: render (JString (intToString cases))
     :: workerRequestPositionals rest
 workerRequestPositionals ((EvalTestRequest index name line) :: rest) =
-  stringify (JString (intToString index))
-    :: stringify (JString name)
-    :: stringify (JString (intToString line))
+  render (JString (intToString index))
+    :: render (JString name)
+    :: render (JString (intToString line))
     :: workerRequestPositionals rest
 
 workerPropRequests : List EvalWorkerRequest -> List PropRequest

@@ -333,7 +333,7 @@ import support.stage_count.{forwardStageLines, stageExit, failWith}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
-import json.{Json(..), jObject, jArray, stringify}
+import json.{Json(..), jObject, jArray, render}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
 import list.{take, drop, nub, indexed, zipWith, somes}
 import test_process.{testJobs}
@@ -4193,21 +4193,21 @@ workerPositionals : String ->
   List String
 workerPositionals target filterOpt requests =
   target
-    :: stringify (optionOr JNull (map JString filterOpt))
-    :: stringify (JString (intToString (length (workerPropRequests requests))))
+    :: render (optionOr JNull (map JString filterOpt))
+    :: render (JString (intToString (length (workerPropRequests requests))))
     :: workerRequestPositionals requests
 
 workerRequestPositionals : List EvalWorkerRequest -> List String
 workerRequestPositionals [] = []
 workerRequestPositionals ((EvalPropRequest (PropRequest name seed cases)) :: rest) =
-  stringify (JString name)
-    :: stringify (JString (intToString seed))
-    :: stringify (JString (intToString cases))
+  render (JString name)
+    :: render (JString (intToString seed))
+    :: render (JString (intToString cases))
     :: workerRequestPositionals rest
 workerRequestPositionals ((EvalTestRequest index name line) :: rest) =
-  stringify (JString (intToString index))
-    :: stringify (JString name)
-    :: stringify (JString (intToString line))
+  render (JString (intToString index))
+    :: render (JString name)
+    :: render (JString (intToString line))
     :: workerRequestPositionals rest
 
 workerPropRequests : List EvalWorkerRequest -> List PropRequest
@@ -6488,7 +6488,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false) (mem "failWith" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
@@ -6938,11 +6938,11 @@ summaryLineFor lead line
 (DTypeSig false "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "stringify") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EVar "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
+(DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "render") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EVar "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
 (DTypeSig false "workerRequestPositionals" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "workerRequestPositionals" ((PList)) (EListLit))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "index")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "index")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
 (DTypeSig false "workerPropRequests" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
 (DFunDef false "workerPropRequests" () (EApp (EVar "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EVar "Some") (EVar "propRequest"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "isTestRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))
@@ -7339,7 +7339,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false) (mem "failWith" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
@@ -7789,11 +7789,11 @@ summaryLineFor lead line
 (DTypeSig false "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "stringify") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
+(DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "render") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
 (DTypeSig false "workerRequestPositionals" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "workerRequestPositionals" ((PList)) (EListLit))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EMethodRef "index")))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EMethodRef "index")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
 (DTypeSig false "workerPropRequests" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
 (DFunDef false "workerPropRequests" () (EApp (EMethodRef "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EVar "Some") (EVar "propRequest"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "isTestRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))

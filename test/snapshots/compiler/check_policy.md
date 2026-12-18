@@ -700,7 +700,7 @@ indexFrozenLabel : Map String (String, Bool) ->
 indexFrozenLabel labels atom =
   let origin = frozenOrigin atom.origin
   let (first, collision) = optionOr (origin, False) (FV.get atom.label labels)
-  FV.set atom.label (first, collision || first /= origin) labels
+  FV.insert atom.label (first, collision || first /= origin) labels
 
 frozenOrigin : TyConOrigin -> String
 frozenOrigin (OriginModule mid) = "module:" ++ mid
@@ -743,7 +743,7 @@ frozenVarName : FrozenVariable -> String
 frozenVarName v = optionOr ("k" ++ intToString v.localId) v.sourceName
 
 frozenVars : FrozenAuthority -> Map Int FrozenVariable -> Map Int FrozenVariable
-frozenVars (FrozenVar v) vars = FV.set v.localId v vars
+frozenVars (FrozenVar v) vars = FV.insert v.localId v vars
 frozenVars (FrozenJoin members) vars =
   fold (acc a => frozenVars a acc) vars members
 frozenVars (FrozenProduct axes) vars =
@@ -980,7 +980,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "grantOf" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "grantOf" ((PVar "labels") (PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EApp (EVar "frozenKey") (EVar "labels"))) (EVar "a")))))
 (DTypeSig false "indexFrozenLabel" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
-(DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
+(DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.insert") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
 (DTypeSig false "frozenOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
 (DFunDef false "frozenOrigin" ((PCon "OriginModule" (PVar "mid"))) (EBinOp "++" (ELit (LString "module:")) (EVar "mid")))
 (DFunDef false "frozenOrigin" ((PCon "OriginBuiltin")) (ELit (LString "builtin")))
@@ -999,7 +999,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "frozenVarName" (TyFun (TyCon "FrozenVariable") (TyCon "String")))
 (DFunDef false "frozenVarName" ((PVar "v")) (EApp (EApp (EVar "optionOr") (EBinOp "++" (ELit (LString "k")) (EApp (EVar "intToString") (EFieldAccess (EVar "v") "localId")))) (EFieldAccess (EVar "v") "sourceName")))
 (DTypeSig false "frozenVars" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
-(DFunDef false "frozenVars" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
+(DFunDef false "frozenVars" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "FV.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
 (DFunDef false "frozenVars" ((PCon "FrozenJoin" (PVar "members")) (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "frozenVars") (EVar "a")) (EVar "acc")))) (EVar "vars")) (EVar "members")))
 (DFunDef false "frozenVars" ((PCon "FrozenProduct" (PVar "axes")) (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "frozenVars") (EApp (EVar "snd") (EVar "a"))) (EVar "acc")))) (EVar "vars")) (EVar "axes")))
 (DFunDef false "frozenVars" ((PCon "FrozenConst" PWild) (PVar "vars")) (EVar "vars"))
@@ -1179,7 +1179,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "grantOf" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "grantOf" ((PVar "labels") (PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EApp (EVar "frozenKey") (EVar "labels"))) (EVar "a")))))
 (DTypeSig false "indexFrozenLabel" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
-(DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
+(DFunDef false "indexFrozenLabel" ((PVar "labels") (PVar "atom")) (EBlock (DoLet false false (PVar "origin") (EApp (EVar "frozenOrigin") (EFieldAccess (EVar "atom") "origin"))) (DoLet false false (PTuple (PVar "first") (PVar "collision")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "origin") (EVar "False"))) (EApp (EApp (EVar "FV.get") (EFieldAccess (EVar "atom") "label")) (EVar "labels")))) (DoExpr (EApp (EApp (EApp (EVar "FV.insert") (EFieldAccess (EVar "atom") "label")) (ETuple (EVar "first") (EBinOp "||" (EVar "collision") (EBinOp "/=" (EVar "first") (EVar "origin"))))) (EVar "labels")))))
 (DTypeSig false "frozenOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
 (DFunDef false "frozenOrigin" ((PCon "OriginModule" (PVar "mid"))) (EBinOp "++" (ELit (LString "module:")) (EVar "mid")))
 (DFunDef false "frozenOrigin" ((PCon "OriginBuiltin")) (ELit (LString "builtin")))
@@ -1198,7 +1198,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "frozenVarName" (TyFun (TyCon "FrozenVariable") (TyCon "String")))
 (DFunDef false "frozenVarName" ((PVar "v")) (EApp (EApp (EVar "optionOr") (EBinOp "++" (ELit (LString "k")) (EApp (EVar "intToString") (EFieldAccess (EVar "v") "localId")))) (EFieldAccess (EVar "v") "sourceName")))
 (DTypeSig false "frozenVars" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
-(DFunDef false "frozenVars" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "FV.set") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
+(DFunDef false "frozenVars" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "FV.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
 (DFunDef false "frozenVars" ((PCon "FrozenJoin" (PVar "members")) (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "frozenVars") (EVar "a")) (EVar "acc")))) (EVar "vars")) (EVar "members")))
 (DFunDef false "frozenVars" ((PCon "FrozenProduct" (PVar "axes")) (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "frozenVars") (EApp (EVar "snd") (EVar "a"))) (EVar "acc")))) (EVar "vars")) (EVar "axes")))
 (DFunDef false "frozenVars" ((PCon "FrozenConst" PWild) (PVar "vars")) (EVar "vars"))

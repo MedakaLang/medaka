@@ -22,10 +22,10 @@ stages=DESUGAR,MARK
    shard certifies coverage of a gate that never ran. -}
 
 import toml.{Toml, parse, getString, getArray, getBool, tableCount, tableEntry}
-import json.{Json(..), jArray, jObject, stringify}
+import json.{Json(..), jArray, jObject, render}
 import tools.gate_cost.{baselineKey}
 import support.util.{splitOnChar}
-import regex.{mustCompile, isFullMatch, escape}
+import regex.{compileOrPanic, isFullMatch, escape}
 
 -- ── The entry schema ────────────────────────────────────────────────────────
 -- One `[[gate]]` table in `test/gates.toml` per gate.  Every field below is
@@ -437,7 +437,7 @@ export
 globMatch : String -> String -> Bool
 globMatch pat s =
   isFullMatch
-    (mustCompile
+    (compileOrPanic
       (stringConcat (["(?s)"] ++ globToRegexSrc (stringToChars pat) 0)))
     s
 
@@ -620,7 +620,7 @@ gateFields g = [
    every schema field present; `shares_baseline_with` only when set. -}
 export
 renderJson : List Gate -> String
-renderJson gs = stringify (jArray (map gateJson gs))
+renderJson gs = render (jArray (map gateJson gs))
 
 shardJson : Shard -> Json
 shardJson sh = jObject [
@@ -634,7 +634,7 @@ shardJson sh = jObject [
 {- | `--shards --json`: the matrix rows as a JSON array, in registry order. -}
 export
 renderShardsJson : List Shard -> String
-renderShardsJson shs = stringify (jArray (map shardJson shs))
+renderShardsJson shs = render (jArray (map shardJson shs))
 
 boolWord : Bool -> String
 boolWord b = if b then "true" else "false"
@@ -665,10 +665,10 @@ prop "a trailing * matches any suffix" (n : Int) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getString" false) (mem "getArray" false) (mem "getBool" false) (mem "tableCount" false) (mem "tableEntry" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
-(DUse false (UseGroup ("regex") ((mem "mustCompile" false) (mem "isFullMatch" false) (mem "escape" false))))
+(DUse false (UseGroup ("regex") ((mem "compileOrPanic" false) (mem "isFullMatch" false) (mem "escape" false))))
 (DData Public "Gate" () ((variant "Gate" (ConNamed (field "name" (TyCon "String")) (field "area" (TyCon "String")) (field "shard" (TyCon "String")) (field "project" (TyCon "String")) (field "tiers" (TyApp (TyCon "List") (TyCon "String"))) (field "cost" (TyCon "String")) (field "kind" (TyCon "String")) (field "migration" (TyCon "String")) (field "run" (TyCon "String")) (field "oracles" (TyApp (TyCon "List") (TyCon "String"))) (field "sources" (TyApp (TyCon "List") (TyCon "String"))) (field "corpus" (TyApp (TyCon "List") (TyCon "String"))) (field "toolchain" (TyApp (TyCon "List") (TyCon "String"))) (field "prepare" (TyApp (TyCon "List") (TyCon "String"))) (field "link" (TyCon "String")) (field "sharesBaselineWith" (TyCon "String"))))) ())
 (DTypeSig false "reqStr" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "reqStr" ((PVar "i") (PVar "field") (PVar "entry")) (EMatch (EApp (EApp (EVar "getString") (EVar "field")) (EVar "entry")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Ok") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: [[gate]] #")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing required string field '"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "'")))))))
@@ -706,7 +706,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "globToRegexSrc" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "globToRegexSrc" ((PVar "pat") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pat"))) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")) (ELit (LChar "*"))) (EBinOp "::" (ELit (LString ".*")) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")) (ELit (LChar "?"))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escape") (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")))) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "globMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "globMatch" ((PVar "pat") (PVar "s")) (EApp (EApp (EVar "isFullMatch") (EApp (EVar "mustCompile") (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "(?s)"))) (EApp (EApp (EVar "globToRegexSrc") (EApp (EVar "stringToChars") (EVar "pat"))) (ELit (LInt 0))))))) (EVar "s")))
+(DFunDef false "globMatch" ((PVar "pat") (PVar "s")) (EApp (EApp (EVar "isFullMatch") (EApp (EVar "compileOrPanic") (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "(?s)"))) (EApp (EApp (EVar "globToRegexSrc") (EApp (EVar "stringToChars") (EVar "pat"))) (ELit (LInt 0))))))) (EVar "s")))
 (DData Public "Selector" () ((variant "SelName" (ConPos (TyCon "String"))) (variant "SelArea" (ConPos (TyCon "String"))) (variant "SelProject" (ConPos (TyCon "String"))) (variant "SelTier" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Selector")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SelName" (PVar "$der$a0")) (PCon "SelName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelArea" (PVar "$der$a0")) (PCon "SelArea" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelProject" (PVar "$der$a0")) (PCon "SelProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelTier" (PVar "$der$a0")) (PCon "SelTier" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Selector")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SelName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelName ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelArea" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelArea ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelProject" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelProject ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelTier" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelTier ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -750,11 +750,11 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "gateFields" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "gateFields" ((PVar "g")) (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "name"))) (ETuple (ELit (LString "baselineKey")) (EApp (EVar "JString") (EApp (EVar "baselineKey") (EFieldAccess (EVar "g") "run")))) (ETuple (ELit (LString "area")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "area"))) (ETuple (ELit (LString "shard")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "shard"))) (ETuple (ELit (LString "project")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "project"))) (ETuple (ELit (LString "tiers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "tiers")))) (ETuple (ELit (LString "cost")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "cost"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "kind"))) (ETuple (ELit (LString "migration")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "migration"))) (ETuple (ELit (LString "run")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "run"))) (ETuple (ELit (LString "oracles")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "oracles")))) (ETuple (ELit (LString "sources")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "sources")))) (ETuple (ELit (LString "corpus")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "corpus")))) (ETuple (ELit (LString "toolchain")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "toolchain")))) (ETuple (ELit (LString "prepare")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "g") "prepare")))) (ETuple (ELit (LString "link")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "link")))))
 (DTypeSig true "renderJson" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderJson" ((PVar "gs")) (EApp (EVar "stringify") (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "gateJson")) (EVar "gs")))))
+(DFunDef false "renderJson" ((PVar "gs")) (EApp (EVar "render") (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "gateJson")) (EVar "gs")))))
 (DTypeSig false "shardJson" (TyFun (TyCon "Shard") (TyCon "Json")))
 (DFunDef false "shardJson" ((PVar "sh")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "sh") "name"))) (ETuple (ELit (LString "full_cores")) (EApp (EVar "JBool") (EFieldAccess (EVar "sh") "fullCores"))) (ETuple (ELit (LString "wasm_arm")) (EApp (EVar "JBool") (EFieldAccess (EVar "sh") "wasmArm"))) (ETuple (ELit (LString "rationale")) (EApp (EVar "JString") (EFieldAccess (EVar "sh") "rationale"))) (ETuple (ELit (LString "pinned_gates")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "sh") "pinned")))))))
 (DTypeSig true "renderShardsJson" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))
-(DFunDef false "renderShardsJson" ((PVar "shs")) (EApp (EVar "stringify") (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "shardJson")) (EVar "shs")))))
+(DFunDef false "renderShardsJson" ((PVar "shs")) (EApp (EVar "render") (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "shardJson")) (EVar "shs")))))
 (DTypeSig false "boolWord" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "boolWord" ((PVar "b")) (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false"))))
 (DTypeSig true "renderShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))
@@ -767,10 +767,10 @@ prop "a trailing * matches any suffix" (n : Int) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getString" false) (mem "getArray" false) (mem "getBool" false) (mem "tableCount" false) (mem "tableEntry" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
-(DUse false (UseGroup ("regex") ((mem "mustCompile" false) (mem "isFullMatch" false) (mem "escape" false))))
+(DUse false (UseGroup ("regex") ((mem "compileOrPanic" false) (mem "isFullMatch" false) (mem "escape" false))))
 (DData Public "Gate" () ((variant "Gate" (ConNamed (field "name" (TyCon "String")) (field "area" (TyCon "String")) (field "shard" (TyCon "String")) (field "project" (TyCon "String")) (field "tiers" (TyApp (TyCon "List") (TyCon "String"))) (field "cost" (TyCon "String")) (field "kind" (TyCon "String")) (field "migration" (TyCon "String")) (field "run" (TyCon "String")) (field "oracles" (TyApp (TyCon "List") (TyCon "String"))) (field "sources" (TyApp (TyCon "List") (TyCon "String"))) (field "corpus" (TyApp (TyCon "List") (TyCon "String"))) (field "toolchain" (TyApp (TyCon "List") (TyCon "String"))) (field "prepare" (TyApp (TyCon "List") (TyCon "String"))) (field "link" (TyCon "String")) (field "sharesBaselineWith" (TyCon "String"))))) ())
 (DTypeSig false "reqStr" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "reqStr" ((PVar "i") (PVar "field") (PVar "entry")) (EMatch (EApp (EApp (EVar "getString") (EVar "field")) (EVar "entry")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Ok") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: [[gate]] #")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing required string field '"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "'")))))))
@@ -808,7 +808,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "globToRegexSrc" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "globToRegexSrc" ((PVar "pat") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pat"))) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")) (ELit (LChar "*"))) (EBinOp "::" (ELit (LString ".*")) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")) (ELit (LChar "?"))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "escape") (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pat")))) (EApp (EApp (EVar "globToRegexSrc") (EVar "pat")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "globMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "globMatch" ((PVar "pat") (PVar "s")) (EApp (EApp (EVar "isFullMatch") (EApp (EVar "mustCompile") (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "(?s)"))) (EApp (EApp (EVar "globToRegexSrc") (EApp (EVar "stringToChars") (EVar "pat"))) (ELit (LInt 0))))))) (EVar "s")))
+(DFunDef false "globMatch" ((PVar "pat") (PVar "s")) (EApp (EApp (EVar "isFullMatch") (EApp (EVar "compileOrPanic") (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "(?s)"))) (EApp (EApp (EVar "globToRegexSrc") (EApp (EVar "stringToChars") (EVar "pat"))) (ELit (LInt 0))))))) (EVar "s")))
 (DData Public "Selector" () ((variant "SelName" (ConPos (TyCon "String"))) (variant "SelArea" (ConPos (TyCon "String"))) (variant "SelProject" (ConPos (TyCon "String"))) (variant "SelTier" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Selector")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SelName" (PVar "$der$a0")) (PCon "SelName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelArea" (PVar "$der$a0")) (PCon "SelArea" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelProject" (PVar "$der$a0")) (PCon "SelProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SelTier" (PVar "$der$a0")) (PCon "SelTier" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Selector")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SelName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelName ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelArea" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelArea ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelProject" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelProject ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SelTier" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SelTier ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -852,11 +852,11 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "gateFields" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "gateFields" ((PVar "g")) (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "name"))) (ETuple (ELit (LString "baselineKey")) (EApp (EVar "JString") (EApp (EVar "baselineKey") (EFieldAccess (EVar "g") "run")))) (ETuple (ELit (LString "area")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "area"))) (ETuple (ELit (LString "shard")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "shard"))) (ETuple (ELit (LString "project")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "project"))) (ETuple (ELit (LString "tiers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "tiers")))) (ETuple (ELit (LString "cost")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "cost"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "kind"))) (ETuple (ELit (LString "migration")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "migration"))) (ETuple (ELit (LString "run")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "run"))) (ETuple (ELit (LString "oracles")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "oracles")))) (ETuple (ELit (LString "sources")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "sources")))) (ETuple (ELit (LString "corpus")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "corpus")))) (ETuple (ELit (LString "toolchain")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "toolchain")))) (ETuple (ELit (LString "prepare")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "g") "prepare")))) (ETuple (ELit (LString "link")) (EApp (EVar "JString") (EFieldAccess (EVar "g") "link")))))
 (DTypeSig true "renderJson" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderJson" ((PVar "gs")) (EApp (EVar "stringify") (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "gateJson")) (EVar "gs")))))
+(DFunDef false "renderJson" ((PVar "gs")) (EApp (EVar "render") (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "gateJson")) (EVar "gs")))))
 (DTypeSig false "shardJson" (TyFun (TyCon "Shard") (TyCon "Json")))
 (DFunDef false "shardJson" ((PVar "sh")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "sh") "name"))) (ETuple (ELit (LString "full_cores")) (EApp (EVar "JBool") (EFieldAccess (EVar "sh") "fullCores"))) (ETuple (ELit (LString "wasm_arm")) (EApp (EVar "JBool") (EFieldAccess (EVar "sh") "wasmArm"))) (ETuple (ELit (LString "rationale")) (EApp (EVar "JString") (EFieldAccess (EVar "sh") "rationale"))) (ETuple (ELit (LString "pinned_gates")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EFieldAccess (EVar "sh") "pinned")))))))
 (DTypeSig true "renderShardsJson" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))
-(DFunDef false "renderShardsJson" ((PVar "shs")) (EApp (EVar "stringify") (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "shardJson")) (EVar "shs")))))
+(DFunDef false "renderShardsJson" ((PVar "shs")) (EApp (EVar "render") (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "shardJson")) (EVar "shs")))))
 (DTypeSig false "boolWord" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "boolWord" ((PVar "b")) (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false"))))
 (DTypeSig true "renderShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))

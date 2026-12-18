@@ -86,7 +86,7 @@ grantsOf rows0 = go rows0 empty
         if M.has label grants then
           Err (twiceGranted label)
         else
-          go rest (M.set label grant grants)
+          go rest (M.insert label grant grants)
       ["agent", "capabilities", label, axis] => do
         elements <- axisElements label axis value
         added <- withAxis label axis elements grants
@@ -143,8 +143,8 @@ withAxis label axis elements grants =
     Some xs => [(axis, xs)]
     None => []
   match M.get label grants
-    None => Ok (M.set label (Axes named) grants)
-    Some (Axes axes) => Ok (M.set label (Axes (axes ++ named)) grants)
+    None => Ok (M.insert label (Axes named) grants)
+    Some (Axes axes) => Ok (M.insert label (Axes (axes ++ named)) grants)
     Some _ => Err (twiceGranted label)
 
 -- The policy as the comparison reads one (`types.capability_policy`): each

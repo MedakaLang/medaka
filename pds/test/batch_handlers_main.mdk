@@ -25,7 +25,7 @@
 
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
-import json.{Json(..), jArray, jObject, get, parse, stringify}
+import json.{Json(..), jArray, jObject, get, parse, render}
 import hex.{decode, encode}
 import io.{readLines}
 import string.{split}
@@ -247,7 +247,7 @@ writeElement fields =
    grading is off, and the keys are inside the pinned bytes. -}
 batchBody : String -> List Json -> String
 batchBody did writes =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("writes", jArray writes),
@@ -256,7 +256,7 @@ batchBody did writes =
 
 batchBodyWithSwap : String -> List Json -> String -> String
 batchBodyWithSwap did writes swap =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("writes", jArray writes),
@@ -444,7 +444,7 @@ absentDeleteElement = jObject [
 
 createRecordBody : String -> Json -> String
 createRecordBody did record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString scratchCollection),

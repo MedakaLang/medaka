@@ -14,7 +14,7 @@ witnesses : (FrameRead -> Result EmitFault Unit) -> List FrameRead -> Witnesses
 witnesses read reads =
   Witnesses
     (fold
-      (table entry => M.set (entry : FrameRead).name entry table)
+      (table entry => M.insert (entry : FrameRead).name entry table)
       empty
       reads)
     read

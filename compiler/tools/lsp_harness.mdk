@@ -20,7 +20,7 @@ import json.{
   Json(..),
   jObject,
   jArray,
-  stringify,
+  render,
   parse,
   get,
   asString,
@@ -28,7 +28,7 @@ import json.{
 }
 import support.util.{utf8Len, utf8CharWidth}
 import string.{toInt}
-import regex.{Regex, mustCompile, find}
+import regex.{Regex, compileOrPanic, find}
 
 -- ── JSON-RPC message builders ───────────────────────────────────────────────
 
@@ -127,7 +127,7 @@ exitMsg = jObject [("jsonrpc", JString "2.0"), ("method", JString "exit")]
 export
 frame : Json -> String
 frame j =
-  let body = stringify j
+  let body = render j
   stringConcat [
     "Content-Length: ",
     intToString (utf8Len body),
@@ -168,7 +168,7 @@ parseFrames s =
 -- tail slice from `i` with `^` doing the anchoring, and `i` is added back
 -- onto the reported match position.
 headerRe : Regex
-headerRe = mustCompile "^Content-Length: *([0-9]+)\r\n\r\n"
+headerRe = compileOrPanic "^Content-Length: *([0-9]+)\r\n\r\n"
 
 pfGo : String -> Array Char -> Int -> Int -> (List Frame, Bool)
 pfGo s arr len i0 = go i0

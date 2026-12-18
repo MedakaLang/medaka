@@ -26,7 +26,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 import string.{toInt}
 import lib.cid.{Cid}
 import lib.handlers.{pdsServer, serverLinksEmpty}
@@ -145,7 +145,7 @@ createRequest : Unit -> <Mint "access"> Bytes
 createRequest () =
   procedureRequest
     "com.atproto.repo.createRecord"
-    (stringify
+    (render
       (jObject [
         ("repo", JString corpusDid),
         ("collection", JString "bench.synth.record"),

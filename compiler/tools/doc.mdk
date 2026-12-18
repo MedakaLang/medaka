@@ -76,7 +76,7 @@ import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
 import string as Str
 import regex.{
-  Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
+  Regex, Match, compileOrPanic, isMatch, replaceAll, escape, find, findAll
 }
 
 -- ── cli surface ──────────────────────────────────────────────────────────
@@ -217,7 +217,7 @@ ppTyDoc t = ppTyP 0 t
 --   "-- foo"        -> "foo"   (3-char `-- ` prefix)
 --   "--foo"         -> "foo"   (len>2, drop first 2)
 dashSpaceRe : Regex
-dashSpaceRe = mustCompile "^-- "
+dashSpaceRe = compileOrPanic "^-- "
 
 commentBody : String -> String
 commentBody t =
@@ -1106,7 +1106,7 @@ markerEligibleAfter : String -> Bool
 markerEligibleAfter line = line == "" || isDecorativeLine line
 
 decorativeLineRe : Regex
-decorativeLineRe = mustCompile "^[^a-zA-Z0-9 ]"
+decorativeLineRe = compileOrPanic "^[^a-zA-Z0-9 ]"
 
 isDecorativeLine : String -> Bool
 isDecorativeLine line = isMatch decorativeLineRe line
@@ -1643,7 +1643,7 @@ anyMentions tyName (s :: rest) =
 mentionsToken : String -> String -> Bool
 mentionsToken needle hay =
   isMatch
-    (mustCompile
+    (compileOrPanic
       ("(?:^|[^A-Za-z0-9_'])" ++ escape needle ++ "(?:$|[^A-Za-z0-9_'])"))
     hay
 
@@ -1713,7 +1713,7 @@ isNoneDoc _ = False
 -- no doc-entry name exercises that distinction, so this is a deliberate,
 -- symmetric replacement rather than a byte-for-byte port.
 nonSlugRunRe : Regex
-nonSlugRunRe = mustCompile "[^a-z0-9_-]+"
+nonSlugRunRe = compileOrPanic "[^a-z0-9_-]+"
 
 slugifyAnchor : String -> String
 slugifyAnchor name =
@@ -1917,10 +1917,10 @@ indexSignature name sig = match splitNl sig
 -- that ends a word, or the first line when there is none.  Newlines inside
 -- the sentence become spaces, since the source wraps at a fixed width.
 periodRe : Regex
-periodRe = mustCompile "\\."
+periodRe = compileOrPanic "\\."
 
 newlineRe : Regex
-newlineRe = mustCompile "\\n"
+newlineRe = compileOrPanic "\\n"
 
 firstSentence : String -> String
 firstSentence prose =

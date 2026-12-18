@@ -395,7 +395,7 @@ liveLocsOf mctx goals =
   if isEmptyL ids then
     []
   else
-    let live = fold (acc i => IdMap.set i () acc) Tip ids
+    let live = fold (acc i => IdMap.insert i () acc) Tip ids
     let mentions =
       ms => anyList (m => anyList (i => IdMap.has i live) (monoUnboundIds m)) ms
     spanKeys
@@ -878,7 +878,8 @@ dictAppRoutes : List Obligation -> Map Int (String, List Route)
 dictAppRoutes goals =
   fold
     (acc o => match (o.oPayload, o.oDest, o.oEv)
-      (GPDictApp _, EvRoutes rs, EvId mod n) => IdMap.set n (mod, rs.value) acc
+      (GPDictApp _, EvRoutes rs, EvId mod n) =>
+        IdMap.insert n (mod, rs.value) acc
       _ => acc)
     Tip
     goals

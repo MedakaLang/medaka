@@ -8,7 +8,7 @@ import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- (the emitter child) can import this module without `medaka_cli.mdk`.
 
 import frontend.ast.{Decl}
-import json.{Json(..), parse, stringify}
+import json.{Json(..), parse, render}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -414,7 +414,7 @@ writeDiagJson path cj =
   let key = match cj
     CjParts k _ => k
     CjRendered _ => ""
-  match writeFile path "\{stringify (JString key)}\n\{ppCheckJson cj}"
+  match writeFile path "\{render (JString key)}\n\{ppCheckJson cj}"
     Ok _ => ()
     Err e =>
       ePutStrLn
@@ -443,7 +443,7 @@ envelopeWithNotes : String -> List Diag -> String -> String
 envelopeWithNotes _ [] envelope = envelope
 envelopeWithNotes key notes envelope = match parse envelope
   Ok (JObject members) =>
-    stringify
+    render
       (JObject
         (arrayFromList (map (filesWithNotes key notes) (toList members))))
   _ => envelope

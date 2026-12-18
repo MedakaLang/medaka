@@ -507,7 +507,7 @@ applyModuleTrees g t =
   let las = r.localAbs
   r.evTable := t.mtEvidence ++ r.evTable.value
   gs.gsOccs :=
-    fold (acc (i, occ) => M.set i occ acc) gs.gsOccs.value t.mtGrantOccs
+    fold (acc (i, occ) => M.insert i occ acc) gs.gsOccs.value t.mtGrantOccs
   gs.gsGrantOnly := insertIds t.mtGrantOnly gs.gsGrantOnly.value
   each (setGrantIds gs.gsTopIds) t.mtTopIds
   each (row => forgetLocalRows las gs (fst row)) t.mtLocalIds
@@ -683,7 +683,7 @@ insertRow spelling (ident, owner, payload) pop =
   spInsert (Some ident) spelling owner payload pop
 
 insertIds : List Int -> Map Int Unit -> Map Int Unit
-insertIds ids m = fold (acc i => M.set i () acc) m ids
+insertIds ids m = fold (acc i => M.insert i () acc) m ids
 
 -- Replays [mi]'s rows into [g], the record the serving drive continues from, and
 -- returns the module's diagnostics row and its own export bindings over fresh cells.

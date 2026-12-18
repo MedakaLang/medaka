@@ -174,7 +174,7 @@ requireLine want out message = require (elem want (lines out)) message
 -- Whether some line of `out` matches `pattern`.
 hasMatch : String -> String -> Bool
 hasMatch pattern out =
-  let re = R.mustCompile pattern
+  let re = R.compileOrPanic pattern
   any (R.isMatch re) (lines out)
 
 -- Every line that starts with `prefix`, the prefix removed.
@@ -265,7 +265,7 @@ repoResumed p = do
     (saved == tagged "LOAD " p.load)
     "reloaded head commit CID / record count / getRepo CAR differ"
   require
-    (any (R.isMatch (R.mustCompile "^car .* decodes$")) saved)
+    (any (R.isMatch (R.compileOrPanic "^car .* decodes$")) saved)
     "exported CAR did not decode"
 
 -- The blob half: CID, declared MIME type and bytes. The MIME type is the part
@@ -282,7 +282,7 @@ blobsResumed p = do
     (saved == loaded)
     "reloaded blob CID / declared MIME type / bytes differ"
   require
-    (any (R.isMatch (R.mustCompile "^blob .* text/plain ")) loaded)
+    (any (R.isMatch (R.compileOrPanic "^blob .* text/plain ")) loaded)
     "the reloaded blob lost its declared MIME type"
 
 -- Preferences and sessions. The session set is security-relevant, and
@@ -991,7 +991,7 @@ modesUnder bin scratch mask bytesMode = do
   () <- eachOk
     (kind =>
       require
-        (any (R.isMatch (R.mustCompile kind)) survey)
+        (any (R.isMatch (R.compileOrPanic kind)) survey)
         "umask \{mask} wrote no file matching '\{kind}', so its mode is ungraded:\n\{listing}")
     modeKinds
   let wrong =
@@ -1022,7 +1022,7 @@ test "modes: every text file at 0600 under any umask; block and blob bytes follo
    both spellings are matched because which one glibc issues is its choice. -}
 traceEvent : String -> Option String
 traceEvent raw =
-  let stripped = R.replace pidPrefix "" raw
+  let stripped = R.replaceFirst pidPrefix "" raw
   match R.find fsyncCall stripped
     Some m => map (p => "F \{p}") (groupText m 0)
     None => match R.find renameCall stripped
@@ -1037,19 +1037,19 @@ traceEvent raw =
 
 -- `strace -f -o` heads every line with the pid that made the call.
 pidPrefix : R.Regex
-pidPrefix = R.mustCompile "^[0-9]+ +"
+pidPrefix = R.compileOrPanic "^[0-9]+ +"
 
 fsyncCall : R.Regex
-fsyncCall = R.mustCompile "^fsync\\([0-9]+<(.*)>\\) *= 0$"
+fsyncCall = R.compileOrPanic "^fsync\\([0-9]+<(.*)>\\) *= 0$"
 
 renameCall : R.Regex
-renameCall = R.mustCompile "^rename\\(\"([^\"]*)\", \"([^\"]*)\"\\) *= 0$"
+renameCall = R.compileOrPanic "^rename\\(\"([^\"]*)\", \"([^\"]*)\"\\) *= 0$"
 
 mkdirCall : R.Regex
-mkdirCall = R.mustCompile "^mkdir\\(\"([^\"]*)\", [^)]*\\) *= 0$"
+mkdirCall = R.compileOrPanic "^mkdir\\(\"([^\"]*)\", [^)]*\\) *= 0$"
 
 mkdiratCall : R.Regex
-mkdiratCall = R.mustCompile "^mkdirat\\([^,]*, \"([^\"]*)\", [^)]*\\) *= 0$"
+mkdiratCall = R.compileOrPanic "^mkdirat\\([^,]*, \"([^\"]*)\", [^)]*\\) *= 0$"
 
 groupText : R.Match -> Int -> Option String
 groupText m i = match get i m.groups
@@ -1089,7 +1089,7 @@ traceRoute bin scratch route dir = do
 -- normalized trace, which is what every order assertion compares.
 positions : String -> List String -> List Int
 positions pattern events =
-  let re = R.mustCompile pattern
+  let re = R.compileOrPanic pattern
   map
     fst
     (filter

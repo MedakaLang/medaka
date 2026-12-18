@@ -908,7 +908,7 @@ absorbMeeting reached (v :: vs) rest grew =
 -- Not `IdMap.fromList`: it allocates a pair per id and needs a union with [acc].
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
 idSetOf [] acc = acc
-idSetOf (i :: more) acc = idSetOf more (IdMap.set i () acc)
+idSetOf (i :: more) acc = idSetOf more (IdMap.insert i () acc)
 
 -- #518/#563: BODY-LOCAL defaulting — ground only Num-constrained roots absent from
 -- [protectedIds], the boundary's explicit set of still-live determination channels.

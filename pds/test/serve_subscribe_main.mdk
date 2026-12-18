@@ -39,7 +39,7 @@ import lib.websocket.{
   parseClosePayload,
 }
 import net.{Connection, close, connect, recv, sendAll, setTimeout}
-import regex.{Regex, find, mustCompile}
+import regex.{Regex, find, compileOrPanic}
 import string.{
   contains,
   drop,
@@ -124,7 +124,7 @@ statusOf headerText = match lines headerText
 -- A server may spell the field name in any case, hence `(?i)`; the VALUE is
 -- read from the line as it arrived, not from a folded copy.
 acceptRe : Regex
-acceptRe = mustCompile "(?i)^sec-websocket-accept:(.*)$"
+acceptRe = compileOrPanic "(?i)^sec-websocket-accept:(.*)$"
 
 headerValueOf : Regex -> List String -> String
 headerValueOf _ [] = ""
@@ -135,7 +135,7 @@ headerValueOf wanted (line :: rest) = match find wanted line
     _ => ""
 
 contentLengthRe : Regex
-contentLengthRe = mustCompile "(?i)^content-length:(.*)$"
+contentLengthRe = compileOrPanic "(?i)^content-length:(.*)$"
 
 {- | The body of a response whose handshake was REFUSED, as text.
 

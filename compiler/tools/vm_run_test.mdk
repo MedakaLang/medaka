@@ -1759,11 +1759,11 @@ severalStdlib : String
 severalStdlib =
   """
   import map as M
-  import json.{Json(..), stringify}
+  import json.{Json(..), render}
   import string.{toUpperAscii}
   import list.{sortBy}
 
-  main = (M.size (M.fromList [(1, "a"), (2, "b")]), stringify (JString "q"), toUpperAscii "hi", sortBy (a b => compare b a) [1, 3, 2])
+  main = (M.size (M.fromList [(1, "a"), (2, "b")]), render (JString "q"), toUpperAscii "hi", sortBy (a b => compare b a) [1, 3, 2])
   """
 
 test "a served run prints what the full drive prints" = withScratchDir

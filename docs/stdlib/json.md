@@ -2,7 +2,7 @@
 
 A JSON value type with a parser and a serializer.
 
-`parse` turns JSON text into a `Json` value and `stringify` turns a value
+`parse` turns JSON text into a `Json` value and `render` turns a value
 back into compact text. Arrays and objects are stored in arrays, so
 indexing is `O(1)` and an object keeps its keys in source order. The
 accessors (`get`, `at`, `asString`, and the rest) take a value apart
@@ -46,7 +46,7 @@ jArray xs
 A `JArray` holding the elements of a list.
 
 ```medaka
-> stringify (jArray [JInt 1, JInt 2, JInt 3])
+> render (jArray [JInt 1, JInt 2, JInt 3])
 "[1,2,3]"
 ```
 
@@ -61,17 +61,17 @@ A `JObject` holding the members of a list of key and value pairs, in
 order.
 
 ```medaka
-> stringify (jObject [("a", JInt 1), ("b", JBool True)])
+> render (jObject [("a", JInt 1), ("b", JBool True)])
 "{\"a\":1,\"b\":true}"
 ```
 
 ## Serialization
 
-### `stringify`
+### `render`
 
 ```
-stringify : Json -> String
-stringify j
+render : Json -> String
+render j
 ```
 
 The value as compact JSON text, with no whitespace between tokens.
@@ -81,13 +81,13 @@ its decimal point, so the text parses again. A non-finite float comes back
 as null, since JSON has no number for it.
 
 ```medaka
-> stringify (jObject [("a", JInt 1), ("b", JString "hi")])
+> render (jObject [("a", JInt 1), ("b", JString "hi")])
 "{\"a\":1,\"b\":\"hi\"}"
-> stringify (JFloat 1000.0)
+> render (JFloat 1000.0)
 "1000.0"
-> stringify (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
+> render (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
 "[null,null]"
-> stringify (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
+> render (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
 "{\"a\":[1,{}],\"b\":null}"
 ```
 
@@ -354,18 +354,18 @@ gives an `Err`, not a missing row. A line with `[` and `{` nested more than
 [Ok {"a":1}, Err "line 3, column 4: unexpected end of input"]
 ```
 
-### `stringifyLines`
+### `renderLines`
 
 ```
-stringifyLines : List Json -> String
-stringifyLines js
+renderLines : List Json -> String
+renderLines js
 ```
 
 The values as compact JSON, each followed by a newline. The empty list
 gives `""`. `parseLines` reads the text back.
 
 ```medaka
-> stringifyLines [JInt 1, jArray [JNull]]
+> renderLines [JInt 1, jArray [JNull]]
 "1\n[null]\n"
 ```
 
@@ -392,7 +392,7 @@ True
 impl Debug Json
 ```
 
-`debug` renders a value as compact JSON text, the same as `stringify`.
+`debug` renders a value as compact JSON text, the same as `render`.
 
 ### `Display Json`
 
@@ -400,5 +400,5 @@ impl Debug Json
 impl Display Json
 ```
 
-`display` renders a value as compact JSON text, the same as `stringify`.
+`display` renders a value as compact JSON text, the same as `render`.
 

@@ -117,7 +117,7 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk:928: asciiLowerCode 201
   ok   stdlib/string.mdk:940: capitalize "élan"
   ok   stdlib/string.mdk:942: capitalize "ǆungla"
-  ok   stdlib/string.mdk:956: replace "l" "L" "hello"
+  ok   stdlib/string.mdk:956: replaceFirst "l" "L" "hello"
   ok   stdlib/string.mdk:983: replaceOnce "l" "L" "help"
   ok   stdlib/string.mdk:985: replaceOnce "z" "Z" "hello"
   ok   stdlib/string.mdk:987: replaceOnce "l" "L" "hello"

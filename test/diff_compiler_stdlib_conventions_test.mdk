@@ -33,7 +33,7 @@
    Runs under `medaka test`: it reads a generated file under the repo root. -}
 
 import json.{Json, parse, get, asString, asArray}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import string.{trim, stripPrefix}
 import list.{nub}
 import test_process.{underRoot}
@@ -41,7 +41,7 @@ import test.{Expectation, expectAll, expectAtLeast, expectNoFindings, fail}
 
 -- Rule (a): the xToY shape, kept exactly as the script's regex.
 xtoy : Regex
-xtoy = mustCompile "^[a-z][a-zA-Z0-9]*[a-z]To[A-Z][a-zA-Z0-9]*$"
+xtoy = compileOrPanic "^[a-z][a-zA-Z0-9]*[a-z]To[A-Z][a-zA-Z0-9]*$"
 
 -- Rule (b): the container-accessor family.
 family : List String

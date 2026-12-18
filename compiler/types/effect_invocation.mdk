@@ -126,7 +126,7 @@ openHead ops pol applied h args (Walk atoms done) =
       ops
       pol
       (ops.appliedFields applied)
-      (Walk atoms (M.set key () done))
+      (Walk atoms (M.insert key () done))
 
 authorityArgs : List Mono -> List String
 authorityArgs [] = []

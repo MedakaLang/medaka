@@ -27,7 +27,7 @@ import frontend.recovery_result.{
 --
 -- Framing (deliberately NOT lsp.mdk's Content-Length):
 --   MCP stdio transport is **newline-delimited JSON** — exactly one JSON object
---   per line, no embedded newlines within a message.  We rely on json.stringify
+--   per line, no embedded newlines within a message.  We rely on json.render
 --   emitting single-line output (it escapes '\n' → \n inside strings and uses
 --   only `,`/`{}`/`[]` separators, so a value can never straddle two lines) and
 --   read one line at a time with readLineOpt.
@@ -37,7 +37,7 @@ import frontend.recovery_result.{
 --   a framed JSON-RPC message.  All logging goes to stderr via `logMcp`; a stray
 --   stdout write corrupts the stream.
 --
--- The json layer (parse/stringify/ctors) IS imported — it is already exported
+-- The json layer (parse/render/ctors) IS imported — it is already exported
 -- and drags no new type surface.  A few tiny helpers (responseMsg, the
 -- fieldOr/fieldStr/methodOf accessors, errorMsg, unit) are IMPORTED from
 -- lsp.mdk, which exports them.
@@ -46,7 +46,7 @@ import json.{
   Json(..),
   jObject,
   jArray,
-  stringify,
+  render,
   parse,
   get,
   asString,
@@ -166,7 +166,7 @@ import tools.test_pins_report.{
 }
 import support.util.{joinWith, envOr}
 import list.{zipWith, take, lookup, reverse}
-import regex.{Regex, Match, mustCompile, findAll}
+import regex.{Regex, Match, compileOrPanic, findAll}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
 
@@ -207,11 +207,11 @@ fieldInt key j = do
 -- ── stdio transport ──────────────────────────────────────────────────────────
 
 -- Write one JSON-RPC message as a single newline-terminated line to stdout, then
--- flush (buffered stdout would otherwise strand the response).  `stringify` is
+-- flush (buffered stdout would otherwise strand the response).  `render` is
 -- single-line, so this is exactly one MCP frame.
 writeMessage : Json -> <IO> Unit
 writeMessage j =
-  putStr (stringify j)
+  putStr (render j)
   putStr "\n"
   flushStdout ()
 
@@ -230,19 +230,19 @@ logMcp s = ePutStrLn (stringConcat ["[mcp] ", s])
 -- seconds>\t<method>\t<name>\t<args JSON>\n". Method-level events (no tool
 -- name/args — everything but `tools/call`) call this with `name = ""` and
 -- `args = ""`, but the two fields render DIFFERENTLY: `name` goes through
--- the `stringify (JString …)` wrap below, so the field is the literal
+-- the `render (JString …)` wrap below, so the field is the literal
 -- 2-character text `""`; `args` is spliced in RAW (it is already a
--- `stringify`d Json value, never re-wrapped), so an empty String there
+-- `render`d Json value, never re-wrapped), so an empty String there
 -- contributes ZERO characters — the field is empty, not `""`. A
 -- method-level line reads `<ts>\tinitialize\t""\t` (trailing tab, nothing
 -- after it), not `<ts>\tinitialize\t""\t""`. `method` and `name` are passed
--- through `stringify (JString …)` (quoted + escaped — the same already-public
--- machinery `stringify` uses internally for any `JString`) rather than
+-- through `render (JString …)` (quoted + escaped — the same already-public
+-- machinery `render` uses internally for any `JString`) rather than
 -- interpolated raw: `name` is client-controlled (the `tools/call` "name"
 -- argument), and an unescaped embedded '\n'/'\t' would split one record
 -- across lines, breaking the one-record-per-line invariant this log format
--- promises. `args` is already a `stringify`d Json value, which is
--- single-line-safe on its own (see the file header on json.stringify's
+-- promises. `args` is already a `render`d Json value, which is
+-- single-line-safe on its own (see the file header on json.render's
 -- escaping). stdout stays protocol-only (see header) — this writes ONLY to
 -- the given file, via `appendFile`; a write failure falls back to stderr via
 -- `logMcp` rather than crashing the server.
@@ -255,9 +255,9 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
     let line = stringConcat [
       ts,
       "\t",
-      stringify (JString method),
+      render (JString method),
       "\t",
-      stringify (JString name),
+      render (JString name),
       "\t",
       args,
       "\n",
@@ -655,7 +655,7 @@ lineTextEnd arr len i0 = go i0
 -- runs — alnum, `_`, `'`), as (name, 0-based column) pairs in left-to-right
 -- order.
 identTokenRe : Regex
-identTokenRe = mustCompile "[A-Za-z0-9_']+"
+identTokenRe = compileOrPanic "[A-Za-z0-9_']+"
 
 identifiersInLine : String -> List (String, Int)
 identifiersInLine text =
@@ -988,7 +988,7 @@ symbolsResult path src revision syntax =
     Err _ => toolArgError "medaka_symbols: snapshot mismatch"
     Ok symbols =>
       jObject
-        (toolTextFields (stringify (jArray symbols)) False
+        (toolTextFields (render (jArray symbols)) False
           ++ [("structuredContent", metadata)])
 
 runSymbolsTool : String -> String -> String -> Json -> <IO> Json
@@ -1136,14 +1136,14 @@ runDefinitionCached state args = match (
             "medaka_definition: missing argument — provide 'col' (integer) or 'symbol' (string)"
         (Some col, None) =>
           toolTextResult
-            (stringify (definitionAtCol path src line col parsed))
+            (render (definitionAtCol path src line col parsed))
             False
         (None, Some symbol) =>
           let index = indexSource src
           match lineTextAtIndexed index src line
             None =>
               toolTextResult
-                (stringify
+                (render
                   (jObject [
                     ("matches", jArray []),
                     (
@@ -1162,7 +1162,7 @@ runDefinitionCached state args = match (
             Some lineText => match symbolColsInSource index line lineText symbol
               [] =>
                 toolTextResult
-                  (stringify
+                  (render
                     (jObject [
                       ("matches", jArray []),
                       (
@@ -1186,11 +1186,11 @@ runDefinitionCached state args = match (
                   False
               [col] =>
                 toolTextResult
-                  (stringify (definitionAtCol path src line col parsed))
+                  (render (definitionAtCol path src line col parsed))
                   False
               cols =>
                 toolTextResult
-                  (stringify
+                  (render
                     (definitionManyCols index path src line symbol cols parsed))
                   False
   _ =>
@@ -1293,7 +1293,7 @@ runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
           src
           (referencesParams line col includeDecl)
           docs
-      toolTextResult (stringify result) False
+      toolTextResult (render result) False
   _ =>
     toolArgError
       "medaka_references: missing or invalid argument — require 'file' (string), 'line' (integer), and 'col' (integer)"
@@ -1362,7 +1362,7 @@ fmtResult check src = match fmtOutcome src
   Ok formatted =>
     if check then
       toolTextResult
-        (stringify (jObject [("clean", JBool (formatted == src))]))
+        (render (jObject [("clean", JBool (formatted == src))]))
         False
     else
       toolTextResult formatted False
@@ -1930,7 +1930,7 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
           let failure =
             Some (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
           toolTextResult
-            (stringify (testReportJson path engines failure [] [] False))
+            (render (testReportJson path engines failure [] [] False))
             True
         Ok decls =>
           let (typeError, runs, props, _testResults, typecheckSkipped) =
@@ -1946,7 +1946,7 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
               None
               False
           toolTextResult
-            (stringify
+            (render
               (testReportJson
                 path
                 engines
@@ -1979,7 +1979,7 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
       let safeName = if isKnownTool name then name else "unknown"
       let token = beginCall trace requestId safeName
       let args = fieldOr "arguments" params
-      logMcpCall "tools/call" name (stringify args)
+      logMcpCall "tools/call" name (render args)
       selectToolProfile stdlibDir args
       match callTool state runtimeSrc coreSrc stdlibDir name args
         None =>
@@ -1997,7 +1997,7 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
             (responseWireSize response)
 
 responseWireSize : Json -> Int
-responseWireSize response = byteLength (stringify response) + 1
+responseWireSize response = byteLength (render response) + 1
 
 isKnownTool : String -> Bool
 isKnownTool name = isSome (lookupTool name mcpTools)

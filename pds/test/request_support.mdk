@@ -7,7 +7,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import http.{maxRequestLineBytes}
-import json.{Json(..), jObject, stringify}
+import json.{Json(..), jObject, render}
 import string.{repeat}
 
 export
@@ -54,7 +54,7 @@ postJson host token nsid bodyJson =
 export
 loginJson : String -> String -> String
 loginJson identifier passwordText =
-  stringify
+  render
     (jObject [
       ("identifier", JString identifier),
       ("password", JString passwordText),
@@ -68,7 +68,7 @@ loginJson identifier passwordText =
 export
 createBody : String -> String -> String -> Json -> String
 createBody did collection rkey record =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),
@@ -80,7 +80,7 @@ createBody did collection rkey record =
 export
 deleteBody : String -> String -> String -> String
 deleteBody did collection rkey =
-  stringify
+  render
     (jObject [
       ("repo", JString did),
       ("collection", JString collection),

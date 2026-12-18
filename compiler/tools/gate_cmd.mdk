@@ -33,7 +33,7 @@ import json.{
   Json(..),
   jArray,
   jObject,
-  stringify,
+  render,
   parse as parseJson,
   get as jsonGet,
   asInt as jsonAsInt,
@@ -984,7 +984,7 @@ resultJson r = jObject [
 export
 runReportJson : Int -> List GateResult -> String
 runReportJson jobs rs =
-  stringify
+  render
     (jObject [
       ("jobs", JInt jobs),
       ("parallel", JBool False),
@@ -3377,7 +3377,7 @@ renderProjects (p :: ps) = "\{p}\n" ++ renderProjects ps
    widened one cannot tell a narrowing bug from a safe default. -}
 reachJson : Bool -> List String -> List String -> String
 reachJson failOpen paths projects =
-  stringify
+  render
       (jObject [
         ("projects", jArray (map JString projects)),
         ("failOpen", JBool failOpen),

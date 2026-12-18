@@ -2,7 +2,7 @@
 source_lines=161
 stages=DESUGAR,MARK
 # SOURCE
--- lint rule rule-regex-literal: a string literal passed to `compile`/`mustCompile` that fails to compile as a regex.
+-- lint rule rule-regex-literal: a string literal passed to `compile`/`compileOrPanic` that fails to compile as a regex.
 
 import frontend.ast.{
   Loc(..), Lit(..), UsePath(..), qualifiedLocal, Expr(..), Decl(..)
@@ -42,9 +42,9 @@ rule =
     RuleMeta {
       name = ruleNameRegexLiteral,
       summary =
-        "a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern",
+        "a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern",
       doc =
-        "A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  mustCompile \"(unclosed\"\nAfter:\n  mustCompile \"(closed)\"",
+        "A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  compileOrPanic \"(unclosed\"\nAfter:\n  compileOrPanic \"(closed)\"",
       category = Correctness,
       scope = Universal,
       ratchet = Gated,
@@ -56,27 +56,27 @@ rule =
     None
 
 -- ── rule: regex-literal ────────────────────────────────────────────────────────
--- A string literal passed directly to `compile`/`mustCompile` (bare, or
+-- A string literal passed directly to `compile`/`compileOrPanic` (bare, or
 -- reached through any of THIS FILE's own `import regex` forms -- a module
 -- alias's dotted spelling, or a group import's renamed member) is run through
 -- `regex.compile` at lint time; a bad pattern becomes one located finding
--- instead of a `mustCompile` panic the FIRST time the line runs.
+-- instead of a `compileOrPanic` panic the FIRST time the line runs.
 regexLiteralCallNames : List String
-regexLiteralCallNames = ["compile", "mustCompile"]
+regexLiteralCallNames = ["compile", "compileOrPanic"]
 
 -- The extra call spellings THIS FILE's own `import regex` decls bind for
--- `compile`/`mustCompile`: a module alias (`import regex as Re` ->
--- `Re.compile`), a group-import rename (`import regex.{mustCompile as mc}`
+-- `compile`/`compileOrPanic`: a module alias (`import regex as Re` ->
+-- `Re.compile`), a group-import rename (`import regex.{compileOrPanic as mc}`
 -- -> `mc`), or a group import's own unrenamed member.  Read straight off the
 -- raw `DUse` decls (lint has no resolver, [P-DESUGAR-FIRST]) and across
 -- EVERY such decl in the file, not just the first -- a file may import the
 -- same module more than once under different forms.  An unaliased dotted
--- `regex.mustCompile` is never produced here -- a bare `import regex` binds
+-- `regex.compileOrPanic` is never produced here -- a bare `import regex` binds
 -- no names at all ([P-IMPORT-BINDS]), so that spelling is not a call real
 -- code can make.
 regexImportedCallNames : List Decl -> List String
 regexImportedCallNames prog =
-  flatMap (regexImportedCallNamesFor prog) ["compile", "mustCompile"]
+  flatMap (regexImportedCallNamesFor prog) ["compile", "compileOrPanic"]
 
 regexImportedCallNamesFor : List Decl -> String -> List String
 regexImportedCallNamesFor prog stdName =
@@ -174,11 +174,11 @@ regexLiteralErrFinding loc pat = match compile pat
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" false) (mem "mkVisitorRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "exprRuleVisitors" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "noExcl" false) (mem "ruleNameRegexLiteral" false) (mem "stripELoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameRegexLiteral")) (fa "summary" (ELit (LString "a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern"))) (fa "doc" (ELit (LString "A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  mustCompile \"(unclosed\"\nAfter:\n  mustCompile \"(closed)\""))) (fa "category" (EVar "Correctness")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleRegexLiteral")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameRegexLiteral")) (fa "summary" (ELit (LString "a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern"))) (fa "doc" (ELit (LString "A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  compileOrPanic \"(unclosed\"\nAfter:\n  compileOrPanic \"(closed)\""))) (fa "category" (EVar "Correctness")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleRegexLiteral")) (EVar "None")))
 (DTypeSig false "regexLiteralCallNames" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "regexLiteralCallNames" () (EListLit (ELit (LString "compile")) (ELit (LString "mustCompile"))))
+(DFunDef false "regexLiteralCallNames" () (EListLit (ELit (LString "compile")) (ELit (LString "compileOrPanic"))))
 (DTypeSig false "regexImportedCallNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "regexImportedCallNames" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "regexImportedCallNamesFor") (EVar "prog"))) (EListLit (ELit (LString "compile")) (ELit (LString "mustCompile")))))
+(DFunDef false "regexImportedCallNames" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "regexImportedCallNamesFor") (EVar "prog"))) (EListLit (ELit (LString "compile")) (ELit (LString "compileOrPanic")))))
 (DTypeSig false "regexImportedCallNamesFor" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "regexImportedCallNamesFor" ((PVar "prog") (PVar "stdName")) (EApp (EApp (EVar "flatMap") (EApp (EVar "regexLocalNamesInDecl") (EVar "stdName"))) (EVar "prog")))
 (DTypeSig false "regexLocalNamesInDecl" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
@@ -223,11 +223,11 @@ regexLiteralErrFinding loc pat = match compile pat
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" false) (mem "mkVisitorRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "exprRuleVisitors" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "noExcl" false) (mem "ruleNameRegexLiteral" false) (mem "stripELoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameRegexLiteral")) (fa "summary" (ELit (LString "a string literal passed directly to `compile`/`mustCompile` fails to compile as a regex pattern"))) (fa "doc" (ELit (LString "A string literal passed directly to `compile` or `mustCompile` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  mustCompile \"(unclosed\"\nAfter:\n  mustCompile \"(closed)\""))) (fa "category" (EVar "Correctness")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleRegexLiteral")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameRegexLiteral")) (fa "summary" (ELit (LString "a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern"))) (fa "doc" (ELit (LString "A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  compileOrPanic \"(unclosed\"\nAfter:\n  compileOrPanic \"(closed)\""))) (fa "category" (EVar "Correctness")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleRegexLiteral")) (EVar "None")))
 (DTypeSig false "regexLiteralCallNames" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "regexLiteralCallNames" () (EListLit (ELit (LString "compile")) (ELit (LString "mustCompile"))))
+(DFunDef false "regexLiteralCallNames" () (EListLit (ELit (LString "compile")) (ELit (LString "compileOrPanic"))))
 (DTypeSig false "regexImportedCallNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "regexImportedCallNames" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "regexImportedCallNamesFor") (EVar "prog"))) (EListLit (ELit (LString "compile")) (ELit (LString "mustCompile")))))
+(DFunDef false "regexImportedCallNames" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "regexImportedCallNamesFor") (EVar "prog"))) (EListLit (ELit (LString "compile")) (ELit (LString "compileOrPanic")))))
 (DTypeSig false "regexImportedCallNamesFor" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "regexImportedCallNamesFor" ((PVar "prog") (PVar "stdName")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "regexLocalNamesInDecl") (EVar "stdName"))) (EVar "prog")))
 (DTypeSig false "regexLocalNamesInDecl" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))

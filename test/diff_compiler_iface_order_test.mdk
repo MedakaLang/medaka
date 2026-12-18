@@ -163,7 +163,7 @@ import test.{
   Expectation, expectAll, expectEach, expectAtLeast, expectSatisfies, fail, pass
 }
 import fs.{fixtureFiles, fixtureDirs, isDir, isFile, mkdirAll}
-import regex.{Regex, isMatch, mustCompile}
+import regex.{Regex, isMatch, compileOrPanic}
 import string as S
 import list.{head, sort, take, drop, reverse, removeAt}
 
@@ -174,13 +174,13 @@ ledgerPath : Unit -> <IO> String
 ledgerPath () = underRoot "test/IFACE-ORDER-LEDGER.txt"
 
 ifaceRe : Regex
-ifaceRe = mustCompile "^(public[ \t]+)?(export[ \t]+)?interface[ \t]"
+ifaceRe = compileOrPanic "^(public[ \t]+)?(export[ \t]+)?interface[ \t]"
 
 schemeRe : Regex
-schemeRe = mustCompile "^[A-Za-z_][A-Za-z0-9_']* : "
+schemeRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_']* : "
 
 issueRe : Regex
-issueRe = mustCompile "^#[0-9]"
+issueRe = compileOrPanic "^#[0-9]"
 
 -- ── small helpers ─────────────────────────────────────────────────────────
 

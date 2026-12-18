@@ -93,7 +93,7 @@ import lib.ratelimit.{
   stepHandleUpdate,
 }
 import hex.{encode}
-import map.{Map(..), delete, get, set}
+import map.{Map(..), delete, get, insert}
 import lib.event_log_record.{
   EventLogEntry(..),
   eventLogFirstSeq,
@@ -3139,7 +3139,7 @@ claimDerivation (DerivationCensus running perIdentity) identity =
         False
       else
         let () = running := !running + 1
-        let () = perIdentity := set key (ownShare + 1) !perIdentity
+        let () = perIdentity := insert key (ownShare + 1) !perIdentity
         True
 
 releaseDerivation : DerivationCensus -> ClientIdentity -> Unit
@@ -3151,7 +3151,10 @@ releaseDerivation (DerivationCensus running perIdentity) identity =
   else match get key !perIdentity
     Some n =>
       perIdentity :=
-        if n <= 1 then delete key !perIdentity else set key (n - 1) !perIdentity
+        if n <= 1 then
+          delete key !perIdentity
+        else
+          insert key (n - 1) !perIdentity
     None => ()
 
 -- | What a login past `maxConcurrentDerivations` is told: the rate-limit

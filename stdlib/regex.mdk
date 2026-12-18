@@ -19,9 +19,9 @@
    invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
    is a sequence cut off after its first bytes.
 
-   `compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
+   `compile` reports a bad pattern as an `Err`; `compileOrPanic` panics, which
    suits a pattern written as a literal. A top-level binding is evaluated
-   once, so `wordRe = mustCompile "\\w+"` compiles one time however often
+   once, so `wordRe = compileOrPanic "\\w+"` compiles one time however often
    it is used.
 
    Every escape in a pattern needs its backslash doubled in Medaka source,
@@ -96,7 +96,7 @@ public export data RegexError = RegexError {
   position : Int,
 } deriving (Eq, Debug)
 
--- | `display` renders the message and the position, as `mustCompile` words
+-- | `display` renders the message and the position, as `compileOrPanic` words
 -- them.
 export impl Display RegexError where
   display e = "\{e.message} at position \{intToString e.position}"
@@ -1558,7 +1558,7 @@ finishCompile st node pattern multi = match !st.perr
 -- Ok "a{"
 -- > map source (compile "a{2,")
 -- Ok "a{2,"
--- > isMatch (mustCompile "a{2") "a{2"
+-- > isMatch (compileOrPanic "a{2") "a{2"
 -- True
 
 {- | The pattern compiled, panicking when it does not compile.
@@ -1567,11 +1567,11 @@ finishCompile st node pattern multi = match !st.perr
    for a pattern that comes from input. A top-level binding is evaluated
    once, so the pattern compiles one time.
 
-   > source (mustCompile "[0-9]+")
+   > source (compileOrPanic "[0-9]+")
    "[0-9]+" -}
 export
-mustCompile : String -> Regex
-mustCompile pattern = match compile pattern
+compileOrPanic : String -> Regex
+compileOrPanic pattern = match compile pattern
   Ok re => re
   Err e =>
     panic
@@ -1579,7 +1579,7 @@ mustCompile pattern = match compile pattern
 
 {- | The pattern the regex was compiled from.
 
-   > source (mustCompile "^\\d+$")
+   > source (compileOrPanic "^\\d+$")
    "^\\d+$" -}
 export
 source : Regex -> String
@@ -1593,7 +1593,7 @@ source re = re.src
 
    > escape "a.b*c"
    "a\\.b\\*c"
-   > isFullMatch (mustCompile (escape "1+1=2")) "1+1=2"
+   > isFullMatch (compileOrPanic (escape "1+1=2")) "1+1=2"
    True -}
 export
 escape : String -> String
@@ -1631,9 +1631,9 @@ isMeta c =
 
 {- | Whether the pattern matches anywhere in the subject.
 
-   > isMatch (mustCompile "\\d") "abc7"
+   > isMatch (compileOrPanic "\\d") "abc7"
    True
-   > isMatch (mustCompile "\\d") "abc"
+   > isMatch (compileOrPanic "\\d") "abc"
    False -}
 export
 isMatch : Regex -> String -> Bool
@@ -1646,9 +1646,9 @@ isMatch re s =
    The pattern is anchored at both ends, so a pattern that matches only a
    prefix or a suffix does not pass.
 
-   > isFullMatch (mustCompile "[a-z]+") "abc"
+   > isFullMatch (compileOrPanic "[a-z]+") "abc"
    True
-   > isFullMatch (mustCompile "[a-z]+") "abc1"
+   > isFullMatch (compileOrPanic "[a-z]+") "abc1"
    False -}
 export
 isFullMatch : Regex -> String -> Bool
@@ -1658,26 +1658,26 @@ isFullMatch re s =
 
 {- | The leftmost match, or `None` when the pattern does not match.
 
-   > find (mustCompile "\\d+") "ab123cd"
+   > find (compileOrPanic "\\d+") "ab123cd"
    Some (Match { start = 2, end = 5, text = "123", groups = [] })
-   > find (mustCompile "z") "ab"
+   > find (compileOrPanic "z") "ab"
    None -}
 export
 find : Regex -> String -> Option Match
 find re s = matchOnce re s 0 False False
 
 -- Leftmost-first, not leftmost-longest: the alternation's order decides.
--- > map (m => (m : Match).text) (find (mustCompile "a|ab") "ab")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a|ab") "ab")
 -- Some "a"
--- > map (m => (m : Match).text) (find (mustCompile "ab|a") "ab")
+-- > map (m => (m : Match).text) (find (compileOrPanic "ab|a") "ab")
 -- Some "ab"
--- > map (m => (m : Match).text) (find (mustCompile "a+") "aaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a+") "aaa")
 -- Some "aaa"
--- > map (m => (m : Match).text) (find (mustCompile "a+?") "aaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a+?") "aaa")
 -- Some "a"
--- > map (m => (m : Match).text) (find (mustCompile "<.+>") "<a><b>")
+-- > map (m => (m : Match).text) (find (compileOrPanic "<.+>") "<a><b>")
 -- Some "<a><b>"
--- > map (m => (m : Match).text) (find (mustCompile "<.+?>") "<a><b>")
+-- > map (m => (m : Match).text) (find (compileOrPanic "<.+?>") "<a><b>")
 -- Some "<a>"
 
 {- | The leftmost match that starts at or after `from`.
@@ -1685,9 +1685,9 @@ find re s = matchOnce re s 0 False False
    `from` is clamped to the subject. `^` and `$` still mean the ends of the
    whole subject, not of the searched tail.
 
-   > map (m => (m : Match).start) (findFrom 3 (mustCompile "a") "aaaaa")
+   > map (m => (m : Match).start) (findFrom 3 (compileOrPanic "a") "aaaaa")
    Some 3
-   > findFrom 3 (mustCompile "^a") "aaaaa"
+   > findFrom 3 (compileOrPanic "^a") "aaaaa"
    None -}
 export
 findFrom : Int -> Regex -> String -> Option Match
@@ -1725,9 +1725,9 @@ searchGrowing re s n lo skip w0 = go w0
 
 {- | The match covering the whole subject, or `None`.
 
-   > map (m => (m : Match).text) (fullMatch (mustCompile "a|ab") "ab")
+   > map (m => (m : Match).text) (fullMatch (compileOrPanic "a|ab") "ab")
    Some "ab"
-   > fullMatch (mustCompile "a") "ab"
+   > fullMatch (compileOrPanic "a") "ab"
    None -}
 export
 fullMatch : Regex -> String -> Option Match
@@ -1739,9 +1739,9 @@ fullMatch re s = matchOnce re s 0 True True
    `\d*` over `"a1b"` reports the empty match before `"a"`, `"1"`, and the
    empty match at the end.
 
-   > map (m => (m : Match).text) (findAll (mustCompile "\\d+") "a1b22c")
+   > map (m => (m : Match).text) (findAll (compileOrPanic "\\d+") "a1b22c")
    ["1", "22"]
-   > map (m => (m : Match).text) (findAll (mustCompile "\\d*") "a1b")
+   > map (m => (m : Match).text) (findAll (compileOrPanic "\\d*") "a1b")
    ["", "1", ""] -}
 export
 findAll : Regex -> String -> List Match
@@ -1778,11 +1778,11 @@ findAllGo build vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
           let acc2 = if keep then build slots :: acc else acc
           go next hi acc2
 
--- > map (m => (m : Match).text) (findAll (mustCompile "a*") "baaab")
+-- > map (m => (m : Match).text) (findAll (compileOrPanic "a*") "baaab")
 -- ["", "aaa", ""]
--- > map (m => ((m : Match).start, (m : Match).end)) (findAll (mustCompile "a*") "baaab")
+-- > map (m => ((m : Match).start, (m : Match).end)) (findAll (compileOrPanic "a*") "baaab")
 -- [(0, 0), (1, 4), (5, 5)]
--- > map (m => (m : Match).text) (findAll (mustCompile "") "abc")
+-- > map (m => (m : Match).text) (findAll (compileOrPanic "") "abc")
 -- ["", "", "", ""]
 
 -- # Byte subjects
@@ -1800,11 +1800,11 @@ findAllGo build vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
    and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
    ends of the window.
 
-   > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc") 0 3
+   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc") 0 3
    True
-   > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc.") 0 3
+   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 3
    True
-   > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc.") 0 4
+   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 4
    False -}
 export
 isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
@@ -1818,31 +1818,31 @@ isFullMatchBytes re bytes start end =
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
--- > isFullMatchBytes (mustCompile "[a-z]*") (B.encodeUtf8 "a") 0 99
+-- > isFullMatchBytes (compileOrPanic "[a-z]*") (B.encodeUtf8 "a") 0 99
 -- True
--- > isFullMatchBytes (mustCompile "[a-z]*") (B.encodeUtf8 "a") 5 1
+-- > isFullMatchBytes (compileOrPanic "[a-z]*") (B.encodeUtf8 "a") 5 1
 -- True
--- > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "a") 5 1
+-- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "a") 5 1
 -- False
--- > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "a") (-3) 1
+-- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "a") (-3) 1
 -- True
 
 -- `^` and `$` are the ends of the WINDOW, so a slice grades as that slice
 -- standing alone, and so does `\b`.
--- > isFullMatchBytes (mustCompile "^b$") (B.encodeUtf8 "abc") 1 2
+-- > isFullMatchBytes (compileOrPanic "^b$") (B.encodeUtf8 "abc") 1 2
 -- True
--- > isFullMatchBytes (mustCompile "\\bb\\b") (B.encodeUtf8 "abc") 1 2
+-- > isFullMatchBytes (compileOrPanic "\\bb\\b") (B.encodeUtf8 "abc") 1 2
 -- True
 
 -- A codepoint outside ASCII is one character of the subject, however many
 -- bytes it takes, and no ASCII class matches it.
--- > isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "aé") 0 3
 -- False
--- > isFullMatchBytes (mustCompile "a.") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes (compileOrPanic "a.") (B.encodeUtf8 "aé") 0 3
 -- True
--- > isFullMatchBytes (mustCompile "a..") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes (compileOrPanic "a..") (B.encodeUtf8 "aé") 0 3
 -- False
--- > isFullMatchBytes (mustCompile "aé") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes (compileOrPanic "aé") (B.encodeUtf8 "aé") 0 3
 -- True
 
 {- | The leftmost match in `bytes[start..end)`, or `None`.
@@ -1852,11 +1852,11 @@ isFullMatchBytes re bytes start end =
    codepoint's first byte. The match's text and each group's text are the
    matched bytes decoded as UTF-8.
 
-   > map (m => (m : Match).text) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+   > map (m => (m : Match).text) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
    Some "12"
-   > map (m => (m : Match).start) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+   > map (m => (m : Match).start) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
    Some 1
-   > findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 1
+   > findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 1
    None -}
 export
 findBytes : Regex -> Bytes -> Int -> Int -> Option Match
@@ -1903,11 +1903,11 @@ bytesMatch re bytes offsets slots =
    proportional to how far it reads. `from` is clamped to the window and is
    expected to be a codepoint's first byte, such as the end of a match.
 
-   > map (m => (m : Match).start) (findBytesFrom 2 (mustCompile "ab") (B.encodeUtf8 "ababab") 0 6)
+   > map (m => (m : Match).start) (findBytesFrom 2 (compileOrPanic "ab") (B.encodeUtf8 "ababab") 0 6)
    Some 2
-   > findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6
+   > findBytesFrom 2 (compileOrPanic "^ab") (B.encodeUtf8 "ababab") 0 6
    None
-   > map (m => (m : Match).start) (findBytesFrom 1 (mustCompile "\\bb") (B.encodeUtf8 "ab b") 0 4)
+   > map (m => (m : Match).start) (findBytesFrom 1 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b") 0 4)
    Some 3 -}
 export
 findBytesFrom : Int -> Regex -> Bytes -> Int -> Int -> Option Match
@@ -1928,9 +1928,9 @@ findBytesFrom from re bytes start end =
    match is kept as `findAll` keeps it. Offsets are byte offsets into the
    whole buffer, and `^`, `$` and `\b` mean the ends of the window.
 
-   > map (m => (m : Match).start) (findAllBytes (mustCompile "^ab|b") (B.encodeUtf8 "abab") 0 4)
+   > map (m => (m : Match).start) (findAllBytes (compileOrPanic "^ab|b") (B.encodeUtf8 "abab") 0 4)
    [0, 3]
-   > map (m => (m : Match).text) (findAllBytes (mustCompile "é+") (B.encodeUtf8 "éaéé") 0 7)
+   > map (m => (m : Match).text) (findAllBytes (compileOrPanic "é+") (B.encodeUtf8 "éaéé") 0 7)
    ["é", "éé"] -}
 export
 findAllBytes : Regex -> Bytes -> Int -> Int -> List Match
@@ -1946,43 +1946,43 @@ findAllBytes re bytes start end =
 
 -- A literal outside ASCII matches its UTF-8 encoding, and the offsets count
 -- its bytes.
--- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (mustCompile "é+") (B.encodeUtf8 "caféé!") 0 8)
+-- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (compileOrPanic "é+") (B.encodeUtf8 "caféé!") 0 8)
 -- Some (3, 7, "éé")
 
 -- A byte that starts no valid sequence is U+FFFD, and `.` matches it as it
 -- matches any character. A sequence cut off after its first bytes is one
 -- U+FFFD, as `string.fromUtf8` reads it.
--- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some (0, 3)
--- > map (m => (m : Match).start) (findBytes (mustCompile "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- > map (m => (m : Match).start) (findBytes (compileOrPanic "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
 -- Some 1
--- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (mustCompile "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]) 0 4)
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]) 0 4)
 -- Some (0, 4)
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
--- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b34") 3 6)
+-- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b34") 3 6)
 -- Some (4, 6, "34")
--- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).text)) g) (m : Match).groups) (findBytes (mustCompile "(x)|([0-9])") (B.encodeUtf8 "ab7") 1 3)
+-- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).text)) g) (m : Match).groups) (findBytes (compileOrPanic "(x)|([0-9])") (B.encodeUtf8 "ab7") 1 3)
 -- Some [None, Some (2, "7")]
 
 -- Groups
 
--- > map (m => m.groups) (find (mustCompile "(a)(b)") "ab")
+-- > map (m => m.groups) (find (compileOrPanic "(a)(b)") "ab")
 -- Some [Some (Group { start = 0, end = 1, text = "a" }), Some (Group { start = 1, end = 2, text = "b" })]
 
 -- A group that did not take part in the match is None.
--- > map (m => m.groups) (find (mustCompile "(a)|b") "b")
+-- > map (m => m.groups) (find (compileOrPanic "(a)|b") "b")
 -- Some [None]
 
 -- The classic leftmost-first submatch: `a` then `bcd`, not `ab` then `cd`.
--- > map (m => map (g => map (g2 => (g2 : Group).text) g) m.groups) (find (mustCompile "(a|ab)(c|bcd)") "abcd")
+-- > map (m => map (g => map (g2 => (g2 : Group).text) g) m.groups) (find (compileOrPanic "(a|ab)(c|bcd)") "abcd")
 -- Some [Some "a", Some "bcd"]
 
 -- The last iteration of a repeated group is the one that is reported.
--- > map (m => map (g => map (g2 => (g2 : Group).text) g) m.groups) (find (mustCompile "(a|b)*") "ab")
+-- > map (m => map (g => map (g2 => (g2 : Group).text) g) m.groups) (find (compileOrPanic "(a|b)*") "ab")
 -- Some [Some "b"]
--- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).end)) g) m.groups) (find (mustCompile "(a*)(a*)") "aa")
+-- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).end)) g) m.groups) (find (compileOrPanic "(a*)(a*)") "aa")
 -- Some [Some (0, 2), Some (2, 2)]
 
 -- # Replacing and splitting
@@ -1995,13 +1995,13 @@ findAllBytes re bytes start end =
    followed by a digit, such as `\1`, is not a backreference: it stays
    literal text, and the group is spelled `$1`.
 
-   > replace (mustCompile "\\d+") "N" "a1b2"
+   > replaceFirst (compileOrPanic "\\d+") "N" "a1b2"
    "aNb2"
-   > replace (mustCompile "(\\w+)@(\\w+)") "$2/$1" "user@host"
+   > replaceFirst (compileOrPanic "(\\w+)@(\\w+)") "$2/$1" "user@host"
    "host/user" -}
 export
-replace : Regex -> String -> String -> String
-replace re repl s = match find re s
+replaceFirst : Regex -> String -> String -> String
+replaceFirst re repl s = match find re s
   None => s
   Some m =>
     sliceClamped 0 m.start s
@@ -2010,16 +2010,16 @@ replace re repl s = match find re s
 
 {- | The subject with every match replaced by `repl`.
 
-   `repl` expands as in `replace`, so a backslash followed by a digit, such
+   `repl` expands as in `replaceFirst`, so a backslash followed by a digit, such
    as `\1`, stays literal text and the group is spelled `$1`.
 
-   > replaceAll (mustCompile "\\s+") " " "a  b\tc"
+   > replaceAll (compileOrPanic "\\s+") " " "a  b\tc"
    "a b c"
-   > replaceAll (mustCompile "a*") "-" "abc"
+   > replaceAll (compileOrPanic "a*") "-" "abc"
    "-b-c-"
-   > replaceAll (mustCompile "(a)(b)") "\\2\\1" "xaby"
+   > replaceAll (compileOrPanic "(a)(b)") "\\2\\1" "xaby"
    "x\\2\\1y"
-   > replaceAll (mustCompile "(a)(b)") "$2$1" "xaby"
+   > replaceAll (compileOrPanic "(a)(b)") "$2$1" "xaby"
    "xbay" -}
 export
 replaceAll : Regex -> String -> String -> String
@@ -2034,7 +2034,7 @@ replaceAll re repl s =
    Nothing in the result is rescanned, so a replacement that looks like the
    pattern is left alone.
 
-   > replaceAllWith (mustCompile "\\d") (m => "[" ++ (m : Match).text ++ "]") "a1b2"
+   > replaceAllWith (compileOrPanic "\\d") (m => "[" ++ (m : Match).text ++ "]") "a1b2"
    "a[1]b[2]" -}
 export
 replaceAllWith : Regex -> (Match -> <e> String) -> String -> <e> String
@@ -2090,9 +2090,9 @@ groupText m k = match get (k - 1) m.groups
    does, so joining the pieces back with a literal separator recovers the
    subject. A subject with no match is returned whole.
 
-   > split (mustCompile ",\\s*") "a, b,c"
+   > split (compileOrPanic ",\\s*") "a, b,c"
    ["a", "b", "c"]
-   > split (mustCompile ",") ",a,"
+   > split (compileOrPanic ",") ",a,"
    ["", "a", ""] -}
 export
 split : Regex -> String -> List String
@@ -2110,50 +2110,50 @@ splitGo s (m :: rest) beg _ acc =
   let acc2 = if m.end /= 0 then sliceClamped beg m.start s :: acc else acc
   splitGo s rest m.end m.start acc2
 
--- > split (mustCompile ",") "abc"
+-- > split (compileOrPanic ",") "abc"
 -- ["abc"]
--- > split (mustCompile "") "abc"
+-- > split (compileOrPanic "") "abc"
 -- ["a", "b", "c"]
 
 -- Anchors, classes, and flags
 
--- > map (m => ((m : Match).start, (m : Match).end)) (find (mustCompile "^a*") "aab")
+-- > map (m => ((m : Match).start, (m : Match).end)) (find (compileOrPanic "^a*") "aab")
 -- Some (0, 2)
--- > map (m => (m : Match).start) (find (mustCompile "$") "abc")
+-- > map (m => (m : Match).start) (find (compileOrPanic "$") "abc")
 -- Some 3
--- > isFullMatch (mustCompile "^abc$") "abc"
+-- > isFullMatch (compileOrPanic "^abc$") "abc"
 -- True
--- > map (m => (m : Match).text) (find (mustCompile "\\bfoo\\b") "a foo bar")
+-- > map (m => (m : Match).text) (find (compileOrPanic "\\bfoo\\b") "a foo bar")
 -- Some "foo"
--- > isMatch (mustCompile "\\bfoo\\b") "foobar"
+-- > isMatch (compileOrPanic "\\bfoo\\b") "foobar"
 -- False
--- > map (m => (m : Match).text) (find (mustCompile "\\Bar\\b") "foobar")
+-- > map (m => (m : Match).text) (find (compileOrPanic "\\Bar\\b") "foobar")
 -- Some "ar"
--- > map (m => (m : Match).text) (find (mustCompile "[^a-z]+") "abc123")
+-- > map (m => (m : Match).text) (find (compileOrPanic "[^a-z]+") "abc123")
 -- Some "123"
--- > map (m => (m : Match).text) (find (mustCompile "[\\d.]+") "x3.14y")
+-- > map (m => (m : Match).text) (find (compileOrPanic "[\\d.]+") "x3.14y")
 -- Some "3.14"
--- > isMatch (mustCompile ".") "\n"
+-- > isMatch (compileOrPanic ".") "\n"
 -- False
--- > isMatch (mustCompile "(?s).") "\n"
+-- > isMatch (compileOrPanic "(?s).") "\n"
 -- True
--- > map (m => (m : Match).start) (find (mustCompile "(?m)^b") "a\nb")
+-- > map (m => (m : Match).start) (find (compileOrPanic "(?m)^b") "a\nb")
 -- Some 2
--- > map (m => (m : Match).text) (find (mustCompile "(?i)AbC") "xxabcyy")
+-- > map (m => (m : Match).text) (find (compileOrPanic "(?i)AbC") "xxabcyy")
 -- Some "abc"
--- > isFullMatch (mustCompile "(?i)[a-z]+") "AbC"
+-- > isFullMatch (compileOrPanic "(?i)[a-z]+") "AbC"
 -- True
--- > isFullMatch (mustCompile "(?i)[^a-z]+") "AbC"
+-- > isFullMatch (compileOrPanic "(?i)[^a-z]+") "AbC"
 -- False
--- > map (m => (m : Match).text) (find (mustCompile "a{2,3}") "aaaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a{2,3}") "aaaa")
 -- Some "aaa"
--- > map (m => (m : Match).text) (find (mustCompile "a{2,3}?") "aaaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a{2,3}?") "aaaa")
 -- Some "aa"
--- > map (m => (m : Match).text) (find (mustCompile "a{2}") "aaaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a{2}") "aaaa")
 -- Some "aa"
--- > map (m => (m : Match).text) (find (mustCompile "a{2,}") "aaaa")
+-- > map (m => (m : Match).text) (find (compileOrPanic "a{2,}") "aaaa")
 -- Some "aaaa"
--- > map (m => (m : Match).text) (find (mustCompile "\\x41\\u{42}") "xABy")
+-- > map (m => (m : Match).text) (find (compileOrPanic "\\x41\\u{42}") "xABy")
 -- Some "AB"
 
 -- Linear time
@@ -2168,28 +2168,28 @@ splitGo s (m :: rest) beg _ acc =
 -- change to the emitted program moves them, but a change that loses the
 -- sparse-set dedup or the priority cut moves the second number by orders of
 -- magnitude rather than by ones.
--- > find (mustCompile "(a*)*b") (repeat 5000 "a")
+-- > find (compileOrPanic "(a*)*b") (repeat 5000 "a")
 -- None
 
--- > find (mustCompile "(a|a)*b") (repeat 5000 "a")
+-- > find (compileOrPanic "(a|a)*b") (repeat 5000 "a")
 -- None
 
--- > (arrayLength (mustCompile "(a*)*b").prog, findSteps (mustCompile "(a*)*b") (repeat 5000 "a"))
+-- > (arrayLength (compileOrPanic "(a*)*b").prog, findSteps (compileOrPanic "(a*)*b") (repeat 5000 "a"))
 -- (9, 50008)
 
--- > (arrayLength (mustCompile "(a|a)*b").prog, findSteps (mustCompile "(a|a)*b") (repeat 5000 "a"))
+-- > (arrayLength (compileOrPanic "(a|a)*b").prog, findSteps (compileOrPanic "(a|a)*b") (repeat 5000 "a"))
 -- (10, 55006)
 
 -- Properties
 
 prop "escape s full-matches exactly s" (s : String) =
-  isFullMatch (mustCompile (escape s)) s
+  isFullMatch (compileOrPanic (escape s)) s
 
 prop "split on a literal separator rejoins to the subject" (s : String) =
   stringConcat (intersperseComma (split commaRe s)) == s
 
 commaRe : Regex
-commaRe = mustCompile ","
+commaRe = compileOrPanic ","
 
 intersperseComma : List String -> List String
 intersperseComma [] = []
@@ -2197,7 +2197,7 @@ intersperseComma (x :: []) = [x]
 intersperseComma (x :: rest) = x :: "," :: intersperseComma rest
 
 prop "findAll spans are ascending and disjoint" (s : String) =
-  spansOrdered (findAll (mustCompile "[a-z]+|.") s) 0
+  spansOrdered (findAll (compileOrPanic "[a-z]+|.") s) 0
 
 spansOrdered : List Match -> Int -> Bool
 spansOrdered [] _ = True

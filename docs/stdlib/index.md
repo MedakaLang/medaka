@@ -785,7 +785,7 @@ A JSON value type with a parser and a serializer.
 - [`Json`](json.md#json-1): `data Json`
 - [`jArray`](json.md#jarray): `List Json -> Json`
 - [`jObject`](json.md#jobject): `List (String, Json) -> Json`
-- [`stringify`](json.md#stringify): `Json -> String`
+- [`render`](json.md#render): `Json -> String`
 - [`parse`](json.md#parse): `String -> Result String Json`
 - [`get`](json.md#get): `String -> Json -> Option Json`
 - [`at`](json.md#at): `Int -> Json -> Option Json`
@@ -799,7 +799,7 @@ A JSON value type with a parser and a serializer.
 - [`atPath`](json.md#atpath): `List String -> Json -> Result String Json`
 - [`pretty`](json.md#pretty): `Int -> Json -> String`
 - [`parseLines`](json.md#parselines): `String -> List (Result String Json)`
-- [`stringifyLines`](json.md#stringifylines): `List Json -> String`
+- [`renderLines`](json.md#renderlines): `List Json -> String`
 
 ## [`json_decode`](json_decode.md)
 
@@ -925,7 +925,7 @@ An immutable map from keys to values, ordered by key.
 - [`get`](map.md#get): `Ord k => k -> Map k v -> Option v`
 - [`has`](map.md#has): `Ord k => k -> Map k v -> Bool`
 - [`getOr`](map.md#getor): `Ord k => v -> k -> Map k v -> v`
-- [`set`](map.md#set): `Ord k => k -> v -> Map k v -> Map k v`
+- [`insert`](map.md#insert): `Ord k => k -> v -> Map k v -> Map k v`
 - [`insertWith`](map.md#insertwith): `Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v`
 - [`adjust`](map.md#adjust): `Ord k => (v -> v) -> k -> Map k v -> Map k v`
 - [`delete`](map.md#delete): `Ord k => k -> Map k v -> Map k v`
@@ -1175,7 +1175,7 @@ Regular expressions, matched in linear time.
 - [`Group`](regex.md#group): `data Group`
 - [`Match`](regex.md#match): `data Match`
 - [`compile`](regex.md#compile): `String -> Result RegexError Regex`
-- [`mustCompile`](regex.md#mustcompile): `String -> Regex`
+- [`compileOrPanic`](regex.md#compileorpanic): `String -> Regex`
 - [`source`](regex.md#source): `Regex -> String`
 - [`escape`](regex.md#escape): `String -> String`
 - [`isMatch`](regex.md#ismatch): `Regex -> String -> Bool`
@@ -1188,7 +1188,7 @@ Regular expressions, matched in linear time.
 - [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
 - [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Regex -> Bytes -> Int -> Int -> Option Match`
 - [`findAllBytes`](regex.md#findallbytes): `Regex -> Bytes -> Int -> Int -> List Match`
-- [`replace`](regex.md#replace): `Regex -> String -> String -> String`
+- [`replaceFirst`](regex.md#replacefirst): `Regex -> String -> String -> String`
 - [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`
 - [`split`](regex.md#split): `Regex -> String -> List String`
@@ -1508,7 +1508,7 @@ Operations on `String` and `Char`.
 - [`equalsIgnoreCaseAscii`](string.md#equalsignorecaseascii): `String -> String -> Bool`
 - [`asciiLowerCode`](string.md#asciilowercode): `Int -> Int`
 - [`capitalize`](string.md#capitalize): `String -> String`
-- [`replace`](string.md#replace): `String -> String -> String -> String`
+- [`replaceFirst`](string.md#replacefirst): `String -> String -> String -> String`
 - [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
 - [`cutBetween`](string.md#cutbetween): `String -> String -> String -> Result String (String, String, String)`
 - [`splitOnce`](string.md#splitonce): `String -> String -> Option (String, String)`

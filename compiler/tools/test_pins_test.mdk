@@ -8,7 +8,7 @@ import tools.test_pins.{
   TestPin(..), classifyPin, parsePins, pinVerdictDetail, pinVerdictPassed,
   validatePinNames, buildPinIndex, pinFromIndex
 }
-import string.{replace}
+import string.{replaceFirst}
 
 propRow : String
 propRow =
@@ -20,13 +20,13 @@ testRow =
 
 errorTestRow : String
 errorTestRow =
-  replace
+  replaceFirst
     "failure = \"assertion\""
     "failure = \"error\""
-    (replace
+    (replaceFirst
       "engine = \"eval\""
       "engine = \"native\""
-      (replace
+      (replaceFirst
         "detail_lines = [\"first line\", \"second line\"]"
         "detail_lines = [\"native error\"]"
         testRow))
@@ -109,7 +109,7 @@ test "test pins match their complete assertion detail and only that detail" =
 
 test "a detail line holding a quote and a backslash reads back unescaped" =
   let src =
-    replace
+    replaceFirst
       "[\"first line\", \"second line\"]"
       "[\"expected \\\"x\\\" in C:\\\\dir\", \"second line\"]"
       testRow
@@ -227,7 +227,7 @@ test "schema errors fail closed for unknown duplicate and mismatched fields" = e
     (
       "test rows require an explicit failure shape",
       expectTrue
-        (match parsePins (replace "failure = \"assertion\"\n" "" testRow)
+        (match parsePins (replaceFirst "failure = \"assertion\"\n" "" testRow)
           Err _ => True
           Ok _ => False),
     ),
@@ -235,7 +235,7 @@ test "schema errors fail closed for unknown duplicate and mismatched fields" = e
       "error pins reject the eval engine",
       expectTrue
         (match (parsePins
-          (replace "engine = \"native\"" "engine = \"eval\"" errorTestRow))
+          (replaceFirst "engine = \"native\"" "engine = \"eval\"" errorTestRow))
           Err _ => True
           Ok _ => False),
     ),
@@ -263,20 +263,22 @@ test "paths and positive fields are validated rather than normalized" = expectEa
     ),
     (
       "a nonpositive issue is rejected",
-      expectTrue (match parsePins (replace "issue = 42" "issue = 0" propRow)
-        Err _ => True
-        Ok _ => False),
+      expectTrue
+        (match parsePins (replaceFirst "issue = 42" "issue = 0" propRow)
+          Err _ => True
+          Ok _ => False),
     ),
     (
       "a nonpositive case count is rejected",
-      expectTrue (match parsePins (replace "cases = 30" "cases = 0" propRow)
-        Err _ => True
-        Ok _ => False),
+      expectTrue
+        (match parsePins (replaceFirst "cases = 30" "cases = 0" propRow)
+          Err _ => True
+          Ok _ => False),
     ),
   ]
 
 replacePinFile : String -> String -> String
-replacePinFile file src = replace "compiler/types/example.mdk" file src
+replacePinFile file src = replaceFirst "compiler/types/example.mdk" file src
 
 test "a pin whose declaration vanished makes the selected file red" = expectEach
   [

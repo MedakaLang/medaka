@@ -24,7 +24,7 @@ UPPER "Group"
 COMMA
 UPPER "Regex"
 COMMA
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 COMMA
 IDENT "find"
 AS
@@ -1380,7 +1380,7 @@ NEWLINE
 IDENT "isoRe"
 EQUAL
 INDENT
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 STRING "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
 NEWLINE
 DEDENT
@@ -1558,7 +1558,7 @@ NEWLINE
 IDENT "rfc3339Re"
 EQUAL
 INDENT
-IDENT "mustCompile"
+IDENT "compileOrPanic"
 STRING "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"
 NEWLINE
 DEDENT

@@ -20,7 +20,7 @@
    timing. Pure text analysis: no compiler build, no spawn. -}
 
 import list.{nub}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import string.{lines, split, startsWith, trim}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectNoFindings,
@@ -43,13 +43,13 @@ waiverRel = "test/PERF-STAGE-WAIVERS.txt"
 -- A profiler call head: `emitPhaseAO on …`, or a bare `emitPhaseAO` whose arguments
 -- wrap onto the next lines. The import line `emitPhaseAO,` is not a call.
 callHeadRe : Regex
-callHeadRe = mustCompile "emitPhaseAO\\s+on\\b|emitPhaseAO\\s*$"
+callHeadRe = compileOrPanic "emitPhaseAO\\s+on\\b|emitPhaseAO\\s*$"
 
 backendGuardRe : Regex
-backendGuardRe = mustCompile "backend_graded\"?\\s*-eq\\s*0"
+backendGuardRe = compileOrPanic "backend_graded\"?\\s*-eq\\s*0"
 
 opsGuardRe : Regex
-opsGuardRe = mustCompile "ops_graded\"?\\s*-eq\\s*0"
+opsGuardRe = compileOrPanic "ops_graded\"?\\s*-eq\\s*0"
 
 data Inputs = Inputs {
   heads : List (String, Option (String, String)),

@@ -36,4 +36,4 @@ withDigestOf file body = match S.indexOf "\n" file
         (S.drop
           (S.length "(digest " + optionOr 0 (S.indexOf "(digest " header))
           header)
-    "\{S.replace claimed (sha256Hex body) header}\n\{body}"
+    "\{S.replaceFirst claimed (sha256Hex body) header}\n\{body}"

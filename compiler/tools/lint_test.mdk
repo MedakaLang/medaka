@@ -42,7 +42,7 @@ import tools.lint_cache.{
   decodeEntry,
   encodeEntry,
 }
-import string.{replace, lines, concat as concatStr}
+import string.{replaceFirst, lines, concat as concatStr}
 import list.{take}
 import support.util.{anyList, listLen, sortUniqS}
 import driver.diagnostics.{Diag(..), Severity(..), diagIdText}
@@ -280,7 +280,7 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
   let shard = encodeEntry "s" sampleEntry
   let old =
     "{\"version\":2,\"stamp\":\"s\",\"path\":\"p\",\"hash\":\"h\",\"findings\":[],\"dupOccs\":[],\"directives\":[]}"
-  let nextVersion = replace "(4 " "(5 " shard
+  let nextVersion = replaceFirst "(4 " "(5 " shard
   expectEach [
     (
       "round trip",
@@ -1150,7 +1150,7 @@ test "a directive above an impl or a test covers the lambdas in its bodies" = ex
       expectEqual
         [(6, 18)]
         (lambdaFindingAt
-          (replace
+          (replaceFirst
             "-- lint-disable-next-line rule-lambda-section\n"
             ""
             lambdaInImpl)),
@@ -1204,7 +1204,7 @@ test "a directive on the line above the call silences it" =
     []
     (findingsAt
       "rule-eager-default"
-      (replace
+      (replaceFirst
         "        let w = optionOr"
         "        -- lint-disable-next-line rule-eager-default\n        let w = optionOr"
         eagerNested))

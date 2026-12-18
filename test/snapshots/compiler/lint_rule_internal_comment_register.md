@@ -1,5 +1,5 @@
 # META
-source_lines=267
+source_lines=268
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rules rule-comment-history, rule-comment-ruling, rule-comment-tombstone, rule-comment-emoji, rule-comment-draft, rule-comment-deictic, rule-comment-dead-path, rule-comment-shout, rule-comment-provenance-id: comment lines in a register that goes stale.
@@ -10,7 +10,7 @@ import support.util.{anyList, filterList, splitNl}
 import support.char.{isUpper}
 import array.{get}
 import string.{contains}
-import regex.{Regex, mustCompile, isMatch}
+import regex.{Regex, compileOrPanic, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
   Category(..),
@@ -167,7 +167,8 @@ anyInfix needles s = anyList (n => contains n s) needles
 
 historyWordRe : Regex
 historyWordRe =
-  mustCompile "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"
+  compileOrPanic
+    "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"
 
 hasHistoryPhrase : String -> Bool
 hasHistoryPhrase l =
@@ -213,7 +214,7 @@ isEmojiLine l =
 -- docs/design/STYLE-RULINGS.md) are not plan ids.
 provenanceIdRe : Regex
 provenanceIdRe =
-  mustCompile
+  compileOrPanic
     "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"
 
 isProvenanceIdLine : String -> Bool
@@ -226,7 +227,7 @@ isDeicticLine : String -> Bool
 isDeicticLine = contains "this PR"
 
 deadPathRe : Regex
-deadPathRe = mustCompile "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"
+deadPathRe = compileOrPanic "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"
 
 isDeadPathLine : String -> Bool
 isDeadPathLine l = contains "lib/" l && isMatch deadPathRe l
@@ -277,7 +278,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameCommentDeadPath" false) (mem "ruleNameCommentDeictic" false) (mem "ruleNameCommentDraft" false) (mem "ruleNameCommentEmoji" false) (mem "ruleNameCommentHistory" false) (mem "ruleNameCommentProvenanceId" false) (mem "ruleNameCommentRuling" false) (mem "ruleNameCommentShout" false) (mem "ruleNameCommentTombstone" false))))
@@ -300,7 +301,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "anyInfix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "anyInfix" ((PVar "needles") (PVar "s")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "s")))) (EVar "needles")))
 (DTypeSig false "historyWordRe" (TyCon "Regex"))
-(DFunDef false "historyWordRe" () (EApp (EVar "mustCompile") (ELit (LString "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"))))
+(DFunDef false "historyWordRe" () (EApp (EVar "compileOrPanic") (ELit (LString "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"))))
 (DTypeSig false "hasHistoryPhrase" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasHistoryPhrase" ((PVar "l")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "Until 2026-"))) (EVar "l")) (EApp (EApp (EVar "contains") (ELit (LString "The old "))) (EVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "formerly")) (ELit (LString "withdrawn")) (ELit (LString "used to")))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "historyWordRe")) (EVar "l")))))
 (DTypeSig false "isHistoryLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -312,7 +313,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isEmojiLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isEmojiLine" ((PVar "l")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "stringByteLength") (EVar "l")) (EApp (EVar "stringLength") (EVar "l"))) (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "🚨")) (ELit (LString "⚠️")) (ELit (LString "🔒")))) (EVar "l"))))
 (DTypeSig false "provenanceIdRe" (TyCon "Regex"))
-(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
+(DFunDef false "provenanceIdRe" () (EApp (EVar "compileOrPanic") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
 (DTypeSig false "isProvenanceIdLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProvenanceIdLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "#"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "provenanceIdRe")) (EVar "l"))))
 (DTypeSig false "isDraftLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -320,7 +321,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isDeicticLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDeicticLine" () (EApp (EVar "contains") (ELit (LString "this PR"))))
 (DTypeSig false "deadPathRe" (TyCon "Regex"))
-(DFunDef false "deadPathRe" () (EApp (EVar "mustCompile") (ELit (LString "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"))))
+(DFunDef false "deadPathRe" () (EApp (EVar "compileOrPanic") (ELit (LString "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"))))
 (DTypeSig false "isDeadPathLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDeadPathLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "lib/"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "deadPathRe")) (EVar "l"))))
 (DTypeSig false "isShoutLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -345,7 +346,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
+(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "ProseComments" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "factProseComments" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameCommentDeadPath" false) (mem "ruleNameCommentDeictic" false) (mem "ruleNameCommentDraft" false) (mem "ruleNameCommentEmoji" false) (mem "ruleNameCommentHistory" false) (mem "ruleNameCommentProvenanceId" false) (mem "ruleNameCommentRuling" false) (mem "ruleNameCommentShout" false) (mem "ruleNameCommentTombstone" false))))
@@ -368,7 +369,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "anyInfix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "anyInfix" ((PVar "needles") (PVar "s")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "s")))) (EVar "needles")))
 (DTypeSig false "historyWordRe" (TyCon "Regex"))
-(DFunDef false "historyWordRe" () (EApp (EVar "mustCompile") (ELit (LString "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"))))
+(DFunDef false "historyWordRe" () (EApp (EVar "compileOrPanic") (ELit (LString "(^|[^A-Za-z0-9_])(formerly|withdrawn|used to)([^A-Za-z0-9_]|$)"))))
 (DTypeSig false "hasHistoryPhrase" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasHistoryPhrase" ((PVar "l")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "Until 2026-"))) (EVar "l")) (EApp (EApp (EVar "contains") (ELit (LString "The old "))) (EVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "formerly")) (ELit (LString "withdrawn")) (ELit (LString "used to")))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "historyWordRe")) (EVar "l")))))
 (DTypeSig false "isHistoryLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -380,7 +381,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isEmojiLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isEmojiLine" ((PVar "l")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "stringByteLength") (EVar "l")) (EApp (EVar "stringLength") (EVar "l"))) (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "🚨")) (ELit (LString "⚠️")) (ELit (LString "🔒")))) (EVar "l"))))
 (DTypeSig false "provenanceIdRe" (TyCon "Regex"))
-(DFunDef false "provenanceIdRe" () (EApp (EVar "mustCompile") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
+(DFunDef false "provenanceIdRe" () (EApp (EVar "compileOrPanic") (ELit (LString "#[0-9]+ ([A-QT-Z]-?[0-9]|[RS]-[0-9])|#[0-9]+(, |/)([A-RT-Z]-?[0-9]|S-[0-9])"))))
 (DTypeSig false "isProvenanceIdLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProvenanceIdLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "#"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "provenanceIdRe")) (EVar "l"))))
 (DTypeSig false "isDraftLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -388,7 +389,7 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "isDeicticLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDeicticLine" () (EApp (EVar "contains") (ELit (LString "this PR"))))
 (DTypeSig false "deadPathRe" (TyCon "Regex"))
-(DFunDef false "deadPathRe" () (EApp (EVar "mustCompile") (ELit (LString "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"))))
+(DFunDef false "deadPathRe" () (EApp (EVar "compileOrPanic") (ELit (LString "lib/[A-Za-z0-9_./]*\\.ml[a-z]*"))))
 (DTypeSig false "isDeadPathLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDeadPathLine" ((PVar "l")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "lib/"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "deadPathRe")) (EVar "l"))))
 (DTypeSig false "isShoutLine" (TyFun (TyCon "String") (TyCon "Bool")))

@@ -411,7 +411,7 @@ test "a use is grant-only exactly when its ordinal is in the graph's grant-only 
   let ev = freshEvId m ()
   let before = isGrantOnlyEv m.mcGraph ev
   let st = m.mcGraph.graphRun.grants
-  st.gsGrantOnly := IdMap.set (ordinalOf ev) () st.gsGrantOnly.value
+  st.gsGrantOnly := IdMap.insert (ordinalOf ev) () st.gsGrantOnly.value
   expectEqual (False, True) (before, isGrantOnlyEv m.mcGraph ev)
 
 -- ── the registries read off declarations ──────────────────────────────────

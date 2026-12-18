@@ -18,10 +18,10 @@
    shard certifies coverage of a gate that never ran. -}
 
 import toml.{Toml, parse, getString, getArray, getBool, tableCount, tableEntry}
-import json.{Json(..), jArray, jObject, stringify}
+import json.{Json(..), jArray, jObject, render}
 import tools.gate_cost.{baselineKey}
 import support.util.{splitOnChar}
-import regex.{mustCompile, isFullMatch, escape}
+import regex.{compileOrPanic, isFullMatch, escape}
 
 -- ── The entry schema ────────────────────────────────────────────────────────
 -- One `[[gate]]` table in `test/gates.toml` per gate.  Every field below is
@@ -433,7 +433,7 @@ export
 globMatch : String -> String -> Bool
 globMatch pat s =
   isFullMatch
-    (mustCompile
+    (compileOrPanic
       (stringConcat (["(?s)"] ++ globToRegexSrc (stringToChars pat) 0)))
     s
 
@@ -616,7 +616,7 @@ gateFields g = [
    every schema field present; `shares_baseline_with` only when set. -}
 export
 renderJson : List Gate -> String
-renderJson gs = stringify (jArray (map gateJson gs))
+renderJson gs = render (jArray (map gateJson gs))
 
 shardJson : Shard -> Json
 shardJson sh = jObject [
@@ -630,7 +630,7 @@ shardJson sh = jObject [
 {- | `--shards --json`: the matrix rows as a JSON array, in registry order. -}
 export
 renderShardsJson : List Shard -> String
-renderShardsJson shs = stringify (jArray (map shardJson shs))
+renderShardsJson shs = render (jArray (map shardJson shs))
 
 boolWord : Bool -> String
 boolWord b = if b then "true" else "false"

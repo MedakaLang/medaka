@@ -18,7 +18,7 @@
    neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
-import regex.{mustCompile, isMatch}
+import regex.{compileOrPanic, isMatch}
 import fs.{mkdirAll}
 import string.{contains, lines, replaceAll, startsWith, unwords}
 import io.{getEnvOr}
@@ -141,7 +141,7 @@ denyEqualsStillWorks () =
           expectFalse (contains "require a value" both),
           expectFalse
             (any
-              (l => isMatch (mustCompile "rule-match-on-param.*diagnostics") l)
+              (l => isMatch (compileOrPanic "rule-match-on-param.*diagnostics") l)
               (lines both)),
         ]
 

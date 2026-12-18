@@ -21,9 +21,9 @@ Bytes that are not valid UTF-8 read as U+FFFD, one for each maximal
 invalid run as `string.fromUtf8` decodes them: a stray byte is one, and so
 is a sequence cut off after its first bytes.
 
-`compile` reports a bad pattern as an `Err`; `mustCompile` panics, which
+`compile` reports a bad pattern as an `Err`; `compileOrPanic` panics, which
 suits a pattern written as a literal. A top-level binding is evaluated
-once, so `wordRe = mustCompile "\\w+"` compiles one time however often
+once, so `wordRe = compileOrPanic "\\w+"` compiles one time however often
 it is used.
 
 Every escape in a pattern needs its backslash doubled in Medaka source,
@@ -128,11 +128,11 @@ Ok "a+b"
 Err (RegexError { message = "pattern is missing a closing )", position = 2 })
 ```
 
-### `mustCompile`
+### `compileOrPanic`
 
 ```
-mustCompile : String -> Regex
-mustCompile pattern
+compileOrPanic : String -> Regex
+compileOrPanic pattern
 ```
 
 The pattern compiled, panicking when it does not compile.
@@ -142,7 +142,7 @@ for a pattern that comes from input. A top-level binding is evaluated
 once, so the pattern compiles one time.
 
 ```medaka
-> source (mustCompile "[0-9]+")
+> source (compileOrPanic "[0-9]+")
 "[0-9]+"
 ```
 
@@ -156,7 +156,7 @@ source re
 The pattern the regex was compiled from.
 
 ```medaka
-> source (mustCompile "^\\d+$")
+> source (compileOrPanic "^\\d+$")
 "^\\d+$"
 ```
 
@@ -176,7 +176,7 @@ glob, in a larger pattern.
 ```medaka
 > escape "a.b*c"
 "a\\.b\\*c"
-> isFullMatch (mustCompile (escape "1+1=2")) "1+1=2"
+> isFullMatch (compileOrPanic (escape "1+1=2")) "1+1=2"
 True
 ```
 
@@ -192,9 +192,9 @@ isMatch re s
 Whether the pattern matches anywhere in the subject.
 
 ```medaka
-> isMatch (mustCompile "\\d") "abc7"
+> isMatch (compileOrPanic "\\d") "abc7"
 True
-> isMatch (mustCompile "\\d") "abc"
+> isMatch (compileOrPanic "\\d") "abc"
 False
 ```
 
@@ -211,9 +211,9 @@ The pattern is anchored at both ends, so a pattern that matches only a
 prefix or a suffix does not pass.
 
 ```medaka
-> isFullMatch (mustCompile "[a-z]+") "abc"
+> isFullMatch (compileOrPanic "[a-z]+") "abc"
 True
-> isFullMatch (mustCompile "[a-z]+") "abc1"
+> isFullMatch (compileOrPanic "[a-z]+") "abc1"
 False
 ```
 
@@ -227,9 +227,9 @@ find re s
 The leftmost match, or `None` when the pattern does not match.
 
 ```medaka
-> find (mustCompile "\\d+") "ab123cd"
+> find (compileOrPanic "\\d+") "ab123cd"
 Some (Match { start = 2, end = 5, text = "123", groups = [] })
-> find (mustCompile "z") "ab"
+> find (compileOrPanic "z") "ab"
 None
 ```
 
@@ -246,9 +246,9 @@ The leftmost match that starts at or after `from`.
 whole subject, not of the searched tail.
 
 ```medaka
-> map (m => (m : Match).start) (findFrom 3 (mustCompile "a") "aaaaa")
+> map (m => (m : Match).start) (findFrom 3 (compileOrPanic "a") "aaaaa")
 Some 3
-> findFrom 3 (mustCompile "^a") "aaaaa"
+> findFrom 3 (compileOrPanic "^a") "aaaaa"
 None
 ```
 
@@ -262,9 +262,9 @@ fullMatch re s
 The match covering the whole subject, or `None`.
 
 ```medaka
-> map (m => (m : Match).text) (fullMatch (mustCompile "a|ab") "ab")
+> map (m => (m : Match).text) (fullMatch (compileOrPanic "a|ab") "ab")
 Some "ab"
-> fullMatch (mustCompile "a") "ab"
+> fullMatch (compileOrPanic "a") "ab"
 None
 ```
 
@@ -282,9 +282,9 @@ An empty match is kept, except directly at the end of the previous match:
 empty match at the end.
 
 ```medaka
-> map (m => (m : Match).text) (findAll (mustCompile "\\d+") "a1b22c")
+> map (m => (m : Match).text) (findAll (compileOrPanic "\\d+") "a1b22c")
 ["1", "22"]
-> map (m => (m : Match).text) (findAll (mustCompile "\\d*") "a1b")
+> map (m => (m : Match).text) (findAll (compileOrPanic "\\d*") "a1b")
 ["", "1", ""]
 ```
 
@@ -307,11 +307,11 @@ and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
 ends of the window.
 
 ```medaka
-> isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc") 0 3
+> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc") 0 3
 True
-> isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc.") 0 3
+> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 3
 True
-> isFullMatchBytes (mustCompile "[a-z]+") (B.encodeUtf8 "abc.") 0 4
+> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 4
 False
 ```
 
@@ -330,11 +330,11 @@ codepoint's first byte. The match's text and each group's text are the
 matched bytes decoded as UTF-8.
 
 ```medaka
-> map (m => (m : Match).text) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+> map (m => (m : Match).text) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
 Some "12"
-> map (m => (m : Match).start) (findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+> map (m => (m : Match).start) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
 Some 1
-> findBytes (mustCompile "[0-9]+") (B.encodeUtf8 "a12b") 0 1
+> findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 1
 None
 ```
 
@@ -355,11 +355,11 @@ proportional to how far it reads. `from` is clamped to the window and is
 expected to be a codepoint's first byte, such as the end of a match.
 
 ```medaka
-> map (m => (m : Match).start) (findBytesFrom 2 (mustCompile "ab") (B.encodeUtf8 "ababab") 0 6)
+> map (m => (m : Match).start) (findBytesFrom 2 (compileOrPanic "ab") (B.encodeUtf8 "ababab") 0 6)
 Some 2
-> findBytesFrom 2 (mustCompile "^ab") (B.encodeUtf8 "ababab") 0 6
+> findBytesFrom 2 (compileOrPanic "^ab") (B.encodeUtf8 "ababab") 0 6
 None
-> map (m => (m : Match).start) (findBytesFrom 1 (mustCompile "\\bb") (B.encodeUtf8 "ab b") 0 4)
+> map (m => (m : Match).start) (findBytesFrom 1 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b") 0 4)
 Some 3
 ```
 
@@ -378,19 +378,19 @@ match is kept as `findAll` keeps it. Offsets are byte offsets into the
 whole buffer, and `^`, `$` and `\b` mean the ends of the window.
 
 ```medaka
-> map (m => (m : Match).start) (findAllBytes (mustCompile "^ab|b") (B.encodeUtf8 "abab") 0 4)
+> map (m => (m : Match).start) (findAllBytes (compileOrPanic "^ab|b") (B.encodeUtf8 "abab") 0 4)
 [0, 3]
-> map (m => (m : Match).text) (findAllBytes (mustCompile "é+") (B.encodeUtf8 "éaéé") 0 7)
+> map (m => (m : Match).text) (findAllBytes (compileOrPanic "é+") (B.encodeUtf8 "éaéé") 0 7)
 ["é", "éé"]
 ```
 
 ## Replacing and splitting
 
-### `replace`
+### `replaceFirst`
 
 ```
-replace : Regex -> String -> String -> String
-replace re repl s
+replaceFirst : Regex -> String -> String -> String
+replaceFirst re repl s
 ```
 
 The subject with the first match replaced by `repl`.
@@ -402,9 +402,9 @@ followed by a digit, such as `\1`, is not a backreference: it stays
 literal text, and the group is spelled `$1`.
 
 ```medaka
-> replace (mustCompile "\\d+") "N" "a1b2"
+> replaceFirst (compileOrPanic "\\d+") "N" "a1b2"
 "aNb2"
-> replace (mustCompile "(\\w+)@(\\w+)") "$2/$1" "user@host"
+> replaceFirst (compileOrPanic "(\\w+)@(\\w+)") "$2/$1" "user@host"
 "host/user"
 ```
 
@@ -417,17 +417,17 @@ replaceAll re repl s
 
 The subject with every match replaced by `repl`.
 
-`repl` expands as in `replace`, so a backslash followed by a digit, such
+`repl` expands as in `replaceFirst`, so a backslash followed by a digit, such
 as `\1`, stays literal text and the group is spelled `$1`.
 
 ```medaka
-> replaceAll (mustCompile "\\s+") " " "a  b\tc"
+> replaceAll (compileOrPanic "\\s+") " " "a  b\tc"
 "a b c"
-> replaceAll (mustCompile "a*") "-" "abc"
+> replaceAll (compileOrPanic "a*") "-" "abc"
 "-b-c-"
-> replaceAll (mustCompile "(a)(b)") "\\2\\1" "xaby"
+> replaceAll (compileOrPanic "(a)(b)") "\\2\\1" "xaby"
 "x\\2\\1y"
-> replaceAll (mustCompile "(a)(b)") "$2$1" "xaby"
+> replaceAll (compileOrPanic "(a)(b)") "$2$1" "xaby"
 "xbay"
 ```
 
@@ -444,7 +444,7 @@ Nothing in the result is rescanned, so a replacement that looks like the
 pattern is left alone.
 
 ```medaka
-> replaceAllWith (mustCompile "\\d") (m => "[" ++ (m : Match).text ++ "]") "a1b2"
+> replaceAllWith (compileOrPanic "\\d") (m => "[" ++ (m : Match).text ++ "]") "a1b2"
 "a[1]b[2]"
 ```
 
@@ -462,9 +462,9 @@ does, so joining the pieces back with a literal separator recovers the
 subject. A subject with no match is returned whole.
 
 ```medaka
-> split (mustCompile ",\\s*") "a, b,c"
+> split (compileOrPanic ",\\s*") "a, b,c"
 ["a", "b", "c"]
-> split (mustCompile ",") ",a,"
+> split (compileOrPanic ",") ",a,"
 ["", "a", ""]
 ```
 
@@ -476,6 +476,6 @@ subject. A subject with no match is returned whole.
 impl Display RegexError
 ```
 
-`display` renders the message and the position, as `mustCompile` words
+`display` renders the message and the position, as `compileOrPanic` words
 them.
 

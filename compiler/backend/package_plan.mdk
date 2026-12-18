@@ -99,7 +99,7 @@ methodRows impls =
         if M.has at rows then
           rows
         else
-          M.set
+          M.insert
             at
             PackageMethod {
               pmMethod = entryMethod entry,
@@ -163,7 +163,7 @@ bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
           bindingRows
             facts
             rest
-            (M.set
+            (M.insert
               key
               (PackageBinding owner name coreName kind (bindingDicts clauses))
               rows)

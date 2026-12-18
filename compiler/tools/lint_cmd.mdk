@@ -31,7 +31,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
-import json.{Json(..), jArray, jObject, stringify}
+import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
 import frontend.parser.{ParseError, Positions}
 import driver.loader.{
@@ -319,7 +319,7 @@ ruleRowLine row =
 export
 renderRuleRowsJson : List RuleRow -> String
 renderRuleRowsJson rows =
-  stringify (jObject [("rules", jArray (map ruleRowJson rows))]) ++ "\n"
+  render (jObject [("rules", jArray (map ruleRowJson rows))]) ++ "\n"
 
 ruleRowJson : RuleRow -> Json
 ruleRowJson row =

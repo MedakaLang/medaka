@@ -138,4 +138,4 @@ freezeAuthority state (AVar cell) = match !cell
         patternOnly = pattern,
         sourceName = name,
       }
-      (M.set (authvarId cell) variable state, FrozenVar variable)
+      (M.insert (authvarId cell) variable state, FrozenVar variable)
