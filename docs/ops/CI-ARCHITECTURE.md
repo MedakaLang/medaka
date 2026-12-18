@@ -17,7 +17,7 @@ Per-section status — derive the authoritative version from the issues
 | 3.1 registry + `medaka gate` | #2176 | BUILT |
 | 3.2 generated `ci.yml` | #2177 | BUILT (`ci-gen-drift` is a required context) |
 | 3.3 identity ⊥ scheduling | #2178 | BUILT — derived assignment, area-reported failures, and the neutral executor names |
-| 3.4 graph-scoped project suites | #2179 | BUILT — `medaka gate reach`, preflight-widened locally, and `merge_group`-scoped in `ci.yml` (`detect.project_reach`). The compiler half still never narrows. |
+| 3.4 graph-scoped project suites | #2179 | BUILT — `medaka gate reach`, preflight-widened locally, and scoped on `pull_request` and `merge_group` in `ci.yml` (`detect.project_reach`). Since 2026-12-17 a compiler-side change reaches no library project; the daily `schedule` run grades them. The compiler half still never narrows. |
 | 3.5 cost ratchet | #2180 | BUILT and REQUIRED (sprint cost-governor-on S4, #2596 item 2). `gate-budget` is in the required-check set (ruleset 18885875) — a red budget blocks a merge unless every violation carries a `Gate-Budget-Override: <token>` trailer on the authored commit message. `ci-gen-drift` is required too, and it runs `medaka gate balance --check`, so a hand-edited assignment is blocked; a brand-new uncosted gate reds **both** checks at once until the nightly ingest gives it a cost sample — `gate budget`'s own clause (a) message names both. `gate-cost`/`gate-balance` are still not required. The baseline auto-advance loop is CLOSED as of 2026-09-02 (nightly pushes, the build box's cron lands — see §3.5 "Closing the loop"). |
 | 3.6 tier-3 charter | #2181 | NOT STARTED |
 
@@ -238,7 +238,7 @@ suite) to avoid narrowing an unrelated ci.yml hand-edit's coverage.
   on the first post-rename cost ingest. Oracle-cache keys keep the derive-from-pattern property or re-key
   deliberately (see `.claude/dossier/ci.md` § oracle cache keying).
 
-### 3.4 Dependency graph + project scoping in the queue (#2179) — AS LANDED
+### 3.4 Dependency graph + project scoping (#2179) — AS LANDED
 
 **Queue posture (decision, Val 2026-08-28):** the merge queue **never narrows the
 compiler suite** — full compiler gates + soundness + compiler-soundness + wasm +
@@ -250,6 +250,22 @@ load-bearing, and queue-narrowing the compiler suite is explicitly **out of scop
 suites**: an entry runs a project's gates only when the graph says the diff can reach
 that project.
 
+**Library-project posture (decision, Val 2026-12-17):** a compiler-side change does
+**not** reach the library projects. Until that date a path outside every project
+directory failed open, so every compiler pull request with whole-suite blast radius
+and every compiler queue entry ran all of gzip's, parsec's, pds's, sqlite's and
+sqlite3's gates: 1,515 of the 7,546 measured merge-tier gate-seconds, on 310 of the
+last 400 merges. Now a library project's gates run on a `pull_request` or
+`merge_group` only when the diff changes a path inside that project or inside a
+project it depends on. What grades the library projects against a changed compiler is
+the **daily unnarrowed `schedule` run of `main`**, whose `daily-main` job files a
+`known-red` issue naming the commit range since the last green scheduled run (§3.6
+revert-to-green). The cost is latency: a compiler change that breaks a library
+project is found within a day rather than on its own pull request, and a project
+pull request opened in between meets a red that is not its own. This is the posture
+a library project has once it lives in its own repository and pins a compiler
+release, which is where the eject-readiness test below points.
+
 Mechanism, as it actually landed. Note it is **not** the `medaka manifest`
 extension this section originally proposed: the graph never needed the loader's
 module-level import data, and the two things that reach a project are declared in
@@ -257,7 +273,8 @@ files the queue can read without a compiler.
 
 - **`medaka gate reach <changed-path>...`** (`compiler/tools/gate_cmd.mdk`) is the
   reference implementation and the human-facing surface. Three rules:
-  1. **Direct** — a path under `<project>/` selects that project.
+  1. **Direct** — a path under `<project>/` selects that project. A path under no
+     library project's directory selects `compiler` and no library project.
   2. **Reverse dependency** — a selected project pulls in every project that
      *declares* it, transitively. The edges come from the manifests'
      `[dependencies]` sections, read through the loader's own `readDeps` and
@@ -273,27 +290,34 @@ files the queue can read without a compiler.
 - **`test/preflight.sh`** derives the same graph binary-free, from the same two
   files, and widens the local gate set with it — so `make preflight` on a
   `parsec/` change runs sqlite's oracles and `wasm/diff_sqlite` too.
-- **`ci.yml`'s `detect` job** publishes one output, `project_reach`: either the
-  literal `full` or the space-separated projects the entry can reach. It consumes
-  `preflight.sh` (`PREFLIGHT_DRY=1`), *not* `medaka gate reach` — `detect` runs
-  upstream of the `build:` job, so no `./medaka` exists at that point in the run.
-  The `gates` shards then drop any gate whose registry `project` is neither
-  `compiler` nor in `project_reach`. `narrow`/`gates` — the PR-only, per-gate
-  narrowing — stay `false`/empty on `merge_group`, deliberately: the compiler
-  suite's never-narrowed guarantee is keyed on them.
+- **`ci.yml`'s `detect` job** publishes one output, `project_reach`: the literal
+  `full`, the literal `none`, or the space-separated projects the diff reaches. It
+  hands the changed paths that sit inside a library project to `preflight.sh`
+  (`PREFLIGHT_DRY=1`), *not* to `medaka gate reach` — `detect` runs upstream of the
+  `build:` job, so no `./medaka` exists at that point in the run. On `merge_group`,
+  and on a `pull_request` run that was not narrowed by gate, the `gates` shards then
+  drop any gate whose registry `project` is neither `compiler` nor in
+  `project_reach`. `narrow`/`gates` — the PR-only, per-gate narrowing — stay
+  `false`/empty on `merge_group`, deliberately: the compiler suite's never-narrowed
+  guarantee is keyed on them. A `pull_request` run that *is* narrowed by gate is
+  left to that derivation, unchanged.
 - Never workflow-level `paths:` filters on required checks (deadlocks required
   contexts; `paths:` does not work with `merge_group`). Selection is an
   always-running detect-style job gating *steps* — the T-4b shape ci.yml already
   uses.
-- **Fail-open, enumerated.** Every one of these answers `full`: not a
-  `merge_group` event · `detect` resolved no changed files · no manifest-bearing
-  project resolved · **any changed path outside every project directory** ·
-  preflight exiting nonzero · preflight printing `FULL` or `UNMAPPED` · a derived
-  gate whose registry `project` cannot be resolved · a project-only diff that
-  derived zero project gates. The fourth is what keeps the narrowing from
-  narrowing itself out of the jobs it is changing: a diff touching `ci.yml`,
-  `test/gates.toml` or `test/preflight.sh` is by construction a full run.
-  Backstops: the nightly full run and the revert-to-green norm (§3.6).
+- **Fail-open, enumerated.** Every one of these answers `full`: an event that is
+  neither `pull_request` nor `merge_group` · `detect` resolved no changed files ·
+  no manifest-bearing project resolved · a project named `full` or `none` · **a
+  changed path that decides the scoping** (`.github/**`, `test/gates.toml`,
+  `test/preflight.sh`; `isScopingPath` in `gate_cmd.mdk`) · preflight exiting
+  nonzero on the project paths · preflight printing `FULL` or `UNMAPPED` for them ·
+  a derived gate whose registry `project` cannot be resolved · project paths that
+  derived zero project gates. The scoping-path rule is what keeps the narrowing
+  from narrowing itself out of the jobs it is changing. A `detect` job that failed
+  publishes nothing, and the shards read an empty `project_reach` as `full`.
+  `test/diff_compiler_reach_fail_open.sh` runs the shipped step body under each
+  fault. Backstops: the daily full run with its `daily-main` alarm, and the
+  revert-to-green norm (§3.6).
 - **Two rules, not one — reconciled, not merged.** "What is a project" has two
   independent derivations: a manifest scan (`git ls-files '*medaka.toml'` minus
   `compiler/` and `test/` — used by `preflight.sh`, `test/diff_compiler_
@@ -381,7 +405,7 @@ collector will not pile more behind it, and the nightly known-red issue names it
 |---|---|---|---|
 | 1 — smoke | `pull_request` | preflight-narrowed shard subsets (unchanged) | fix before merge |
 | 2 — merge | `merge_group` | full compiler suite always; project suites graph-scoped | queue bounces the PR |
-| 3 — heavy | nightly / post-merge | deep perf arms, fuzz, e2e, external-tool gates, breadth suites | auto-filed `known-red` issue naming the commit range; **revert-to-green over fix-forward** |
+| 3 — heavy | nightly / post-merge | deep perf arms, fuzz, e2e, external-tool gates, breadth suites; the library-project suites against compiler-side changes (the daily `ci.yml` schedule run, §3.4) | auto-filed `known-red` issue naming the commit range; **revert-to-green over fix-forward** |
 
 The tier-3 charter states what qualifies (cost above threshold, breadth beyond queue
 needs, external tool deps) and what never demotes (soundness-class gates — anything
@@ -425,6 +449,10 @@ since that job's own last green nightly run (`.github/actions/file-nightly-red` 
 composite action shared by every nightly job so N jobs don't carry N copies of the
 same filing shell; walks `gh run list --workflow=nightly.yml` per-job, not per-run,
 since nightly's jobs are independent and one can be green inside an overall-red run).
+`ci.yml`'s `daily-main` job uses the same action for the daily unnarrowed run of
+`main`, passing `workflow: ci.yml` and `event: schedule`: it needs every other job of
+that run, fails when one of them is not green, and files under the title
+`known-red: daily full run of main`.
 The default response is to **revert the change that regressed it, not to fix forward
 under the open issue** — nightly is unblocking-by-design (§4: it never gates a merge),
 so a red tier-3 job accumulates silently for as long as anyone lets it, and the

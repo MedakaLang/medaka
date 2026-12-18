@@ -31,6 +31,21 @@ inputs:
       title (`known-red: <gate-label>`) — keep it stable across runs so the
       dedup-by-title match keeps working.
     required: true
+  workflow:
+    description: >-
+      The workflow file whose earlier runs are walked for this job's last
+      green one. A job outside nightly.yml (ci.yml's `daily-main`) names its
+      own.
+    required: false
+    default: nightly.yml
+  event:
+    description: >-
+      Restrict that walk to runs of one event (`schedule`). Needed where the
+      workflow also runs on events that skip the calling job, so that the
+      newest runs are not all runs the job never took part in. Empty walks
+      every run.
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
@@ -41,6 +56,8 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         JOB_NAME: ${{ inputs.job-name }}
+        WORKFLOW: ${{ inputs.workflow }}
+        RUN_EVENT: ${{ inputs.event }}
         GATE_LABEL: ${{ inputs.gate-label }}
         RUN_ID: ${{ github.run_id }}
         RUN_SHA: ${{ github.sha }}
@@ -63,7 +80,7 @@ runs:
         # can be green inside an overall-red run. Walk recent completed runs
         # newest-first and read THIS job's own conclusion from each.
         last_good_sha=""
-        for run_id in $(gh run list --workflow=nightly.yml --limit=30 --json databaseId,status \
+        for run_id in $(gh run list --workflow="$WORKFLOW" ${RUN_EVENT:+--event "$RUN_EVENT"} --limit=30 --json databaseId,status \
             --jq '.[] | select(.status == "completed") | .databaseId'); do
           [ "$run_id" = "$RUN_ID" ] && continue
           concl="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs" --paginate \
@@ -78,17 +95,17 @@ runs:
           range_desc="\`${last_good_sha}\`..\`${RUN_SHA}\`"
           commit_log="$(git log --oneline "${last_good_sha}..${RUN_SHA}" -- 2>/dev/null || true)"
         else
-          range_desc="(no prior green nightly run of this job found in the last 30 nightly runs)"
+          range_desc="(no prior green run of this job found in the last 30 ${WORKFLOW} runs)"
           commit_log=""
         fi
 
         BODY_FILE="$(mktemp)"
         {
-          echo "Nightly job **${JOB_NAME}** failed."
+          echo "Scheduled job **${JOB_NAME}** (${WORKFLOW}) failed."
           echo ""
           echo "Run: ${RUN_URL}"
           echo ""
-          echo "Commit range since this job's last green nightly run: ${range_desc}"
+          echo "Commit range since this job's last green run: ${range_desc}"
           if [ -n "$commit_log" ]; then
             echo ""
             echo '```'
