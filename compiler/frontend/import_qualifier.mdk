@@ -88,6 +88,13 @@ derivedQualifier path = match importedModule path
   [] => None
   ns => Some (moduleQualifier (joinDot ns))
 
+-- The `import m as Q` that binds the module at [ns] under its own qualifier,
+-- placed at [site].
+export
+qualifierImport : List String -> Loc -> Decl
+qualifierImport ns site =
+  DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
+
 -- The qualifiers the top-level imports of [prog] derive.  An attributed import
 -- is inert in the loader and in resolve, so it derives none.
 export

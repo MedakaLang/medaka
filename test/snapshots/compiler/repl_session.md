@@ -1,5 +1,5 @@
 # META
-source_lines=843
+source_lines=837
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -7,7 +7,7 @@ import frontend.ast.{
   DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
 }
 import frontend.desugar.{desugarIn}
-import frontend.import_qualifier.{moduleQualifier}
+import frontend.import_qualifier.{qualifierImport}
 import frontend.resolve.{
   ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
   resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
@@ -729,26 +729,20 @@ importing : ReplSession -> Decl -> ReplSession
 importing state (DUse _ path _) =
   let bare = DUse False (UseName (importedPath path)) noDeclLoc
   let opened = opening state bare
+  let spelled = DUse False path noDeclLoc
   match path
     UseGroup modulePath members =>
       fold (bindingMember modulePath) (qualifying opened modulePath) members
     UseName modulePath => qualifying opened modulePath
-    UseWild modulePath =>
-      qualifying (opening opened (DUse False path noDeclLoc)) modulePath
-    UseAlias _ _ => opening opened (DUse False path noDeclLoc)
+    UseWild modulePath => qualifying (opening opened spelled) modulePath
+    UseAlias _ _ => opening opened spelled
 importing state _ = state
 
 -- [state] with the module at [path] under its own qualifier, which every
 -- import but `as` binds.  The session holds it as the alias import it stands
 -- for, so each later input reads it with the session's written aliases.
 qualifying : ReplSession -> List String -> ReplSession
-qualifying state path =
-  opening
-    state
-    (DUse
-      False
-      (UseAlias path (moduleQualifier (stringJoin "." path)))
-      noDeclLoc)
+qualifying state path = opening state (qualifierImport path noDeclLoc)
 
 isImport : Decl -> Bool
 isImport (DUse _ _ _) = True
@@ -849,7 +843,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierImport" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false) (mem "stampDeclOrigins" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "freshModuleSerial" false) (mem "moduleSourceKey" false))))
@@ -994,10 +988,10 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "bindingMember" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ReplSession") (TyFun (TyCon "UseMember") (TyCon "ReplSession")))))
 (DFunDef false "bindingMember" ((PVar "path") (PVar "state") (PVar "member")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "memberName") (EVar "member"))) (DoExpr (ERecordUpdate (EVar "state") ((fa "importedNames" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ETuple (EVar "path") (EVar "member"))) (EFieldAccess (EVar "state") "importedNames"))) (fa "scope" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "scope"))) (fa "sessionTypes" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "sessionTypes"))) (fa "sessionMethods" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "sessionMethods"))))))))
 (DTypeSig false "importing" (TyFun (TyCon "ReplSession") (TyFun (TyCon "Decl") (TyCon "ReplSession"))))
-(DFunDef false "importing" ((PVar "state") (PCon "DUse" PWild (PVar "path") PWild)) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EApp (EVar "importedPath") (EVar "path")))) (EVar "noDeclLoc"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "opening") (EVar "state")) (EVar "bare"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" (PVar "modulePath") (PVar "members")) () (EApp (EApp (EApp (EVar "fold") (EApp (EVar "bindingMember") (EVar "modulePath"))) (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (EVar "members"))) (arm (PCon "UseName" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (arm (PCon "UseWild" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EApp (EApp (EVar "opening") (EVar "opened")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc")))) (EVar "modulePath"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "opening") (EVar "opened")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc"))))))))
+(DFunDef false "importing" ((PVar "state") (PCon "DUse" PWild (PVar "path") PWild)) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EApp (EVar "importedPath") (EVar "path")))) (EVar "noDeclLoc"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "opening") (EVar "state")) (EVar "bare"))) (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" (PVar "modulePath") (PVar "members")) () (EApp (EApp (EApp (EVar "fold") (EApp (EVar "bindingMember") (EVar "modulePath"))) (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (EVar "members"))) (arm (PCon "UseName" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (arm (PCon "UseWild" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EApp (EApp (EVar "opening") (EVar "opened")) (EVar "spelled"))) (EVar "modulePath"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "opening") (EVar "opened")) (EVar "spelled")))))))
 (DFunDef false "importing" ((PVar "state") PWild) (EVar "state"))
 (DTypeSig false "qualifying" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ReplSession"))))
-(DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "path")) (EApp (EVar "moduleQualifier") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "path"))))) (EVar "noDeclLoc"))))
+(DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EVar "qualifierImport") (EVar "path")) (EVar "noDeclLoc"))))
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))
@@ -1019,7 +1013,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierImport" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false) (mem "stampDeclOrigins" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "freshModuleSerial" false) (mem "moduleSourceKey" false))))
@@ -1164,10 +1158,10 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "bindingMember" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ReplSession") (TyFun (TyCon "UseMember") (TyCon "ReplSession")))))
 (DFunDef false "bindingMember" ((PVar "path") (PVar "state") (PVar "member")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "memberName") (EVar "member"))) (DoExpr (ERecordUpdate (EVar "state") ((fa "importedNames" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ETuple (EVar "path") (EVar "member"))) (EFieldAccess (EVar "state") "importedNames"))) (fa "scope" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "scope"))) (fa "sessionTypes" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "sessionTypes"))) (fa "sessionMethods" (EApp (EApp (EVar "omDelete") (EVar "name")) (EFieldAccess (EVar "state") "sessionMethods"))))))))
 (DTypeSig false "importing" (TyFun (TyCon "ReplSession") (TyFun (TyCon "Decl") (TyCon "ReplSession"))))
-(DFunDef false "importing" ((PVar "state") (PCon "DUse" PWild (PVar "path") PWild)) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EApp (EVar "importedPath") (EVar "path")))) (EVar "noDeclLoc"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "opening") (EVar "state")) (EVar "bare"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" (PVar "modulePath") (PVar "members")) () (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "bindingMember") (EVar "modulePath"))) (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (EVar "members"))) (arm (PCon "UseName" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (arm (PCon "UseWild" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EApp (EApp (EVar "opening") (EVar "opened")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc")))) (EVar "modulePath"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "opening") (EVar "opened")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc"))))))))
+(DFunDef false "importing" ((PVar "state") (PCon "DUse" PWild (PVar "path") PWild)) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EApp (EVar "importedPath") (EVar "path")))) (EVar "noDeclLoc"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "opening") (EVar "state")) (EVar "bare"))) (DoLet false false (PVar "spelled") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EVar "path")) (EVar "noDeclLoc"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" (PVar "modulePath") (PVar "members")) () (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "bindingMember") (EVar "modulePath"))) (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (EVar "members"))) (arm (PCon "UseName" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EVar "opened")) (EVar "modulePath"))) (arm (PCon "UseWild" (PVar "modulePath")) () (EApp (EApp (EVar "qualifying") (EApp (EApp (EVar "opening") (EVar "opened")) (EVar "spelled"))) (EVar "modulePath"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "opening") (EVar "opened")) (EVar "spelled")))))))
 (DFunDef false "importing" ((PVar "state") PWild) (EVar "state"))
 (DTypeSig false "qualifying" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ReplSession"))))
-(DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "path")) (EApp (EVar "moduleQualifier") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "path"))))) (EVar "noDeclLoc"))))
+(DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EVar "qualifierImport") (EVar "path")) (EVar "noDeclLoc"))))
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))
