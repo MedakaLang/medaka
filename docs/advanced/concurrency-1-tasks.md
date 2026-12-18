@@ -20,10 +20,10 @@ introduces. Neither is needed to follow the examples.
 ## A task is a value
 
 An `Async e a` is a description of work that will produce an `a` and perform the
-effects `e` when it is run. Building one does nothing. `runAsync` runs it:
+effects `e` when it is run. Building one does nothing. `run` runs it:
 
 ```medaka
-import async.{Async, liftIO, runAsync}
+import async.{Async, liftIO, run}
 
 greet : String -> Async <Stdout> Unit
 greet name = liftIO (_ => putStrLn "hello, \{name}")
@@ -37,8 +37,8 @@ answer = defer
 main =
   let task = greet "Ada"
   putStrLn "task built, nothing printed yet"
-  runAsync task
-  println (runAsync answer)
+  run task
+  println (run answer)
 ```
 
 ```medaka-expect
@@ -60,12 +60,12 @@ made of.
   `do` block.
 
 `greet "Ada"` has the type `Async <Stdout> Unit` and `main`'s first line is pure.
-The effect belongs to running the task, and it shows up in `runAsync`'s type:
-`runAsync : Async e a -> <e> a`.
+The effect belongs to running the task, and it shows up in `run`'s type:
+`run : Async e a -> <e> a`.
 
 ## A program that is a task
 
-A program does not have to call `runAsync` itself. When `main` is an
+A program does not have to call `run` itself. When `main` is an
 `Async e Unit`, the program runs it:
 
 ```medaka

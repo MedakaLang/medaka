@@ -141,7 +141,7 @@ protocols use, and many file formats use `LE`, little-endian. The format's
 specification says which, and nothing is assumed.
 
 An emit function takes the value and then the builder, and returns `Unit`. A
-builder is created with `newBuilder ()` and turned into a `Bytes` with
+builder is created with `new ()` and turned into a `Bytes` with
 `buildBytes`.
 
 ## Reading a layout: `byteparser`
@@ -184,11 +184,10 @@ order:
 
 ```medaka
 import bytebuilder.{
-  Builder, buildBytes, emitBytes, emitU16BE, emitU32BE, emitU8, newBuilder
+  Builder, buildBytes, emitBytes, emitU16BE, emitU32BE, emitU8, new
 }
 import byteparser.{
-  ByteParser, anyByte, beU16, beU32, byte, eof, failWith, runByteParser,
-  takeBytes
+  ByteParser, anyByte, beU16, beU32, byte, eof, failWith, run, takeBytes
 }
 import bytes as B
 import bytes.{Bytes}
@@ -213,7 +212,7 @@ writeEntry out e =
 
 encode : List Entry -> Bytes
 encode entries =
-  let out = newBuilder ()
+  let out = new ()
   emitBytes (B.encodeUtf8 "EXP1") out
   emitU16BE (U16.truncate (length entries)) out
   each (writeEntry out) entries
@@ -252,7 +251,7 @@ ledger = defer
   deferPure found
 
 decode : Bytes -> Result String (List Entry)
-decode bytes = runByteParser ledger bytes
+decode bytes = run ledger bytes
 
 main =
   let sample = [

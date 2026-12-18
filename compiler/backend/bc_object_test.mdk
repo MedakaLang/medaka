@@ -107,7 +107,7 @@ test "the site files follow the needs of an object that names a package" =
     (encodeObject object)
 
 test "numeric constant payload bytes preserve NaN bits and unsigned high bits" =
-  let builder = BB.newBuilder ()
+  let builder = BB.new ()
   expectOkThen
     (_ =>
       expectEqual
@@ -121,7 +121,7 @@ test "numeric constant payload bytes preserve NaN bits and unsigned high bits" =
       writeConstant builder (NumberConstant U64Bits 0xffffffffffffffff))
 
 test "local type definitions encode their canonical owner and planned identity" =
-  let builder = BB.newBuilder ()
+  let builder = BB.new ()
   expectOkThen
     (_ =>
       expectEqual
@@ -183,7 +183,7 @@ test "impossible section counts and invalid initializer tags are refused" =
 parseRefuses : BP.ByteParser a -> List Int -> Expectation
 parseRefuses parser bytes =
   let input = B.fromArrayAssumeByteDomain (arrayFromList bytes)
-  match BP.runBP parser input 0 (B.length input)
+  match BP.runFrom parser input 0 (B.length input)
     BP.BErr _ at => expectTrue (at >= 0 && at <= B.length input)
     BP.BOk _ _ => fail "invalid field was accepted"
 

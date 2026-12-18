@@ -1,5 +1,5 @@
 -- L6: a user `deferThen` beside a `defer` block is not the block's, so the result is 20 + 22 = 42
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 
 deferThen : a -> b -> b
 deferThen _ b = b
@@ -10,4 +10,4 @@ prog = defer
   y <- deferPure 22
   deferPure (x + y)
 
-main = println (runAsync prog)
+main = println (run prog)

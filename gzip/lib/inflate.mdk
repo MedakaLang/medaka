@@ -37,9 +37,7 @@
 
 import array.{get, make, sliceClamped}
 import vector.{Vector, pushInPlace, get as maGet, toArray, fromList}
-import bytebuilder.{
-  Builder, newBuilder, emitU8, emitBytes, builderParts, buildBytes
-}
+import bytebuilder.{Builder, new, emitU8, emitBytes, partsUnsafe, buildBytes}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
 import bytes as B
@@ -146,7 +144,7 @@ copyBackGo distance remaining0 out = go remaining0
 
 copyBackPacked : Int -> Int -> Builder -> Result String Unit
 copyBackPacked distance len out =
-  let (backing, outLen) = builderParts out
+  let (backing, outLen) = partsUnsafe out
   if distance <= 0 then
     Err "copyBack: distance must be positive, got \{distance}"
   else if distance > outLen then
@@ -170,7 +168,7 @@ copyBackPackedGo distance rem0 out back0 len0 = go rem0 back0 len0
           emitU8 byte out
           -- emitU8 replaces a full backing block; later reads must use that copy.
           if full then
-            let (nextBacking, nextLen) = builderParts out
+            let (nextBacking, nextLen) = partsUnsafe out
             go (remaining - 1) nextBacking nextLen
           else
             go (remaining - 1) backing (outLen + 1)
@@ -502,7 +500,7 @@ export
 inflate : Bytes -> Result String Bytes
 inflate bytes =
   let r = newBitReader bytes
-  let out = newBuilder ()
+  let out = new ()
   do
     _ <- inflateBlocks r out
     Ok (buildBytes out)
@@ -859,7 +857,7 @@ test "copyBack preserves arbitrary Int values outside the byte domain" =
 
 copyBackPackedResult : Bytes -> Int -> Int -> (Result String Unit, Bytes)
 copyBackPackedResult seed distance len =
-  let out = newBuilder ()
+  let out = new ()
   emitBytes seed out
   let result = copyBackPacked distance len out
   (result, buildBytes out)

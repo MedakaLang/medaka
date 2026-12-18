@@ -179,7 +179,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    convenience alias.
 3. **Data-last is the default, with a stated exception for resource handles
    and run/parse subjects.** A resource handle (`net`'s `Connection`), the
-   subject of a `run`/`parse` verb (`byteparser.runBP`, `args.parseArgs`),
+   subject of a `run`/`parse` verb (`byteparser.runFrom`, `args.parse`),
    or a `memmove`-shaped bulk copy (`array.blitInPlace`) takes its principal
    argument first — the pipeline idiom data-last serves does not fit any of
    the three.
@@ -264,3 +264,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
 16. **`By` takes the caller's binary function; `On` takes a key
     projection.** `sortBy`, `maximumBy` and `groupBy` take a comparator or a
     relation. `sortOn`, `map.countOn` and `map.groupOn` take an `a -> k`.
+17. **A name never repeats its module.** A name is read with its module's
+    qualifier, so `Path.join`, `Base32.encode` and `Args.parse` already say
+    which module they come from. The prelude's names and a module's own type
+    names (`map.Map`, `regex.RegexError`) are outside the rule.

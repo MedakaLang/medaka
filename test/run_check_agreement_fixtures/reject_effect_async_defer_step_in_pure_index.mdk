@@ -1,7 +1,7 @@
 -- A `defer` block's steps share the block's `Effect` index: a printing step
 -- does not fit an `Async <> Int`.
 -- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
-import async.{Async, liftIO, runAsync}
+import async.{Async, liftIO, run}
 
 prog : Async <> Int
 prog = defer
@@ -10,6 +10,6 @@ prog = defer
   deferPure (x + y)
 
 pureCaller : Unit -> Int
-pureCaller () = runAsync prog
+pureCaller () = run prog
 
 main = println (pureCaller ())

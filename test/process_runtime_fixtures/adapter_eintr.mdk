@@ -1,4 +1,4 @@
-import async.{runAsync}
+import async.{run}
 import bytes.{encodeUtf8}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..), closeStdin, dispose
@@ -21,17 +21,17 @@ options = SpawnOptions {
   group = SameGroup,
 }
 main =
-  let launchDeadline = runAsync (after (millis 5000))
+  let launchDeadline = run (after (millis 5000))
   let started =
-    runAsync
+    run
       (startUntil "/bin/sleep" options launchDeadline (newCancelToken ()))
   let passed = match started
     Ok (Started p) =>
       let bytes = encodeUtf8 (repeat 100000 "x")
-      let deadline = runAsync (after (millis 50))
-      let written = runAsync (writeUntil p bytes deadline (newCancelToken ()))
+      let deadline = run (after (millis 50))
+      let written = run (writeUntil p bytes deadline (newCancelToken ()))
       let closed = closeStdin p
-      let exited = runAsync (waitUntil p launchDeadline (newCancelToken ()))
+      let exited = run (waitUntil p launchDeadline (newCancelToken ()))
       let disposed = dispose p
       match (written, closed, exited, disposed)
         (Ok (WriteTimedOut 0), Ok _, Ok (ChildExited (Exited 0)), Ok _) => True

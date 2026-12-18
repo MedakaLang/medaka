@@ -434,7 +434,7 @@ writeInstructions builder at ((instruction@(Instruction code operands)) :: rest)
 export
 encodeInstructions : List Instruction -> Result DecodeFault B.Bytes
 encodeInstructions instructions = do
-  let builder = BB.newBuilder ()
+  let builder = BB.new ()
   writeInstructions builder 0 instructions
   let encoded = BB.buildBytes builder
   _ <- decodeInstructions encoded
@@ -446,7 +446,7 @@ readOperands : B.Bytes ->
   Result DecodeFault (List Int, Int)
 readOperands _ at [] = Ok ([], at)
 readOperands bytes at (_ :: rest) =
-  match BP.runBP BP.leU32 bytes at (B.length bytes)
+  match BP.runFrom BP.leU32 bytes at (B.length bytes)
     BP.BErr _ _ => Err (TruncatedOperand at)
     BP.BOk word next => do
       (values, end) <- readOperands bytes next rest

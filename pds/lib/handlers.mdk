@@ -144,7 +144,7 @@ import string.{
   toInt,
   toLowerAscii,
 }
-import string.{utf8ByteLength}
+import string.{byteLength}
 import lib.atsyntax.{validateAtIdentifier, validateDid, validateHandle}
 import lib.blob.{
   BlobRef,
@@ -1457,7 +1457,7 @@ lastRkey fallback (_ :: rest) = lastRkey fallback rest
    and the write endpoints apply. -}
 requireCollectionSyntax : String -> Result Response Unit
 requireCollectionSyntax collection =
-  match validateCollection (encodeUtf8 collection) (utf8ByteLength collection)
+  match validateCollection (encodeUtf8 collection) (byteLength collection)
     Err message =>
       Err
         (invalidRequest
@@ -1860,7 +1860,7 @@ requireCidParams params = match paramAll "cids" params
 
 {- | The linear scan over the CIDs already admitted is what keeps the answer
    in request order while dropping a repeat. It is quadratic in the number of
-   requested CIDs, which `stdlib/http`'s `maxHttpRequestLineBytes` of 8192
+   requested CIDs, which `stdlib/http`'s `maxRequestLineBytes` of 8192
    bounds at about 125: a CID and its `&cids=` cost some 65 bytes of query
    string apiece, and the whole request line has to fit. -}
 admitCids : List String -> List Cid -> Result Response (List Cid)

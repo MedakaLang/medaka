@@ -9,7 +9,7 @@ import fs.{
   FileKind(..), entryKind, errCode, isDir, mkdirAll, removeTree, walkFiles,
   walkFilesLenient, walkFilesLenientSkipping, withTempDir
 }
-import path.{joinPath}
+import path.{join}
 import string.{startsWith}
 import test.{
   expectAll, expectEqual, expectErr, expectFalse, expectTrue, fail, pass
@@ -21,13 +21,13 @@ import test_process.{makeSymlink, withScratchDir}
 -- `nested/up` to the root again, as `..`.
 buildLinkTree : String -> <FileRead, FileWrite> Result String Unit
 buildLinkTree root = do
-  () <- mkdirAll (joinPath root "nested")
-  () <- writeFile (joinPath root "a.txt") "a"
-  () <- writeFile (joinPath root "nested/b.txt") "b"
-  () <- makeSymlink "nowhere" (joinPath root "dangling")
-  () <- makeSymlink "a.txt" (joinPath root "tofile")
-  () <- makeSymlink root (joinPath root "loop")
-  makeSymlink ".." (joinPath root "nested/up")
+  () <- mkdirAll (join root "nested")
+  () <- writeFile (join root "a.txt") "a"
+  () <- writeFile (join root "nested/b.txt") "b"
+  () <- makeSymlink "nowhere" (join root "dangling")
+  () <- makeSymlink "a.txt" (join root "tofile")
+  () <- makeSymlink root (join root "loop")
+  makeSymlink ".." (join root "nested/up")
 
 test "walkFilesLenient lists a link to a file, reports a dangling link and does not enter a link to a directory" = withScratchDir
   (dir => match buildLinkTree dir
@@ -37,23 +37,23 @@ test "walkFilesLenient lists a link to a file, reports a dangling link and does 
         [
           expectEqual
             [
-              joinPath dir "a.txt",
-              joinPath dir "nested/b.txt",
-              joinPath dir "tofile",
+              join dir "a.txt",
+              join dir "nested/b.txt",
+              join dir "tofile",
             ]
             files,
           -- The text after the code and the path is the host's own.
-          expectTrue (startsWith "ENOENT: \{joinPath dir "dangling"}: " message),
+          expectTrue (startsWith "ENOENT: \{join dir "dangling"}: " message),
         ]
       other => fail "expected one message, got \{debug other}")
 
 test "walkFilesLenientSkipping leaves out a skipped directory and still reports a dangling link" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => match walkFilesLenientSkipping (== joinPath dir "nested") dir
+    Ok _ => match walkFilesLenientSkipping (== join dir "nested") dir
       (files, [message]) => expectAll [
-        expectEqual [joinPath dir "a.txt", joinPath dir "tofile"] files,
-        expectTrue (startsWith "ENOENT: \{joinPath dir "dangling"}: " message),
+        expectEqual [join dir "a.txt", join dir "tofile"] files,
+        expectTrue (startsWith "ENOENT: \{join dir "dangling"}: " message),
       ]
       other => fail "expected one message, got \{debug other}")
 
@@ -68,28 +68,28 @@ test "isSymlink is True for a link, a dangling link and a link to a directory, a
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Ok True) (isSymlink (joinPath dir "tofile")),
-      expectEqual (Ok True) (isSymlink (joinPath dir "dangling")),
-      expectEqual (Ok True) (isSymlink (joinPath dir "loop")),
-      expectEqual (Ok True) (isSymlink (joinPath dir "nested/up")),
-      expectEqual (Ok False) (isSymlink (joinPath dir "a.txt")),
-      expectEqual (Ok False) (isSymlink (joinPath dir "nested")),
+      expectEqual (Ok True) (isSymlink (join dir "tofile")),
+      expectEqual (Ok True) (isSymlink (join dir "dangling")),
+      expectEqual (Ok True) (isSymlink (join dir "loop")),
+      expectEqual (Ok True) (isSymlink (join dir "nested/up")),
+      expectEqual (Ok False) (isSymlink (join dir "a.txt")),
+      expectEqual (Ok False) (isSymlink (join dir "nested")),
       expectEqual (Ok False) (isSymlink dir),
     ])
 
 test "removeTree removes the tree and leaves what its links point at" = withScratchDir
   (outside => withScratchDir (dir =>
-    let tree = joinPath dir "tree"
-    let keep = joinPath outside "keep.txt"
+    let tree = join dir "tree"
+    let keep = join outside "keep.txt"
     match mkdirAll tree
       Err e => fail "setup failed: \{e}"
       Ok _ => match buildLinkTree tree
         Err e => fail "setup failed: \{e}"
         Ok _ => match writeFile keep "kept"
           Err e => fail "setup failed: \{e}"
-          Ok _ => match makeSymlink outside (joinPath tree "to-outside")
+          Ok _ => match makeSymlink outside (join tree "to-outside")
             Err e => fail "setup failed: \{e}"
-            Ok _ => match makeSymlink keep (joinPath tree "nested/to-keep")
+            Ok _ => match makeSymlink keep (join tree "nested/to-keep")
               Err e => fail "setup failed: \{e}"
               Ok _ => expectAll [
                 expectEqual (Ok ()) (removeTree tree),
@@ -101,22 +101,22 @@ test "removeTree removes the tree and leaves what its links point at" = withScra
 
 test "removeTree of a link removes the link and not its target" = withScratchDir
   (dir =>
-    let target = joinPath dir "target"
-    let link = joinPath dir "link"
+    let target = join dir "target"
+    let link = join dir "link"
     match mkdirAll target
       Err e => fail "setup failed: \{e}"
-      Ok _ => match writeFile (joinPath target "f.txt") "x"
+      Ok _ => match writeFile (join target "f.txt") "x"
         Err e => fail "setup failed: \{e}"
         Ok _ => match makeSymlink target link
           Err e => fail "setup failed: \{e}"
           Ok _ => expectAll [
             expectEqual (Ok ()) (removeTree link),
             expectFalse (pathEntryExists link),
-            expectEqual (Ok "x") (readFile (joinPath target "f.txt")),
+            expectEqual (Ok "x") (readFile (join target "f.txt")),
           ])
 
 test "removeTree of a dangling link removes it" = withScratchDir (dir =>
-  let link = joinPath dir "dangling"
+  let link = join dir "dangling"
   match makeSymlink "nowhere" link
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
@@ -126,12 +126,12 @@ test "removeTree of a dangling link removes it" = withScratchDir (dir =>
 
 test "withTempDir removes a link made inside it and not what it points at" = withScratchDir
   (outside =>
-    let keep = joinPath outside "keep.txt"
+    let keep = join outside "keep.txt"
     match writeFile keep "kept"
       Err e => fail "setup failed: \{e}"
       Ok _ =>
         let outcome = withTempDir "medaka-fs-test-" (dir =>
-          makeSymlink outside (joinPath dir "to-outside"))
+          makeSymlink outside (join dir "to-outside"))
         expectAll [
           expectEqual (Ok (Ok ())) outcome,
           expectEqual (Ok "kept") (readFile keep),
@@ -140,33 +140,33 @@ test "withTempDir removes a link made inside it and not what it points at" = wit
 test "entryKind of a regular file is RegularFile" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => expectEqual (Ok RegularFile) (entryKind (joinPath dir "a.txt")))
+    Ok _ => expectEqual (Ok RegularFile) (entryKind (join dir "a.txt")))
 
 test "entryKind of a directory is Directory" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
       expectEqual (Ok Directory) (entryKind dir),
-      expectEqual (Ok Directory) (entryKind (joinPath dir "nested")),
+      expectEqual (Ok Directory) (entryKind (join dir "nested")),
     ])
 
 test "entryKind of a link to a file is SymbolicLink and not RegularFile" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "tofile")))
+    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (join dir "tofile")))
 
 test "entryKind of a link to a directory is SymbolicLink and not Directory" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "loop")),
-      expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "nested/up")),
+      expectEqual (Ok SymbolicLink) (entryKind (join dir "loop")),
+      expectEqual (Ok SymbolicLink) (entryKind (join dir "nested/up")),
     ])
 
 test "entryKind of a dangling link is SymbolicLink" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (joinPath dir "dangling")))
+    Ok _ => expectEqual (Ok SymbolicLink) (entryKind (join dir "dangling")))
 
 test "entryKind of a missing path is the ENOENT Err of the primitives" = withScratchDir
   (dir => match buildLinkTree dir
@@ -174,9 +174,9 @@ test "entryKind of a missing path is the ENOENT Err of the primitives" = withScr
     Ok _ =>
       expectEqual
         (Err "ENOENT")
-        (mapErr errCode (entryKind (joinPath dir "absent"))))
+        (mapErr errCode (entryKind (join dir "absent"))))
 
 test "entryKind of a path below a regular file is an Err" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => expectErr (entryKind (joinPath dir "a.txt/below")))
+    Ok _ => expectErr (entryKind (join dir "a.txt/below")))

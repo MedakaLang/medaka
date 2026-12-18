@@ -1,4 +1,4 @@
-import async.{Async, runAsync, spawn, sleep, liftIO, yield}
+import async.{Async, spawn, sleep, liftIO, yield}
 import bytes.{Bytes, drop, encodeUtf8, fromArrayAssumeByteDomain}
 import process_async.{
   CancelToken, ReadResult(..), WriteResult(..), after, cancel, newCancelToken
@@ -185,10 +185,10 @@ lease _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok channel =>
     println "during"
-    let deadline = runAsync (after (millis 20000))
+    let deadline = Async.run (after (millis 20000))
     bestEffort
       "the parent checks the protocol bytes"
-      (runAsync
+      (Async.run
         (writeUntil
           channel
           (encodeUtf8 "PROTO\n")
@@ -267,6 +267,6 @@ main = match args ()
         "starve" => starve channel
         "edges" => phases channel
         _ => note "unknown-mode"
-      runAsync run
+      Async.run run
       ePutStrLn "done"
   _ => ePutStrLn "usage"

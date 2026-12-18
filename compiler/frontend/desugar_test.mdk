@@ -9,7 +9,7 @@ import test.{
 }
 import core as C
 import map.{Map, get}
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 import frontend.desugar.{desugar}
 import frontend.ast.{
   BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..), PropParam(..),
@@ -126,7 +126,7 @@ test "defer reaches the prelude's deferThen past a user deferThen" =
   let prog : Async <> Int = defer
     x <- liftIO (_ => 20)
     liftIO (_ => x + 22)
-  expectEqual 42 (runAsync prog)
+  expectEqual 42 (run prog)
 
 test "deriving (Eq) reaches the prelude's eq past a user eq" =
   expectEqual (E 1) (E 1)

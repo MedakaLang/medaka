@@ -133,7 +133,7 @@ test "a rejected entry cannot become an executable run program" =
       [("app", "app.mdk")]
       []
       []
-      (EntryKey "async" "runAsyncMain")
+      (EntryKey "async" "runMain")
       ([], [("app", decls)])
       front
   expectEqual

@@ -128,11 +128,11 @@ The leading dot on `ext` is optional. When the path has no extension,
 
 ## Joining and splitting
 
-### `joinPath`
+### `join`
 
 ```
-joinPath : String -> String -> String
-joinPath a b
+join : String -> String -> String
+join a b
 ```
 
 Two path segments joined with a single `/`.
@@ -141,9 +141,9 @@ Slashes already at the boundary are collapsed, and an empty segment is
 skipped.
 
 ```medaka
-> joinPath "a/b" "c.txt"
+> join "a/b" "c.txt"
 "a/b/c.txt"
-> joinPath "a/b/" "/c.txt"
+> join "a/b/" "/c.txt"
 "a/b/c.txt"
 ```
 
@@ -153,7 +153,7 @@ skipped.
 joinAll : List String -> String
 ```
 
-The segments joined in order with `joinPath`.
+The segments joined in order with `join`.
 
 `""` for the empty list.
 

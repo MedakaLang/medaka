@@ -177,13 +177,13 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "base32Encode"
+IDENT "encode"
 COLON
 UPPER "Bytes"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "base32Encode"
+IDENT "encode"
 IDENT "bs"
 EQUAL
 INDENT
@@ -500,7 +500,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "base32Decode"
+IDENT "decode"
 COLON
 UPPER "String"
 ARROW
@@ -508,7 +508,7 @@ UPPER "Result"
 UPPER "String"
 UPPER "Bytes"
 NEWLINE
-IDENT "base32Decode"
+IDENT "decode"
 IDENT "text"
 EQUAL
 DO
@@ -554,7 +554,7 @@ IDENT "decoded"
 RPAREN
 NEWLINE
 IF
-IDENT "base32Encode"
+IDENT "encode"
 IDENT "bytes"
 NEQ
 IDENT "text"
@@ -620,9 +620,9 @@ EQUAL
 IDENT "toBytes"
 IDENT "xs"
 NEWLINE
-IDENT "base32Decode"
+IDENT "decode"
 LPAREN
-IDENT "base32Encode"
+IDENT "encode"
 IDENT "b"
 RPAREN
 EQ_EQ

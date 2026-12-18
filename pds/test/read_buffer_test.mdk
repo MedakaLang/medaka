@@ -1,5 +1,5 @@
 {- | Direct unit coverage for `ReadBuffer`'s capacity arithmetic
-   (`pds/shell/server.mdk`), for the `vector.pushArrayInPlace`/`vector.rawParts` it
+   (`pds/shell/server.mdk`), for the `vector.pushArrayInPlace`/`vector.partsUnsafe` it
    is built from (#2859), and for the process-wide budget that bounds those
    buffers in aggregate (#2951).
 
@@ -7,7 +7,7 @@
    `pds/test/serve_e2e.sh` (case 4d), which needs a socket, a server process
    and several seconds, and reports one bit. The arithmetic itself is pure:
    `readBufferAppend` is `bytebuilder.emitBytes`, and `readBufferBacking` is
-   `bytebuilder.builderParts`'s first half — this file asserts the
+   `bytebuilder.partsUnsafe`'s first half — this file asserts the
    growth-boundary and zero-copy properties directly against `Vector`, whose
    doubling `bytebuilder` mirrors, then again through `ReadBuffer`'s
    end-to-end wrapping, so a regression in either the stdlib API or the fold
@@ -17,9 +17,9 @@ import array.{fromList, setInPlace}
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import http.{
-  HttpScan,
-  httpScanStart,
-  maxHttpBodyBytes,
+  Scan,
+  scanStart,
+  maxBodyBytes,
   scanRequestBoundaryWithin,
 }
 import lib.resource_limits.{maxInFlightRequestBytes}
@@ -51,9 +51,9 @@ import shell.server.{
 }
 import u8 as U8
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail, pass}
-import vector.{capacity, fromArray, get, new, pushArrayInPlace, rawParts}
+import vector.{capacity, fromArray, get, new, pushArrayInPlace, partsUnsafe}
 
--- # `vector.pushArrayInPlace`/`vector.rawParts` directly
+-- # `vector.pushArrayInPlace`/`vector.partsUnsafe` directly
 
 test "pushArrayInPlace into an empty vector allocates the smallest doubling that fits" =
   let v = new ()
@@ -80,17 +80,17 @@ test "pushArrayInPlace spanning many doubling boundaries in one call grows once,
   let () = pushArrayInPlace (arrayMakeWith 80 (i => i)) v
   expectAll [expectEqual 128 (capacity v), expectEqual 80 (length v)]
 
-test "rawParts reports the live length, not the backing capacity" =
+test "partsUnsafe reports the live length, not the backing capacity" =
   let v = new ()
   let () = pushArrayInPlace (fromList [1, 2, 3]) v
-  let (_, liveLen) = rawParts v
+  let (_, liveLen) = partsUnsafe v
   expectEqual 3 liveLen
 
--- `rawParts` hands back the vector's OWN backing array, not a copy: writing
+-- `partsUnsafe` hands back the vector's OWN backing array, not a copy: writing
 -- through it must be visible back through the vector's own reads.
-test "rawParts is zero-copy: mutating through it is visible in the vector" =
+test "partsUnsafe is zero-copy: mutating through it is visible in the vector" =
   let v = fromArray (fromList [10, 20, 30])
-  let (backing, _) = rawParts v
+  let (backing, _) = partsUnsafe v
   let () = setInPlace 1 99 backing
   expectEqual (Some 99) (get 1 v)
 
@@ -165,7 +165,7 @@ test "a partly-filled store's live bytes carry no spare capacity" =
 -- # The process-wide buffer budget (#2951)
 
 {- | `maxInFlightRequestBytes` bounds what every connection holds buffered
-   between them, which no per-connection ceiling can: `maxHttpRequestBytes`
+   between them, which no per-connection ceiling can: `maxRequestBytes`
    grades one buffer and `maxConcurrentConnections` counts connections, and
    256 of the first is a gibibyte and a half against `pds/pds.service`'s
    `MemoryMax=512M`.
@@ -326,7 +326,7 @@ test "a connection gives back every byte it charged, across a rebase" =
 -- the fewest of which saturate the budget. A head declaring more than this is
 -- refused where it is framed and never reaches the body phase at all.
 declaredBody : Int
-declaredBody = maxHttpBodyBytes
+declaredBody = maxBodyBytes
 
 -- | The head of a `POST` declaring `declared` body bytes. `Host` is not
 -- optional: `http.validateHost` refuses a head without one, and a refused head
@@ -351,7 +351,7 @@ herdSize = maxInFlightRequestBytes / (headBytes + declaredBody)
    The rest of the body is never materialized. That is the property under
    test: the reservation comes from the DECLARED length, which is settled
    before a single body byte beyond these has arrived. -}
-upload : Int -> Int -> (ReadBuffer, HttpScan)
+upload : Int -> Int -> (ReadBuffer, Scan)
 upload declared delivered =
   let buf = readBufferNew ()
   let () = readBufferAppend (uploadHead declared) buf
@@ -361,7 +361,7 @@ upload declared delivered =
       (readBufferBacking buf)
       (readBufferLen buf)
       0
-      httpScanStart
+      scanStart
   (buf, scan)
 
 {- | One connection's whole trip through the budget: its head charged the way
@@ -371,7 +371,7 @@ upload declared delivered =
    `False` means that claim did not fit, and the connection is then holding
    its head and not one body byte, which is what lets it be told 503 rather
    than reset part way through an upload. -}
-admitUpload : BufferCensus -> ReadBuffer -> HttpScan -> Bool
+admitUpload : BufferCensus -> ReadBuffer -> Scan -> Bool
 admitUpload census buf scan =
   if not (claimBufferBytes census headBytes) then
     False

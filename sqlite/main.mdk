@@ -81,7 +81,7 @@ cellOutBytes c = B.encodeUtf8 (cellToString c)
 -- Print one row: its cells joined by "|", then a newline.
 printCellLine : List Cell -> <IO> Unit
 printCellLine cells =
-  B.writeStdoutBytes
+  B.writeStdout
     (B.concat
       (intersperse (B.encodeUtf8 "|") (map cellOutBytes cells)
         ++ [B.encodeUtf8 "\n"]))

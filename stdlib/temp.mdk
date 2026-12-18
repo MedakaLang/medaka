@@ -12,7 +12,7 @@
 
 import bytes.{fromArrayAssumeByteDomain}
 import hex as Hex
-import path.{joinPath}
+import path.{join}
 
 tempName : Unit -> <Rand> String
 tempName () =
@@ -31,7 +31,7 @@ tryNames directory next create = go 16
       Err
         "could not create a temporary entry in \{directory} after 16 name collisions"
     go remaining = do
-      let path = joinPath directory (next ())
+      let path = join directory (next ())
       created <- create path
       if created then Ok path else go (remaining - 1)
 

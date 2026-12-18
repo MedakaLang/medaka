@@ -12,7 +12,7 @@ import async.{
   concurrentAtMost,
   liftIO,
   newSemaphore,
-  runAsync,
+  run,
   withPermit,
   yield,
 }
@@ -20,13 +20,12 @@ import list.{isSorted}
 import test.{expectAll, expectAtMost, expectEqual, expectTrue}
 
 test "20,000 trivial tasks with a limit of 8 answer their values in input order" =
-  let values =
-    runAsync (concurrentAtMost 8 (map (k => deferPure k) [0..=19999]))
+  let values = run (concurrentAtMost 8 (map (k => deferPure k) [0..=19999]))
   expectEqual [0..=19999] values
 
 test "20,000 tasks that each yield, with a limit of 8, answer their values in input order" =
   let tasks = map (k => deferThen yield (_ => deferPure (k * 2))) [0..=19999]
-  let values = runAsync (concurrentAtMost 8 tasks)
+  let values = run (concurrentAtMost 8 tasks)
   expectAll [
     expectEqual 20000 (length values),
     expectTrue (isSorted values),
@@ -35,8 +34,7 @@ test "20,000 tasks that each yield, with a limit of 8, answer their values in in
 
 test "20,000 tasks that each take one of 8 permits answer their values in input order" =
   let tasks sem = map (k => withPermit sem (deferPure k)) [0..=19999]
-  let values =
-    runAsync (deferThen (newSemaphore 8) (sem => concurrent (tasks sem)))
+  let values = run (deferThen (newSemaphore 8) (sem => concurrent (tasks sem)))
   expectEqual [0..=19999] values
 
 -- Counts itself inside while it yields once, and answers `k`.
@@ -50,7 +48,7 @@ test "20,000 tasks that each yield inside one of 8 permits answer their values i
   let peak = Ref 0
   let task sem k = withPermit sem (holding inside peak k)
   let values =
-    runAsync
+    run
       (deferThen (newSemaphore 8) (sem =>
         concurrent (map (task sem) [0..=19999])))
   expectAll [expectEqual [0..=19999] values, expectAtMost 8 !peak]

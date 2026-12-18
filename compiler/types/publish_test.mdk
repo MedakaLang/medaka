@@ -425,8 +425,8 @@ test "executed Async main charges its checked driver on tree and keyed paths" =
         (parseLocated
           """
 public export data Async (e : Effect) a = Done a | Suspend (Unit -> <e> Async e a)
-export runAsyncMain : Async e Unit -> <Net "driver/*" | e> Unit
-runAsyncMain _ = ()
+export runMain : Async e Unit -> <Net "driver/*" | e> Unit
+runMain _ = ()
 """),
     ),
     (
@@ -435,7 +435,7 @@ runAsyncMain _ = ()
         (parseLocated
           """
 import async.{Async(..)}
-runAsyncMain _ = ()
+runMain _ = ()
 main : Async <Clock> Unit
 main = Done ()
 """),
@@ -449,13 +449,13 @@ main = Done ()
       ExactEntry EntryKey { moduleId = "entry", binding = "main" } ExecutedMain,
     ],
     diExecutedMainDriver =
-      Some EntryKey { moduleId = "async", binding = "runAsyncMain" },
+      Some EntryKey { moduleId = "async", binding = "runMain" },
   }
   let (_, treeReport, tree) =
     elaborateModulesWithReport
       inputs
       True
-      (Some "runAsyncMain")
+      (Some "runMain")
       (resolveGraph (openWalk [] entryOutcomePrelude) modules)
   let (keyedReport, keyed) =
     checkModulesChainReportFor

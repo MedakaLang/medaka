@@ -51,7 +51,7 @@ import regex.{Regex, isFullMatch, mustCompile}
 import string.{
   contains, endsWith, indexOf, join, split, startsWith, toInt, toLowerAscii
 }
-import string.{utf8ByteLength}
+import string.{byteLength}
 import lib.atsyntax.{
   validateAtIdentifier,
   validateAtUri,
@@ -403,7 +403,7 @@ checkByteBounds : String -> LexString -> String -> Check
 checkByteBounds path rules text = match (rules.minLength, rules.maxLength)
   (None, None) => Ok ()
   (least, most) =>
-    let size = utf8ByteLength text
+    let size = byteLength text
     match least
       Some bound if size < bound =>
         Err
@@ -417,7 +417,7 @@ checkByteBounds path rules text = match (rules.minLength, rules.maxLength)
 checkGraphemes : String -> Option Int -> String -> Check
 checkGraphemes _ None _ = Ok ()
 checkGraphemes path (Some most) text =
-  let graphemes = G.count text
+  let graphemes = G.length text
   if graphemes <= most then
     Ok ()
   else

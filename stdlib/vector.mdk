@@ -523,8 +523,8 @@ pushArrayInPlace xs (Vector backing len) =
    write through it is visible in the vector, and slots at or past the
    returned length are spare capacity, not live elements. -}
 export
-rawParts : Vector a -> (Array a, Int)
-rawParts (Vector backing len) = (!backing, !len)
+partsUnsafe : Vector a -> (Array a, Int)
+partsUnsafe (Vector backing len) = (!backing, !len)
 
 -- ── Property tests ──────────────────────────────────────────────────────
 

@@ -1,13 +1,13 @@
 {- | Focused structural tests for strict bounded HTTP/1.1 request framing. -}
 
 import http.{
-  checkHttpBodyBytes,
-  checkHttpChunks,
-  checkHttpHeaderBytes,
-  checkHttpHeaderFields,
-  checkHttpRequestBytes,
-  checkHttpRequestLineBytes,
-  checkHttpTrailerFields,
+  checkBodyBytes,
+  checkChunks,
+  checkHeaderBytes,
+  checkHeaderFields,
+  checkRequestBytes,
+  checkRequestLineBytes,
+  checkTrailerFields,
   checkJsonBodyBytes,
   checkRawBodyBytes,
   checkTextBodyBytes,
@@ -16,19 +16,19 @@ import http.{
   Header,
   headerName,
   headerValue,
-  HttpFrame(..),
-  HttpParseFailure(..),
-  HttpScan,
-  httpScanStart,
+  Frame(..),
+  ParseFailure(..),
+  Scan,
+  scanStart,
   makeHeader,
   makeResponse,
-  maxHttpBodyBytes,
-  maxHttpChunks,
-  maxHttpHeaderBytes,
-  maxHttpHeaderFields,
-  maxHttpRequestBytes,
-  maxHttpRequestLineBytes,
-  maxHttpTrailerFields,
+  maxBodyBytes,
+  maxChunks,
+  maxHeaderBytes,
+  maxHeaderFields,
+  maxRequestBytes,
+  maxRequestLineBytes,
+  maxTrailerFields,
   maxJsonBodyBytes,
   maxRawBodyBytes,
   maxTextBodyBytes,
@@ -459,77 +459,77 @@ test "malformed Connection token list is rejected" =
 test "raw request ceiling accepts at and rejects over" = expectEach [
   (
     "a raw request exactly at the ceiling is admitted",
-    expectOk (checkHttpRequestBytes maxHttpRequestBytes),
+    expectOk (checkRequestBytes maxRequestBytes),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpRequestBytes (maxHttpRequestBytes + 1)),
+    expectErr (checkRequestBytes (maxRequestBytes + 1)),
   ),
 ]
 
 test "combined header ceiling accepts at and rejects over" = expectEach [
   (
     "the combined headers exactly at the ceiling is admitted",
-    expectOk (checkHttpHeaderBytes maxHttpHeaderBytes),
+    expectOk (checkHeaderBytes maxHeaderBytes),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpHeaderBytes (maxHttpHeaderBytes + 1)),
+    expectErr (checkHeaderBytes (maxHeaderBytes + 1)),
   ),
 ]
 
 test "decoded body ceiling accepts at and rejects over" = expectEach [
   (
     "a decoded body exactly at the ceiling is admitted",
-    expectOk (checkHttpBodyBytes maxHttpBodyBytes),
+    expectOk (checkBodyBytes maxBodyBytes),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpBodyBytes (maxHttpBodyBytes + 1)),
+    expectErr (checkBodyBytes (maxBodyBytes + 1)),
   ),
 ]
 
 test "request-line ceiling accepts at and rejects over" = expectEach [
   (
     "a request line exactly at the ceiling is admitted",
-    expectOk (checkHttpRequestLineBytes maxHttpRequestLineBytes),
+    expectOk (checkRequestLineBytes maxRequestLineBytes),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpRequestLineBytes (maxHttpRequestLineBytes + 1)),
+    expectErr (checkRequestLineBytes (maxRequestLineBytes + 1)),
   ),
 ]
 
 test "header-field ceiling accepts at and rejects over" = expectEach [
   (
     "the header fields exactly at the ceiling is admitted",
-    expectOk (checkHttpHeaderFields maxHttpHeaderFields),
+    expectOk (checkHeaderFields maxHeaderFields),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpHeaderFields (maxHttpHeaderFields + 1)),
+    expectErr (checkHeaderFields (maxHeaderFields + 1)),
   ),
 ]
 
 test "trailer-field ceiling accepts at and rejects over" = expectEach [
   (
     "the trailer fields exactly at the ceiling is admitted",
-    expectOk (checkHttpTrailerFields maxHttpTrailerFields),
+    expectOk (checkTrailerFields maxTrailerFields),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpTrailerFields (maxHttpTrailerFields + 1)),
+    expectErr (checkTrailerFields (maxTrailerFields + 1)),
   ),
 ]
 
 test "chunk-count ceiling accepts at and rejects over" = expectEach [
   (
     "the chunks exactly at the ceiling is admitted",
-    expectOk (checkHttpChunks maxHttpChunks),
+    expectOk (checkChunks maxChunks),
   ),
   (
     "one unit past the ceiling is refused",
-    expectErr (checkHttpChunks (maxHttpChunks + 1)),
+    expectErr (checkChunks (maxChunks + 1)),
   ),
 ]
 
@@ -818,9 +818,9 @@ sameRequest left right =
 
 scanAgrees : Bytes -> Bool
 scanAgrees input = match scanRequestBoundary input 0
-  HttpNeedMore => isErr (parseRequest input)
-  HttpFrameFailed _ => isErr (parseRequest input)
-  HttpFramedAt at =>
+  NeedMore => isErr (parseRequest input)
+  FrameFailed _ => isErr (parseRequest input)
+  FramedAt at =>
     at >= 0
       && at <= B.length input
       && (match (
@@ -907,7 +907,7 @@ everyProperPrefixNeedsMore input size =
   if size >= B.length input then
     True
   else match scanRequestBoundary (prefix input size) 0
-    HttpNeedMore => everyProperPrefixNeedsMore input (size + 1)
+    NeedMore => everyProperPrefixNeedsMore input (size + 1)
     _ => False
 
 -- A prefix a later byte could still complete must never report a failure the
@@ -920,7 +920,7 @@ feedOneByteAtATime input =
   if not (everyProperPrefixNeedsMore input 0) then
     fail "a proper prefix did not ask for more bytes"
   else match scanRequestBoundary input 0
-    HttpFramedAt at =>
+    FramedAt at =>
       if at == B.length input && isOk (parseRequest input) then
         pass
       else
@@ -948,15 +948,15 @@ test "a byte-at-a-time feed asks for more until the completing byte frames it" =
 
 test "a definitively malformed prefix is rejected rather than left pending" =
   match scanRequestBoundary (encodeUtf8 "GET / HTTP/1.0\r\n") 0
-    HttpFrameFailed _ => pass
-    _ => fail "expected the malformed prefix to be rejected (HttpFrameFailed)"
+    FrameFailed _ => pass
+    _ => fail "expected the malformed prefix to be rejected (FrameFailed)"
 
 test "pipelined requests are framed one at a time from a single buffer" =
   match (
     scanRequestBoundary pipelined 0,
     scanRequestBoundary pipelined (B.length simpleGet),
   )
-    (HttpFramedAt first, HttpFramedAt second) => match (
+    (FramedAt first, FramedAt second) => match (
       parseRequestAt (MB.thaw pipelined) 0 first,
       parseRequestAt (MB.thaw pipelined) first second,
     )
@@ -988,13 +988,13 @@ test "pipelined requests are framed one at a time from a single buffer" =
 test "a chunked request frames at its trailer terminator, not the buffer end" =
   let stream = chunked ++ simpleGet
   match scanRequestBoundary stream 0
-    HttpFramedAt at => expectEqual at (B.length chunked)
+    FramedAt at => expectEqual at (B.length chunked)
     _ => fail "expected the chunked request to frame at its trailer terminator"
 
 test "trailing bytes frame the first request instead of failing the buffer" =
   let stream = simpleGet ++ encodeUtf8 "x"
   match scanRequestBoundary stream 0
-    HttpFramedAt at => expectEach [
+    FramedAt at => expectEach [
       ("at == B.length simpleGet", expectEqual (B.length simpleGet) at),
       (
         "the truncated stream does not parse",
@@ -1008,21 +1008,20 @@ test "trailing bytes frame the first request instead of failing the buffer" =
 -- the two disagreed on would be a request the server frames differently from
 -- the one it parses, which is request smuggling.
 
-sameFailure : HttpParseFailure -> HttpParseFailure -> Bool
-sameFailure (HttpMalformed left) (HttpMalformed right) = left == right
-sameFailure (HttpResourceExcess left) (HttpResourceExcess right) = left == right
+sameFailure : ParseFailure -> ParseFailure -> Bool
+sameFailure (Malformed left) (Malformed right) = left == right
+sameFailure (ResourceExcess left) (ResourceExcess right) = left == right
 sameFailure _ _ = False
 
-sameFrame : HttpFrame -> HttpFrame -> Bool
-sameFrame HttpNeedMore HttpNeedMore = True
-sameFrame (HttpFramedAt left) (HttpFramedAt right) = left == right
-sameFrame (HttpFrameFailed left) (HttpFrameFailed right) =
-  sameFailure left right
+sameFrame : Frame -> Frame -> Bool
+sameFrame NeedMore NeedMore = True
+sameFrame (FramedAt left) (FramedAt right) = left == right
+sameFrame (FrameFailed left) (FrameFailed right) = sameFailure left right
 sameFrame _ _ = False
 
 -- Deliver `input` in `step`-byte increments from `size`, comparing the resumed
 -- verdict at each prefix against a scan of that same prefix from scratch.
-resumeAgreesGo : Bytes -> Int -> Int -> Int -> HttpScan -> Expectation
+resumeAgreesGo : Bytes -> Int -> Int -> Int -> Scan -> Expectation
 resumeAgreesGo input start step size0 scan0 = go size0 scan0
   where
     go size scan =
@@ -1038,7 +1037,7 @@ resumeAgreesGo input start step size0 scan0 = go size0 scan0
 
 resumeAgrees : Int -> Int -> Bytes -> Expectation
 resumeAgrees start step input =
-  resumeAgreesGo input start step (min start (B.length input)) httpScanStart
+  resumeAgreesGo input start step (min start (B.length input)) scanStart
 
 allResumeAgree : Int -> List Bytes -> Expectation
 allResumeAgree _ [] = pass
@@ -1122,17 +1121,15 @@ test "a body short of its content length is pending, padding notwithstanding" =
         (MB.thaw padded)
         (B.length tenByteBody)
         0
-        httpScanStart),
+        scanStart),
     scanRequestBoundary padded 0,
   )
-    (HttpNeedMore, HttpFramedAt at) => expectEqual at (B.length padded)
-    _ =>
-      fail
-        "expected HttpNeedMore on the short scan and HttpFramedAt on the full one"
+    (NeedMore, FramedAt at) => expectEqual at (B.length padded)
+    _ => fail "expected NeedMore on the short scan and FramedAt on the full one"
 
 -- Scanning a padded backing array one received byte at a time has to agree with
 -- scanning the exact prefix of that many bytes, for every shape in the corpus.
-availAgreesGo : Bytes -> MB.MutBytes -> Int -> Int -> HttpScan -> Bool
+availAgreesGo : Bytes -> MB.MutBytes -> Int -> Int -> Scan -> Bool
 availAgreesGo padded buffer live avail0 scan0 = go avail0 scan0
   where
     go avail scan =
@@ -1144,7 +1141,7 @@ availAgreesGo padded buffer live avail0 scan0 = go avail0 scan0
 availAgrees : Bytes -> Bool
 availAgrees input =
   let padded = input ++ slackBytes
-  availAgreesGo padded (MB.thaw padded) (B.length input) 0 httpScanStart
+  availAgreesGo padded (MB.thaw padded) (B.length input) 0 scanStart
 
 allAvailAgree : List Bytes -> Expectation
 allAvailAgree [] = pass

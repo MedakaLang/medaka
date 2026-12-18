@@ -1335,12 +1335,12 @@ checkedAgainst libraries loads source paths = do
   artifact <- buildPackage "test" runtime facts [] trees
   let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
-  let driver = EntryKey "async" "runAsyncMain"
+  let driver = EntryKey "async" "runMain"
   let ((elab, _, outputs), rows) =
     elaborateModulesKeyed
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)
-      (Some "runAsyncMain")
+      (Some "runMain")
       ""
       (ReadOnly [])
       (resolveGraph (openWalk runtime []) desugared)

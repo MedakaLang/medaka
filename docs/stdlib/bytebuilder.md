@@ -3,7 +3,7 @@
 A buffer for building byte arrays.
 
 A `Builder` collects bytes in emission order. Create one with
-`newBuilder`, append with the emit functions, and take the result with
+`new`, append with the emit functions, and take the result with
 `buildArray` or `buildBytes`. Each emit function writes the byte order
 that `byteparser`'s matching reader expects, so a value written here and
 read there comes back unchanged.
@@ -16,12 +16,12 @@ read there comes back unchanged.
 data Builder  -- abstract: the constructors are not exported
 ```
 
-A byte buffer. Build one with `newBuilder`.
+A byte buffer. Build one with `new`.
 
-### `newBuilder`
+### `new`
 
 ```
-newBuilder : Unit -> Builder
+new : Unit -> Builder
 ```
 
 A new, empty builder. The backing block grows on the first emit.
@@ -47,7 +47,7 @@ one byte each rather than one boxed machine word each. The result is a
 copy, so emitting more afterwards does not reach it.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (fromArrayAssumeByteDomain [|0, 128, 255|]) buf in debug (buildBytes buf)
 "Bytes \"0080ff\""
 ```
 
@@ -75,16 +75,16 @@ The backing block grows at most once per call, so appending `n` bytes
 costs `O(n)` whatever the builder's current capacity.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (encodeUtf8 "hi") buf in let _ = emitBytes (encodeUtf8 "!") buf in debug (buildBytes buf)
 "Bytes \"686921\""
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitBytes (encodeUtf8 "") buf in debug (buildBytes buf)
 "Bytes \"\""
 ```
 
-### `builderParts`
+### `partsUnsafe`
 
 ```
-builderParts : Builder -> (MutBytes, Int)
+partsUnsafe : Builder -> (MutBytes, Int)
 ```
 
 The builder's backing block, and the number of bytes emitted so far,
@@ -98,7 +98,7 @@ the builder: it cannot be compared, hashed or kept as a value.
 `buildBytes` is the copying form.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = builderParts buf in n
+> let buf = new () in let _ = emitBytes (encodeUtf8 "hey") buf in let (_, n) = partsUnsafe buf in n
 3
 ```
 
@@ -155,9 +155,9 @@ encoding is the shortest one, one to ten bytes, and every `U64` has one.
 The inverse of `byteparser.uvarint`.
 
 ```medaka
-> let buf = newBuilder () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
 "Bytes \"ac02\""
-> let buf = newBuilder () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
+> let buf = new () in let _ = emitUvarint 0 buf in debug (buildBytes buf)
 "Bytes \"00\""
 ```
 

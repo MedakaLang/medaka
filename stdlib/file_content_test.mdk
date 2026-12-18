@@ -6,7 +6,7 @@
 import array as A
 import file.{FileError(..), FileErrorKind(..), sameContent}
 import list.{replicate}
-import path.{joinPath}
+import path.{join}
 import string.{startsWith}
 import test.{Expectation, expectAll, expectEqual, expectFalse, fail, holds}
 import test_process.{makeSymlink, withScratchDir}
@@ -26,8 +26,8 @@ sameContentOf : String ->
   Array Int ->
   <FileRead, FileWrite> Result FileError Bool
 sameContentOf dir x y =
-  let a = joinPath dir "a.bin"
-  let b = joinPath dir "b.bin"
+  let a = join dir "a.bin"
+  let b = join dir "b.bin"
   match (writeFileBytes a x, writeFileBytes b y)
     (Ok _, Ok _) => sameContent a b
     other => Err FileError {
@@ -119,15 +119,15 @@ test "sameContent of an empty file and a file of one byte is Ok False" = withScr
   ])
 
 test "sameContent of a file against itself is Ok True" = withScratchDir (dir =>
-  let path = joinPath dir "a.bin"
+  let path = join dir "a.bin"
   match writeFileBytes path bigBytes
     Err e => fail "setup failed: \{e}"
     Ok _ => expectEqual (Ok True) (sameContent path path))
 
 test "sameContent of a file against a link to it is Ok True" = withScratchDir
   (dir =>
-    let path = joinPath dir "a.bin"
-    let link = joinPath dir "link"
+    let path = join dir "a.bin"
+    let link = join dir "link"
     match (writeFileBytes path bigBytes, makeSymlink path link)
       (Ok _, Ok _) => expectAll [
         expectEqual (Ok True) (sameContent path link),
@@ -137,7 +137,7 @@ test "sameContent of a file against a link to it is Ok True" = withScratchDir
 
 test "sameContent of a directory is a WrongKind Err naming it, on either side" = withScratchDir
   (dir =>
-    let path = joinPath dir "a.bin"
+    let path = join dir "a.bin"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -147,8 +147,8 @@ test "sameContent of a directory is a WrongKind Err naming it, on either side" =
 
 test "sameContent of a missing path is a NotFound Err naming it, on either side" = withScratchDir
   (dir =>
-    let path = joinPath dir "a.bin"
-    let absent = joinPath dir "absent"
+    let path = join dir "a.bin"
+    let absent = join dir "absent"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
@@ -164,9 +164,9 @@ openDescriptors () = match listDir "/proc/self/fd"
 
 test "sameContent closes both readers whether the files match or differ" = withScratchDir
   (dir =>
-    let a = joinPath dir "a.bin"
-    let b = joinPath dir "b.bin"
-    let c = joinPath dir "c.bin"
+    let a = join dir "a.bin"
+    let b = join dir "b.bin"
+    let c = join dir "c.bin"
     match (
       writeFileBytes a bigBytes,
       writeFileBytes b bigBytes,

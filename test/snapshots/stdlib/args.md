@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 
    Describe a command's flags as a value, an `ArgSpec` built with `spec`
    and the flag constructors (`switch`, `value`, `oneOf`, `intValue`), then
-   `parseArgs` turns an argument list into an `Args` or a finished error
+   `parse` turns an argument list into an `Args` or a finished error
    sentence. Because the specification is a value, the help text, the
    `(known: ...)` list in an error, and the parser itself all come from the
    same source and cannot disagree.
@@ -270,7 +270,7 @@ withUnknown u sp = { sp | unknown = u }
 
    See `ArgSpec`.
 
-   > parseArgs (withStrictDash (spec "x" [])) ["-foo"]
+   > parse (withStrictDash (spec "x" [])) ["-foo"]
    Err "medaka x: unrecognized flag '-foo' (known: none)" -}
 export
 withStrictDash : ArgSpec -> ArgSpec
@@ -290,7 +290,7 @@ withOperands text sp = { sp | operands = text, takesOperands = True }
 
    > usageOf (withNoOperands (script "census" []))
    "usage: census"
-   > parseArgs (withNoOperands (script "census" [])) ["src"]
+   > parse (withNoOperands (script "census" [])) ["src"]
    Err "census: unexpected argument 'src' (census takes no arguments)" -}
 export
 withNoOperands : ArgSpec -> ArgSpec
@@ -475,15 +475,15 @@ usageExitCode = 1
    sentence ready to print. A caller that prints it exits with
    `usageExitCode`.
 
-   > map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
+   > map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
    Ok (Some "x")
-   > map (a => a.positionals) (parseArgs (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
+   > map (a => a.positionals) (parse (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
    Ok ["a.mdk", "b.mdk"]
-   > map (_ => "ok") (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
+   > map (_ => "ok") (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
    Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)" -}
 export
-parseArgs : ArgSpec -> List String -> Result String Args
-parseArgs sp argv = do
+parse : ArgSpec -> List String -> Result String Args
+parse sp argv = do
   (gs, ps, rs) <- scanArgs sp argv
   _ <- operandsAllowed sp ps
   Ok Args {
@@ -505,74 +505,74 @@ operandsAllowed sp (tok :: _)
 operandsAllowed _ _ = Ok ()
 
 -- A known switch, then the same flag by its short spelling:
--- > map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])
+-- > map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])
 -- Ok True
--- > map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["-w"])
+-- > map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["-w"])
 -- Ok True
 --
 -- C1: both value spellings reach the same canonical key:
--- > map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out", "x"])
+-- > map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out", "x"])
 -- Ok (Some "x")
--- > map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out=x"])
+-- > map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out=x"])
 -- Ok (Some "x")
--- > map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o=x"])
+-- > map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o=x"])
 -- Ok (Some "x")
 --
 -- C2: a value flag with nothing after it:
--- > map (_ => "ok") (parseArgs (spec "fmt" [value ["--out"] "PATH" "o"]) ["--out"])
+-- > map (_ => "ok") (parse (spec "fmt" [value ["--out"] "PATH" "o"]) ["--out"])
 -- Err "medaka fmt: --out requires a value"
 --
 -- An undeclared single-dash token is a positional, so a filename beginning
 -- with `-` is not rejected here:
--- > map (a => a.positionals) (parseArgs (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
+-- > map (a => a.positionals) (parse (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
 -- Ok ["-zzz", "f.mdk"]
 --
 -- Declared single-letter flags share a token, and a value flag takes the
 -- rest of its token; a later letter nothing declares rejects the token:
--- > map (a => (flag "--ignore" a, flag "--number" a)) (parseArgs (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
+-- > map (a => (flag "--ignore" a, flag "--number" a)) (parse (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
 -- Ok (True, True)
--- > map (a => flagValue "--context" a) (parseArgs (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
+-- > map (a => flagValue "--context" a) (parse (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
 -- Ok (Some "3")
--- > map (a => (flag "--ignore" a, flagValue "--context" a)) (parseArgs (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
+-- > map (a => (flag "--ignore" a, flagValue "--context" a)) (parse (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
 -- Ok (False, Some "3")
--- > map (a => flagValue "-D" a) (parseArgs (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
+-- > map (a => flagValue "-D" a) (parse (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
 -- Ok (Some "mode=fast")
--- > map (_ => "ok") (parseArgs (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
+-- > map (_ => "ok") (parse (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
 -- Err "medaka g: unrecognized flag '-iz' (known: --ignore, -i)"
--- > map (_ => "ok") (parseArgs (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
+-- > map (_ => "ok") (parse (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
 -- Err "medaka g: -C: expected an integer, got 'x'"
--- > map (a => flagValue "--factor" a) (parseArgs (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
+-- > map (a => flagValue "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
 -- Ok (Some "1.5")
--- > map (_ => "ok") (parseArgs (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor=inf"])
+-- > map (_ => "ok") (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor=inf"])
 -- Err "medaka r: --factor: expected a finite number, got 'inf'"
 --
 -- `OneOf`, `IntValue` and `FloatValue` check the value they took, in either spelling:
--- > map (a => flagValue "--engine" a) (parseArgs (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
+-- > map (a => flagValue "--engine" a) (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
 -- Ok (Some "native")
--- > map (_ => "ok") (parseArgs (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine=zzz"])
+-- > map (_ => "ok") (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine=zzz"])
 -- Err "medaka test: --engine: unrecognized value 'zzz' (known: eval, native)"
--- > map (a => flagValue "--jobs" a) (parseArgs (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "-3"])
+-- > map (a => flagValue "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "-3"])
 -- Ok (Some "-3")
--- > map (_ => "ok") (parseArgs (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "x"])
+-- > map (_ => "ok") (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "x"])
 -- Err "medaka gate: --jobs: expected an integer, got 'x'"
 --
 -- `TrailingReject` (the default) gives `--` no meaning:
--- > map (_ => "ok") (parseArgs (spec "fmt" [switch ["--write"] "w"]) ["--"])
+-- > map (_ => "ok") (parse (spec "fmt" [switch ["--write"] "w"]) ["--"])
 -- Err "medaka fmt: unrecognized flag '--' (known: --write)"
 --
 -- `TrailingRaw` ends the scan at the first positional; a literal `--` after
 -- it reaches the callee unconsumed, and so does an unknown `--` token:
--- > map (a => a.rest) (parseArgs (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["p.mdk", "--", "--foo"])
+-- > map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["p.mdk", "--", "--foo"])
 -- Ok ["--", "--foo"]
--- > map (a => a.rest) (parseArgs (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["--json", "p.mdk", "--zzz"])
+-- > map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["--json", "p.mdk", "--zzz"])
 -- Ok ["--zzz"]
 --
 -- `TrailingAfterSeparator` consumes exactly one `--`; a second one is data:
--- > map (a => a.rest) (parseArgs (withTrailing TrailingAfterSeparator (spec "gate" [switch ["--json"] "j"])) ["--json", "--", "--x", "--"])
+-- > map (a => a.rest) (parse (withTrailing TrailingAfterSeparator (spec "gate" [switch ["--json"] "j"])) ["--json", "--", "--x", "--"])
 -- Ok ["--x", "--"]
 --
 -- `CollectUnknown` records a token no `FlagSpec` claims:
--- > map (a => flagValue "--anything" a) (parseArgs (withUnknown CollectUnknown (spec "codemod" [])) ["--anything", "v"])
+-- > map (a => flagValue "--anything" a) (parse (withUnknown CollectUnknown (spec "codemod" [])) ["--anything", "v"])
 -- Ok (Some "v")
 
 -- The scanner's carrier: the three `Args` fields, still being built, or the
@@ -760,7 +760,7 @@ outcomeOf : ArgSpec -> List String -> Outcome
 outcomeOf sp argv =
   if asksHelp sp argv then
     HelpAsked
-  else match parseArgs sp argv
+  else match parse sp argv
     Ok parsed => Parsed parsed
     Err sentence => Refused sentence
 
@@ -829,7 +829,7 @@ canonicalIn a nm = go a.aliases
 
 {- | Whether the flag was given.
 
-   > map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) [])
+   > map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
    Ok False -}
 export
 flag : String -> Args -> Bool
@@ -841,7 +841,7 @@ hasKey nm ((k, _) :: rest) = k == nm || hasKey nm rest
 
 {- | The value of the flag's first occurrence, or `None`.
 
-   > map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+   > map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
    Ok (Some "a") -}
 export
 flagValue : String -> Args -> Option String
@@ -855,7 +855,7 @@ firstValue nm ((k, v) :: rest)
 
 {- | The value of the flag's last occurrence, or `None`.
 
-   > map (a => lastValue "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+   > map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
    Ok (Some "b") -}
 export
 lastValue : String -> Args -> Option String
@@ -873,9 +873,9 @@ lastValueGo nm ((k, v) :: rest) acc
 {- | The values of every occurrence of the flag, in order, under any of its
    names.
 
-   > map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+   > map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
    Ok ["a", "b"]
-   > map (a => flagValues "-o" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+   > map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
    Ok ["a", "b"] -}
 export
 flagValues : String -> Args -> List String
@@ -1038,8 +1038,8 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "usageLine" ((PVar "sp") (PVar "options")) (EBlock (DoLet false false (PVar "taken") (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "operands") (ELit (LString ""))) (EListLit) (EListLit (EFieldAccess (EVar "sp") "operands")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString " "))) (EBinOp "::" (ELit (LString "usage:")) (EBinOp "::" (EApp (EVar "commandOf") (EVar "sp")) (EBinOp "++" (EVar "options") (EVar "taken"))))))))
 (DTypeSig true "usageExitCode" (TyCon "Int"))
 (DFunDef false "usageExitCode" () (ELit (LInt 1)))
-(DTypeSig true "parseArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
-(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")) (fa "aliases" (EApp (EApp (EVar "flatMap") (EVar "aliasPairs")) (EFieldAccess (EVar "sp") "flags")))))))))))))
+(DTypeSig true "parse" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
+(DFunDef false "parse" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")) (fa "aliases" (EApp (EApp (EVar "flatMap") (EVar "aliasPairs")) (EFieldAccess (EVar "sp") "flags")))))))))))))
 (DTypeSig false "aliasPairs" (TyFun (TyCon "FlagSpec") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "aliasPairs" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "first") (PVar "others")) () (EApp (EApp (EVar "map") (ELam ((PVar "other")) (ETuple (EVar "other") (EVar "first")))) (EVar "others"))) (arm (PList) () (EListLit))))
 (DTypeSig false "operandsAllowed" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -1096,7 +1096,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DImpl true "Eq" ((TyCon "Outcome")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Parsed" (PVar "$der$a0")) (PCon "Parsed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HelpAsked") (PCon "HelpAsked")) () (EVar "True")) (arm (PTuple (PCon "Refused" (PVar "$der$a0")) (PCon "Refused" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Outcome")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Parsed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Parsed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HelpAsked") () (ELit (LString "HelpAsked"))) (arm (PCon "Refused" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Refused ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "outcomeOf" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Outcome"))))
-(DFunDef false "outcomeOf" ((PVar "sp") (PVar "argv")) (EIf (EApp (EApp (EVar "asksHelp") (EVar "sp")) (EVar "argv")) (EVar "HelpAsked") (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "parsed")) () (EApp (EVar "Parsed") (EVar "parsed"))) (arm (PCon "Err" (PVar "sentence")) () (EApp (EVar "Refused") (EVar "sentence"))))))
+(DFunDef false "outcomeOf" ((PVar "sp") (PVar "argv")) (EIf (EApp (EApp (EVar "asksHelp") (EVar "sp")) (EVar "argv")) (EVar "HelpAsked") (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "parsed")) () (EApp (EVar "Parsed") (EVar "parsed"))) (arm (PCon "Err" (PVar "sentence")) () (EApp (EVar "Refused") (EVar "sentence"))))))
 (DTypeSig false "asksHelp" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "asksHelp" ((PVar "sp") (PVar "argv")) (ELetGroup ((lgb "declared" (clause () (EApp (EVar "rosterOf") (EVar "sp")))) (lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PLit (LString "--")) PWild)) (EVar "False")) (clause ((PCons (PVar "tok") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isHelpToken") (EVar "tok")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "tok")) (EVar "declared")))) (EVar "True") (EIf (EBinOp "&&" (EApp (EVar "isRaw") (EFieldAccess (EVar "sp") "trailing")) (EApp (EVar "not") (EApp (EApp (EVar "isFlagToken") (EVar "sp")) (EVar "tok")))) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "argv"))))
 (DTypeSig false "isHelpToken" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1229,8 +1229,8 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DFunDef false "usageLine" ((PVar "sp") (PVar "options")) (EBlock (DoLet false false (PVar "taken") (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "operands") (ELit (LString ""))) (EListLit) (EListLit (EFieldAccess (EVar "sp") "operands")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString " "))) (EBinOp "::" (ELit (LString "usage:")) (EBinOp "::" (EApp (EVar "commandOf") (EVar "sp")) (EBinOp "++" (EVar "options") (EVar "taken"))))))))
 (DTypeSig true "usageExitCode" (TyCon "Int"))
 (DFunDef false "usageExitCode" () (ELit (LInt 1)))
-(DTypeSig true "parseArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
-(DFunDef false "parseArgs" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")) (fa "aliases" (EApp (EApp (EDictApp "flatMap") (EVar "aliasPairs")) (EFieldAccess (EVar "sp") "flags")))))))))))))
+(DTypeSig true "parse" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Args")))))
+(DFunDef false "parse" ((PVar "sp") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "gs") (PVar "ps") (PVar "rs")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "operandsAllowed") (EVar "sp")) (EVar "ps"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "Args" ((fa "given" (EVar "gs")) (fa "positionals" (EVar "ps")) (fa "rest" (EVar "rs")) (fa "aliases" (EApp (EApp (EDictApp "flatMap") (EVar "aliasPairs")) (EFieldAccess (EVar "sp") "flags")))))))))))))
 (DTypeSig false "aliasPairs" (TyFun (TyCon "FlagSpec") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "aliasPairs" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "first") (PVar "others")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "other")) (ETuple (EVar "other") (EVar "first")))) (EVar "others"))) (arm (PList) () (EListLit))))
 (DTypeSig false "operandsAllowed" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -1287,7 +1287,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DImpl true "Eq" ((TyCon "Outcome")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Parsed" (PVar "$der$a0")) (PCon "Parsed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HelpAsked") (PCon "HelpAsked")) () (EVar "True")) (arm (PTuple (PCon "Refused" (PVar "$der$a0")) (PCon "Refused" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Outcome")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Parsed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Parsed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HelpAsked") () (ELit (LString "HelpAsked"))) (arm (PCon "Refused" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Refused ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "outcomeOf" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Outcome"))))
-(DFunDef false "outcomeOf" ((PVar "sp") (PVar "argv")) (EIf (EApp (EApp (EVar "asksHelp") (EVar "sp")) (EVar "argv")) (EVar "HelpAsked") (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "parsed")) () (EApp (EVar "Parsed") (EVar "parsed"))) (arm (PCon "Err" (PVar "sentence")) () (EApp (EVar "Refused") (EVar "sentence"))))))
+(DFunDef false "outcomeOf" ((PVar "sp") (PVar "argv")) (EIf (EApp (EApp (EVar "asksHelp") (EVar "sp")) (EVar "argv")) (EVar "HelpAsked") (EMatch (EApp (EApp (EVar "parse") (EVar "sp")) (EVar "argv")) (arm (PCon "Ok" (PVar "parsed")) () (EApp (EVar "Parsed") (EVar "parsed"))) (arm (PCon "Err" (PVar "sentence")) () (EApp (EVar "Refused") (EVar "sentence"))))))
 (DTypeSig false "asksHelp" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "asksHelp" ((PVar "sp") (PVar "argv")) (ELetGroup ((lgb "declared" (clause () (EApp (EVar "rosterOf") (EVar "sp")))) (lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PLit (LString "--")) PWild)) (EVar "False")) (clause ((PCons (PVar "tok") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isHelpToken") (EVar "tok")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "tok")) (EVar "declared")))) (EVar "True") (EIf (EBinOp "&&" (EApp (EVar "isRaw") (EFieldAccess (EVar "sp") "trailing")) (EApp (EVar "not") (EApp (EApp (EVar "isFlagToken") (EVar "sp")) (EVar "tok")))) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "argv"))))
 (DTypeSig false "isHelpToken" (TyFun (TyCon "String") (TyCon "Bool")))

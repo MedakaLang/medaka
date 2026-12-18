@@ -101,7 +101,7 @@ in `toList` for stable output.
 
 ## `stdlib/async.mdk` has ONE driver, and the wait carries the capability
 
-`runAsync : Async e a -> <e> a` is the scheduler and the only driver (#3320, 2026-09-21).
+`async.run : Async e a -> <e> a` is the scheduler and the only driver (#3320, 2026-09-21).
 It performs the program's own row and nothing wider because it names no clock and no poll
 extern itself: a `Wait e` carries the capability whoever built it already performs —
 `sleep`/`deadlineAfter` embed a `Timer e` (read "now", sleep N ms) and `waitRead`/`waitWrite`
@@ -109,7 +109,7 @@ embed a `Poller e` (`ioPoll`) — and the scheduler reads "now" from the nearest
 deadline and polls through a parked descriptor wait. A park table with nothing but task flags
 in it costs no clock read and no poll at all. `Wait` is exported ABSTRACTLY: build one with
 `waitRead`/`waitWrite`/`deadlineAfter`, never a constructor. A `main : Async e Unit` is
-rewritten by the driver (`main_autoprint.asyncWrapModules`) to apply `runAsyncMain`, the same
+rewritten by the driver (`main_autoprint.asyncWrapModules`) to apply `runMain`, the same
 name on every target, wasm included — four sites apply the rewrite
 (`entry_support.runEmitWith`, `playground_main.doEmit`, `medaka_cli.elaborateRun`,
 `entries/eval_autoprint_main`); the engines gate's eval leg runs the last one, not

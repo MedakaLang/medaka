@@ -16,7 +16,7 @@ stages=DESUGAR,MARK
 
 import bytes.{fromArrayAssumeByteDomain}
 import hex as Hex
-import path.{joinPath}
+import path.{join}
 
 tempName : Unit -> <Rand> String
 tempName () =
@@ -35,7 +35,7 @@ tryNames directory next create = go 16
       Err
         "could not create a temporary entry in \{directory} after 16 name collisions"
     go remaining = do
-      let path = joinPath directory (next ())
+      let path = join directory (next ())
       created <- create path
       if created then Ok path else go (remaining - 1)
 
@@ -141,12 +141,12 @@ prop "an empty parent calls neither temporary-entry function" (number : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseAlias ("hex") "Hex"))
-(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("path") ((mem "join" false))))
 (DTypeSig false "tempName" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "String"))))
 (DFunDef false "tempName" ((PLit LUnit)) (EBinOp "++" (ELit (LString "medaka-")) (EApp (EVar "Hex.encode") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))))))
 (DTypeSig false "tryNames" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "tryNames" ((PLit (LString "")) PWild PWild) (EApp (EVar "Err") (ELit (LString "EINVAL: temporary entry requires a parent directory"))))
-(DFunDef false "tryNames" ((PVar "directory") (PVar "next") (PVar "create")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a temporary entry in ")) (EApp (EVar "$core.display") (EVar "directory"))) (ELit (LString " after 16 name collisions"))))) (clause ((PVar "remaining")) (ELet false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EApp (EVar "next") (ELit LUnit))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "create") (EVar "path"))) (ELam ((PVar "created")) (EIf (EVar "created") (EApp (EVar "Ok") (EVar "path")) (EApp (EVar "go") (EBinOp "-" (EVar "remaining") (ELit (LInt 1))))))))))) (EApp (EVar "go") (ELit (LInt 16)))))
+(DFunDef false "tryNames" ((PVar "directory") (PVar "next") (PVar "create")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a temporary entry in ")) (EApp (EVar "$core.display") (EVar "directory"))) (ELit (LString " after 16 name collisions"))))) (clause ((PVar "remaining")) (ELet false (PVar "path") (EApp (EApp (EVar "join") (EVar "directory")) (EApp (EVar "next") (ELit LUnit))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "create") (EVar "path"))) (ELam ((PVar "created")) (EIf (EVar "created") (EApp (EVar "Ok") (EVar "path")) (EApp (EVar "go") (EBinOp "-" (EVar "remaining") (ELit (LInt 1))))))))))) (EApp (EVar "go") (ELit (LInt 16)))))
 (DTypeSig true "createFileIn" (TyFun (TyCon "String") (TyEffect ("Rand" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "createFileIn" ((PVar "directory")) (EApp (EApp (EApp (EVar "tryNames") (EVar "directory")) (EVar "tempName")) (ELam ((PVar "path")) (EApp (EApp (EVar "createPrivateEntryRaw") (EVar "path")) (EVar "False")))))
 (DTypeSig true "createDirIn" (TyFun (TyCon "String") (TyEffect ("Rand" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -161,12 +161,12 @@ prop "an empty parent calls neither temporary-entry function" (number : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseAlias ("hex") "Hex"))
-(DUse false (UseGroup ("path") ((mem "joinPath" false))))
+(DUse false (UseGroup ("path") ((mem "join" false))))
 (DTypeSig false "tempName" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "String"))))
 (DFunDef false "tempName" ((PLit LUnit)) (EBinOp "++" (ELit (LString "medaka-")) (EApp (EVar "Hex.encode") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))))))
 (DTypeSig false "tryNames" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "tryNames" ((PLit (LString "")) PWild PWild) (EApp (EVar "Err") (ELit (LString "EINVAL: temporary entry requires a parent directory"))))
-(DFunDef false "tryNames" ((PVar "directory") (PVar "next") (PVar "create")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a temporary entry in ")) (EApp (EVar "$core.display") (EVar "directory"))) (ELit (LString " after 16 name collisions"))))) (clause ((PVar "remaining")) (ELet false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EApp (EVar "next") (ELit LUnit))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "create") (EVar "path"))) (ELam ((PVar "created")) (EIf (EVar "created") (EApp (EVar "Ok") (EVar "path")) (EApp (EVar "go") (EBinOp "-" (EVar "remaining") (ELit (LInt 1))))))))))) (EApp (EVar "go") (ELit (LInt 16)))))
+(DFunDef false "tryNames" ((PVar "directory") (PVar "next") (PVar "create")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a temporary entry in ")) (EApp (EVar "$core.display") (EVar "directory"))) (ELit (LString " after 16 name collisions"))))) (clause ((PVar "remaining")) (ELet false (PVar "path") (EApp (EApp (EVar "join") (EVar "directory")) (EApp (EVar "next") (ELit LUnit))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "create") (EVar "path"))) (ELam ((PVar "created")) (EIf (EVar "created") (EApp (EVar "Ok") (EVar "path")) (EApp (EVar "go") (EBinOp "-" (EVar "remaining") (ELit (LInt 1))))))))))) (EApp (EVar "go") (ELit (LInt 16)))))
 (DTypeSig true "createFileIn" (TyFun (TyCon "String") (TyEffect ("Rand" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "createFileIn" ((PVar "directory")) (EApp (EApp (EApp (EVar "tryNames") (EVar "directory")) (EVar "tempName")) (ELam ((PVar "path")) (EApp (EApp (EVar "createPrivateEntryRaw") (EVar "path")) (EVar "False")))))
 (DTypeSig true "createDirIn" (TyFun (TyCon "String") (TyEffect ("Rand" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))

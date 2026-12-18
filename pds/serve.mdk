@@ -90,13 +90,13 @@ import args.{
   flagValue,
   flagValues,
   intValue,
-  parseArgs,
+  parse,
   spec,
   switch,
   value,
 }
 import array as A
-import async.{Async, liftIO, runAsyncMain, sleep, spawn}
+import async.{Async, liftIO, runMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{errCode, isDir}
@@ -1195,7 +1195,7 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)
 -- one synchronous step rather than entering the scheduler.
 keygen : List String ->
   <FileRead "secrets", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Rand, Stderr, Stdout> Unit
-keygen rest = match parseArgs keygenSpec rest
+keygen rest = match parse keygenSpec rest
   -- `args` already renders a finished sentence naming the verb.
   Err message => abort message
   Ok parsed => match runKeygen parsed
@@ -1213,9 +1213,9 @@ keygen rest = match parseArgs keygenSpec rest
    is exact, and the serving loop's row names no `secrets/` file. -}
 serve : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
-serve argv = match parseArgs serveSpec argv
+serve argv = match parse serveSpec argv
   Err message => abort message
-  Ok parsed => runAsyncMain (start (configure parsed))
+  Ok parsed => runMain (start (configure parsed))
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
    `serve`'s row, plus the `secrets/` files `keygen` reads and writes.
@@ -1226,7 +1226,7 @@ main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/key.hex"
 main = match args ()
   "keygen" :: rest => keygen rest
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
-  -- routing it through `parseArgs` would answer a version request with an
+  -- routing it through `parse` would answer a version request with an
   -- unknown-flag rejection.
   "--version" :: _ => putStrLn (versionString ())
   argv => serve argv

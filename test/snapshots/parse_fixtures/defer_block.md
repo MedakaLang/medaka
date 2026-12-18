@@ -1,11 +1,11 @@
 # META
-source_lines=43
+source_lines=42
 stages=PARSE,PRINTER,DESUGAR,MARK
 # SOURCE
 -- `defer` blocks (#824): the same statement grammar as `do`, lowered to
 -- `deferThen`/`deferPure` instead of `andThen`/`pure`.  This fixture pins the
 -- surface shapes only — parse, print, and a byte-for-byte fmt round-trip.
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 
 -- bare-statement and bind forms
 plain : Async <Stdout> Int
@@ -33,20 +33,19 @@ refutable = defer
 -- nested: a `defer` block as an argument, and a `do` block inside a `defer` one
 nested : Async <Stdout> Int
 nested = defer
-  x <- deferPure (unOpt (do
-    n <- Some 20
-    pure (n + 1)))
+  x <- deferPure
+    (unOpt (do
+      n <- Some 20
+      pure (n + 1)))
   deferPure (x + 21)
 
 unOpt : Option Int -> Int
 unOpt (Some n) = n
 unOpt None = 0
 
-main =
-  println
-    (runAsync plain + runAsync withLet + runAsync refutable + runAsync nested)
+main = println (run plain + run withLet + run refutable + run nested)
 # PARSE
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "liftIO" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "run" false) (mem "liftIO" false))))
 (DTypeSig false "plain" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
 (DFunDef false "plain" () (EDefer (DoBind (PVar "x") (EApp (EVar "liftIO") (ELam ((PVar "u")) (ELit (LInt 20))))) (DoBind (PVar "y") (EApp (EVar "deferPure") (ELit (LInt 22)))) (DoExpr (EApp (EVar "deferPure") (EBinOp "+" (EVar "x") (EVar "y"))))))
 (DTypeSig false "withLet" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
@@ -58,9 +57,9 @@ main =
 (DTypeSig false "unOpt" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "unOpt" ((PCon "Some" (PVar "n"))) (EVar "n"))
 (DFunDef false "unOpt" ((PCon "None")) (ELit (LInt 0)))
-(DFunDef false "main" () (EApp (EVar "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runAsync") (EVar "plain")) (EApp (EVar "runAsync") (EVar "withLet"))) (EApp (EVar "runAsync") (EVar "refutable"))) (EApp (EVar "runAsync") (EVar "nested")))))
+(DFunDef false "main" () (EApp (EVar "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "run") (EVar "plain")) (EApp (EVar "run") (EVar "withLet"))) (EApp (EVar "run") (EVar "refutable"))) (EApp (EVar "run") (EVar "nested")))))
 # PRINTER
-import async.{Async, runAsync, liftIO}
+import async.{Async, run, liftIO}
 plain : Async <Stdout> Int
 plain = defer
   x <- liftIO (u => 20)
@@ -87,12 +86,10 @@ nested = defer
 unOpt : Option Int -> Int
 unOpt (Some n) = n
 unOpt None = 0
-main =
-  println
-    (runAsync plain + runAsync withLet + runAsync refutable + runAsync nested)
+main = println (run plain + run withLet + run refutable + run nested)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "liftIO" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "run" false) (mem "liftIO" false))))
 (DTypeSig false "plain" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
 (DFunDef false "plain" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (ELit (LInt 20))))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "deferPure") (ELit (LInt 22)))) (ELam ((PVar "y")) (EApp (EVar "deferPure") (EBinOp "+" (EVar "x") (EVar "y"))))))))
 (DTypeSig false "withLet" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
@@ -104,10 +101,10 @@ main =
 (DTypeSig false "unOpt" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "unOpt" ((PCon "Some" (PVar "n"))) (EVar "n"))
 (DFunDef false "unOpt" ((PCon "None")) (ELit (LInt 0)))
-(DFunDef false "main" () (EApp (EVar "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runAsync") (EVar "plain")) (EApp (EVar "runAsync") (EVar "withLet"))) (EApp (EVar "runAsync") (EVar "refutable"))) (EApp (EVar "runAsync") (EVar "nested")))))
+(DFunDef false "main" () (EApp (EVar "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "run") (EVar "plain")) (EApp (EVar "run") (EVar "withLet"))) (EApp (EVar "run") (EVar "refutable"))) (EApp (EVar "run") (EVar "nested")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "liftIO" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "run" false) (mem "liftIO" false))))
 (DTypeSig false "plain" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
 (DFunDef false "plain" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (ELit (LInt 20))))) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EApp (EMethodRef "deferPure") (ELit (LInt 22)))) (ELam ((PVar "y")) (EApp (EMethodRef "deferPure") (EBinOp "+" (EVar "x") (EVar "y"))))))))
 (DTypeSig false "withLet" (TyApp (TyApp (TyCon "Async") (TyRow ("Stdout") None)) (TyCon "Int")))
@@ -119,4 +116,4 @@ main =
 (DTypeSig false "unOpt" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "unOpt" ((PCon "Some" (PVar "n"))) (EVar "n"))
 (DFunDef false "unOpt" ((PCon "None")) (ELit (LInt 0)))
-(DFunDef false "main" () (EApp (EDictApp "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runAsync") (EVar "plain")) (EApp (EVar "runAsync") (EVar "withLet"))) (EApp (EVar "runAsync") (EVar "refutable"))) (EApp (EVar "runAsync") (EVar "nested")))))
+(DFunDef false "main" () (EApp (EDictApp "println") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "run") (EVar "plain")) (EApp (EVar "run") (EVar "withLet"))) (EApp (EVar "run") (EVar "refutable"))) (EApp (EVar "run") (EVar "nested")))))

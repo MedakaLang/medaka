@@ -7,9 +7,9 @@
 -- carries an effect row, which given matching (`monoSameGiven`) erases as
 -- coherence does; before that the row never equalled itself and the
 -- method-return validator panicked, unlocated, before any diagnostic.
-import async.{runAsyncMain, liftIO, spawnTask, await}
+import async.{runMain, liftIO, spawnTask, await}
 
-main = runAsyncMain (do
+main = runMain (do
   t <- spawnTask (pure 1)
   x <- await t
   liftIO (_ => println x))

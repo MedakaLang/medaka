@@ -1092,7 +1092,7 @@ the remedy, not a privileged exemption for one datatype or method family.
 ```
 data Async (e : Effect) a = Done a | Suspend (Unit →^e Async e a)
 liftIO   : (Unit →^e a) → Async e a
-runAsync : Async e a →^e a
+async.run : Async e a →^e a
 ```
 
 Construction stores a computation; elimination runs it. These are different
@@ -1207,7 +1207,7 @@ arrow contract.
 Every elimination that runs a stored computation charges its row at the point
 of execution. Returning a stored thunk or inspecting a constructor does not run
 it; applying it does. A result-index occurrence is not a charge on an arrow.
-Thus `runAsync : Async e a →^e a` is honest, while an implementation that runs
+Thus `async.run : Async e a →^e a` is honest, while an implementation that runs
 the suspended arm under `Async e a → a` violates the universal body judgment.
 
 The rule applies equally to ordinary functions, supplied methods and defaults.

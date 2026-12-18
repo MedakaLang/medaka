@@ -3427,7 +3427,7 @@ ioJoinCheck name sources =
         (map (s => (fst s, desugar (parseLocated (snd s)))) sources)))
 
 -- A runner polymorphic in its row performs whatever its argument does, as
--- `async.runAsync` does: the leak is told at the call whose argument fixed
+-- `async.run` does: the leak is told at the call whose argument fixed
 -- the row, not at the body's last line.
 test "a leak through a row variable is told at the call that performed it" =
   let source = joinNl [

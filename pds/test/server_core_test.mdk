@@ -4,7 +4,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8, fromArray, fromU8Array}
 import http.{
   Header,
-  HttpParseFailure(..),
+  ParseFailure(..),
   Request,
   makeHeader,
   makeResponse,
@@ -218,13 +218,13 @@ test "Store starts empty and delegates verified immutable insertion" =
 
 test "classified parser exposes malformed framing without diagnostic matching" =
   match parseRequestClassified malformedRequest
-    Err (HttpMalformed _) => pass
-    _ => fail "expected an HttpMalformed classification"
+    Err (Malformed _) => pass
+    _ => fail "expected an Malformed classification"
 
 test "classified parser exposes resource excess without diagnostic matching" =
   match parseRequestClassified resourceRequest
-    Err (HttpResourceExcess _) => pass
-    _ => fail "expected an HttpResourceExcess classification"
+    Err (ResourceExcess _) => pass
+    _ => fail "expected an ResourceExcess classification"
 
 test "original parseRequest API retains its Result String contract" =
   expectTrue (isOk (parseRequest fixedQuery))

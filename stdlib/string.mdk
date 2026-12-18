@@ -201,25 +201,16 @@ export
 length : String -> Int
 length s = stringLength s
 
-{- | The number of bytes in the string's UTF-8 encoding, an alias of
-   `utf8ByteLength`.
-
-   > byteLength "héllo"
-   6 -}
-export
-byteLength : String -> Int
-byteLength s = utf8ByteLength s
-
 {- | The number of bytes in the string's UTF-8 encoding.
 
    At least the codepoint count, and larger when the string has non-ASCII
    characters.
 
-   > utf8ByteLength "héllo"
+   > byteLength "héllo"
    6 -}
 export
-utf8ByteLength : String -> Int
-utf8ByteLength s = stringByteLength s
+byteLength : String -> Int
+byteLength s = stringByteLength s
 
 {- | The integer written in decimal in `s`, with an optional leading `-` or
    `+`.

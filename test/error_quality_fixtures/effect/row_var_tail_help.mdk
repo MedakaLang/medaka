@@ -1,8 +1,8 @@
 -- A label that reaches the body through a row variable solved after the walk
--- (runAsync in tail position) gets the signature help, as a let-bound call does.
-import async.{runAsync, liftIO}
+-- (run in tail position) gets the signature help, as a let-bound call does.
+import async.{run, liftIO}
 
 shout : String -> Unit
-shout s = runAsync (liftIO (u => println s))
+shout s = run (liftIO (u => println s))
 
 main = shout "hi"

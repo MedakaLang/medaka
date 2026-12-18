@@ -612,7 +612,7 @@ test "diff_async: the readiness externs have no eval binding — the missing arm
 
 -- # A project-local `async` module
 --
--- An `Async` main is run as `runAsyncMain main` only when its `Async` is the
+-- An `Async` main is run as `runMain main` only when its `Async` is the
 -- stdlib `async` module's type. A project file `async.mdk` is its own module,
 -- distinct from the stdlib's, so an `Async` it declares is an ordinary type and
 -- a `main` of that type is an ordinary value main: its driver is never applied,
@@ -628,8 +628,8 @@ lookalikeAsync param = unlines [
   "public export data Async e a = Done a",
   "",
   "export",
-  "runAsyncMain : \{param} -> <Stdout> Unit",
-  "runAsyncMain _ = println \"driver ran\"",
+  "runMain : \{param} -> <Stdout> Unit",
+  "runMain _ = println \"driver ran\"",
 ]
 
 lookalikeMain : String
@@ -680,5 +680,5 @@ test "diff_async: a main of a local `async` module's type is an ordinary value m
   expectEach
     (map
       (param =>
-        ("runAsyncMain : \{param}", withScratchDir (gradeLookalike param)))
+        ("runMain : \{param}", withScratchDir (gradeLookalike param)))
       lookalikeDrivers)

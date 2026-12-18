@@ -1,8 +1,8 @@
--- #3414: `runByteParser` takes `Bytes`, whose elements are `U8` by
+-- #3414: `run` takes `Bytes`, whose elements are `U8` by
 -- construction, so an out-of-range element can no longer reach the parser
 -- at runtime — it is now a compile-time literal refusal, same as any other
 -- out-of-range `U8` literal.
-import byteparser.{anyByte, many, runByteParser}
+import byteparser.{anyByte, many, run}
 import bytes.{fromU8Array}
 
-main = println (runByteParser (many anyByte) (fromU8Array [|1, 300, 2|]))
+main = println (run (many anyByte) (fromU8Array [|1, 300, 2|]))

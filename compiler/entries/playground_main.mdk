@@ -604,7 +604,7 @@ mainShapeError decls = match findMainFunDef decls
 -- elaborated trees (`executedTrees`), so the emitter never sees an unwrapped
 -- composite main.  A bare underived-ADT main never reaches here: the analyze drive posed
 -- the wrap's `Display` obligation and reported it.  A Unit main is unchanged.
--- An `Async` main is driven by `runAsyncMain`; one whose payload is not `Unit`
+-- An `Async` main is driven by `runMain`; one whose payload is not `Unit`
 -- is reported here, in `analyze` mode too.
 doEmit : DriveOutputs ->
   ResolvedProgram ->
@@ -653,8 +653,7 @@ finishClean emit written paths warnTriples resolved =
   let runtimeDecls = resolvedRuntime resolved
   let coreDecls = resolvedCore resolved
   let modules = resolvedModules resolved
-  let executionDriver =
-    EntryKey { moduleId = "async", binding = "runAsyncMain" }
+  let executionDriver = EntryKey { moduleId = "async", binding = "runMain" }
   let (analysis, _, outputs) =
     analyzeProgramReport
       (executedMainInputs

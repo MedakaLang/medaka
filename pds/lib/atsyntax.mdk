@@ -9,7 +9,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import regex.{Regex, isFullMatchBytes, mustCompile}
-import string.{contains, indexOf, split, take, utf8ByteLength}
+import string.{contains, indexOf, split, take, byteLength}
 import u8 as U8
 import lib.nsid.{nsidErrorMessage, validateNsid}
 
@@ -213,7 +213,7 @@ validateAtUri : String -> Result String Unit
 validateAtUri uri =
   if contains "#" uri then
     Err "at-uri: fragments are not supported"
-  else if utf8ByteLength uri > 8192 then
+  else if byteLength uri > 8192 then
     Err "at-uri: exceeds 8192 bytes"
   else
     validateAtUriParts (split "/" uri)

@@ -536,7 +536,7 @@ entriesOf root files = fold (acc f => acc ++ entryHits root f) [] files
 
 uArmMsg : String -> String
 uArmMsg s =
-  "U `\{s}` has an unrouted flag-literal argv arm (a List-cons pattern on a `-`/`--` literal) that calls neither `requireArgs` nor `parseArgs` and is not in this gate's declared exemption list — either route it through stdlib/args.mdk or add it to exemptArms with a one-line reason."
+  "U `\{s}` has an unrouted flag-literal argv arm (a List-cons pattern on a `-`/`--` literal) that calls neither `requireArgs` nor `args.parse` and is not in this gate's declared exemption list — either route it through stdlib/args.mdk or add it to exemptArms with a one-line reason."
 
 uEntryMsg : String -> String
 uEntryMsg f =

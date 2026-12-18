@@ -11,7 +11,7 @@
 
    The names are the same as in `net`, so import the module qualified, as
    `import net_async as A`, and call each one through the alias. Run the
-   program with `async.runAsync`, or write a `main : Async e Unit`.
+   program with `async.run`, or write a `main : Async e Unit`.
 
    Every operation performs `Net` at the authority of the socket it uses,
    and one that parks also performs `Clock`. Networking works only in a

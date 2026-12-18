@@ -4,7 +4,7 @@ A command-line argument parser.
 
 Describe a command's flags as a value, an `ArgSpec` built with `spec`
 and the flag constructors (`switch`, `value`, `oneOf`, `intValue`), then
-`parseArgs` turns an argument list into an `Args` or a finished error
+`parse` turns an argument list into an `Args` or a finished error
 sentence. Because the specification is a value, the help text, the
 `(known: ...)` list in an error, and the parser itself all come from the
 same source and cannot disagree.
@@ -320,7 +320,7 @@ The specification with undeclared single-dash tokens treated as flags.
 See `ArgSpec`.
 
 ```medaka
-> parseArgs (withStrictDash (spec "x" [])) ["-foo"]
+> parse (withStrictDash (spec "x" [])) ["-foo"]
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
@@ -352,7 +352,7 @@ usage line names no operands, and an argument no flag claims is refused.
 ```medaka
 > usageOf (withNoOperands (script "census" []))
 "usage: census"
-> parseArgs (withNoOperands (script "census" [])) ["src"]
+> parse (withNoOperands (script "census" [])) ["src"]
 Err "census: unexpected argument 'src' (census takes no arguments)"
 ```
 
@@ -528,11 +528,11 @@ The exit code for a usage error.
 
 ## Parsing
 
-### `parseArgs`
+### `parse`
 
 ```
-parseArgs : ArgSpec -> List String -> Result String Args
-parseArgs sp argv
+parse : ArgSpec -> List String -> Result String Args
+parse sp argv
 ```
 
 The arguments parsed against a specification, or `Err` with an error
@@ -540,11 +540,11 @@ sentence ready to print. A caller that prints it exits with
 `usageExitCode`.
 
 ```medaka
-> map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
+> map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
 Ok (Some "x")
-> map (a => a.positionals) (parseArgs (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
+> map (a => a.positionals) (parse (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
 Ok ["a.mdk", "b.mdk"]
-> map (_ => "ok") (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
+> map (_ => "ok") (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
 Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
 
@@ -621,7 +621,7 @@ flag nm a
 Whether the flag was given.
 
 ```medaka
-> map (a => flag "--write" a) (parseArgs (spec "fmt" [switch ["--write", "-w"] "w"]) [])
+> map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
 Ok False
 ```
 
@@ -635,7 +635,7 @@ flagValue nm a
 The value of the flag's first occurrence, or `None`.
 
 ```medaka
-> map (a => flagValue "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+> map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
 Ok (Some "a")
 ```
 
@@ -649,7 +649,7 @@ lastValue nm a
 The value of the flag's last occurrence, or `None`.
 
 ```medaka
-> map (a => lastValue "--out" a) (parseArgs (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+> map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
 Ok (Some "b")
 ```
 
@@ -664,9 +664,9 @@ The values of every occurrence of the flag, in order, under any of its
 names.
 
 ```medaka
-> map (a => flagValues "--out" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+> map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 Ok ["a", "b"]
-> map (a => flagValues "-o" a) (parseArgs (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+> map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 Ok ["a", "b"]
 ```
 

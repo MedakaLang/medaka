@@ -18,7 +18,7 @@
 -- Run with: medaka test test/ported/test_run_ported.mdk
 
 import test.{
-  expectEqual, expectTrue, expectFalse, expectAll, pass, fail, runTests
+  expectEqual, expectTrue, expectFalse, expectAll, pass, fail, run
 }
 
 -- ── Helpers ────────────────────────────────────────────────────────────────

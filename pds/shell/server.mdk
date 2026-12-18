@@ -16,17 +16,17 @@
    because each is a `Duration` or a socket-scheduling count, neither of which
    the pure core can express. The one bound this module does NOT own is the
    per-request byte ceiling: `scanRequestBoundaryWithin` already refuses a buffer
-   past `maxHttpRequestBytes`, so re-checking it here would be a second,
+   past `maxRequestBytes`, so re-checking it here would be a second,
    divergent answer to a question `http` has already settled. -}
 
 import http.{
-  HttpFrame(..),
-  HttpParseFailure,
-  HttpScan,
-  httpScanBodyRemaining,
-  httpScanInHeaders,
-  httpScanStart,
-  maxHttpRequestBytes,
+  Frame(..),
+  ParseFailure,
+  Scan,
+  scanBodyRemaining,
+  scanInHeaders,
+  scanStart,
+  maxRequestBytes,
   parseRequestAt,
   Request,
   requestHeaders,
@@ -201,7 +201,7 @@ import time.{
   nowEpochSeconds,
   seconds,
 }
-import bytebuilder.{Builder, emitBytes, builderParts, newBuilder}
+import bytebuilder.{Builder, emitBytes, partsUnsafe, new}
 import bytes as B
 import bytes.{Bytes}
 import mut_bytes as MB
@@ -228,7 +228,7 @@ import random.{secureBytes}
    restarts the budget and a read that returns nothing has consumed all of it.
 
    Deliberately its own constant rather than `headerTimeout`, whose value it
-   coincides with: a header section is capped at `maxHttpHeaderBytes` while a
+   coincides with: a header section is capped at `maxHeaderBytes` while a
    body may carry megabytes, so the two answer different questions and diverge
    the moment either is tuned. -}
 bodyProgressTimeout : Duration
@@ -483,7 +483,7 @@ egressQueueWait = seconds 5
 {- | How long one request's header section may take to arrive in full (#2772).
 
    Distinct from `requestTimeout` and far shorter: a header section is capped
-   at `maxHttpHeaderBytes` and is what a client sends first, so seconds are
+   at `maxHeaderBytes` and is what a client sends first, so seconds are
    generous for it, whereas a whole request may legitimately carry megabytes
    of body and needs the longer budget. Bounding both with one number gave the
    cheapest state a caller can hold — headers half sent — the budget of the
@@ -1091,7 +1091,7 @@ baseClasses firstRequest =
 
 -- | The extra classes the routed procedure adds. A request that did not parse
 -- has no routed procedure and so adds none.
-nsidClasses : Result HttpParseFailure Request -> List RateLimitClass
+nsidClasses : Result ParseFailure Request -> List RateLimitClass
 nsidClasses (Err _) = []
 nsidClasses (Ok request) = match requestNsid request
   None => []
@@ -1107,9 +1107,7 @@ nsidClasses (Ok request) = match requestNsid request
    wrong-but-plausible when two are crossed, and a crossed charge is a 429 for
    the wrong client that no output distinguishes from a correct one — so the
    only thing that can catch it is the type checker. -}
-admissionClasses : Bool ->
-  Result HttpParseFailure Request ->
-  List RateLimitClass
+admissionClasses : Bool -> Result ParseFailure Request -> List RateLimitClass
 admissionClasses firstRequest parsed =
   baseClasses firstRequest ++ nsidClasses parsed
 
@@ -1123,7 +1121,7 @@ admissionClasses firstRequest parsed =
    against a ceiling. What that request is owed is an answer, not a bucket —
    `forwardedForRefusal`. -}
 admissionIdentity : TrustedProxy ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   Result String ClientIdentity
 admissionIdentity _ (Err _) = Ok directIdentity
 admissionIdentity trustedProxy (Ok request) =
@@ -1523,7 +1521,7 @@ grantHeadroomWithin ceiling held waiting queue = go ()
    performs or on the connection's own retirement — both of which run this,
    within `requestTimeout` either way. The connections that can still be
    waiting are the ones inside a header section, which is capped at
-   `maxHttpHeaderBytes`, so the waiting set is never waiting on itself.
+   `maxHeaderBytes`, so the waiting set is never waiting on itself.
 
    Charging a body incrementally instead would make that false, bounded request
    or not: each waiter would then be holding part of a body and waiting for the
@@ -1723,11 +1721,11 @@ releaseUnframed (UnframedSlot unframed held) =
 
 -- | Retire it as soon as the scan leaves the header section, whether or not a
 -- whole request has framed yet: the body that may follow is bounded by
--- `bodyProgressTimeout`, `requestTimeout` and `maxHttpRequestBytes`, not by
+-- `bodyProgressTimeout`, `requestTimeout` and `maxRequestBytes`, not by
 -- this census.
-releaseWhenHeadersDone : UnframedSlot -> HttpScan -> Unit
+releaseWhenHeadersDone : UnframedSlot -> Scan -> Unit
 releaseWhenHeadersDone slot scan =
-  if httpScanInHeaders scan then () else releaseUnframed slot
+  if scanInHeaders scan then () else releaseUnframed slot
 
 -- | Retire everything one connection holds, on the one path every connection
 -- leaves by.
@@ -1775,13 +1773,13 @@ export data ReadBuffer = ReadBuffer Builder (Ref Int)
 -- | An empty buffer; the backing store is allocated on the first append.
 export
 readBufferNew : Unit -> ReadBuffer
-readBufferNew _ = ReadBuffer (newBuilder ()) (Ref 0)
+readBufferNew _ = ReadBuffer (new ()) (Ref 0)
 
 -- | How many bytes are live, in O(1): a `Ref Int` deref, never a traversal of
 -- the backing store.
 export
 readBufferLen : ReadBuffer -> Int
-readBufferLen (ReadBuffer b _) = let (_, len) = builderParts b in len
+readBufferLen (ReadBuffer b _) = let (_, len) = partsUnsafe b in len
 
 -- | How many of this connection's bytes are charged to the budget right now.
 -- At least `readBufferLen`, and more while a reservation covers bytes the
@@ -1835,12 +1833,12 @@ readBufferIsEmpty buf = readBufferLen buf == 0
 
 -- | The backing store, for a caller (`scanRequestBoundaryWithin`,
 -- `parseRequestAt`) that is handed the live count separately and must never
--- read past it on its own. `builderParts` reaches the builder's own block
+-- read past it on its own. `partsUnsafe` reaches the builder's own block
 -- without copying, so this costs nothing proportional to what is buffered.
 export
 readBufferBacking : ReadBuffer -> MutBytes
 readBufferBacking (ReadBuffer b _) =
-  let (backing, _) = builderParts b
+  let (backing, _) = partsUnsafe b
   backing
 
 {- | Appends `bytes` in place. When the backing store doesn't fit them, it is
@@ -1867,8 +1865,8 @@ readBufferAppend bytes (ReadBuffer b _) = emitBytes bytes b
 export
 readBufferFrom : Int -> ReadBuffer -> ReadBuffer
 readBufferFrom from (ReadBuffer b charged) =
-  let (backing, len) = builderParts b
-  let fresh = newBuilder ()
+  let (backing, len) = partsUnsafe b
+  let fresh = new ()
   let () = emitBytes (liveSlice from len backing) fresh
   ReadBuffer fresh charged
 
@@ -1889,7 +1887,7 @@ liveSlice lo hi backing =
 export
 readBufferLive : ReadBuffer -> Bytes
 readBufferLive (ReadBuffer b _) =
-  let (backing, len) = builderParts b
+  let (backing, len) = partsUnsafe b
   liveSlice 0 len backing
 
 -- ── the serving context ─────────────────────────────────────────────────────
@@ -2319,14 +2317,14 @@ connectionLoop server dir storeRef limiterRef census serving conn slot pending f
         slot
         (Deadlines headerDeadline deadline)
         pending
-        httpScanStart
+        scanStart
         firstRequest
 
 -- `scanRequestBoundaryWithin` is the ONLY notion of a complete request in this
--- module: nothing here inspects a byte of the buffer on its own. The `HttpScan`
+-- module: nothing here inspects a byte of the buffer on its own. The `Scan`
 -- it hands back is carried to the next read so that a trickling client costs
 -- what it sent rather than what it has sent so far; it is opaque here, and a
--- new request starts from `httpScanStart` in `connectionLoop` because
+-- new request starts from `scanStart` in `connectionLoop` because
 -- `respond` hands the next request a buffer rebased on its own first byte.
 frameLoop : Server e ->
   DataDir d ->
@@ -2338,14 +2336,14 @@ frameLoop : Server e ->
   UnframedSlot ->
   Deadlines h d e ->
   ReadBuffer ->
-  HttpScan ->
+  Scan ->
   Bool ->
   Serve h d e (Result String Unit)
 frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
   let scanned =
     scanRequestBoundaryWithin (readBufferBacking buf) (readBufferLen buf) 0 scan
   match scanned
-    (HttpFramedAt boundary, _) =>
+    (FramedAt boundary, _) =>
       let () = releaseUnframed slot
       respond
         server
@@ -2359,10 +2357,10 @@ frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf 
         buf
         boundary
         firstRequest
-    (HttpFrameFailed _, _) =>
+    (FrameFailed _, _) =>
       let () = releaseUnframed slot
       rejectBuffer server dir storeRef limiterRef conn buf firstRequest
-    (HttpNeedMore, resumed) =>
+    (NeedMore, resumed) =>
       -- A scan that has passed the header section is no longer un-framed in
       -- the sense the census bounds, even though no request has framed yet:
       -- what is still arriving is a body, under its own budgets.
@@ -2393,7 +2391,7 @@ framePending : Server e ->
   UnframedSlot ->
   Deadlines h d e ->
   ReadBuffer ->
-  HttpScan ->
+  Scan ->
   Bool ->
   Serve h d e (Result String Unit)
 framePending server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
@@ -2403,7 +2401,7 @@ framePending server dir storeRef limiterRef census serving conn slot deadlines b
       lateHeader <- expired headerDeadline
       if late then
         deferPure (Err "request deadline exceeded")
-      else if lateHeader && httpScanInHeaders scan then
+      else if lateHeader && scanInHeaders scan then
         deferPure (Err "header deadline exceeded")
       else
         readMore
@@ -2430,7 +2428,7 @@ readMore : Server e ->
   UnframedSlot ->
   Deadlines h d e ->
   ReadBuffer ->
-  HttpScan ->
+  Scan ->
   Bool ->
   Serve h d e (Result String Unit)
 readMore server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
@@ -2468,16 +2466,16 @@ readMore server dir storeRef limiterRef census serving conn slot deadlines buf s
 
    In the header section that is only what has already arrived plus the read
    about to be asked for, because nothing longer is knowable there and the
-   section is capped at `maxHttpHeaderBytes` anyway.
+   section is capped at `maxHeaderBytes` anyway.
 
    Past it, it is the WHOLE of what the request still needs, taken once: a
    `Content-Length` body's end position is fixed the instant the headers
-   terminate (`httpScanBodyRemaining`), and `len + remaining` is that position,
+   terminate (`scanBodyRemaining`), and `len + remaining` is that position,
    so this number does not move again for the rest of the body however many
    reads deliver it. A chunked body declares its length one chunk at a time
    and so reserves the per-request ceiling it could grow to instead.
 
-   Both are capped at `maxHttpRequestBytes` plus one read, because that is the
+   Both are capped at `maxRequestBytes` plus one read, because that is the
    most any buffer can reach: `scanRequestBoundaryWithin` refuses one past
    that ceiling, and the read that carries it past is the last it gets. The
    cap is on a number the PEER chose, and it is held here rather than inferred
@@ -2496,13 +2494,13 @@ readMore server dir storeRef limiterRef census serving conn slot deadlines buf s
    body's target does not move as its bytes arrive, which is the whole of why
    one admission is enough. -}
 export
-readBufferTarget : HttpScan -> ReadBuffer -> Int
+readBufferTarget : Scan -> ReadBuffer -> Int
 readBufferTarget scan buf =
   let len = readBufferLen buf
-  let ceiling = maxHttpRequestBytes + readChunkBytes
-  if httpScanInHeaders scan then
+  let ceiling = maxRequestBytes + readChunkBytes
+  if scanInHeaders scan then
     len + readChunkBytes
-  else match httpScanBodyRemaining scan len
+  else match scanBodyRemaining scan len
     Some remaining => min ceiling (len + remaining)
     None => ceiling
 
@@ -2513,11 +2511,11 @@ readBufferTarget scan buf =
    where it is budgeted for. Exported beside `readBufferTarget`: the cap is
    what keeps a connection's live bytes within its reservation. -}
 export
-readSizeFor : HttpScan -> ReadBuffer -> Int
+readSizeFor : Scan -> ReadBuffer -> Int
 readSizeFor scan buf =
-  if httpScanInHeaders scan then
+  if scanInHeaders scan then
     readChunkBytes
-  else match httpScanBodyRemaining scan (readBufferLen buf)
+  else match scanBodyRemaining scan (readBufferLen buf)
     Some remaining => min readChunkBytes remaining
     None => readChunkBytes
 
@@ -2526,10 +2524,7 @@ readSizeFor scan buf =
 -- refused and nothing further was charged. A target already covered charges
 -- nothing and never waits, which is what makes the body of a fixed-length
 -- request one admission rather than one per chunk.
-reserveReadBuffer : BufferCensus ->
-  ReadBuffer ->
-  HttpScan ->
-  Async <Clock | e> Bool
+reserveReadBuffer : BufferCensus -> ReadBuffer -> Scan -> Async <Clock | e> Bool
 reserveReadBuffer census buf scan =
   let owed = readBufferTarget scan buf - readBufferCharged buf
   if owed <= 0 then
@@ -2546,7 +2541,7 @@ reserveReadBuffer census buf scan =
 
    Closed unanswered while the header section is unterminated, the way this
    phase's other two refusals are: no request has framed, so there is nothing
-   to answer about. Past it a request HAS framed its head — `httpScanInHeaders`
+   to answer about. Past it a request HAS framed its head — `scanInHeaders`
    is how this module tells the two apart — and an already-headered refusal is
    told 503 here for the reason `proxyCeilingResponse` tells one: a caller that
    retries later is right to, and what is refused is what is in flight now.
@@ -2554,10 +2549,10 @@ reserveReadBuffer census buf scan =
    Either way the connection closes and its retirement gives its whole charge
    back, which is what lets the waiters behind it proceed. -}
 refuseOverBudget : Connection h ->
-  HttpScan ->
+  Scan ->
   Async <Clock, Net h, Stdout | e> (Result String Unit)
 refuseOverBudget conn scan =
-  if httpScanInHeaders scan then
+  if scanInHeaders scan then
     deferPure (Err "in-flight request buffer budget exceeded")
   else defer
     startedAt <- liftIO (u => monotonic ())
@@ -2614,9 +2609,9 @@ bufferCeilingResponse =
 -- in. The deadline in `framePending` is only consulted between reads, so a peer
 -- that sends nothing at all would otherwise sit out a read budget belonging to
 -- some other phase before anything looked at the one it is actually in.
-silenceBudget : HttpScan -> Duration
+silenceBudget : Scan -> Duration
 silenceBudget scan =
-  if httpScanInHeaders scan then headerTimeout else bodyProgressTimeout
+  if scanInHeaders scan then headerTimeout else bodyProgressTimeout
 
 -- A peer that closes between requests has finished; one that closes part way
 -- through a request has not.
@@ -2639,7 +2634,7 @@ endOfStream buf =
    real request would have taken. Nothing in the answer depends on them:
    `preflightResponse` reads the request's own headers, and neither touches
    the store nor charges anything. -}
-preflightAnswer : Result HttpParseFailure Request -> Option Response
+preflightAnswer : Result ParseFailure Request -> Option Response
 preflightAnswer (Err _) = None
 preflightAnswer (Ok request) =
   if isPreflight request then Some (preflightResponse request) else None
@@ -2661,7 +2656,7 @@ data RequestTrace = RequestTrace String String String Float
    method and target it never supplied (the access log renders those as `-`): a
    buffer this server answers 400 is a request, and leaving it out of the log
    is the silence this instrumentation exists to remove. -}
-traceFor : Result HttpParseFailure Request -> String -> Float -> RequestTrace
+traceFor : Result ParseFailure Request -> String -> Float -> RequestTrace
 traceFor (Err _) client startedAt = RequestTrace "" "" client startedAt
 traceFor (Ok request) client startedAt =
   RequestTrace (requestMethod request) (requestTarget request) client startedAt
@@ -2987,7 +2982,7 @@ proxyDecisionFor : Server s ->
   Serving ->
   Ref Store ->
   Int ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   <Rand> ProxyDecision
 proxyDecisionFor _ _ _ _ (Err _) = NotProxied
 proxyDecisionFor server serving storeRef nowSeconds (Ok request) =
@@ -3026,7 +3021,7 @@ serviceAuthDecisionFor : Server s ->
   Serving ->
   Ref Store ->
   Int ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   <Rand> ServiceAuthDecision
 serviceAuthDecisionFor _ _ _ _ (Err _) = NotServiceAuth
 serviceAuthDecisionFor server serving storeRef nowSeconds (Ok request) =
@@ -3066,7 +3061,7 @@ gateVerdict LoginOverCeiling = None
    record has been replaced by the time it runs. -}
 loginCheckFor : Server s ->
   Ref Store ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   <Rand> Option LoginCheck
 loginCheckFor _ _ (Err _) = None
 loginCheckFor server storeRef (Ok request) =
@@ -3192,7 +3187,7 @@ deriveLogin check = match loginCheckVerdict check
 settleLogin : Server s ->
   Serving ->
   Ref Store ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   ClientIdentity ->
   Async <Kdf, Rand | e> LoginGate
 settleLogin server serving storeRef parsed identity = defer
@@ -3425,7 +3420,7 @@ proxyAnswerBytes _ (Ok answer) = match proxyUpstreamResponse answer
 upgradeDecision : Server s ->
   Ref Store ->
   Int ->
-  Result HttpParseFailure Request ->
+  Result ParseFailure Request ->
   <Rand> UpgradeDecision
 upgradeDecision _ _ _ (Err _) = NotAnUpgrade
 upgradeDecision server storeRef nowSeconds (Ok request) =

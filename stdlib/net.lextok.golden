@@ -1419,7 +1419,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "serveLoop"
+IDENT "serve"
 COLON
 UPPER "Listener"
 IDENT "a"
@@ -1452,7 +1452,7 @@ UPPER "Unit"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "serveLoop"
+IDENT "serve"
 IDENT "lis"
 IDENT "handle"
 EQUAL

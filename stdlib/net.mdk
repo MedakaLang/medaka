@@ -5,7 +5,7 @@
    passed where the other is expected. `sendAll` and `recvAll`
    loop until every byte is transferred, and `sendString`, `recvString`,
    `sendLine`, and `recvLine` work in UTF-8 text. `withConnection`,
-   `withListener`, and `serveLoop` close their handle when the body
+   `withListener`, and `serve` close their handle when the body
    finishes, on the `Ok` and `Err` paths alike.
 
    Every operation returns `Result String a`, with the host's error message
@@ -328,10 +328,10 @@ withListener addr port body = do
    failure in `accept` ends the loop with the error. Pair it with
    `withListener` to close the listener when the loop ends. -}
 export
-serveLoop : Listener a ->
+serve : Listener a ->
   (Connection a -> <Net a | e> Result String Unit) ->
   <Net a | e> Result String Unit
-serveLoop lis handle = go ()
+serve lis handle = go ()
   where
     go () = match accept lis
       Err e => Err e

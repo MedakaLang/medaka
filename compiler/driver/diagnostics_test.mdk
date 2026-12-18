@@ -1228,12 +1228,12 @@ deferBindCase want pat rhs =
   expectDiags
     "W-"
     want
-    """import async.{Async, runAsync}
+    """import async.{Async, run}
 f : Async <Stdout> Int
 f = defer
   \{pat} <- deferPure (\{rhs})
   deferPure 1
-main = println (debug (runAsync f))
+main = println (debug (run f))
 """
 
 test "a defer bind is judged by the pattern the user wrote" = expectEach [

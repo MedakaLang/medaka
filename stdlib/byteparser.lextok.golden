@@ -102,7 +102,7 @@ IDENT "a"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runBP"
+IDENT "runFrom"
 COLON
 UPPER "ByteParserE"
 IDENT "e"
@@ -120,7 +120,7 @@ GT
 UPPER "BResult"
 IDENT "a"
 NEWLINE
-IDENT "runBP"
+IDENT "runFrom"
 LPAREN
 UPPER "ByteParserE"
 IDENT "f"
@@ -236,7 +236,7 @@ IDENT "end"
 FAT_ARROW
 IDENT "onOk"
 LPAREN
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "input"
 IDENT "pos"
@@ -292,7 +292,7 @@ IDENT "end"
 FAT_ARROW
 IDENT "onOk"
 LPAREN
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "pf"
 IDENT "input"
 IDENT "pos"
@@ -304,7 +304,7 @@ IDENT "p2"
 FAT_ARROW
 IDENT "onOk"
 LPAREN
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "pa"
 IDENT "input"
 IDENT "p2"
@@ -344,7 +344,7 @@ IDENT "end"
 FAT_ARROW
 IDENT "onOk"
 LPAREN
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "input"
 IDENT "pos"
@@ -355,7 +355,7 @@ IDENT "a"
 IDENT "p2"
 FAT_ARROW
 INDENT
-IDENT "runBP"
+IDENT "runFrom"
 LPAREN
 IDENT "k"
 IDENT "a"
@@ -418,7 +418,7 @@ IDENT "pos"
 IDENT "end"
 FAT_ARROW
 MATCH
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "input"
 IDENT "pos"
@@ -436,7 +436,7 @@ UPPER "BErr"
 UNDERSCORE
 UNDERSCORE
 FAT_ARROW
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "q"
 IDENT "input"
 IDENT "pos"
@@ -739,7 +739,7 @@ IDENT "pos"
 IDENT "acc"
 EQUAL
 MATCH
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "input"
 IDENT "pos"
@@ -2347,7 +2347,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runByteParser"
+IDENT "run"
 COLON
 UPPER "ByteParser"
 IDENT "a"
@@ -2358,12 +2358,12 @@ UPPER "Result"
 UPPER "String"
 IDENT "a"
 NEWLINE
-IDENT "runByteParser"
+IDENT "run"
 IDENT "p"
 IDENT "bytes"
 EQUAL
 MATCH
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "bytes"
 INT 0
@@ -2394,7 +2394,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "runByteParserWithin"
+IDENT "runWithin"
 COLON
 UPPER "Int"
 ARROW
@@ -2409,7 +2409,7 @@ UPPER "Result"
 UPPER "String"
 IDENT "a"
 NEWLINE
-IDENT "runByteParserWithin"
+IDENT "runWithin"
 IDENT "start"
 IDENT "end"
 IDENT "p"
@@ -2446,7 +2446,7 @@ PIPE
 IDENT "otherwise"
 EQUAL
 MATCH
-IDENT "runBP"
+IDENT "runFrom"
 IDENT "p"
 IDENT "bytes"
 IDENT "start"

@@ -35,8 +35,8 @@
 import byteparser.{
   ByteParser,
   BResult(..),
-  runBP,
-  runByteParserWithin,
+  runFrom,
+  runWithin,
   byte,
   anyByte,
   leUint,
@@ -47,7 +47,7 @@ import byteparser.{
 }
 import bytebuilder.{
   Builder,
-  newBuilder,
+  new,
   emitU8,
   emitU32LE,
   emitBytes,
@@ -203,7 +203,7 @@ gzipHeaderParser = defer
 -}
 export
 parseGzipHeader : Bytes -> Result String (GzipHeader, Int)
-parseGzipHeader bytes = match runBP gzipHeaderParser bytes 0 (B.length bytes)
+parseGzipHeader bytes = match runFrom gzipHeaderParser bytes 0 (B.length bytes)
   BOk h pos => Ok (h, pos)
   BErr msg pos => Err "\{msg} at byte \{pos}"
 
@@ -233,7 +233,7 @@ parseGzipTrailer bytes =
       "gzip trailer: input too short (need at least 8 bytes for CRC32+ISIZE), got \{n}"
   else
     -- Reads only the last 8 bytes, without copying the member.
-    runByteParserWithin (n - 8) n trailerParser bytes
+    runWithin (n - 8) n trailerParser bytes
 
 -- ---------------------------------------------------------------------------
 -- Emit
@@ -262,7 +262,7 @@ emitOptionalField (Some s) buf =
 export
 emitGzipHeader : GzipHeader -> Bytes
 emitGzipHeader h =
-  let buf = newBuilder ()
+  let buf = new ()
   emitU8 gzipMagic0 buf
   emitU8 gzipMagic1 buf
   emitU8 cmDeflate buf
@@ -283,7 +283,7 @@ emitGzipHeader h =
 export
 emitGzipTrailer : Int -> Int -> Bytes
 emitGzipTrailer crc isize =
-  let buf = newBuilder ()
+  let buf = new ()
   emitU32LE (U32.truncate crc) buf
   emitU32LE (U32.truncate isize) buf
   buildBytes buf
