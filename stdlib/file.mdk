@@ -34,7 +34,7 @@
    rejects programs that reach them.
    -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, new}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import list.{reverse}

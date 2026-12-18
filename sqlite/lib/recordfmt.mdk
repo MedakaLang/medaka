@@ -12,7 +12,7 @@
 -- Serial types → `Cell` values.  Float (serial 7) decodes via `beFloat64`
 -- (8-byte big-endian IEEE 754) into a `CFloat Float` cell.
 
-import byteparser.{
+import byte_parser.{
   ByteParser,
   ByteParserE(..),
   BResult(..),

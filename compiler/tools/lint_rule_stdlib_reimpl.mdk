@@ -488,7 +488,7 @@ genericModules = [
   "map",
   "math",
   "mut_bytes",
-  "nonempty",
+  "non_empty",
   "seq",
   "set",
   "string",

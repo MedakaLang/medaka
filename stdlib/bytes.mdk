@@ -42,7 +42,7 @@
 -- A builtin type head would also claim the identifier `Bytes` in every
 -- program at once, and could be neither imported by name nor matched on.
 --
--- No growable buffer lives here.  `bytebuilder` is the byte accumulator, and
+-- No growable buffer lives here.  `byte_builder` is the byte accumulator, and
 -- a `Bytes`-producing one belongs beside it rather than beside the immutable
 -- type.
 --

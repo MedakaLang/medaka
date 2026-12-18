@@ -10,7 +10,7 @@
    the representable range `[-2^62, 2^62-1]`, and loudly rejects the remaining
    spec-legal 64-bit integer values rather than wrapping them. -}
 
-import bytebuilder.{
+import byte_builder.{
   Builder,
   buildBytes,
   emitBeUint,
@@ -25,7 +25,7 @@ import bytes.{
   encodeUtf8,
   length as bytesLength,
 }
-import byteparser.{
+import byte_parser.{
   BResult(..),
   ByteParser,
   ByteParserE(..),

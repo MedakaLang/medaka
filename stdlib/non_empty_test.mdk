@@ -1,7 +1,7 @@
--- Tests for `last`, `tail` and `reduce` in `stdlib/nonempty.mdk`.
+-- Tests for `last`, `tail` and `reduce` in `stdlib/non_empty.mdk`.
 
-import nonempty as N
-import nonempty.{NonEmpty(..)}
+import non_empty as N
+import non_empty.{NonEmpty(..)}
 import list as L
 import test.{Expectation, expectAll, expectEqual}
 

@@ -201,7 +201,7 @@ import time.{
   nowEpochSeconds,
   seconds,
 }
-import bytebuilder.{Builder, emitBytes, partsUnsafe, new}
+import byte_builder.{Builder, emitBytes, partsUnsafe, new}
 import bytes as B
 import bytes.{Bytes}
 import mut_bytes as MB
@@ -1737,14 +1737,14 @@ retireConnection active slot census buf =
 
 -- ── the read buffer ─────────────────────────────────────────────────────────
 
-{- | A connection's accumulated read bytes: `bytebuilder.Builder`'s own
+{- | A connection's accumulated read bytes: `byte_builder.Builder`'s own
    backing byte block with spare capacity, and how many of its bytes are
    live. A byte costs a byte here, not a tagged 64-bit word. Appending a
    chunk (`readBufferAppend`) copies only the chunk, doubling the backing
    store when it doesn't fit — a request delivered in K reads costs
    O(bytes), not O(bytes × K), which `buf ++ bytes` on a plain `Bytes`
    would cost because `++` copies its whole left operand on every call. The
-   doubling itself is `bytebuilder.emitBytes`'s: this module does no
+   doubling itself is `byte_builder.emitBytes`'s: this module does no
    capacity arithmetic of its own.
 
    The live count is exactly what `scanRequestBoundaryWithin` calls "avail":

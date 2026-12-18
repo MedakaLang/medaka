@@ -8,7 +8,7 @@ output. Fixed so `--write` is the only mutating mode and always prints a summary
 (`formatted N file(s)` / `already formatted`). `medaka fmt --help` (and `--help`/`-h` on any
 subcommand) prints that subcommand's flags.
 
-Tree-cleanliness verified 2026-07-14: `sqlite/lib/varint.mdk` and `stdlib/byteparser.mdk` both
+Tree-cleanliness verified 2026-07-14: `sqlite/lib/varint.mdk` and `stdlib/byte_parser.mdk` both
 fail `fmt --check`. AGENTS.md used to claim "the whole tree is clean" — it isn't.
 
 #1794 (2026-08-22): that hand-typed two-file list rotted, in both directions at once —

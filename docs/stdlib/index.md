@@ -131,72 +131,72 @@ Base64 encoding and decoding, per RFC 4648.
 - [`decodeUrlSafeUnpadded`](base64.md#decodeurlsafeunpadded): `String -> Result String Bytes`
 - [`decodeString`](base64.md#decodestring): `String -> Result String String`
 
-## [`bytebuilder`](bytebuilder.md)
+## [`byte_builder`](byte_builder.md)
 
 A buffer for building byte arrays.
 
-- [`Builder`](bytebuilder.md#builder): `data Builder  -- abstract: the constructors are not exported`
-- [`new`](bytebuilder.md#new): `Unit -> Builder`
-- [`buildArray`](bytebuilder.md#buildarray): `Builder -> Array Int`
-- [`buildBytes`](bytebuilder.md#buildbytes): `Builder -> Bytes`
-- [`emitU8`](bytebuilder.md#emitu8): `U8 -> Builder -> Unit`
-- [`emitBytes`](bytebuilder.md#emitbytes): `Bytes -> Builder -> Unit`
-- [`partsUnsafe`](bytebuilder.md#partsunsafe): `Builder -> (MutBytes, Int)`
-- [`emitU16BE`](bytebuilder.md#emitu16be): `U16 -> Builder -> Unit`
-- [`emitU24BE`](bytebuilder.md#emitu24be): `Int -> Builder -> Unit`
-- [`emitU32BE`](bytebuilder.md#emitu32be): `U32 -> Builder -> Unit`
-- [`emitU64BE`](bytebuilder.md#emitu64be): `U64 -> Builder -> Unit`
-- [`emitUvarint`](bytebuilder.md#emituvarint): `U64 -> Builder -> Unit`
-- [`emitU16LE`](bytebuilder.md#emitu16le): `U16 -> Builder -> Unit`
-- [`emitU24LE`](bytebuilder.md#emitu24le): `Int -> Builder -> Unit`
-- [`emitU32LE`](bytebuilder.md#emitu32le): `U32 -> Builder -> Unit`
-- [`emitU64LE`](bytebuilder.md#emitu64le): `U64 -> Builder -> Unit`
-- [`emitBeSint`](bytebuilder.md#emitbesint): `Int -> Int -> Builder -> Unit`
-- [`emitBeUint`](bytebuilder.md#emitbeuint): `Int -> Int -> Builder -> Unit`
-- [`emitLeSint`](bytebuilder.md#emitlesint): `Int -> Int -> Builder -> Unit`
-- [`emitLeUint`](bytebuilder.md#emitleuint): `Int -> Int -> Builder -> Unit`
+- [`Builder`](byte_builder.md#builder): `data Builder  -- abstract: the constructors are not exported`
+- [`new`](byte_builder.md#new): `Unit -> Builder`
+- [`buildArray`](byte_builder.md#buildarray): `Builder -> Array Int`
+- [`buildBytes`](byte_builder.md#buildbytes): `Builder -> Bytes`
+- [`emitU8`](byte_builder.md#emitu8): `U8 -> Builder -> Unit`
+- [`emitBytes`](byte_builder.md#emitbytes): `Bytes -> Builder -> Unit`
+- [`partsUnsafe`](byte_builder.md#partsunsafe): `Builder -> (MutBytes, Int)`
+- [`emitU16BE`](byte_builder.md#emitu16be): `U16 -> Builder -> Unit`
+- [`emitU24BE`](byte_builder.md#emitu24be): `Int -> Builder -> Unit`
+- [`emitU32BE`](byte_builder.md#emitu32be): `U32 -> Builder -> Unit`
+- [`emitU64BE`](byte_builder.md#emitu64be): `U64 -> Builder -> Unit`
+- [`emitUvarint`](byte_builder.md#emituvarint): `U64 -> Builder -> Unit`
+- [`emitU16LE`](byte_builder.md#emitu16le): `U16 -> Builder -> Unit`
+- [`emitU24LE`](byte_builder.md#emitu24le): `Int -> Builder -> Unit`
+- [`emitU32LE`](byte_builder.md#emitu32le): `U32 -> Builder -> Unit`
+- [`emitU64LE`](byte_builder.md#emitu64le): `U64 -> Builder -> Unit`
+- [`emitBeSint`](byte_builder.md#emitbesint): `Int -> Int -> Builder -> Unit`
+- [`emitBeUint`](byte_builder.md#emitbeuint): `Int -> Int -> Builder -> Unit`
+- [`emitLeSint`](byte_builder.md#emitlesint): `Int -> Int -> Builder -> Unit`
+- [`emitLeUint`](byte_builder.md#emitleuint): `Int -> Int -> Builder -> Unit`
 
-## [`byteparser`](byteparser.md)
+## [`byte_parser`](byte_parser.md)
 
 Parser combinators over `Bytes`.
 
-- [`BResult`](byteparser.md#bresult): `data BResult a`
-- [`ByteParserE`](byteparser.md#byteparsere): `data ByteParserE (e : Effect) a`
-- [`ByteParser`](byteparser.md#byteparser-1): `type ByteParser a = ByteParserE <> a`
-- [`runFrom`](byteparser.md#runfrom): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
-- [`onOk`](byteparser.md#onok): `BResult a -> (a -> Int -> <e> BResult b) -> <e> BResult b`
-- [`noMatch`](byteparser.md#nomatch): `ByteParserE e a`
-- [`orElse`](byteparser.md#orelse): `ByteParserE e a -> ByteParserE e a -> ByteParserE e a`
-- [`failWith`](byteparser.md#failwith): `String -> ByteParser a`
-- [`satisfy`](byteparser.md#satisfy): `(U8 -> Bool) -> ByteParser U8`
-- [`anyByte`](byteparser.md#anybyte): `ByteParser U8`
-- [`byte`](byteparser.md#byte): `U8 -> ByteParser U8`
-- [`eof`](byteparser.md#eof): `ByteParser Unit`
-- [`peek`](byteparser.md#peek): `ByteParser U8`
-- [`many`](byteparser.md#many): `ByteParser a -> ByteParser (List a)`
-- [`some`](byteparser.md#some): `ByteParser a -> ByteParser (List a)`
-- [`sepBy1`](byteparser.md#sepby1): `ByteParser a -> ByteParser b -> ByteParser (List a)`
-- [`sepBy`](byteparser.md#sepby): `ByteParser a -> ByteParser b -> ByteParser (List a)`
-- [`optional`](byteparser.md#optional): `ByteParser a -> ByteParser (Option a)`
-- [`between`](byteparser.md#between): `ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a`
-- [`choice`](byteparser.md#choice): `List (ByteParser a) -> ByteParser a`
-- [`chainl1`](byteparser.md#chainl1): `ByteParser a -> ByteParser (a -> a -> a) -> ByteParser a`
-- [`takeBytes`](byteparser.md#takebytes): `Int -> ByteParser Bytes`
-- [`beUint`](byteparser.md#beuint): `Int -> ByteParser Int`
-- [`beSint`](byteparser.md#besint): `Int -> ByteParser Int`
-- [`beFloat64`](byteparser.md#befloat64): `ByteParser Float`
-- [`leUint`](byteparser.md#leuint): `Int -> ByteParser Int`
-- [`leSint`](byteparser.md#lesint): `Int -> ByteParser Int`
-- [`leFloat64`](byteparser.md#lefloat64): `ByteParser Float`
-- [`beU16`](byteparser.md#beu16): `ByteParser U16`
-- [`beU32`](byteparser.md#beu32): `ByteParser U32`
-- [`beU64`](byteparser.md#beu64): `ByteParser U64`
-- [`uvarint`](byteparser.md#uvarint): `ByteParser U64`
-- [`leU16`](byteparser.md#leu16): `ByteParser U16`
-- [`leU32`](byteparser.md#leu32): `ByteParser U32`
-- [`leU64`](byteparser.md#leu64): `ByteParser U64`
-- [`run`](byteparser.md#run): `ByteParser a -> Bytes -> Result String a`
-- [`runWithin`](byteparser.md#runwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
+- [`BResult`](byte_parser.md#bresult): `data BResult a`
+- [`ByteParserE`](byte_parser.md#byteparsere): `data ByteParserE (e : Effect) a`
+- [`ByteParser`](byte_parser.md#byteparser): `type ByteParser a = ByteParserE <> a`
+- [`runFrom`](byte_parser.md#runfrom): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
+- [`onOk`](byte_parser.md#onok): `BResult a -> (a -> Int -> <e> BResult b) -> <e> BResult b`
+- [`noMatch`](byte_parser.md#nomatch): `ByteParserE e a`
+- [`orElse`](byte_parser.md#orelse): `ByteParserE e a -> ByteParserE e a -> ByteParserE e a`
+- [`failWith`](byte_parser.md#failwith): `String -> ByteParser a`
+- [`satisfy`](byte_parser.md#satisfy): `(U8 -> Bool) -> ByteParser U8`
+- [`anyByte`](byte_parser.md#anybyte): `ByteParser U8`
+- [`byte`](byte_parser.md#byte): `U8 -> ByteParser U8`
+- [`eof`](byte_parser.md#eof): `ByteParser Unit`
+- [`peek`](byte_parser.md#peek): `ByteParser U8`
+- [`many`](byte_parser.md#many): `ByteParser a -> ByteParser (List a)`
+- [`some`](byte_parser.md#some): `ByteParser a -> ByteParser (List a)`
+- [`sepBy1`](byte_parser.md#sepby1): `ByteParser a -> ByteParser b -> ByteParser (List a)`
+- [`sepBy`](byte_parser.md#sepby): `ByteParser a -> ByteParser b -> ByteParser (List a)`
+- [`optional`](byte_parser.md#optional): `ByteParser a -> ByteParser (Option a)`
+- [`between`](byte_parser.md#between): `ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a`
+- [`choice`](byte_parser.md#choice): `List (ByteParser a) -> ByteParser a`
+- [`chainl1`](byte_parser.md#chainl1): `ByteParser a -> ByteParser (a -> a -> a) -> ByteParser a`
+- [`takeBytes`](byte_parser.md#takebytes): `Int -> ByteParser Bytes`
+- [`beUint`](byte_parser.md#beuint): `Int -> ByteParser Int`
+- [`beSint`](byte_parser.md#besint): `Int -> ByteParser Int`
+- [`beFloat64`](byte_parser.md#befloat64): `ByteParser Float`
+- [`leUint`](byte_parser.md#leuint): `Int -> ByteParser Int`
+- [`leSint`](byte_parser.md#lesint): `Int -> ByteParser Int`
+- [`leFloat64`](byte_parser.md#lefloat64): `ByteParser Float`
+- [`beU16`](byte_parser.md#beu16): `ByteParser U16`
+- [`beU32`](byte_parser.md#beu32): `ByteParser U32`
+- [`beU64`](byte_parser.md#beu64): `ByteParser U64`
+- [`uvarint`](byte_parser.md#uvarint): `ByteParser U64`
+- [`leU16`](byte_parser.md#leu16): `ByteParser U16`
+- [`leU32`](byte_parser.md#leu32): `ByteParser U32`
+- [`leU64`](byte_parser.md#leu64): `ByteParser U64`
+- [`run`](byte_parser.md#run): `ByteParser a -> Bytes -> Result String a`
+- [`runWithin`](byte_parser.md#runwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
 
 ## [`bytes`](bytes.md)
 
@@ -1054,19 +1054,19 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 - [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result String Unit)`
 - [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result String Unit)) -> Async <Clock, Net a | e> (Result String Unit)`
 
-## [`nonempty`](nonempty.md)
+## [`non_empty`](non_empty.md)
 
 A list with at least one element.
 
-- [`NonEmpty`](nonempty.md#nonempty-1): `data NonEmpty a`
-- [`singleton`](nonempty.md#singleton): `a -> NonEmpty a`
-- [`fromList`](nonempty.md#fromlist): `List a -> Option (NonEmpty a)`
-- [`head`](nonempty.md#head): `NonEmpty a -> a`
-- [`last`](nonempty.md#last): `NonEmpty a -> a`
-- [`tail`](nonempty.md#tail): `NonEmpty a -> List a`
-- [`reduce`](nonempty.md#reduce): `(a -> a -> <e> a) -> NonEmpty a -> <e> a`
-- [`maximum`](nonempty.md#maximum): `Ord a => NonEmpty a -> a`
-- [`minimum`](nonempty.md#minimum): `Ord a => NonEmpty a -> a`
+- [`NonEmpty`](non_empty.md#nonempty): `data NonEmpty a`
+- [`singleton`](non_empty.md#singleton): `a -> NonEmpty a`
+- [`fromList`](non_empty.md#fromlist): `List a -> Option (NonEmpty a)`
+- [`head`](non_empty.md#head): `NonEmpty a -> a`
+- [`last`](non_empty.md#last): `NonEmpty a -> a`
+- [`tail`](non_empty.md#tail): `NonEmpty a -> List a`
+- [`reduce`](non_empty.md#reduce): `(a -> a -> <e> a) -> NonEmpty a -> <e> a`
+- [`maximum`](non_empty.md#maximum): `Ord a => NonEmpty a -> a`
+- [`minimum`](non_empty.md#minimum): `Ord a => NonEmpty a -> a`
 
 ## [`path`](path.md)
 

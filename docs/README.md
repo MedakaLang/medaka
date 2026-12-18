@@ -188,8 +188,8 @@ What's in the standard library, what's planned, module-by-module status.
 | [`async.md`](stdlib/async.md) | async | — |
 | [`base32.md`](stdlib/base32.md) | base32 | — |
 | [`base64.md`](stdlib/base64.md) | base64 | — |
-| [`bytebuilder.md`](stdlib/bytebuilder.md) | bytebuilder | — |
-| [`byteparser.md`](stdlib/byteparser.md) | byteparser | — |
+| [`byte_builder.md`](stdlib/byte_builder.md) | byte_builder | — |
+| [`byte_parser.md`](stdlib/byte_parser.md) | byte_parser | — |
 | [`bytes.md`](stdlib/bytes.md) | bytes | — |
 | [`core.md`](stdlib/core.md) | core | — |
 | [`crypto.hmac.md`](stdlib/crypto.hmac.md) | crypto.hmac | — |
@@ -222,7 +222,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`mut_bytes.md`](stdlib/mut_bytes.md) | mut_bytes | — |
 | [`net.md`](stdlib/net.md) | net | — |
 | [`net_async.md`](stdlib/net_async.md) | net_async | — |
-| [`nonempty.md`](stdlib/nonempty.md) | nonempty | — |
+| [`non_empty.md`](stdlib/non_empty.md) | non_empty | — |
 | [`path.md`](stdlib/path.md) | path | — |
 | [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |

@@ -1,11 +1,11 @@
-# bytebuilder
+# byte_builder
 
 A buffer for building byte arrays.
 
 A `Builder` collects bytes in emission order. Create one with
 `new`, append with the emit functions, and take the result with
 `buildArray` or `buildBytes`. Each emit function writes the byte order
-that `byteparser`'s matching reader expects, so a value written here and
+that `byte_parser`'s matching reader expects, so a value written here and
 read there comes back unchanged.
 
 ## The builder
@@ -110,7 +110,7 @@ emitU16BE v buf
 ```
 
 Appends a `U16` as two bytes, most significant byte first. The inverse
-of `byteparser.beU16`.
+of `byte_parser.beU16`.
 
 ### `emitU24BE`
 
@@ -130,7 +130,7 @@ emitU32BE v buf
 ```
 
 Appends a `U32` as four bytes, most significant byte first. The inverse
-of `byteparser.beU32`.
+of `byte_parser.beU32`.
 
 ### `emitU64BE`
 
@@ -140,7 +140,7 @@ emitU64BE v buf
 ```
 
 Appends a `U64` as eight bytes, most significant byte first. The inverse
-of `byteparser.beU64`.
+of `byte_parser.beU64`.
 
 ### `emitUvarint`
 
@@ -152,7 +152,7 @@ emitUvarint v buf
 Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
 significant group first, with `0x80` set on every byte but the last. The
 encoding is the shortest one, one to ten bytes, and every `U64` has one.
-The inverse of `byteparser.uvarint`.
+The inverse of `byte_parser.uvarint`.
 
 ```medaka
 > let buf = new () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
@@ -169,7 +169,7 @@ emitU16LE v buf
 ```
 
 Appends a `U16` as two bytes, least significant byte first. The inverse
-of `byteparser.leU16`.
+of `byte_parser.leU16`.
 
 ### `emitU24LE`
 
@@ -189,7 +189,7 @@ emitU32LE v buf
 ```
 
 Appends a `U32` as four bytes, least significant byte first. The inverse
-of `byteparser.leU32`.
+of `byte_parser.leU32`.
 
 ### `emitU64LE`
 
@@ -199,7 +199,7 @@ emitU64LE v buf
 ```
 
 Appends a `U64` as eight bytes, least significant byte first. The inverse
-of `byteparser.leU64`.
+of `byte_parser.leU64`.
 
 ### `emitBeSint`
 

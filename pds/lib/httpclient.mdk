@@ -3,7 +3,7 @@
    inbound response parser. Response framing, chunk decoding, and decoded
    resource ceilings all live in that shared owner. -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, new}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import http as H

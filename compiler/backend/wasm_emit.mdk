@@ -4884,7 +4884,7 @@ emitExternEtaDefine prog lamName name arity =
   let params = synthParams arity
   let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
-  -- An ARRAY extern referenced point-free (e.g. `arrayFromList` passed to the byteparser
+  -- An ARRAY extern referenced point-free (e.g. `arrayFromList` passed to the byte_parser
   -- parse path) must route to emitArrayExternRef — mirroring the DIRECT-call arm at
   -- emitAppRef (a `WasmArray` family → emitArrayExternRef).  Without this it fell to
   -- emitLeafExternRef → "unsupported leaf extern".  The array externs use the depth-0

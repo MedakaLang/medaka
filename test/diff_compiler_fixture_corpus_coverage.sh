@@ -156,10 +156,13 @@ for line in gates_toml.splitlines():
 # `*_test.mdk` siblings run by a Makefile `inlang-*` step (the required `inlang`
 # check) are gates too: a stage retired from a probe row into an in-process
 # sibling under compiler/ reads its corpus from there (#2594).
+# A recipe line may name several files; each sibling on it is a candidate.
 for _l in pathlib.Path(root, 'Makefile').read_text().splitlines():
-    _m = re.match(r'\t\./medaka test (?:--native )?(\S+_test\.mdk)\s*$', _l)
-    if _m and _m.group(1) not in native_candidates:
-        native_candidates.append(_m.group(1))
+    if not re.match(r'\t\./medaka test ', _l):
+        continue
+    for _w in _l.split()[2:]:
+        if _w.endswith('_test.mdk') and _w not in native_candidates:
+            native_candidates.append(_w)
 candidates = sh_candidates + native_candidates
 
 if not candidates:

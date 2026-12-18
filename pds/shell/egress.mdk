@@ -44,7 +44,7 @@
    closed only by the second. -}
 
 import async.{deadlineAfter, expired}
-import bytebuilder.{Builder, buildBytes, partsUnsafe, emitBytes, new}
+import byte_builder.{Builder, buildBytes, partsUnsafe, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import http.{Header}

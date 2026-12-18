@@ -104,12 +104,13 @@ INLANG_MAKEFILE := $(lastword $(MAKEFILE_LIST))
 INLANG_STEPS := $(shell awk '/^. inlang-steps: begin/{f=1;next} /^. inlang-steps: end/{exit} f&&/^inlang-[^ :]*:/{sub(/:.*/,""); print}' $(INLANG_MAKEFILE))
 ## CI splits the suite across runners with INLANG_SHARD=k/N; unset, every step runs.
 ## Each step named in INLANG_SOLO has a shard of its own, the first ones in order:
-## `inlang-types` is a directory of ~80 probes and costs about as much as half of
-## the other steps together.  The other steps are dealt round-robin over the
+## `inlang-types` is a directory of ~80 probes, and `inlang-stdlib-suite-test`
+## spawns every stdlib module as a `medaka test` of its own, on two engines, in one
+## batch that uses every core it is given.  The other steps are dealt round-robin over the
 ## remaining shards, each `-o2` rerun with its base step, because an order-only
 ## prerequisite is still built and would otherwise run in two shards.  A shard
 ## that selects no step is an error, never a green run of nothing.
-INLANG_SOLO ?= inlang-types
+INLANG_SOLO ?= inlang-types inlang-stdlib-suite-test
 INLANG_SHARD ?=
 INLANG_SELECTED := $(if $(INLANG_SHARD),$(shell printf '%s\n' $(INLANG_STEPS) | awk -v spec='$(INLANG_SHARD)' -v solo='$(INLANG_SOLO)' ' \
   BEGIN { split(spec, p, "/"); k = p[1] + 0; n = p[2] + 0; ns = split(solo, s, " "); \
@@ -153,6 +154,11 @@ test: medaka
 
 .PHONY: inlang-steps $(INLANG_STEPS)
 inlang-steps: $(INLANG_SELECTED)
+
+## Within a step, files of one directory that take the same flags share one
+## `medaka test` line: a run given several files compiles the test-only files of
+## one directory as one probe (MEDAKA_TEST_GROUP_SIZE), where a line per file
+## compiles each file's closure on its own.
 
 # inlang-steps: begin (test/preflight.sh derives its file set from the lines between these markers)
 inlang-ported:
@@ -210,26 +216,14 @@ inlang-support-scc-test:
 	./medaka test compiler/support/scc_test.mdk
 
 inlang-support-util-test:
-	./medaka test compiler/support/util_test.mdk
-	./medaka test compiler/support/path_test.mdk
-	./medaka test compiler/support/manifest_test.mdk
+	./medaka test compiler/support/util_test.mdk compiler/support/path_test.mdk compiler/support/manifest_test.mdk
 
 inlang-support-sexp-value-test:
-	./medaka test compiler/support/sexp_value_test.mdk
-	./medaka test compiler/support/source_index_test.mdk
-	./medaka test compiler/tools/lsp_positions_test.mdk
-	./medaka test compiler/tools/lsp_diagnostics_test.mdk
-	./medaka test compiler/tools/lsp_publish_test.mdk
-	./medaka test compiler/tools/refindex_test.mdk
-	./medaka test compiler/tools/source_snapshot_test.mdk
-	./medaka test compiler/tools/snapshot_syntax_test.mdk
-	./medaka test compiler/tools/syntax_cache_test.mdk
-	./medaka test compiler/tools/source_edits_test.mdk
-	./medaka test compiler/tools/syntax_queries_test.mdk
+	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
+	./medaka test compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk
 
 inlang-support-symbol-origin-test:
-	./medaka test compiler/support/symbol_origin_test.mdk
-	./medaka test compiler/support/symbol_encoding_test.mdk
+	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
 
 inlang-support-diag-codes-test:
 	./medaka test compiler/support/diag_codes_test.mdk
@@ -241,8 +235,7 @@ inlang-support-pinned-paths-test:
 	./medaka test compiler/support/pinned_paths_test.mdk
 
 inlang-ir-dce-test:
-	./medaka test compiler/ir/dce_test.mdk
-	./medaka test compiler/ir/constructor_facts_test.mdk
+	./medaka test compiler/ir/dce_test.mdk compiler/ir/constructor_facts_test.mdk
 
 ## The Core s-expression printer and parser round-trip a call's mode and tail
 ## flag, record ordinals, float literals and the binder-type section; no entry
@@ -264,14 +257,7 @@ inlang-ir-core-pass-test:
 ## and dictionary specialization.
 ## No entry imports these siblings.
 inlang-ir-core-opt-unfold-test:
-	./medaka test compiler/ir/core_opt_unfold_test.mdk
-	./medaka test compiler/ir/core_opt_simplify_test.mdk
-	./medaka test compiler/ir/core_opt_inline_test.mdk
-	./medaka test compiler/ir/core_opt_lift_test.mdk
-	./medaka test compiler/ir/core_opt_static_test.mdk
-	./medaka test compiler/ir/core_opt_devirt_test.mdk
-	./medaka test compiler/ir/core_opt_static_args_test.mdk
-	./medaka test compiler/ir/core_specialize_test.mdk
+	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/core_specialize_test.mdk
 
 ## The Core IR lint fires each rule on a bad program and stays silent on its good
 ## twin; no entry imports this sibling.
@@ -308,32 +294,13 @@ inlang-backend-extern-catalog-test:
 ## digests against vectors computed outside the engine; no entry imports it.
 ## `--native`: the file cases write real files.
 inlang-backend-runtime-layout-test:
-	./medaka test compiler/backend/runtime_layout_test.mdk
-	./medaka test compiler/backend/runtime_c_abi_test.mdk
+	./medaka test compiler/backend/runtime_layout_test.mdk compiler/backend/runtime_c_abi_test.mdk
 
 inlang-backend-bytecode-isa-test:
-	./medaka test compiler/backend/bc_isa_test.mdk
-	./medaka test compiler/backend/bc_object_test.mdk
-	./medaka test compiler/backend/bc_listing_test.mdk
-	./medaka test compiler/backend/bc_asm_test.mdk
-	./medaka test compiler/backend/bc_validate_test.mdk
-	./medaka test compiler/backend/bc_extern_test.mdk
-	./medaka test compiler/backend/bc_emit_test.mdk
-	./medaka test compiler/backend/bc_emit_prim_test.mdk
-	./medaka test compiler/backend/bc_emit_data_test.mdk
-	./medaka test compiler/backend/bc_emit_pattern_test.mdk
-	./medaka test compiler/backend/bc_emit_match_test.mdk
-	./medaka test compiler/backend/bc_emit_bindings_test.mdk
-	./medaka test compiler/backend/bc_emit_globals_test.mdk
-	./medaka test compiler/backend/bc_emit_extern_test.mdk
-	./medaka test compiler/backend/native_call_plan_test.mdk
-	./medaka test compiler/backend/bc_extern_table_test.mdk
-	./medaka test compiler/backend/bc_native_exports_test.mdk
-	./medaka test compiler/backend/bc_vm_test.mdk
+	./medaka test compiler/backend/bc_isa_test.mdk compiler/backend/bc_object_test.mdk compiler/backend/bc_listing_test.mdk compiler/backend/bc_asm_test.mdk compiler/backend/bc_validate_test.mdk compiler/backend/bc_extern_test.mdk compiler/backend/bc_emit_test.mdk compiler/backend/bc_emit_prim_test.mdk compiler/backend/bc_emit_data_test.mdk compiler/backend/bc_emit_pattern_test.mdk compiler/backend/bc_emit_match_test.mdk compiler/backend/bc_emit_bindings_test.mdk compiler/backend/bc_emit_globals_test.mdk compiler/backend/bc_emit_extern_test.mdk compiler/backend/native_call_plan_test.mdk compiler/backend/bc_extern_table_test.mdk compiler/backend/bc_native_exports_test.mdk compiler/backend/bc_vm_test.mdk
 
 inlang-backend-bytecode-frames-test:
-	./medaka test compiler/backend/dispatch_reach_test.mdk
-	./medaka test compiler/backend/bc_frames_test.mdk
+	./medaka test compiler/backend/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
 
 inlang-backend-hash-digest-test:
 	./medaka test --native compiler/backend/hash_digest_test.mdk
@@ -368,10 +335,8 @@ inlang-backend-emit-binder-refusal-test:
 ## The emission plan's lazy/eager global classification, and the structural check
 ## that neither emitter recomputes it. Native: the check reads the emitter sources.
 inlang-backend-emit-plan-test:
-	./medaka test --native compiler/backend/emit_plan_test.mdk
-	./medaka test --native compiler/backend/extern_requirements_test.mdk compiler/backend/wasm_demand_test.mdk compiler/backend/wasm_fn_values_test.mdk
-	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk
-	./medaka test compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
+	./medaka test --native compiler/backend/emit_plan_test.mdk compiler/backend/extern_requirements_test.mdk compiler/backend/wasm_demand_test.mdk compiler/backend/wasm_fn_values_test.mdk
+	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
 
 ## The immutable implementation-clause partition consumed by both emitters;
 ## no entry imports this data-only sibling.
@@ -421,8 +386,7 @@ inlang-backend-llvm-emit-bytelit-test:
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-wasm-symbols-test:
-	./medaka test compiler/backend/wasm_text_coverage_test.mdk
-	./medaka test compiler/backend/wasm_symbols_test.mdk compiler/backend/wasm_symbol_names_test.mdk
+	./medaka test compiler/backend/wasm_text_coverage_test.mdk compiler/backend/wasm_symbols_test.mdk compiler/backend/wasm_symbol_names_test.mdk
 
 ## The Wasm runtime helper blocks (backend/wasm_preamble.mdk): each block's text
 ## defines and calls what its manifest row states, and the registry seeded from
@@ -433,8 +397,7 @@ inlang-backend-wasm-preamble-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_text_coverage_test.mdk
-	./medaka test compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
 ## the declaration its parts describe, and the registry checks calls against it.
@@ -504,12 +467,10 @@ inlang-tools-doctest-test:
 	./medaka test compiler/tools/doctest_test.mdk
 
 inlang-tools-repl-test:
-	./medaka test compiler/tools/repl_test.mdk
-	./medaka test compiler/tools/repl_session_test.mdk
+	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
-	./medaka test compiler/tools/native_probe_printer_test.mdk
-	./medaka test compiler/tools/printer_test.mdk
+	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk
@@ -518,20 +479,10 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/build_cmd_test.mdk
-	./medaka test compiler/driver/interface_files_test.mdk
-	./medaka test compiler/driver/build_vm_runtime_test.mdk
-	./medaka test compiler/driver/vm_probe_test.mdk
-	./medaka test compiler/driver/source_stamp_test.mdk
+	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk
 	./medaka test --native compiler/tools/run_cache_test.mdk
-	./medaka test compiler/tools/run_args_test.mdk
-	./medaka test compiler/tools/run_policy_test.mdk
-	./medaka test compiler/tools/package_build_test.mdk
-	./medaka test compiler/tools/stdlib_fingerprint_test.mdk
+	./medaka test compiler/tools/run_args_test.mdk compiler/tools/run_policy_test.mdk compiler/tools/package_build_test.mdk compiler/tools/stdlib_fingerprint_test.mdk compiler/tools/vm_run_test.mdk compiler/tools/run_finish_test.mdk compiler/tools/vm_report_test.mdk
 	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk
-	./medaka test compiler/tools/vm_run_test.mdk
-	./medaka test compiler/tools/run_finish_test.mdk
-	./medaka test compiler/tools/vm_report_test.mdk
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk
@@ -630,8 +581,7 @@ inlang-tools-lint-scope-test:
 ## compiler/tools/lint_fix_test.mdk is a `*_test.mdk` sibling outside every
 ## entry's import closure ([W-MODULE-BLIND]): the span-edit fix driver.
 inlang-tools-lint-fix-test:
-	./medaka test compiler/tools/mcp_telemetry_test.mdk
-	./medaka test compiler/tools/lint_fix_test.mdk
+	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lint_fix_test.mdk
 
 ## compiler/tools/lint_hints_test.mdk is a `*_test.mdk` sibling outside every
 ## entry's import closure ([W-MODULE-BLIND]): the rewrite-hint matcher and every
@@ -725,22 +675,13 @@ inlang-frontend-resolve-test:
 	./medaka test --native compiler/frontend/resolve_test.mdk
 
 inlang-frontend-lexer-test:
-	./medaka test compiler/frontend/lexer_test.mdk
-	./medaka test compiler/frontend/lex_literal_test.mdk
-	./medaka test compiler/frontend/lex_layout_test.mdk
-	./medaka test compiler/frontend/lex_perf_test.mdk
+	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk
 
 ## compiler/frontend/parser_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): the unrendered-failure text and
 ## the furthest-failure choice would otherwise never run.
 inlang-frontend-parser-test:
-	./medaka test compiler/frontend/parser_test.mdk
-	./medaka test compiler/frontend/runtime_constructors_test.mdk
-	./medaka test compiler/frontend/parse_hints_test.mdk
-	./medaka test compiler/frontend/parse_engine_test.mdk
-	./medaka test compiler/frontend/parse_diagnostic_test.mdk
-	./medaka test compiler/frontend/parse_recovery_test.mdk
-	./medaka test compiler/frontend/syntax_source_test.mdk
+	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
 
 ## compiler/frontend/ast_codec.mdk is imported only by types.prelude_elab; this
 ## step runs its own sibling test by name.

@@ -58,7 +58,7 @@ while every Chrome check stays green (#3881). Per engine it asserts:
 `EXPECTED_FAIL` at the top of the spec lists a check known to fail on one
 engine: it prints `XFAIL` while it fails, and FAILS the run once it passes, which
 is the cue to delete the entry. Check 4 is listed for Firefox (#3882: compiling
-any program that imports `async`, `time`, `regex`, `toml`, `i64` or `byteparser`
+any program that imports `async`, `time`, `regex`, `toml`, `i64` or `byte_parser`
 traps with `compiler trap: too much recursion`).
 
 A screenshot is captured after each test into `screenshots/` (gitignored) for

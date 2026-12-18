@@ -20,7 +20,7 @@
    terabyte to believe. -}
 
 import base64.{decode, encode}
-import bytebuilder.{Builder, buildBytes, emitBeUint, emitBytes, emitU8, new}
+import byte_builder.{Builder, buildBytes, emitBeUint, emitBytes, emitU8, new}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import list.{reverse}
