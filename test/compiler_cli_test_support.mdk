@@ -9,7 +9,7 @@ import array as A
 import io.{getEnvOr, runVerb}
 import json.{Json(..), get, parse}
 import list.{
-  chunks, dropWhile, group, head, lookup, nub, reverse, somes, sort, splitAt,
+  chunks, dropWhile, group, head, lookup, unique, reverse, somes, sort, splitAt,
   takeWhile, unsnoc
 }
 import path.{dirname, stem}
@@ -1358,7 +1358,7 @@ selection () =
   if trim raw == "" then
     Everything
   else
-    Only raw (nub (map trim (split "," raw)))
+    Only raw (unique (map trim (split "," raw)))
 
 -- The stems of a selection that no row of `roster` carries.
 export

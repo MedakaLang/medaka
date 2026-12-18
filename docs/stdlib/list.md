@@ -1001,37 +1001,55 @@ stable. Wrap a key in `Down` to sort that part descending.
 [("a", 2), ("c", 2), ("b", 1)]
 ```
 
-### `nubBy`
+### `unique`
 
 ```
-nubBy : (a -> a -> <e> Bool) -> List a -> <e> List a
-nubBy same xs
+unique : Ord a => List a -> List a
+unique xs
+```
+
+The list with duplicate elements removed.
+
+The first occurrence of each element is kept, in its original position.
+It costs `O(n log n)`. An element type without `Ord` takes `uniqueBy (==)`.
+
+```medaka
+> unique [3, 1, 3, 2, 1]
+[3, 1, 2]
+```
+
+### `uniqueOn`
+
+```
+uniqueOn : Ord k => (a -> <e> k) -> List a -> <e> List a
+uniqueOn key xs
+```
+
+The list with one element kept for each `key`: the first that has it.
+
+The kept elements stay in their original order. It costs `O(n log n)`, and
+`key` is computed once per element.
+
+```medaka
+> uniqueOn (word => stringLength word) ["a", "bb", "c", "dd", "eee"]
+["a", "bb", "eee"]
+```
+
+### `uniqueBy`
+
+```
+uniqueBy : (a -> a -> <e> Bool) -> List a -> <e> List a
+uniqueBy same xs
 ```
 
 The list with duplicates removed, where `same` decides which elements
 are duplicates.
 
-The first occurrence is kept. Costs `O(n^2)`.
+The first occurrence is kept. It costs `O(n^2)`; `unique` and `uniqueOn`
+cost `O(n log n)` when the elements, or a key of them, have an order.
 
 ```medaka
-> nubBy (x y => x == y) [1, 2, 1, 3, 2]
-[1, 2, 3]
-```
-
-### `nub`
-
-```
-nub : Eq a => List a -> List a
-nub xs
-```
-
-The list with duplicate elements removed.
-
-The first occurrence is kept. Costs `O(n^2)`; for large lists, build a
-`set.Set` or `hash_set.HashSet` instead.
-
-```medaka
-> nub [1, 2, 1, 3, 2, 1]
+> uniqueBy (x y => x % 3 == y % 3) [1, 4, 2, 5, 3]
 [1, 2, 3]
 ```
 

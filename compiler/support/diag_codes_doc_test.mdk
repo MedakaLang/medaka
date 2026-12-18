@@ -9,7 +9,7 @@
    CamelCase of the dash segments) and match `allDiagCodes` one for one. Every
    `runtime error [E-...]` banner in `runtime/medaka_rt.c` is a `runtime` or
    `live` row. -}
-import list.{drop, dropWhile, filter, filterMap, nub, sort, takeWhile}
+import list.{drop, dropWhile, filter, filterMap, unique, sort, takeWhile}
 import string.{lines, split, startsWith, stripPrefix, stripSuffix, trim}
 import support.diag_codes.{allDiagCodes, codeText}
 import test.{expectAll, expectAtLeast, expectEqual, fail}
@@ -49,7 +49,7 @@ declaredCtors ls =
 
 -- Every code named in a `runtime error [E-...]` banner of the C runtime.
 bannerCodes : List String -> List String
-bannerCodes ls = nub (sort (flatMap bannersOf ls))
+bannerCodes ls = unique (sort (flatMap bannersOf ls))
 
 bannersOf : String -> List String
 bannersOf l = match split "runtime error [E-" l
@@ -87,7 +87,7 @@ test "diag_codes_doc: the live rows are exactly allDiagCodes" =
       expectAll [
         expectEqual [] (missingFrom live codes),
         expectEqual [] (missingFrom codes live),
-        expectEqual (length live) (length (nub live)),
+        expectEqual (length live) (length (unique live)),
       ]
 
 test "diag_codes_doc: retired, reserved and runtime rows are not live codes" =
@@ -104,7 +104,7 @@ test "diag_codes_doc: retired, reserved and runtime rows are not live codes" =
           (filter
             (r => not (elem (snd r) ["live", "retired", "reserved", "runtime"]))
             rows),
-        expectEqual (length rows) (length (nub (map fst rows))),
+        expectEqual (length rows) (length (unique (map fst rows))),
       ]
 
 test "diag_codes_doc: constructor names follow the naming rule" =
@@ -116,7 +116,7 @@ test "diag_codes_doc: constructor names follow the naming rule" =
       expectAll [
         expectEqual [] (missingFrom declared derived),
         expectEqual [] (missingFrom derived declared),
-        expectEqual (length declared) (length (nub declared)),
+        expectEqual (length declared) (length (unique declared)),
       ]
 
 test "diag_codes_doc: every C runtime banner is a runtime or live row" = match (

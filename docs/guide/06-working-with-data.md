@@ -327,7 +327,7 @@ statement throw away a non-`Unit` value silently.
 | combine into one value | `fold f start xs` |
 | find the first match | `list.findMap`, `array.find`, `list.findIndex` |
 | sort | `list.sort`, `list.sortOn f`, `array.sortInPlace` |
-| remove duplicates | `list.nub`, or `set.fromList` |
+| remove duplicates | `list.unique`, or `set.fromList` |
 | pair two sequences | `list.zip`, `list.zipWith f` |
 | chop into pieces | `list.chunks n`, `list.split`, `string.split` |
 | drop the `None`s from a `List (Option a)` | `list.somes` |

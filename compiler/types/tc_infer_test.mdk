@@ -40,7 +40,7 @@ import frontend.ast.{
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
-import list.{drop, nub, range, reverse, sort, zip}
+import list.{drop, unique, range, reverse, sort, zip}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
 import types.tc_env.{
@@ -1418,7 +1418,7 @@ genBinders n
 
 -- The distinct names the binders use.
 nameSet : List (Int, Int) -> List Int
-nameSet binders = sort (nub (map fst binders))
+nameSet binders = sort (unique (map fst binders))
 
 genUses : List Int -> Int -> <Rand> List Int
 genUses names n
@@ -1468,7 +1468,7 @@ shadowedUse (ChainCase binders uses) =
   any
     (u =>
       let ks = map snd (filter (b => fst b == u) binders)
-      listLen (nub ks) >= 2)
+      listLen (unique ks) >= 2)
     uses
 
 -- The type of `main` in [src], rendered, or `None` when the source has no `main`.

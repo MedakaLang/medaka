@@ -6,7 +6,7 @@
 -- of the result, never taken back from the module under test.  Every test mints its own
 -- module record in a fresh graph record, so none needs a doctest's shared fixture.
 
-import list.{indexed, lookup, nub, zip}
+import list.{indexed, lookup, unique, zip}
 import test.{
   expectAll,
   expectEqual,
@@ -51,7 +51,7 @@ level m = m.mcCells.currentLevel.value
 
 -- One fresh variable per distinct variable id of [t], minted at the current level.
 varsFor : ModuleCtx -> MTy -> List (Int, Mono)
-varsFor m t = map (k => (k, freshVar m ())) (nub (varsOf t))
+varsFor m t = map (k => (k, freshVar m ())) (unique (varsOf t))
 
 build : List (Int, Mono) -> MTy -> Mono
 build _ (MCon n) = tconFrom (OriginModule "gen") n
@@ -152,7 +152,7 @@ test "freshVar mints a new id each call, at the current level" =
   let a = freshVar m ()
   let b = freshVar m ()
   expectAll [
-    expectEqual 2 (length (nub (map fst (levelsOf (TApp a b))))),
+    expectEqual 2 (length (unique (map fst (levelsOf (TApp a b))))),
     expectEqual [0, 0] (map snd (levelsOf (TApp a b))),
   ]
 
@@ -490,7 +490,7 @@ prop "lowerToCurrent gives each variable the smaller of its level and the curren
   repeatEnter m target
   let lvlOf = k => abs (optionOr 3 (lookup k (indexed ls))) % 4
   let cells =
-    map (k => (k, TVar (Ref (Unbound (100 + k) (lvlOf k))))) (nub (varsOf t))
+    map (k => (k, TVar (Ref (Unbound (100 + k) (lvlOf k))))) (unique (varsOf t))
   let mono = build cells t
   let before = levelsOf mono
   lowerToCurrent m mono
@@ -590,7 +590,7 @@ prop "unification gives the same verdict and the same resolved types under opera
   let r2 = unifyPair a b True
   r1.accepted == r2.accepted
     && (not r1.accepted
-      || r1.readings == r2.readings && length (nub r1.readings) == 1)
+      || r1.readings == r2.readings && length (unique r1.readings) == 1)
 
 test "the symmetry harness reads an accepted pair as one shared type and a refused pair as refused" = expectAll
   [

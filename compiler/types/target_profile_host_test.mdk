@@ -19,7 +19,7 @@
 
    Runs under `medaka test --native`: it spawns node. -}
 
-import list.{nub, sort}
+import list.{unique, sort}
 import string.{startsWith, unwords, lines, words}
 import test.{Expectation, expectEqual, fail}
 import test_process.{boundedVerb, underRoot}
@@ -118,7 +118,7 @@ labelFinding : List (String, List String) ->
   List String
 labelFinding declared needs (s :: externs) =
   let names = map fst declared
-  let carried = sort (nub (flatMap (e => lookupOr e declared) externs))
+  let carried = sort (unique (flatMap (e => lookupOr e declared) externs))
   let wanted = match filter (n => sliceName n == s) needs
     (SliceNeeds _ _ ns) :: _ => sort ns
     [] => []

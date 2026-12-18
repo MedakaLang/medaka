@@ -35,7 +35,7 @@
 import json.{Json, parse, get, asString, asArray}
 import regex.{Regex, compileOrPanic, isMatch}
 import string.{trim, stripPrefix}
-import list.{nub}
+import list.{unique}
 import test_process.{underRoot}
 import test.{Expectation, expectAll, expectAtLeast, expectNoFindings, fail}
 
@@ -130,7 +130,7 @@ dupsFor [] _ = []
 dupsFor (mname :: ms) es = dupsIn mname es ++ dupsFor ms es
 
 dupFindings : List (String, String, String) -> List String
-dupFindings es = dupsFor (nub (map rowMod es)) es
+dupFindings es = dupsFor (unique (map rowMod es)) es
 
 check : Unit -> <IO, FileRead> Expectation
 check () = match readFile (underRoot "docs/stdlib/inventory.json")
@@ -141,7 +141,7 @@ check () = match readFile (underRoot "docs/stdlib/inventory.json")
     Err e => fail e
     Ok es => expectAll [
       expectAtLeast 1364 (length es),
-      expectAtLeast 42 (length (nub (map rowMod es))),
+      expectAtLeast 42 (length (unique (map rowMod es))),
       expectNoFindings
         "rule (a): xToY-shaped name outside runtime.mdk"
         (Ok (xtoyFindings es)),

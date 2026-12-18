@@ -13,7 +13,7 @@
    to rewrite them from the tree instead of comparing. -}
 import fs.{walkDir}
 import list.{
-  drop, head, take, dropWhile, dropWhileEnd, filterMap, last, lookup, nub,
+  drop, head, take, dropWhile, dropWhileEnd, filterMap, last, lookup, unique,
   partition, reverse, sort, takeWhile, uncons, zip
 }
 import map as M
@@ -122,7 +122,7 @@ dottedPath s =
   fromChars (dropWhileEnd (== '.') raw)
 
 importsOf : List String -> List String
-importsOf ls = nub (filterMap importOf ls)
+importsOf ls = unique (filterMap importOf ls)
 
 -- module id -> imported compiler module ids
 type Graph = M.Map String (List String)
@@ -325,7 +325,7 @@ risenRows old new =
   let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
   let countRose = (k, n) => n > M.getOr 0 k oldCounts
   let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
-  count countRose newCounts + count itemRose (nub new)
+  count countRose newCounts + count itemRose (unique new)
 
 -- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
 -- newline, with no row after a final newline (`lines` would yield a trailing
@@ -817,7 +817,7 @@ test "arch_boundaries: every tc_diag_text row has a signature" =
     []
     (filter
       (n => not (elem n (map fst (diagTextSigs ()))))
-      (nub
+      (unique
         (filterMap
           definedName
           (linesFor "types.tc_diag_text" (loadModules ())))))
@@ -842,7 +842,7 @@ test "arch_boundaries: tc_diag_text assigns no cell" =
 test "arch_boundaries: every tc_diag row takes a context type" =
   let sigs = topSigs (linesFor "types.tc_diag" (loadModules ()))
   let rows =
-    nub (filterMap definedName (linesFor "types.tc_diag" (loadModules ())))
+    unique (filterMap definedName (linesFor "types.tc_diag" (loadModules ())))
   let takesContext n = match lookup n sigs
     None => False
     Some sig => hasContextToken (sigParamTokens sig)
@@ -1897,7 +1897,7 @@ layerCoverageProblems ids mods =
       (filter (m => not (elem m disk)) ids)
     ++ map
       (m => "\{m}: more than one row in the layer table")
-      (nub (filter (m => count (== m) ids > 1) ids))
+      (unique (filter (m => count (== m) ids > 1) ids))
 
 -- A row's import closure may hold only rows at or below it in the table.
 layerOrderProblems : List String -> List (String, List String) -> List String

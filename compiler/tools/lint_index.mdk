@@ -79,7 +79,7 @@ import support.util.{
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, getOr, entries}
-import list.{sortBy, reverse, nub, lookup}
+import list.{sortBy, reverse, unique, lookup}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -1185,7 +1185,7 @@ keyCovered log key = match readQuery "" key
 export
 answersHold : ProjectIndex -> List Answer -> Bool
 answersHold ix recorded =
-  match nub (map ansDigestOf (filterList isOwnerAnswer recorded))
+  match unique (map ansDigestOf (filterList isOwnerAnswer recorded))
     [] => allList (answerHolds ix "") recorded
     [root] => allList (answerHolds ix root) recorded
     _ => False

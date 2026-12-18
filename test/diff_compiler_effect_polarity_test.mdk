@@ -14,7 +14,7 @@ import test.{
 }
 import fs.{fixtureFiles}
 import path.{dirname, basename}
-import list.{nub, sort}
+import list.{unique, sort}
 
 corpus : Unit -> <IO> String
 corpus () = underRoot "test/effect_polarity_fixtures"
@@ -86,7 +86,7 @@ test "effect polarity: every fixture matches its spec verdict" =
     Ok paths =>
       let root = corpus ()
       let names =
-        nub
+        unique
           (sort
             (map
               (p => basename (dirname p))

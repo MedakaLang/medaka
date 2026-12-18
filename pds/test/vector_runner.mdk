@@ -40,7 +40,7 @@
 
 import test.vector_ledger.{filesForConsumer, validatePaths}
 import io.{getEnvOr}
-import list.{get, head, last, nub, reverse, somes, zipWith}
+import list.{get, head, last, unique, reverse, somes, zipWith}
 import path.{stem}
 import string.{
   contains,
@@ -1060,7 +1060,7 @@ mutationSelfTestFindings : MutationTest ->
   String ->
   <Exec, FileRead, FileWrite, IO> List String
 mutationSelfTestFindings t tree =
-  match pristineOf (nub (map (m => m.file) t.mutations))
+  match pristineOf (unique (map (m => m.file) t.mutations))
     Err e => ["\{t.gate}: \{e}"]
     Ok pristine => match spawn runSeconds [] "cp" [
       "-R",

@@ -336,7 +336,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, render}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, zipWith, somes}
+import list.{take, drop, unique, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -5789,7 +5789,7 @@ parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
 -- order: a repeated engine would run, and be counted, twice.
 parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
-  let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
+  let names = split "," spec |> map trimAscii |> filterList (/= "") |> unique
   match names
     [] => Err "--engines requires at least one of: eval, native, wasm, vm"
     _ => parseEngineNames names
@@ -6516,7 +6516,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "unique" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -7189,7 +7189,7 @@ summaryLineFor lead line
 (DTypeSig true "parseTestQuiet" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Report"))))
 (DFunDef false "parseTestQuiet" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--quiet"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--quiet and --json do not combine; --json already prints no per-test lines")))) (arm (PTuple (PCon "True") (PCon "False")) () (EApp (EVar "Ok") (EVar "OmitPlainPasses"))) (arm (PTuple (PCon "False") PWild) () (EApp (EVar "Ok") (EVar "EveryRow")))))
 (DTypeSig false "parseEngineList" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
-(DFunDef false "parseEngineList" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec")) (EApp (EVar "map") (EVar "trimAscii"))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EVar "nub"))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EApp (EVar "Err") (ELit (LString "--engines requires at least one of: eval, native, wasm, vm")))) (arm PWild () (EApp (EVar "parseEngineNames") (EVar "names")))))))
+(DFunDef false "parseEngineList" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec")) (EApp (EVar "map") (EVar "trimAscii"))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EVar "unique"))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EApp (EVar "Err") (ELit (LString "--engines requires at least one of: eval, native, wasm, vm")))) (arm PWild () (EApp (EVar "parseEngineNames") (EVar "names")))))))
 (DTypeSig false "parseEngineNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "parseEngineNames" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "parseEngineNames" ((PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EVar "engineOfName") (EVar "n")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown engine `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` (known: eval, native, wasm, vm)"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "e") (EVar "$sec$s")))) (EApp (EVar "parseEngineNames") (EVar "rest"))))))
@@ -7371,7 +7371,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false) (mem "words" false) (mem "indexOf" false))))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "nub" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "unique" false) (mem "indexed" false) (mem "zipWith" false) (mem "somes" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -8044,7 +8044,7 @@ summaryLineFor lead line
 (DTypeSig true "parseTestQuiet" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Report"))))
 (DFunDef false "parseTestQuiet" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--quiet"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--quiet and --json do not combine; --json already prints no per-test lines")))) (arm (PTuple (PCon "True") (PCon "False")) () (EApp (EVar "Ok") (EVar "OmitPlainPasses"))) (arm (PTuple (PCon "False") PWild) () (EApp (EVar "Ok") (EVar "EveryRow")))))
 (DTypeSig false "parseEngineList" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
-(DFunDef false "parseEngineList" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec")) (EApp (EMethodRef "map") (EVar "trimAscii"))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EVar "nub"))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EApp (EVar "Err") (ELit (LString "--engines requires at least one of: eval, native, wasm, vm")))) (arm PWild () (EApp (EVar "parseEngineNames") (EVar "names")))))))
+(DFunDef false "parseEngineList" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec")) (EApp (EMethodRef "map") (EVar "trimAscii"))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EVar "unique"))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EApp (EVar "Err") (ELit (LString "--engines requires at least one of: eval, native, wasm, vm")))) (arm PWild () (EApp (EVar "parseEngineNames") (EVar "names")))))))
 (DTypeSig false "parseEngineNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "parseEngineNames" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "parseEngineNames" ((PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EVar "engineOfName") (EVar "n")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown engine `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` (known: eval, native, wasm, vm)"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "e") (EVar "$sec$s")))) (EApp (EVar "parseEngineNames") (EVar "rest"))))))

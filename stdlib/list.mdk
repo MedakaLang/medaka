@@ -1195,32 +1195,69 @@ sortOn key xs =
   let decorated = map (x => (key x, x)) xs
   map snd (sortBy ((k1, _) (k2, _) => compare k1 k2) decorated)
 
+{- | The list with duplicate elements removed.
+
+   The first occurrence of each element is kept, in its original position.
+   It costs `O(n log n)`. An element type without `Ord` takes `uniqueBy (==)`.
+
+   > unique [3, 1, 3, 2, 1]
+   [3, 1, 2] -}
+export
+unique : Ord a => List a -> List a
+unique xs = uniqueOn identity xs
+
+-- > unique ([] : List Int)
+-- []
+-- > unique ["b", "a", "b"]
+-- ["b", "a"]
+
+{- | The list with one element kept for each `key`: the first that has it.
+
+   The kept elements stay in their original order. It costs `O(n log n)`, and
+   `key` is computed once per element.
+
+   > uniqueOn (word => stringLength word) ["a", "bb", "c", "dd", "eee"]
+   ["a", "bb", "eee"] -}
+export
+uniqueOn : Ord k => (a -> <e> k) -> List a -> <e> List a
+uniqueOn key xs =
+  let keyed = mapWithIndex (i x => (key x, (i, x))) xs
+  let firsts = firstOfEachKey (sortBy ((k1, _) (k2, _) => compare k1 k2) keyed)
+  if length firsts == length xs then
+    xs
+  else
+    map
+      (entry => snd (snd entry))
+      (sortBy ((_, (i, _)) (_, (j, _)) => compare i j) firsts)
+
+-- The first entry of each run of equal keys. [sorted] is in key order, and
+-- entries of one key are in their original order, since `sortBy` is stable.
+firstOfEachKey : Ord k => List (k, v) -> List (k, v)
+firstOfEachKey [] = []
+firstOfEachKey (first :: rest) =
+  first :: firstOfEachKey (dropWhile (entry => sameKey first entry) rest)
+
+sameKey : Ord k => (k, v) -> (k, v) -> Bool
+sameKey (k1, _) (k2, _) = match compare k1 k2
+  Eq => True
+  _ => False
+
 {- | The list with duplicates removed, where `same` decides which elements
    are duplicates.
 
-   The first occurrence is kept. Costs `O(n^2)`.
+   The first occurrence is kept. It costs `O(n^2)`; `unique` and `uniqueOn`
+   cost `O(n log n)` when the elements, or a key of them, have an order.
 
-   > nubBy (x y => x == y) [1, 2, 1, 3, 2]
+   > uniqueBy (x y => x % 3 == y % 3) [1, 4, 2, 5, 3]
    [1, 2, 3] -}
 export
-nubBy : (a -> a -> <e> Bool) -> List a -> <e> List a
-nubBy same xs = go xs []
+uniqueBy : (a -> a -> <e> Bool) -> List a -> <e> List a
+uniqueBy same xs = go xs []
   where
     go [] _ = []
     go (x :: rest) seen
       | any (s => same x s) seen = go rest seen
       | otherwise = x :: go rest (x :: seen)
-
-{- | The list with duplicate elements removed.
-
-   The first occurrence is kept. Costs `O(n^2)`; for large lists, build a
-   `set.Set` or `hash_set.HashSet` instead.
-
-   > nub [1, 2, 1, 3, 2, 1]
-   [1, 2, 3] -}
-export
-nub : Eq a => List a -> List a
-nub xs = nubBy (==) xs
 
 {- | The list without the first element that `same` matches against `x`.
 
@@ -1554,7 +1591,8 @@ prop "oks/errs agree with partitionResults" (xs : List Int) =
   let (es, os) = partitionResults rs
   eq es (errs rs) && eq os (oks rs)
 
-prop "nub removes all duplicates" (xs : List Int) = eq (nub (nub xs)) (nub xs)
+prop "unique removes all duplicates" (xs : List Int) =
+  eq (unique (unique xs)) (unique xs)
 
 prop "concat of group recovers the list" (xs : List Int) =
   eq (flat (group xs)) xs

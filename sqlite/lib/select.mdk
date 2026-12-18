@@ -35,7 +35,7 @@ import lib.sqlite.{
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
-import list.{reverse, take, drop, sortBy, nub}
+import list.{reverse, take, drop, sortBy, uniqueBy}
 import string.{
   asciiLowerCode, join, fromChars, fromUtf8, replaceAll, toInt, toFloat
 }
@@ -2006,7 +2006,7 @@ applyCmp op o = match (op, o)
 -- in what they do after that — which is exactly the `Eq a` split:
 --
 --   * `query`         : slice (offset/limit) → decode.       No constraint.
---   * `queryDistinct` : decode → nub → slice.                Needs `Eq a`.
+--   * `queryDistinct` : decode → uniqueBy → slice.              Needs `Eq a`.
 --
 -- DISTINCT dedups on DECODED values, so it cannot live in `runPipeline` (which
 -- is still in cell-land) without dragging `Eq a` onto plain `query`.  Keeping
@@ -2024,13 +2024,13 @@ query db sel rt = do
 -- | Execute a `Select` with DISTINCT semantics: identical to `query` through
 --   ORDER BY, but dedups on the DECODED, PROJECTED rows and applies LIMIT/OFFSET
 --   AFTER the dedup (SQL: DISTINCT collapses the result set, LIMIT slices what's
---   left).  `nub` is stable, so the ORDER BY ordering survives the dedup.
+--   left).  `uniqueBy` keeps first occurrences, so the ORDER BY ordering survives the dedup.
 export
 queryDistinct : Eq a => Db -> Select -> RowType a -> Result String (List a)
 queryDistinct db sel rt = do
   rows <- runPipeline db sel
   decoded <- decodeCells rt rows []
-  Ok (dropTakeList (selOffset sel) (selLimit sel) (nub decoded))
+  Ok (dropTakeList (selOffset sel) (selLimit sel) (uniqueBy (==) decoded))
 
 -- ---------------------------------------------------------------------------
 -- The compound (set-operation) executor
@@ -2688,7 +2688,7 @@ containsKey k (x :: xs) = if cellListEq k x then True else containsKey k xs
 -- dedup (via the derived `Eq SqlExpr`) is why `count(*)` in BOTH the select list
 -- and `ORDER BY count(*) DESC` is computed once and shares one output cell.
 collectAggs : List SqlExpr -> List SqlExpr
-collectAggs es = nub (concatAggs es)
+collectAggs es = uniqueBy (==) (concatAggs es)
 
 concatAggs : List SqlExpr -> List SqlExpr
 concatAggs [] = []
@@ -3093,7 +3093,7 @@ joinEffName : Join -> String
 joinEffName j = optOr (joinAlias j) (joinTable j)
 
 -- Drop `offset` elements then keep at most `limit`, over the DECODED list —
--- the DISTINCT path's slicer, which must run after `nub`.
+-- the DISTINCT path's slicer, which must run after `uniqueBy`.
 dropTakeList : Option Int -> Option Int -> List a -> List a
 dropTakeList of_ lm xs =
   let afterOffset = match of_

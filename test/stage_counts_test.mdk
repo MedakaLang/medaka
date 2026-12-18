@@ -32,7 +32,7 @@
    claim that they are the minimum. The lint probe builds a cold stdlib index
    and indexes its isolated project; its counts move with the stdlib module set. -}
 import json.{Json(..), jArray, jObject, render}
-import list.{filterMap, nub, sort}
+import list.{filterMap, unique, sort}
 import string.{
   byteLength, contains, lines, replaceFirst, split, startsWith, toInt, trim, unlines,
   words
@@ -92,7 +92,7 @@ sumByKey : List (String, String) -> List (String, String)
 sumByKey pairs =
   map
     (k => (k, debug (sum (filterMap (p => countFor k p) pairs))))
-    (sort (nub (map fst pairs)))
+    (sort (unique (map fst pairs)))
 
 countFor : String -> (String, String) -> Option Int
 countFor k (k2, n) = if k == k2 then toInt n else None

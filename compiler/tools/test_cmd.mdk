@@ -332,7 +332,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, render}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed, zipWith, somes}
+import list.{take, drop, unique, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -5785,7 +5785,7 @@ parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
 -- order: a repeated engine would run, and be counted, twice.
 parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
-  let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
+  let names = split "," spec |> map trimAscii |> filterList (/= "") |> unique
   match names
     [] => Err "--engines requires at least one of: eval, native, wasm, vm"
     _ => parseEngineNames names

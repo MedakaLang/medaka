@@ -24,7 +24,7 @@ import args.{
   flagValues, unknownFlagMessage
 }
 import io.{runCommandOk}
-import list.{zip, nub}
+import list.{zip, unique}
 import map.{entries}
 import string as S
 import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
@@ -604,7 +604,7 @@ failureLines : List LoadedModule ->
   List String
 failureLines mods runs m =
   let own =
-    nub
+    unique
       (flatMap
         (run =>
           flatMap
@@ -640,7 +640,7 @@ writtenModules paths targets = do
       (mid => match lookupAssoc mid byId
         Some m => writeModule keys mods runs m
         None => False)
-      (nub asked))
+      (unique asked))
 
 -- `writtenModules` for the verb: it exits 1 unless every module was written.
 writeModules : List String -> List String -> <IO> Unit

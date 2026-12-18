@@ -891,8 +891,9 @@ Operations on `List a`.
 - [`isSorted`](list.md#issorted): `Ord a => List a -> Bool`
 - [`Down`](list.md#down): `data Down a`
 - [`sortOn`](list.md#sorton): `Ord b => (a -> <e> b) -> List a -> <e> List a`
-- [`nubBy`](list.md#nubby): `(a -> a -> <e> Bool) -> List a -> <e> List a`
-- [`nub`](list.md#nub): `Eq a => List a -> List a`
+- [`unique`](list.md#unique): `Ord a => List a -> List a`
+- [`uniqueOn`](list.md#uniqueon): `Ord k => (a -> <e> k) -> List a -> <e> List a`
+- [`uniqueBy`](list.md#uniqueby): `(a -> a -> <e> Bool) -> List a -> <e> List a`
 - [`deleteBy`](list.md#deleteby): `(a -> a -> <e> Bool) -> a -> List a -> <e> List a`
 - [`delete`](list.md#delete): `Eq a => a -> List a -> List a`
 - [`groupBy`](list.md#groupby): `(a -> a -> <e> Bool) -> List a -> <e> List (List a)`

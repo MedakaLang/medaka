@@ -159,7 +159,7 @@ import json.{
   parse,
   render,
 }
-import list.{drop, nub, reverse, somes, sort, take}
+import list.{drop, unique, reverse, somes, sort, take}
 import path.{basename}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
@@ -2931,7 +2931,7 @@ test "a buffer that imports nothing keeps the notes the project path published" 
             "every publication holds the note",
             expectEqual
               [1]
-              (nub (countsOn objs "file://\{realDir dir}/alpha/medaka.toml")),
+              (unique (countsOn objs "file://\{realDir dir}/alpha/medaka.toml")),
           ),
         ])
 
@@ -3106,7 +3106,7 @@ test "a dependency reached through a directory link is published at its real pat
               "the real path and the open buffer",
               expectEqual
                 (sort [depUri, uri])
-                (sort (nub (map uriOf (publishes objs)))),
+                (sort (unique (map uriOf (publishes objs)))),
             ),
             ("the dependency's fault", expectEqual [1] (countsOn objs depUri)),
           ])
@@ -3952,7 +3952,7 @@ isName l = l /= "" && not (startsWith "#" l)
 -- | The goldens the rows above read, each once. Three rows share the B.10.3
 -- session dump, so the list is deduplicated before it is compared.
 ownGoldens : List String
-ownGoldens = sort (nub (somes (map oracleName probes)))
+ownGoldens = sort (unique (somes (map oracleName probes)))
 
 oracleName : Probe -> Option String
 oracleName p = match p.oracle
@@ -5738,7 +5738,7 @@ test "the readers of a change are analysed after the changed document, the most 
               ("process", expectEqual [] (errors ++ changeErrors)),
               (
                 "the URIs of the change, in the order of their first publication",
-                expectEqual [util, a, b] (nub (map uriOf last)),
+                expectEqual [util, a, b] (unique (map uriOf last)),
               ),
             ])
 

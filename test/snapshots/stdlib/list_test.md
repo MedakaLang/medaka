@@ -1,13 +1,13 @@
 # META
-source_lines=324
+source_lines=347
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `zipExact`
--- and `zipWithExact` in `stdlib/list.mdk`.
+-- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `unique`,
+-- `uniqueBy`, `uniqueOn`, `zipExact` and `zipWithExact` in `stdlib/list.mdk`.
 
 import list.{
-  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unsnoc, unzip,
-  zip, zipExact, zipWithExact
+  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unique,
+  uniqueBy, uniqueOn, unsnoc, unzip, zip, zipExact, zipWithExact
 }
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
@@ -305,6 +305,29 @@ test "20000 random Ints sort into order and keep their count" =
   let sorted = sortBy compare (randomInts 20000 1 1000000)
   expectAll [expectEqual 20000 (length sorted), expectTrue (isSorted sorted)]
 
+-- # Removing duplicates
+
+prop "unique agrees with uniqueBy under == on lists with many ties" (xs : List Int) =
+  let tied = map (x => x % 5) xs
+  unique tied == uniqueBy (==) tied
+
+prop "unique agrees with uniqueBy under == on arbitrary Int lists" (xs : List Int) =
+  unique xs == uniqueBy (==) xs
+
+prop "uniqueOn keeps the first element of each key, in its place" (xs : List Int) =
+  uniqueOn (x => x % 3) xs == uniqueBy (a b => a % 3 == b % 3) xs
+
+test "unique of a list without duplicates is that list" =
+  expectEqual [3, 1, 2] (unique [3, 1, 2])
+
+test "uniqueOn computes its key once per element" =
+  let calls : Ref Int = Ref 0
+  let key x =
+    calls := !calls + 1
+    x % 2
+  let kept = uniqueOn key [1, 2, 3, 4]
+  expectAll [expectEqual [1, 2] kept, expectEqual 4 !calls]
+
 -- # Exact zips
 
 prop "zipExact of equal lengths undoes unzip" (pairs : List (Int, Bool)) =
@@ -328,7 +351,7 @@ test "zipWithExact calls nothing when the lengths differ" =
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "Down reverses every comparison operator" (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2)))) (EBinOp ">=" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2))))) (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1))))) (EBinOp "<=" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1)))))))
 (DTest false "Down of equal values is neither less nor greater" (EApp (EVar "expectFalse") (EBinOp "||" (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))) (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))))))
@@ -396,12 +419,17 @@ test "zipWithExact calls nothing when the lengths differ" =
 (DTest false "a comparator that always answers Lt returns a permutation of the input" (EApp (EVar "expectEach") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EApp (EVar "randomInts") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 5)))) (ELit (LInt 50)))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "length ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))) (EApp (EApp (EVar "expectPermutation") (EVar "xs")) (EApp (EApp (EVar "sortBy") (ELam (PWild PWild) (EVar "Lt"))) (EVar "xs")))))))) (EVar "sortLengths"))))
 (DTest false "a comparator that alternates Lt and Gt returns a permutation of the input" (EApp (EVar "expectEach") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EApp (EVar "randomInts") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 5)))) (ELit (LInt 50)))) (DoLet false false (PVar "flips") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "cmp") (ELam (PWild) (ELam (PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flips")) (EBinOp "+" (EUnOp "!" (EVar "flips")) (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "isEven") (EUnOp "!" (EVar "flips"))) (EVar "Lt") (EVar "Gt"))))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "length ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))) (EApp (EApp (EVar "expectPermutation") (EVar "xs")) (EApp (EApp (EVar "sortBy") (EVar "cmp")) (EVar "xs")))))))) (EVar "sortLengths"))))
 (DTest false "20000 random Ints sort into order and keep their count" (EBlock (DoLet false false (PVar "sorted") (EApp (EApp (EVar "sortBy") (EVar "compare")) (EApp (EApp (EApp (EVar "randomInts") (ELit (LInt 20000))) (ELit (LInt 1))) (ELit (LInt 1000000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 20000))) (EApp (EVar "length") (EVar "sorted"))) (EApp (EVar "expectTrue") (EApp (EVar "isSorted") (EVar "sorted"))))))))
+(DProp false "unique agrees with uniqueBy under == on lists with many ties" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "tied") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 5))))) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "unique") (EVar "tied")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "tied"))))))
+(DProp false "unique agrees with uniqueBy under == on arbitrary Int lists" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "unique") (EVar "xs")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs"))))
+(DProp false "uniqueOn keeps the first element of each key, in its place" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "uniqueOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 3))))) (EVar "xs")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EBinOp "%" (EVar "a") (ELit (LInt 3))) (EBinOp "%" (EVar "b") (ELit (LInt 3)))))) (EVar "xs"))))
+(DTest false "unique of a list without duplicates is that list" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "unique") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))))
+(DTest false "uniqueOn computes its key once per element" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 2))))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "uniqueOn") (EVar "key")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EVar "kept")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EUnOp "!" (EVar "calls"))))))))
 (DProp false "zipExact of equal lengths undoes unzip" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Bool"))))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (EApp (EVar "unzip") (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EVar "ys")) (EApp (EVar "Some") (EVar "pairs"))))))
 (DProp false "zipExact refuses lists of different lengths" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyCon "Int"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "None")) (EBinOp "==" (EApp (EApp (EVar "zipExact") (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "xs")) (EVar "None"))))
 (DTest false "zipWithExact calls nothing when the lengths differ" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "add") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "refused") (EApp (EApp (EApp (EVar "zipWithExact") (EVar "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoLet false false (PVar "combined") (EApp (EApp (EApp (EVar "zipWithExact") (EVar "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 11)) (ELit (LInt 22))))) (EVar "combined")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "Down reverses every comparison operator" (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2)))) (EBinOp ">=" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2))))) (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1))))) (EBinOp "<=" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1)))))))
 (DTest false "Down of equal values is neither less nor greater" (EApp (EVar "expectFalse") (EBinOp "||" (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))) (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))))))
@@ -469,6 +497,11 @@ test "zipWithExact calls nothing when the lengths differ" =
 (DTest false "a comparator that always answers Lt returns a permutation of the input" (EApp (EVar "expectEach") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EApp (EVar "randomInts") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 5)))) (ELit (LInt 50)))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "length ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))) (EApp (EApp (EVar "expectPermutation") (EVar "xs")) (EApp (EApp (EVar "sortBy") (ELam (PWild PWild) (EVar "Lt"))) (EVar "xs")))))))) (EVar "sortLengths"))))
 (DTest false "a comparator that alternates Lt and Gt returns a permutation of the input" (EApp (EVar "expectEach") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EApp (EVar "randomInts") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 5)))) (ELit (LInt 50)))) (DoLet false false (PVar "flips") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "cmp") (ELam (PWild) (ELam (PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flips")) (EBinOp "+" (EUnOp "!" (EVar "flips")) (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "isEven") (EUnOp "!" (EVar "flips"))) (EVar "Lt") (EVar "Gt"))))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "length ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))) (EApp (EApp (EVar "expectPermutation") (EVar "xs")) (EApp (EApp (EVar "sortBy") (EVar "cmp")) (EVar "xs")))))))) (EVar "sortLengths"))))
 (DTest false "20000 random Ints sort into order and keep their count" (EBlock (DoLet false false (PVar "sorted") (EApp (EApp (EVar "sortBy") (EMethodRef "compare")) (EApp (EApp (EApp (EVar "randomInts") (ELit (LInt 20000))) (ELit (LInt 1))) (ELit (LInt 1000000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 20000))) (EApp (EMethodRef "length") (EVar "sorted"))) (EApp (EVar "expectTrue") (EApp (EVar "isSorted") (EVar "sorted"))))))))
+(DProp false "unique agrees with uniqueBy under == on lists with many ties" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "tied") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 5))))) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "unique") (EVar "tied")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "tied"))))))
+(DProp false "unique agrees with uniqueBy under == on arbitrary Int lists" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "unique") (EVar "xs")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs"))))
+(DProp false "uniqueOn keeps the first element of each key, in its place" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "uniqueOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 3))))) (EVar "xs")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EBinOp "%" (EVar "a") (ELit (LInt 3))) (EBinOp "%" (EVar "b") (ELit (LInt 3)))))) (EVar "xs"))))
+(DTest false "unique of a list without duplicates is that list" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "unique") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))))
+(DTest false "uniqueOn computes its key once per element" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 2))))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "uniqueOn") (EVar "key")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EVar "kept")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EUnOp "!" (EVar "calls"))))))))
 (DProp false "zipExact of equal lengths undoes unzip" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Bool"))))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (EApp (EVar "unzip") (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EVar "ys")) (EApp (EVar "Some") (EVar "pairs"))))))
 (DProp false "zipExact refuses lists of different lengths" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyCon "Int"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "None")) (EBinOp "==" (EApp (EApp (EVar "zipExact") (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "xs")) (EVar "None"))))
 (DTest false "zipWithExact calls nothing when the lengths differ" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "add") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "refused") (EApp (EApp (EApp (EVar "zipWithExact") (EMethodRef "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoLet false false (PVar "combined") (EApp (EApp (EApp (EVar "zipWithExact") (EMethodRef "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 11)) (ELit (LInt 22))))) (EVar "combined")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))))))))

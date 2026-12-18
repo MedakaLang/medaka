@@ -12,7 +12,7 @@ import frontend.ast_walk.{
   declBodies,
 }
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, nubBy}
+import list.{findMap, get, uniqueBy}
 import string.{contains}
 import tools.lint_calls.{lastSegment}
 import tools.lint_core.{
@@ -267,7 +267,7 @@ formApplies types Polymorphic i = match types i
 
 -- One finding per span.
 dedupe : List Finding -> List Finding
-dedupe = nubBy sameSpan
+dedupe = uniqueBy sameSpan
 
 sameSpan : Finding -> Finding -> Bool
 sameSpan (Finding { loc = a, ... }) (Finding { loc = b, ... }) = a == b
