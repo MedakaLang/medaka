@@ -12,7 +12,7 @@
 --   medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 --   MEDAKA_TEST_CLANG_OPT=-O2 medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectLessThan}
 import i32 as I
 import u64 as U
 
@@ -566,3 +566,31 @@ wideAppend a b c d e f g h i j = [a, b, c, d, e] ++ [f, g, h, i, j]
 
 test "native tailcc wide final C call restores the caller stack" =
   expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (wideAppend 1 2 3 4 5 6 7 8 9 10)
+
+-- A self tail call whose loop carries `Float` parameters and returns an `Int`
+-- goes through the float worker, which takes the floats as doubles (#5070):
+-- the call is still a jump, and no iteration boxes a float.
+countFloatSteps : Float -> Float -> Int -> Int -> Int
+countFloatSteps x step n acc =
+  if n == 0 then
+    acc
+  else if x < 0.0 then
+    acc
+  else
+    countFloatSteps (x + step) (step * 1.0) (n - 1) (acc + 1)
+
+test "self tail call with Float parameters and an Int result" =
+  expectEqual depth (countFloatSteps 0.0 1.0 depth 0)
+
+extern allocBytes : Unit -> <IO> Float
+
+floatLoopAllocation : Int -> <IO> Float
+floatLoopAllocation n =
+  let before = allocBytes ()
+  let steps = countFloatSteps 0.0 1.0 n 0
+  let bytes = allocBytes () - before
+  if steps == n then bytes else panic "the float loop lost steps"
+
+-- Two 16-byte boxes per iteration would be 32 MB over a million iterations.
+test "a Float loop with an Int result allocates no float boxes" =
+  expectLessThan 65536.0 (floatLoopAllocation 1000000)
