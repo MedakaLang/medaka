@@ -12436,9 +12436,11 @@ implParamEnvTyped n [] i =
 -- iteration) + a WRAPPER `@mdk_<name>(i64 …)` (the original ABI) that unboxes float
 -- params, calls the worker, boxes the result. External callers + eta/dispatch see
 -- the unchanged wrapper. Scope: single-clause, all-PVar, non-dict, ≥1 Float param,
--- Float return, body is CIf/value only (every leaf is a full-arity tail self-call
--- OR a self-free value). A `match`-bodied fn (CDecision) falls back to normal
--- codegen (safe; the CDecision-double extension is future work).
+-- body is CIf/value only (every leaf is a full-arity tail self-call OR a self-free
+-- value). A `match`-bodied fn (CDecision) falls back to normal codegen (safe; the
+-- CDecision-double extension is future work). The result is a double when the
+-- function returns `Float` and the ordinary i64 word otherwise, which the
+-- wrapper returns as it is (#5070: Mandelbrot's `escape` returns an `Int`).
 floatPositions : List LTy -> Int -> List Int
 floatPositions [] _ = []
 floatPositions (LTFloat :: rest) i = i :: floatPositions rest (i + 1)
@@ -12507,7 +12509,8 @@ floatWorkerEligible e name pats ptys body =
   allPVar pats
     && leadingDictParams pats == 0
     && hasFloatPty ptys
-    && isFloatRet
+    && (isFloatRet
+      || isNone (dispGroupOf !e.gDispGroups name) && not (isTrmcFn e.trmc name))
     && contains name (freeVars [] body)
     && floatWorkerOk name arity body
     -- Re-entering the boxed wrapper would leave one result conversion on
@@ -12633,9 +12636,10 @@ emitFnBodyD : Emit ->
   String ->
   List Int ->
   Int ->
+  Bool ->
   CExpr ->
   Unit
-emitFnBodyD e env self worker fp arity other0 = go other0
+emitFnBodyD e env self worker fp arity floatRet other0 = go other0
   where
     go (CIf c t f) =
       let (cv, _) = emitExpr e env c
@@ -12652,12 +12656,33 @@ emitFnBodyD e env self worker fp arity other0 = go other0
       go f
     go (CDecision scrut arms tree) = match decisionToIf scrut arms
       Some cif => go cif
-      None =>
-        let d = emitFloatD e env (CDecision scrut arms tree)
-        emit e ("  ret double " ++ d)
-    go (CBlock stmts) = emitFnBodyDBlock e env self worker fp arity stmts
+      None => emitWorkerRet e env floatRet (CDecision scrut arms tree)
+    go (CBlock stmts) =
+      emitFnBodyDBlock e env self worker fp arity floatRet stmts
     go other =
-      emitTailLeafD e env self worker fp arity other (flattenApp other [])
+      emitTailLeafD
+        e
+        env
+        self
+        worker
+        fp
+        arity
+        floatRet
+        other
+        (flattenApp other [])
+
+-- Return a self-free value from a float worker: a double when the function
+-- returns `Float`, else its ordinary word.
+emitWorkerRet : Emit -> OrdMap (String, LTy) -> Bool -> CExpr -> Unit
+emitWorkerRet e env True ex = emit e ("  ret double " ++ emitFloatD e env ex)
+emitWorkerRet e env False ex =
+  let (v, _) = emitExpr e env ex
+  emit e ("  ret i64 " ++ v)
+
+-- The LLVM type a float worker returns.
+workerRetTy : Bool -> String
+workerRetTy True = "double"
+workerRetTy False = "i64"
 
 -- emit a worker-mode let-block: bind each leading CSLet (float RHS → unboxed double
 -- LTFloatU, same as emitBlock; else normal), then emit the final CSExpr in tail
@@ -12668,11 +12693,13 @@ emitFnBodyDBlock : Emit ->
   String ->
   List Int ->
   Int ->
+  Bool ->
   List CStmt ->
   Unit
-emitFnBodyDBlock e env0 self worker fp arity xs0 = go env0 xs0
+emitFnBodyDBlock e env0 self worker fp arity floatRet xs0 = go env0 xs0
   where
-    go env ((CSExpr ex) :: []) = emitFnBodyD e env self worker fp arity ex
+    go env ((CSExpr ex) :: []) =
+      emitFnBodyD e env self worker fp arity floatRet ex
     go env ((CSLet _ (PVar x _ _) rhs) :: rest) =
       if computesAsDouble env rhs then
         let d = emitFloatD e env rhs
@@ -12691,19 +12718,20 @@ emitTailLeafD : Emit ->
   String ->
   List Int ->
   Int ->
+  Bool ->
   CExpr ->
   (CExpr, List CExpr) ->
   Unit
-emitTailLeafD e env self worker fp arity _ (CVar f0 _, args)
+emitTailLeafD e env self worker fp arity floatRet _ (CVar f0 _, args)
   | f0 == self && lengthS args == arity =
     let ops = emitWorkerArgs e env fp 0 args
     let r = freshReg e
-    let call = directCallWith e MustTailCall (Generated worker) "double" ops
+    let rty = workerRetTy floatRet
+    let call = directCallWith e MustTailCall (Generated worker) rty ops
     emit e "  \{r} = \{call}"
-    emit e ("  ret double " ++ r)
-emitTailLeafD e env _ _ _ _ other _ =
-  let d = emitFloatD e env other
-  emit e ("  ret double " ++ d)
+    emit e "  ret \{rty} \{r}"
+emitTailLeafD e env _ _ _ _ floatRet other _ =
+  emitWorkerRet e env floatRet other
 
 -- the wrapper's call args: `double <unbox %argN>` at float positions, `i64 %argN` else.
 wrapperCallArgs : Emit -> List Int -> Int -> List Pat -> List (String, String)
@@ -12719,8 +12747,14 @@ wrapperCallArgs e fp i0 pats = go i0 pats
 -- emit ONLY the double-ABI `$fw` variant of a float fn (no wrapper) — used both by
 -- emitFloatWorkerFn (self-recursive: wrapper added separately) and for non-recursive
 -- float fns emitted alongside their original i64-ABI definition.
-emitFloatFwOnly : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
-emitFloatFwOnly e name pats ptys body =
+emitFloatFwOnly : Emit ->
+  String ->
+  List Pat ->
+  List LTy ->
+  Bool ->
+  CExpr ->
+  Unit
+emitFloatFwOnly e name pats ptys floatRet body =
   let fp = floatPositions ptys 0
   let arity = lengthS pats
   let worker = LN.llvmName (LN.LFloatWorker name)
@@ -12730,9 +12764,13 @@ emitFloatFwOnly e name pats ptys body =
     e
     TopLevelDefine
     worker
-    (FuncProto TailCC "double" (paramDeclsD pats fp 0) (fnAttrs e name))
+    (FuncProto
+      TailCC
+      (workerRetTy floatRet)
+      (paramDeclsD pats fp 0)
+      (fnAttrs e name))
   emit e "entry:"
-  emitFnBodyD e wenv name worker fp arity body
+  emitFnBodyD e wenv name worker fp arity floatRet body
   closeDefine e
   emit e ""
 
@@ -12740,8 +12778,11 @@ emitFloatWorkerFn : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
 emitFloatWorkerFn e name pats ptys body =
   let fp = floatPositions ptys 0
   let worker = LN.llvmName (LN.LFloatWorker name)
-  -- worker ($fw): float params as doubles, body emitted double-returning
-  emitFloatFwOnly e name pats ptys body
+  let floatRet = match sigLookup e name
+    Some (FnSig _ LTFloat) => True
+    _ => False
+  -- worker ($fw): float params as doubles; a float result returned as a double
+  emitFloatFwOnly e name pats ptys floatRet body
   -- wrapper: original i64 ABI; unbox float params, call worker, box the result
   let _ = beginDefine e
   defineHeader
@@ -12752,9 +12793,15 @@ emitFloatWorkerFn e name pats ptys body =
   emit e "entry:"
   let callArgs = wrapperCallArgs e fp 0 pats
   let r = freshReg e
-  let call = directCallWith e NoTailCall (Generated worker) "double" callArgs
+  let call =
+    directCallWith
+      e
+      NoTailCall
+      (Generated worker)
+      (workerRetTy floatRet)
+      callArgs
   emit e "  \{r} = \{call}"
-  let b = boxFloat e r
+  let b = if floatRet then boxFloat e r else r
   emit e ("  ret i64 " ++ b)
   closeDefine e
   emit e ""
@@ -13109,7 +13156,7 @@ emitFnClauseStd : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
 emitFnClauseStd e name pats ptys body =
   emitFnClauseW e name pats ptys body
   if floatFwEligible e name pats ptys body then
-    emitFloatFwOnly e name pats ptys body
+    emitFloatFwOnly e name pats ptys True body
 
 emitFnClauseW : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
 emitFnClauseW e name pats ptys body =

@@ -1,5 +1,5 @@
 # META
-source_lines=156
+source_lines=157
 stages=DESUGAR,MARK
 # SOURCE
 import list.{reverse}
@@ -31,7 +31,8 @@ public export data CorePass c = CorePass {
 -- inliner takes every small function (`core_opt_inline`, P6).  [jitted] says a
 -- JIT compiles the emitted code with call feedback, as V8 compiles WasmGC: it
 -- inlines a call through a known function itself, so the static-argument pass
--- makes no copies, which would cost the module size and compile time.
+-- makes no copies, which would cost the module size and compile time, and the
+-- inliner runs one round, not two.
 public export data PassConfig = PassConfig {
   lint : Bool,
   dumpAfter : List String,
