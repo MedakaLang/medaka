@@ -3,32 +3,49 @@
 # diff_compiler_reach_fail_open.sh — a broken project-reach selector must run
 # EVERYTHING, never silently skip.
 #
-# S-queue-scoping (#2179) taught `ci.yml`'s `detect` job to narrow a
-# `merge_group` queue entry's library-project gates to the projects its diff
-# actually reaches (`id: reach`, step "Derive the project reach for this queue
-# entry"). Narrowing is only safe to trust if every way that derivation can go
-# wrong answers `full` — the most expensive possible answer, never a silent
-# skip. This gate proves that by FAULT INJECTION against the shipped step
-# body, extracted verbatim out of ci.yml (never retyped), so what runs here is
-# the actual script, not a paraphrase of it.
+# `ci.yml`'s `detect` job scopes the library-project gates of a `pull_request`
+# or `merge_group` run to the projects its diff reaches (`id: reach`, step
+# "Derive the project reach for this diff", #2179). A diff with no path inside
+# a library project answers `none` by design: a compiler change runs no
+# library project's gates, and the daily schedule run of main does. Scoping is
+# only safe to trust if every way the derivation can go WRONG answers `full` —
+# the most expensive possible answer, never a silent skip. This gate proves
+# that by FAULT INJECTION against the shipped step body, extracted verbatim out
+# of ci.yml (never retyped), so what runs here is the actual script, not a
+# paraphrase of it.
 #
-# Three fail-open triggers, named in the step's own banner comment
+# Three designed answers, checked first so the faults below are measured
+# against a step that does narrow:
+#
+#   PROJECT DIFF         a diff inside one project answers that project (and
+#                         its dependents), on both scoped events.
+#   COMPILER DIFF        a diff with no path inside a library project answers
+#                         `none`.
+#   MIXED DIFF           a compiler path beside a project path answers the
+#                         project: the compiler path neither widens to `full`
+#                         nor narrows to `none`.
+#
+# Five fail-open triggers, named in the step's own banner comment
 # (`.github/workflows/ci.yml`, just above `id: reach`):
 #
+#   UNSCOPED EVENT       the event is neither pull_request nor merge_group.
+#   SCOPING PATH         the diff touches a path that decides the scoping
+#                         (`.github/**`, test/gates.toml, test/preflight.sh).
 #   DERIVATION FAILURE   `test/preflight.sh` exits nonzero.
-#   UNMAPPED PATH        the changed-file set includes a path preflight (or
-#                         the step's own rule-1 "outside every project" guard)
-#                         has no opinion about.
+#   UNMAPPED PATH        a path inside a library project that preflight has no
+#                         opinion about. Not constructible from a real diff:
+#                         preflight's generic arm claims every `<project>/*`
+#                         path. Its branch is the same shape as the
+#                         derivation-failure one and is left to that arm.
 #   EMPTY SELECTION      preflight succeeds, prints no FULL/UNMAPPED line, yet
 #                         the derived non-compiler project set is empty.
 #
 # ── WHY EMPTY SELECTION IS TESTED VIA A CRAFTED INTERMEDIATE FILE ────────────
 #
-# The first two arms are reached with a real `changed.txt` — a real broken
-# preflight, a real path outside every project. Empty selection cannot be
-# reached that way under the CURRENT registry: every manifest-bearing project
+# The other arms are reached with a real `changed.txt`. Empty selection cannot
+# be reached that way under the CURRENT registry: every manifest-bearing project
 # carries at least one gate whose registry `project` field is itself, so a
-# real diff entirely inside one project's directory always derives at least
+# real diff with a path inside one project's directory always derives at least
 # one non-"compiler" project. That is a registry fact (verified below), not a
 # defect in the step. Contract §7 pre-licenses exactly this situation: "if
 # 'empty selection' turns out unreachable as a distinct arm, an N-way build
@@ -38,24 +55,17 @@
 # shape "preflight succeeded, said nothing about FULL/UNMAPPED, but derived
 # zero library-project gates" — and shows the step still answers `full`.
 #
-# ── HONESTY NOTE: arms 1 and 3 have teeth; arm 2 cannot ─────────────────────
+# ── TEETH ────────────────────────────────────────────────────────────────────
 #
-# Arms 1 (derivation failure) and 3 (empty selection) each have a paired
-# "gut the fail-open branch, same fault, does the reason text vanish" check —
-# a check that cannot fail proves nothing. Arm 2 (unmapped path) does NOT,
-# and cannot: rule-1's "outside every project" loop and preflight's own
-# UNMAPPED derivation are the SAME set/prefix test over the SAME input (see
-# the file header), so they are provably redundant on every unmapped path —
-# gutting either one alone leaves the other still answering `full` for the
-# identical fault, which would make a single-branch teeth check pass for the
-# wrong reason. That redundancy is defense in depth, verified as such below
-# (arm 2's second check), not a gap this gate can close by asserting harder.
+# The scoping-path, derivation-failure and empty-selection arms each have a
+# paired "gut the fail-open branch, same fault, does the answer or the reason
+# text change" check — a check that cannot fail proves nothing.
 #
 # Usage:  sh test/diff_compiler_reach_fail_open.sh
 # Exit:   0 all arms behave (green baseline narrows; every fault answers
-#         `full`, with the derivation-failure fault-handling code path shown
-#         to matter — a mutated copy without it does NOT produce the same
-#         reason text); 1 a fault failed to fail open; 2 setup problem.
+#         `full`, with each gutted fail-open branch shown to matter — a
+#         mutated copy without it does NOT give the same answer); 1 a fault
+#         failed to fail open, or a designed answer is wrong; 2 setup problem.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,7 +84,7 @@ red() { printf 'FAIL: %s\n' "$1"; fail=1; }
 # ── extract the shipped step body verbatim ───────────────────────────────────
 cat > "$WORK/extract.py" <<'PYEOF'
 import sys
-STEP_NAME = "Derive the project reach for this queue entry"
+STEP_NAME = "Derive the project reach for this diff"
 def extract(ci_path, step_name):
     lines = open(ci_path).read().split("\n")
     i = 0
@@ -115,22 +125,83 @@ if [ ! -s "$WORK/reach_body.sh" ]; then
 fi
 
 run_reach() {
-  # $1 = body script; changed.txt contents (one path per line) come via stdin.
+  # $1 = body script; $2 = event (default merge_group); changed.txt contents
+  # (one path per line) come via stdin.
   _rt="$(mktemp -d "$WORK/rt.XXXXXX")"
   cat > "$_rt/changed.txt"
   : > "$_rt/out.txt"
-  ( EVENT=merge_group RUNNER_TEMP="$_rt" GITHUB_OUTPUT="$_rt/out.txt" sh "$1" ) > "$_rt/log.txt" 2>&1
+  ( EVENT="${2:-merge_group}" RUNNER_TEMP="$_rt" GITHUB_OUTPUT="$_rt/out.txt" sh "$1" ) > "$_rt/log.txt" 2>&1
   echo "$_rt"
 }
 
-# ── arm 0: green baseline — a real diff entirely inside one project ─────────
-rt0="$(printf 'parsec/main.mdk\n' | run_reach "$WORK/reach_body.sh")"
-out0="$(cat "$rt0/out.txt" 2>/dev/null || true)"
-case "$out0" in
-  *project_reach=full*) red "baseline: an ordinary parsec/-only diff produced project_reach=full (should narrow to 'parsec'): $out0" ;;
-  *project_reach=parsec*)   note "OK  baseline narrows: $out0" ;;
-  *)                    red "baseline: unexpected output: $out0 (log: $(cat "$rt0/log.txt")))" ;;
+# ── arm 0: the designed answers ─────────────────────────────────────────────
+# A real diff entirely inside one project, on both scoped events.
+for ev in merge_group pull_request; do
+  rt0="$(printf 'parsec/main.mdk\n' | run_reach "$WORK/reach_body.sh" "$ev")"
+  out0="$(cat "$rt0/out.txt" 2>/dev/null || true)"
+  case "$out0" in
+    *project_reach=full*) red "baseline ($ev): an ordinary parsec/-only diff produced project_reach=full (should narrow to 'parsec'): $out0" ;;
+    *project_reach=parsec*)   note "OK  baseline narrows on $ev: $out0" ;;
+    *)                    red "baseline ($ev): unexpected output: $out0 (log: $(cat "$rt0/log.txt")))" ;;
+  esac
+done
+
+# A diff with no path inside a library project reaches none of them. The
+# second path sits under no directory anything claims: the step leaves "is this
+# path known at all" to the compiler suite's own derivation (`gateset`).
+rt0c="$(printf 'compiler/frontend/lexer.mdk\nzzz_unmapped_probe_dir/nothing.mdk\n' | run_reach "$WORK/reach_body.sh")"
+out0c="$(cat "$rt0c/out.txt" 2>/dev/null || true)"
+case "$out0c" in
+  project_reach=none) note "OK  a compiler-side diff answers none" ;;
+  *) red "compiler-diff arm: expected exactly project_reach=none, got: $out0c (log: $(cat "$rt0c/log.txt"))" ;;
 esac
+
+# A compiler path beside a project path: the project, and only by that path.
+rt0m="$(printf 'compiler/frontend/lexer.mdk\ngzip/main.mdk\n' | run_reach "$WORK/reach_body.sh")"
+out0m="$(cat "$rt0m/out.txt" 2>/dev/null || true)"
+case "$out0m" in
+  project_reach=gzip) note "OK  a mixed diff answers the project its project path reaches: $out0m" ;;
+  *) red "mixed-diff arm: expected exactly project_reach=gzip, got: $out0m (log: $(cat "$rt0m/log.txt"))" ;;
+esac
+
+# ── arm U: unscoped event — schedule, workflow_dispatch and push run it all ──
+for ev in schedule workflow_dispatch push; do
+  rtu="$(printf 'compiler/frontend/lexer.mdk\n' | run_reach "$WORK/reach_body.sh" "$ev")"
+  outu="$(cat "$rtu/out.txt" 2>/dev/null || true)"
+  case "$outu" in
+    project_reach=full) note "OK  event $ev answers full" ;;
+    *) red "unscoped-event arm: expected project_reach=full on $ev, got: $outu (log: $(cat "$rtu/log.txt"))" ;;
+  esac
+done
+
+# ── arm S: scoping path — the scoping cannot scope itself out ───────────────
+reasonS="a path that decides the scoping"
+for sp in test/gates.toml test/preflight.sh .github/workflows/ci.yml .github/actions/setup-medaka/action.yml; do
+  rts="$(printf 'compiler/frontend/lexer.mdk\n%s\n' "$sp" | run_reach "$WORK/reach_body.sh")"
+  outs="$(cat "$rts/out.txt" 2>/dev/null || true)"
+  case "$outs" in
+    project_reach=full)
+      if grep -q "$reasonS" "$rts/log.txt"; then
+        note "OK  scoping path $sp answers full"
+      else
+        red "scoping-path arm: $sp answered full, but not via the scoping-path branch (reason text '$reasonS' absent): $(cat "$rts/log.txt")"
+      fi ;;
+    *) red "scoping-path arm: expected project_reach=full for $sp, got: $outs (log: $(cat "$rts/log.txt"))" ;;
+  esac
+done
+
+# teeth: the SAME fault with that branch deleted must stop answering full.
+grep -v '^\[ -z "\$scoping" \] || full ' "$WORK/reach_body.sh" > "$WORK/reach_body_noscoping.sh"
+if cmp -s "$WORK/reach_body.sh" "$WORK/reach_body_noscoping.sh"; then
+  red "could not gut the scoping-path fail-open branch for the teeth check — has the step body's shape changed?"
+else
+  rtsg="$(printf 'compiler/frontend/lexer.mdk\ntest/gates.toml\n' | run_reach "$WORK/reach_body_noscoping.sh")"
+  outsg="$(cat "$rtsg/out.txt" 2>/dev/null || true)"
+  case "$outsg" in
+    *project_reach=full*) red "teeth check failed: removing the scoping-path fail-open branch STILL answered full: $(cat "$rtsg/log.txt")" ;;
+    *) note "OK  teeth check: gutting the scoping-path branch changes the answer ($outsg)" ;;
+  esac
+fi
 
 # ── arm 1: derivation failure — test/preflight.sh exits nonzero ─────────────
 cat > "$WORK/broken_preflight.sh" <<'EOF'
@@ -187,39 +258,6 @@ else
   else
     note "OK  teeth check: gutting the derivation-failure branch removes its reason text (log: $(head -c 200 "$rt1g/log.txt" | tr '\n' ' '))"
   fi
-fi
-
-# ── arm 2: unmapped path — a changed path preflight has no opinion about ────
-# A path with no manifest-bearing ancestor is outside every library project;
-# the step's own rule-1 guard (identical set/prefix test to preflight's
-# UNMAPPED derivation, see the file header) answers full for it before
-# preflight is even invoked — same fail-open OUTCOME the contract names,
-# verified against the real code path rather than a synthetic one. Not under
-# demo/ or playground/ on purpose: those two go through a fixture-consumer
-# grep (`_gates_for_path`) that would treat this very script's own source
-# text as a false "consumer" if the probed path's name showed up in it
-# (verified the hard way — an earlier draft used `demo/some_file.mdk` and the
-# grep matched this script's own comments). A path outside every project and
-# outside demo/playground hits the bare `note_unmapped` catch-all directly,
-# with no text-matching involved.
-rt2="$(printf 'zzz_unmapped_probe_dir/nothing.mdk\n' | run_reach "$WORK/reach_body.sh")"
-out2="$(cat "$rt2/out.txt" 2>/dev/null || true)"
-case "$out2" in
-  *project_reach=full*) note "OK  unmapped-path arm answers full: $(cat "$rt2/log.txt")" ;;
-  *) red "unmapped-path arm: expected project_reach=full for a path with no project opinion, got: $out2 (log: $(cat "$rt2/log.txt"))" ;;
-esac
-
-# corroborate that this path is genuinely UNMAPPED as far as preflight itself
-# is concerned (not merely "outside" by some unrelated rule) — this IS this
-# arm's teeth: it shows the redundancy (see file header) is real, not
-# assumed. No branch-deletion teeth check follows, by construction (header).
-: > "$WORK/pf_changed.txt"
-printf 'zzz_unmapped_probe_dir/nothing.mdk\n' > "$WORK/pf_changed.txt"
-pf_out="$(PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/pf_changed.txt" sh test/preflight.sh 2>&1)"
-if printf '%s' "$pf_out" | grep -q '^  UNMAPPED '; then
-  note "OK  preflight itself independently reports UNMAPPED for the same path"
-else
-  red "preflight did not report UNMAPPED for zzz_unmapped_probe_dir/nothing.mdk — the unmapped-path scenario may no longer be constructed correctly: $pf_out"
 fi
 
 # ── arm 3: empty selection — preflight succeeds, no FULL/UNMAPPED, yet the
@@ -291,7 +329,7 @@ else
   mkdir -p "$rt3b"
   cp "$rt3/reach.txt" "$rt3b/reach.txt"
   : > "$rt3b/out.txt"
-  ( RUNNER_TEMP="$rt3b" GITHUB_OUTPUT="$rt3b/out.txt" sh "$WORK/reach_body_tail.sh" ) > "$rt3b/log.txt" 2>&1
+  ( EVENT=merge_group RUNNER_TEMP="$rt3b" GITHUB_OUTPUT="$rt3b/out.txt" sh "$WORK/reach_body_tail.sh" ) > "$rt3b/log.txt" 2>&1
   out3b="$(cat "$rt3b/out.txt" 2>/dev/null || true)"
   case "$out3b" in
     *project_reach=full*) note "OK  empty-selection differential (real code, crafted reach.txt): $out3b" ;;
@@ -319,8 +357,11 @@ PYEOF
   mkdir -p "$rt3c"
   cp "$rt3/reach.txt" "$rt3c/reach.txt"
   : > "$rt3c/out.txt"
-  ( RUNNER_TEMP="$rt3c" GITHUB_OUTPUT="$rt3c/out.txt" sh "$WORK/reach_body_tail_gutted.sh" ) > "$rt3c/log.txt" 2>&1
-  reason3="zero library-project gates"
+  ( EVENT=merge_group RUNNER_TEMP="$rt3c" GITHUB_OUTPUT="$rt3c/out.txt" sh "$WORK/reach_body_tail_gutted.sh" ) > "$rt3c/log.txt" 2>&1
+  reason3="ZERO library-project gates"
+  if ! grep -q "$reason3" "$rt3b/log.txt"; then
+    red "empty-selection differential answered full, but not via the empty-selection branch (reason text '$reason3' absent): $(cat "$rt3b/log.txt")"
+  fi
   if grep -q "$reason3" "$rt3c/log.txt"; then
     red "teeth check failed: removing the empty-selection fail-open branch STILL produced its reason text: $(cat "$rt3c/log.txt")"
   else
@@ -329,7 +370,7 @@ PYEOF
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "diff_compiler_reach_fail_open: PASS — green baseline narrows, all fault arms answer full"
+  echo "diff_compiler_reach_fail_open: PASS — the designed answers hold, all fault arms answer full"
   exit 0
 else
   echo "diff_compiler_reach_fail_open: FAIL — see FAIL lines above"

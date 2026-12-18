@@ -780,3 +780,31 @@ so the ruleset was not edited. `test/diff_compiler_ci_guard_failsafe.sh` checks 
 (`AGGREGATORS`), because a plain `needs:` would skip `inlang` when a shard fails, and a skipped
 required context counts as passing. It also holds the step-guard floor on `inlang-shard`, where
 the guarded steps now live.
+
+## Library-project gates leave the compiler's pull requests and queue entries (2026-12-17)
+
+Val's decision, taken as the first step of moving the library projects to their own
+repositories. Until this date `detect`'s `reach` step answered `full` for any changed path
+outside every project directory, so every compiler queue entry, and every compiler pull
+request with whole-suite blast radius, ran all of gzip's, parsec's, pds's, sqlite's and
+sqlite3's gates.
+
+Measured on `main` at `ab930c7d3`, from `test/gate_cost_baseline.json` and the last 400
+first-parent merges (2026-10-11 to 2026-12-17):
+
+- library-project gates are 1,515 of 7,546 measured merge-tier gate-seconds (pds 1,186,
+  sqlite 141, sqlite3 141, gzip 43, parsec 4). At `JOBS=2` that is about 13 job-minutes of
+  a full run of about 178 (run 50166494573).
+- 310 of the 400 merges touched no library project and paid for all of them; 45 touched a
+  project and the compiler side together; 6 touched projects only.
+
+What replaced it: a compiler-side path reaches no library project, and the daily `schedule`
+run of `main` (already an unnarrowed full run) gained a `daily-main` job that files
+`known-red: daily full run of main` when any job of that run is red. Before this the
+scheduled run had no alarm at all.
+
+What the scoped runs no longer see until the daily run is every way a path outside a
+project can break that project's gates. The known ones: a `stdlib/crypto/sha256.mdk`,
+`hmac.mdk`, `u32.mdk` or `u64.mdk` edit against the checksums
+`pds/test/constant_time_signing.sh` pins; and a change to `test/wasm/run.js`, which pds's
+wasm-engine gates run their modules through.
