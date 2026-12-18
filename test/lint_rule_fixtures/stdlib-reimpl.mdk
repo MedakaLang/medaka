@@ -145,13 +145,13 @@ countOf s = stringLength s
 
 -- A grapheme-named wrapper remains a candidate for grapheme's exports.
 import grapheme as G
-graphemeCount : String -> Int
+graphemeLength : String -> Int
 -- expect-next-line rule-stdlib-reimpl
-graphemeCount s = stringLength s
+graphemeLength s = stringLength s
 
-countGraphemes : String -> Int
+lengthGraphemes : String -> Int
 -- expect-next-line rule-stdlib-reimpl
-countGraphemes s = stringLength s
+lengthGraphemes s = stringLength s
 
 splitGraphemes : String -> List String
 -- expect-next-line rule-stdlib-reimpl
