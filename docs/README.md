@@ -202,6 +202,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`file.md`](stdlib/file.md) | file | — |
 | [`file_mode.md`](stdlib/file_mode.md) | file_mode | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
+| [`fs_host.md`](stdlib/fs_host.md) | fs_host | — |
 | [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
 | [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
