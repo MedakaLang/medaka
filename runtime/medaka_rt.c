@@ -6538,6 +6538,11 @@ static void mdk_install_fault_handler(void) {
   ss.ss_size = sizeof(mdk_sigaltstack);
   ss.ss_flags = 0;
   if (sigaltstack(&ss, NULL) != 0) return;  /* best-effort; skip if unavailable */
+  /* The handler allocates nothing and never returns to Medaka code, so the alt
+   * stack holds no pointer the collector needs; left a static root, its 256 KiB
+   * would be scanned on every collection. */
+  GC_exclude_static_roots(mdk_sigaltstack,
+                          mdk_sigaltstack + sizeof(mdk_sigaltstack));
 
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
