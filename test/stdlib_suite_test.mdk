@@ -229,6 +229,7 @@ suites = [
   ("fs_test", (112, NativeCapability)),
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
+  ("fs_typed_test", (15, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (32, EvalAndNative)),
@@ -323,6 +324,7 @@ zeroAssertionModules = [
   ("crypto/sha1", Eval),
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
+  ("fs_host", NativeCapability),
   ("grapheme_data", Eval),
   ("net_async", Eval),
   ("process_async", NativeCapability),
@@ -659,6 +661,9 @@ test "stdlib/fs_times_test.mdk executed >= 28 assertions" =
 test "stdlib/fs_tree_test.mdk executed >= 16 assertions" =
   floorExpectation "fs_tree_test"
 
+test "stdlib/fs_typed_test.mdk executed >= 15 assertions" =
+  floorExpectation "fs_typed_test"
+
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
 
@@ -857,6 +862,8 @@ test "stdlib/crypto/sha256.mdk runs 0 assertions" =
 test "stdlib/crypto/sha256_fast.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256_fast"
 
+test "stdlib/fs_host.mdk runs 0 assertions" = zeroExpectation "fs_host"
+
 test "stdlib/grapheme_data.mdk runs 0 assertions" =
   zeroExpectation "grapheme_data"
 
@@ -998,7 +1005,8 @@ floorCallOpen : String
 floorCallOpen = "floorExpectation \""
 
 ownSourceLines : Unit -> <IO> Result String (List String)
-ownSourceLines () = mapErr display (readLines (underRoot "test/stdlib_suite_test.mdk"))
+ownSourceLines () =
+  mapErr display (readLines (underRoot "test/stdlib_suite_test.mdk"))
 
 uncheckedRows : Unit -> <IO> Result String (List String)
 uncheckedRows () =

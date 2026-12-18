@@ -515,8 +515,25 @@ Owner-only file permissions and private file writes.
 
 ## [`fs`](fs.md)
 
-Filesystem helpers built on the host file primitives.
+Files and directories: reading, writing, listing, walking and removing them.
 
+- [`readFile`](fs.md#readfile): `(path : String) -> <FileRead path> Result IoError String`
+- [`readFileBytes`](fs.md#readfilebytes): `(path : String) -> <FileRead path> Result IoError Bytes`
+- [`writeFile`](fs.md#writefile): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
+- [`writeFileBytes`](fs.md#writefilebytes): `(path : String) -> Bytes -> <FileWrite path> Result IoError Unit`
+- [`appendFile`](fs.md#appendfile): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
+- [`listDir`](fs.md#listdir): `(path : String) -> <FileRead path> Result IoError (List String)`
+- [`makeDir`](fs.md#makedir): `(path : String) -> <FileWrite path> Result IoError Unit`
+- [`removeFile`](fs.md#removefile): `(path : String) -> <FileWrite path> Result IoError Unit`
+- [`removeDir`](fs.md#removedir): `(path : String) -> <FileWrite path> Result IoError Unit`
+- [`rename`](fs.md#rename): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result IoError Unit`
+- [`canonicalizePath`](fs.md#canonicalizepath): `(path : String) -> <FileRead path> Result IoError String`
+- [`readLink`](fs.md#readlink): `(path : String) -> <FileRead path> Result IoError String`
+- [`createSymlink`](fs.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result IoError Unit`
+- [`fileMode`](fs.md#filemode): `(path : String) -> <FileRead path> Result IoError Int`
+- [`setFileMode`](fs.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result IoError Unit`
+- [`setModifiedTime`](fs.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result IoError Unit`
+- [`fsync`](fs.md#fsync): `(path : String) -> <FileWrite path> Result IoError Unit`
 - [`FileStat`](fs.md#filestat): `data FileStat`
 - [`stat`](fs.md#stat): `(path : String) -> <FileRead path> Result IoError FileStat`
 - [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result IoError Bool`
@@ -546,6 +563,28 @@ Filesystem helpers built on the host file primitives.
 - [`fixtureFilesIn`](fs.md#fixturefilesin): `String -> <FileRead> Result String (List String)`
 - [`fixtureDirs`](fs.md#fixturedirs): `String -> <FileRead> Result String (List String)`
 - [`expectUnitCount`](fs.md#expectunitcount): `Int -> List a -> Result String Unit`
+
+## [`fs_host`](fs_host.md)
+
+The file primitives under a second name, for `fs` to call.
+
+- [`readFileRaw`](fs_host.md#readfileraw): `(path : String) -> <FileRead path> Result String String`
+- [`readFileBytesRaw`](fs_host.md#readfilebytesraw): `(path : String) -> <FileRead path> Result String (Array Int)`
+- [`writeFileRaw`](fs_host.md#writefileraw): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`writeFileBytesRaw`](fs_host.md#writefilebytesraw): `(path : String) -> Array Int -> <FileWrite path> Result String Unit`
+- [`appendFileRaw`](fs_host.md#appendfileraw): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`listDirRaw`](fs_host.md#listdirraw): `(path : String) -> <FileRead path> Result String (List String)`
+- [`makeDirRaw`](fs_host.md#makedirraw): `(path : String) -> <FileWrite path> Result String Unit`
+- [`removeFileRaw`](fs_host.md#removefileraw): `(path : String) -> <FileWrite path> Result String Unit`
+- [`removeDirRaw`](fs_host.md#removedirraw): `(path : String) -> <FileWrite path> Result String Unit`
+- [`renameRaw`](fs_host.md#renameraw): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit`
+- [`canonicalizePathRaw`](fs_host.md#canonicalizepathraw): `(path : String) -> <FileRead path> Result String String`
+- [`readLinkRaw`](fs_host.md#readlinkraw): `(path : String) -> <FileRead path> Result String String`
+- [`createSymlinkRaw`](fs_host.md#createsymlinkraw): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`fileModeRaw`](fs_host.md#filemoderaw): `(path : String) -> <FileRead path> Result String Int`
+- [`setFileModeRaw`](fs_host.md#setfilemoderaw): `(path : String) -> Int -> <FileWrite path> Result String Unit`
+- [`setModifiedTimeRaw`](fs_host.md#setmodifiedtimeraw): `(path : String) -> Float -> <FileWrite path> Result String Unit`
+- [`fsyncRaw`](fs_host.md#fsyncraw): `(path : String) -> <FileWrite path> Result String Unit`
 
 ## [`grapheme`](grapheme.md)
 

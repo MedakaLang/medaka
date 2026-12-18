@@ -187,6 +187,7 @@ roster = [
     "file_content_test",
     Refused 0 (externs ["fileOpenReadRaw", "fileReadRaw", "fileCloseReadRaw"]),
   ),
+  ("fs_host", NoAssertions),
   ("fs_links_test", Runs 14),
   (
     "fs_test",
@@ -201,6 +202,7 @@ roster = [
     ],
   ),
   ("fs_tree_test", Runs 16),
+  ("fs_typed_test", Runs 15),
   ("grapheme", Runs 5),
   ("grapheme_data", NoAssertions),
   ("grapheme_test", Runs 8),

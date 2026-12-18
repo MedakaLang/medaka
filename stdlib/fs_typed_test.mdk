@@ -1,0 +1,329 @@
+-- Tests for the file primitives as `fs` types their errors: `Fs.readFile`,
+-- `Fs.writeFile`, `Fs.listDir` and the rest.
+--
+-- Nothing here starts a process, so the file runs under `medaka test` on the VM, on the
+-- tree evaluator and natively.
+
+import bytes as B
+import fs as Fs
+import fs.{errCode}
+import io_error.{IoError, Kind(..), toHostText}
+import list.{sort}
+import path.{join}
+import string.{endsWith, startsWith}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test_process.{withScratchDir}
+
+-- The kind of an `fs` function's error, `None` for a success.
+failureKind : Result IoError a -> Option Kind
+failureKind (Ok _) = None
+failureKind (Err e) = Some e.kind
+
+-- The subject of an `fs` function's error, `None` for a success.
+failureSubject : Result IoError a -> Option String
+failureSubject (Ok _) = None
+failureSubject (Err e) = e.subject
+
+-- The code of an `fs` function's error, `"Ok"` for a success.
+typedCode : Result IoError a -> String
+typedCode (Ok _) = "Ok"
+typedCode (Err e) = e.code
+
+-- The token a primitive's `Err` opens with, `"Ok"` for a success.
+hostCode : Result String a -> String
+hostCode (Ok _) = "Ok"
+hostCode (Err e) = errCode e
+
+-- The expectation a run of setup and reads arrived at, or its first failure.
+settled : Result IoError Expectation -> Expectation
+settled (Ok e) = e
+settled (Err e) =
+  fail "an operation that should succeed failed: \{toHostText e}"
+
+test "writeFile then readFile gives the text back, and appendFile adds to it" = withScratchDir
+  (dir =>
+    let path = join dir "a.txt"
+    let run = do
+      () <- Fs.writeFile path "one\n"
+      first <- Fs.readFile path
+      () <- Fs.appendFile path "two\n"
+      second <- Fs.readFile path
+      () <- Fs.writeFile path "three\n"
+      third <- Fs.readFile path
+      Ok
+        (expectAll [
+          expectEqual "one\n" first,
+          expectEqual "one\ntwo\n" second,
+          expectEqual "three\n" third,
+        ])
+    settled run)
+
+test "appendFile makes a file that is not there" = withScratchDir (dir =>
+  let path = join dir "new.txt"
+  let run = do
+    () <- Fs.appendFile path "x"
+    text <- Fs.readFile path
+    Ok (expectEqual "x" text)
+  settled run)
+
+test "a failed read names its kind, its code and the path" = withScratchDir
+  (dir =>
+    let missing = join dir "missing.txt"
+    expectAll [
+      expectEqual (Some NotFound) (failureKind (Fs.readFile missing)),
+      expectEqual "ENOENT" (typedCode (Fs.readFile missing)),
+      expectEqual (Some missing) (failureSubject (Fs.readFile missing)),
+      expectEqual (Some IsADirectory) (failureKind (Fs.readFile dir)),
+      expectEqual (Some NotFound) (failureKind (Fs.readFileBytes missing)),
+      expectEqual (Some missing) (failureSubject (Fs.readFileBytes missing)),
+    ])
+
+test "readFile refuses a file that is not UTF-8 and readFileBytes reads it" = withScratchDir
+  (dir =>
+    let path = join dir "not-utf8.bin"
+    let content = B.fromArrayAssumeByteDomain [|0x61, 0xc0, 0xae|]
+    let run = do
+      () <- Fs.writeFileBytes path content
+      back <- Fs.readFileBytes path
+      Ok
+        (expectAll [
+          expectEqual [|0x61, 0xc0, 0xae|] (B.toArray back),
+          expectEqual (Some InvalidData) (failureKind (Fs.readFile path)),
+          expectEqual (Some path) (failureSubject (Fs.readFile path)),
+        ])
+    settled run)
+
+test "writeFile does not make the directory of its file" = withScratchDir
+  (dir =>
+    let path = join (join dir "no-such-dir") "a.txt"
+    expectAll [
+      expectEqual (Some NotFound) (failureKind (Fs.writeFile path "x")),
+      expectEqual (Some path) (failureSubject (Fs.writeFile path "x")),
+      expectEqual
+        (Some NotFound)
+        (failureKind
+          (Fs.writeFileBytes path (B.fromArrayAssumeByteDomain [||]))),
+      expectEqual (Some NotFound) (failureKind (Fs.appendFile path "x")),
+    ])
+
+test "listDir gives the bare names of a directory's entries" = withScratchDir
+  (dir =>
+    let file = join dir "b.txt"
+    let run = do
+      () <- Fs.writeFile file "x"
+      () <- Fs.makeDir (join dir "a")
+      names <- Fs.listDir dir
+      Ok
+        (expectAll [
+          expectEqual ["a", "b.txt"] (sort names),
+          expectEqual (Some NotADirectory) (failureKind (Fs.listDir file)),
+          expectEqual (Some file) (failureSubject (Fs.listDir file)),
+          expectEqual
+            (Some NotFound)
+            (failureKind (Fs.listDir (join dir "missing"))),
+        ])
+    settled run)
+
+test "makeDir makes one directory and refuses one that is there" = withScratchDir
+  (dir =>
+    let made = join dir "d"
+    let deep = join (join dir "x") "y"
+    let run = do
+      () <- Fs.makeDir made
+      isDir <- Fs.isDir made
+      Ok
+        (expectAll [
+          expectTrue isDir,
+          expectEqual (Some AlreadyExists) (failureKind (Fs.makeDir made)),
+          expectEqual (Some made) (failureSubject (Fs.makeDir made)),
+          expectEqual (Some NotFound) (failureKind (Fs.makeDir deep)),
+        ])
+    settled run)
+
+test "removeFile and removeDir delete an entry of their own kind" = withScratchDir
+  (dir =>
+    let file = join dir "f.txt"
+    let sub = join dir "d"
+    let inner = join sub "g.txt"
+    let run = do
+      () <- Fs.writeFile file "x"
+      () <- Fs.makeDir sub
+      () <- Fs.writeFile inner "x"
+      let full = failureKind (Fs.removeDir sub)
+      let fileAsDir = failureKind (Fs.removeDir file)
+      () <- Fs.removeFile inner
+      () <- Fs.removeDir sub
+      () <- Fs.removeFile file
+      names <- Fs.listDir dir
+      Ok
+        (expectAll [
+          expectEqual (Some DirectoryNotEmpty) full,
+          expectEqual (Some NotADirectory) fileAsDir,
+          expectEqual [] names,
+          expectEqual (Some NotFound) (failureKind (Fs.removeFile file)),
+          expectEqual (Some file) (failureSubject (Fs.removeFile file)),
+          expectEqual (Some NotFound) (failureKind (Fs.removeDir sub)),
+        ])
+    settled run)
+
+test "rename moves a file, and a failure is about the source" = withScratchDir
+  (dir =>
+    let from = join dir "from.txt"
+    let to = join dir "to.txt"
+    let run = do
+      () <- Fs.writeFile from "moved"
+      () <- Fs.writeFile to "replaced"
+      () <- Fs.rename from to
+      text <- Fs.readFile to
+      Ok
+        (expectAll [
+          expectEqual "moved" text,
+          expectEqual (Some NotFound) (failureKind (Fs.readFile from)),
+          expectEqual (Some NotFound) (failureKind (Fs.rename from to)),
+          expectEqual (Some from) (failureSubject (Fs.rename from to)),
+        ])
+    settled run)
+
+test "canonicalizePath resolves a path that exists" = withScratchDir (dir =>
+  let file = join dir "f.txt"
+  let run = do
+    () <- Fs.writeFile file "x"
+    real <- Fs.canonicalizePath (join (join dir ".") "f.txt")
+    Ok
+      (expectAll [
+        expectTrue (startsWith "/" real),
+        expectTrue (endsWith "/f.txt" real),
+        expectEqual
+          (Some NotFound)
+          (failureKind (Fs.canonicalizePath (join dir "missing"))),
+        expectEqual
+          (Some (join dir "missing"))
+          (failureSubject (Fs.canonicalizePath (join dir "missing"))),
+      ])
+  settled run)
+
+test "createSymlink stores a target that readLink gives back" = withScratchDir
+  (dir =>
+    let link = join dir "link"
+    let file = join dir "f.txt"
+    let run = do
+      () <- Fs.writeFile file "x"
+      () <- Fs.createSymlink "no/such/target" link
+      target <- Fs.readLink link
+      Ok
+        (expectAll [
+          expectEqual "no/such/target" target,
+          expectEqual
+            (Some AlreadyExists)
+            (failureKind (Fs.createSymlink "other" link)),
+          expectEqual
+            (Some link)
+            (failureSubject (Fs.createSymlink "other" link)),
+          expectEqual (Some InvalidInput) (failureKind (Fs.readLink file)),
+          expectEqual (Some file) (failureSubject (Fs.readLink file)),
+          expectEqual
+            (Some NotFound)
+            (failureKind (Fs.readLink (join dir "missing"))),
+        ])
+    settled run)
+
+test "setFileMode sets the bits fileMode reads" = withScratchDir (dir =>
+  let file = join dir "f.txt"
+  let missing = join dir "missing"
+  let run = do
+    () <- Fs.writeFile file "x"
+    () <- Fs.setFileMode file 0o600
+    narrow <- Fs.fileMode file
+    () <- Fs.setFileMode file 0o644
+    wide <- Fs.fileMode file
+    Ok
+      (expectAll [
+        expectEqual 0o600 narrow,
+        expectEqual 0o644 wide,
+        expectEqual
+          (Some InvalidInput)
+          (failureKind (Fs.setFileMode file 4096)),
+        expectEqual (Some NotFound) (failureKind (Fs.fileMode missing)),
+        expectEqual (Some missing) (failureSubject (Fs.fileMode missing)),
+        expectEqual (Some NotFound) (failureKind (Fs.setFileMode missing 0o600)),
+      ])
+  settled run)
+
+test "setModifiedTime sets the time stat reads" = withScratchDir (dir =>
+  let file = join dir "f.txt"
+  let missing = join dir "missing"
+  let run = do
+    () <- Fs.writeFile file "x"
+    () <- Fs.setModifiedTime file 1700000000.0
+    st <- Fs.stat file
+    Ok
+      (expectAll [
+        expectEqual 1700000000.0 st.mtime,
+        expectEqual
+          (Some InvalidInput)
+          (failureKind (Fs.setModifiedTime file (0.0 - 1.0))),
+        expectEqual
+          (Some NotFound)
+          (failureKind (Fs.setModifiedTime missing 1700000000.0)),
+        expectEqual
+          (Some missing)
+          (failureSubject (Fs.setModifiedTime missing 1700000000.0)),
+      ])
+  settled run)
+
+test "fsync flushes a file and a directory" = withScratchDir (dir =>
+  let file = join dir "f.txt"
+  let missing = join dir "missing"
+  let run = do
+    () <- Fs.writeFile file "x"
+    () <- Fs.fsync file
+    () <- Fs.fsync dir
+    Ok
+      (expectAll [
+        expectEqual (Some NotFound) (failureKind (Fs.fsync missing)),
+        expectEqual (Some missing) (failureSubject (Fs.fsync missing)),
+      ])
+  settled run)
+
+-- The typed form reads the primitive's own text, so on a path that is not
+-- there each carries the code its primitive reports.
+test "a typed error carries the code of its primitive" = withScratchDir (dir =>
+  let missing = join dir "missing"
+  let inMissing = join missing "x"
+  expectAll [
+    expectEqual (hostCode (readFile missing)) (typedCode (Fs.readFile missing)),
+    expectEqual
+      (hostCode (readFileBytes missing))
+      (typedCode (Fs.readFileBytes missing)),
+    expectEqual
+      (hostCode (writeFile inMissing "x"))
+      (typedCode (Fs.writeFile inMissing "x")),
+    expectEqual
+      (hostCode (appendFile inMissing "x"))
+      (typedCode (Fs.appendFile inMissing "x")),
+    expectEqual (hostCode (listDir missing)) (typedCode (Fs.listDir missing)),
+    expectEqual
+      (hostCode (makeDir inMissing))
+      (typedCode (Fs.makeDir inMissing)),
+    expectEqual
+      (hostCode (removeFile missing))
+      (typedCode (Fs.removeFile missing)),
+    expectEqual
+      (hostCode (removeDir missing))
+      (typedCode (Fs.removeDir missing)),
+    expectEqual
+      (hostCode (rename missing inMissing))
+      (typedCode (Fs.rename missing inMissing)),
+    expectEqual
+      (hostCode (canonicalizePath missing))
+      (typedCode (Fs.canonicalizePath missing)),
+    expectEqual (hostCode (readLink missing)) (typedCode (Fs.readLink missing)),
+    expectEqual (hostCode (fileMode missing)) (typedCode (Fs.fileMode missing)),
+    expectEqual
+      (hostCode (setFileMode missing 0o600))
+      (typedCode (Fs.setFileMode missing 0o600)),
+    expectEqual
+      (hostCode (setModifiedTime missing 1.0))
+      (typedCode (Fs.setModifiedTime missing 1.0)),
+    expectEqual (hostCode (fsync missing)) (typedCode (Fs.fsync missing)),
+  ])
