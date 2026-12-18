@@ -157,8 +157,8 @@ array.
 ## `Map` and `Set`
 
 `Map k v` and `Set a` are immutable ordered trees, so their keys need `Ord`. Both
-have literal syntax. Both need the module and the type imported by name, since a bare
-`import map` binds nothing.
+have literal syntax. Both need the type imported by name, since a literal is written with
+the type's own name and a bare `import map` binds only the qualifier `Map.`.
 
 ```medaka
 import map.{Map, get}

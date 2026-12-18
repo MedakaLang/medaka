@@ -62,8 +62,12 @@ Doc-comment register: `stdlib/README.md` § "Writing documentation".
 
 Imports: `import map.{Map, get}` · `import map.*` · `import map as M` (then `M.get`, `M.Map`,
 `M.Tip`). `import m.{f} as A` is rejected.
-- ⚠️ **[P-IMPORT-BINDS]** Bare `import map` binds no names, but it brings `map`'s `impl`s into
-  dispatch scope.
+- ⚠️ **[P-IMPORT-BINDS]** Every import but `as` also binds the module's qualifier, its last
+  path segment in CamelCase (`hash_map` → `HashMap.`, `crypto.sha256` → `Sha256.`). Bare
+  `import map` binds only `Map.`, and brings `map`'s `impl`s into dispatch scope. `import a.b`
+  reads the module `a.b` when there is one, else the name `b` of `a`. Compiler source and the
+  stdlib it imports are compiled by the seed, so they cannot write a derived qualifier until
+  `compiler/seed/` is refreshed from a compiler that has it.
 - ⚠️ **[P-PUBLIC-EXPORT]** `import m.{X(..)}` needs `public export data X` in `m`. Plain
   `export data` exports the type abstractly ("exports no constructors … exported abstractly").
 

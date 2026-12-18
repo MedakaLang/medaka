@@ -43,6 +43,10 @@ import list.{
 -- expect-next-line rule-unused-import
 -- expect-at-line 51 rule-unused-import
 -- expect-at-line 52 rule-unused-import
+-- A line whose names are all unused keeps its module when the file writes the
+-- module's qualifier.
+-- expect-next-line rule-unused-import
+import hash_map
 
 -- > takeDoc 1 [1, 2]
 
@@ -73,3 +77,5 @@ interpUser = "a\{interpHole}b"
 test "uses the verb" = expectEqual 1 1
 
 useAll = (useA, useB, useC, useD, useE, useF, useG, useH, useI, useJ)
+
+qualifierUser = HashMap.size

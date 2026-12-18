@@ -22,7 +22,7 @@ declaresText : String -> List String -> String
 depSpelling : String -> (String, String) -> <IO> List (List String)
 dependencyDecls : List (String, String) -> <IO> List (String, String)
 deriveProject : String -> String -> <IO> DerivedProject
-directImports : List Decl -> List String
+directImports : List Decl -> List ImportSpelling
 dottedImportOf : String -> List Decl -> Option (List String)
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
@@ -60,6 +60,7 @@ importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
 importKeyChanged : ImportEdge -> Bool
 importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
+importSpelling : String -> UsePath -> ImportSpelling
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
 importerNotes : String -> <IO> ImportNotes
 importingPackageDir : PackageGraph -> String -> String -> <IO> String

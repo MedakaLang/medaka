@@ -36,9 +36,35 @@ import greet.*  -- every export
 main = println hello
 ```
 
-`import greet.hello` always means the name `hello` of the module `greet`. A
-module in a subdirectory has a dotted name, and the other shapes import it:
-`import net.http.{get}`, `import net.http.*` or `import net.http as H`.
+A module in a subdirectory has a dotted name, and every shape imports it:
+`import net.http`, `import net.http.{get}`, `import net.http.*` or
+`import net.http as H`. `import a.b` reads the module `a.b` when there is one, and
+otherwise takes the name `b` from the module `a`, as `import greet.hello` does above.
+Where both exist, `import a.{b}` takes the name.
+
+### The module's qualifier
+
+Every import also binds the module's own name, capitalized, as a qualifier. Whatever
+the import brings into scope, each export of the module can be written through it:
+
+```medaka-project
+-- file: greet.mdk
+export hello = "hello"
+export bye = "bye"
+-- file: main.mdk
+import greet.{hello}
+
+main = println (hello ++ " / " ++ Greet.bye)
+```
+
+```medaka-expect
+hello / bye
+```
+
+The qualifier is the last part of the module's name in CamelCase: `greet` is
+`Greet`, `hash_map` is `HashMap`, and `net.http` is `Http`. A bare `import greet`
+binds the qualifier and nothing else, which is the shape to use when every call
+should say where it comes from: `Map.size m`, `Json.parse text`.
 
 Day to day, use `import greet.hello` and `import greet.{hello, bye}`. A selective
 import documents what the file uses. `import greet.*` is convenient for a small
@@ -72,8 +98,9 @@ main = println (R.paint ++ "/" ++ bluePaint)
 red/blue
 ```
 
-An alias replaces the unqualified import: `import red as R` does not also bind a bare
-`paint`. A module alias has to be capitalized, since it is used as a qualifier. A
+An alias replaces the unqualified import and the module's own qualifier:
+`import red as R` binds neither a bare `paint` nor `Red.paint`. A module alias has to
+be capitalized, since it is used as a qualifier. A
 member alias renames one imported value, and only a value: a type or a constructor
 is imported under its own name or not at all.
 
@@ -112,18 +139,18 @@ A constructor is reachable this way only when its module exports it, with
 `public export data` (see Exporting below). An alias cannot be combined with a group
 or wildcard import, since those already bind their names unqualified.
 
-### A bare import binds nothing, but it is not a no-op
+### A bare import binds only the qualifier
 
 ```medaka-nocheck: fragment referring to the greet module above
 import greet
 ```
 
-This form binds no names. `hello` is not in scope afterwards, and `greet.hello` does
-not work either, because only aliases support the `Module.name` qualifier:
+After this, `Greet.hello` works and a bare `hello` does not. The qualifier is the
+capitalized name; the module's own lowercase name is not a value:
 
 ```
-./main.mdk:3:15: unbound variable `greet`: `greet` is an imported module, not a value; write
-`import greet.{name}` to bind a name of it, or `import greet as M` and `M.name`
+./main.mdk:3:15: unbound variable `greet`: `greet` is an imported module, not a value; a name of
+it is written `Greet.name`, or bound by `import greet.{name}`
 ```
 
 What any import does, including this one, is bring the module's `impl`s into scope

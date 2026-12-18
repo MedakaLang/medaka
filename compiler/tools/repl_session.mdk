@@ -3,6 +3,7 @@ import frontend.ast.{
   DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
 }
 import frontend.desugar.{desugarIn}
+import frontend.import_qualifier.{qualifierImport}
 import frontend.resolve.{
   ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
   resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
@@ -724,12 +725,20 @@ importing : ReplSession -> Decl -> ReplSession
 importing state (DUse _ path _) =
   let bare = DUse False (UseName (importedPath path)) noDeclLoc
   let opened = opening state bare
+  let spelled = DUse False path noDeclLoc
   match path
     UseGroup modulePath members =>
-      fold (bindingMember modulePath) opened members
-    UseName _ => opened
-    UseWild _ | UseAlias _ _ => opening opened (DUse False path noDeclLoc)
+      fold (bindingMember modulePath) (qualifying opened modulePath) members
+    UseName modulePath => qualifying opened modulePath
+    UseWild modulePath => qualifying (opening opened spelled) modulePath
+    UseAlias _ _ => opening opened spelled
 importing state _ = state
+
+-- [state] with the module at [path] under its own qualifier, which every
+-- import but `as` binds.  The session holds it as the alias import it stands
+-- for, so each later input reads it with the session's written aliases.
+qualifying : ReplSession -> List String -> ReplSession
+qualifying state path = opening state (qualifierImport path noDeclLoc)
 
 isImport : Decl -> Bool
 isImport (DUse _ _ _) = True

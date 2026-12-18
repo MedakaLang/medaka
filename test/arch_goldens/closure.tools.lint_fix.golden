@@ -15,6 +15,7 @@ frontend.decl_heads
 frontend.desugar
 frontend.desugar_cache
 frontend.exhaust
+frontend.import_qualifier
 frontend.lex_layout
 frontend.lex_literal
 frontend.lex_scan
