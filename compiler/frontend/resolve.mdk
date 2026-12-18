@@ -2123,6 +2123,7 @@ memberAliases : List (String, String)
 memberAliases = [
   ("put", "insert"),
   ("add", "insert"),
+  ("set", "insert"),
   ("lookup", "get"),
   ("find", "get"),
   ("findWithDefault", "getOr"),
@@ -2156,6 +2157,7 @@ memberAliases = [
   ("fromString", "parse"),
   ("decode", "parse"),
   ("dumps", "render"),
+  ("stringify", "render"),
   ("toString", "render"),
   ("encode", "render"),
   ("prettyPrint", "pretty"),
@@ -2182,6 +2184,8 @@ memberAliases = [
   ("isabs", "isAbsolute"),
   ("parent", "dirname"),
   ("name", "basename"),
+  ("replace", "replaceFirst"),
+  ("mustCompile", "compileOrPanic"),
 ]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
