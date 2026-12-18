@@ -1,0 +1,411 @@
+{- | `lib.hosting`: who is hosted, and each account's state.
+
+   The two admission invariants (no shared DID, no shared handle ignoring
+   case), each lookup path, the one rule that `hostingWithStore` replaces and
+   never admits, the order `hostingAccounts` reports, and the pages
+   `hostingAccountsAfter` reads. A `Store` has no
+   equality, so which one a lookup returned is told apart by the session
+   secret it carries. -}
+
+import test.{expectAll, expectEqual, expectTrue}
+import lib.hosting.{
+  Account,
+  AccountStatus(..),
+  Hosting,
+  accountDid,
+  accountHandle,
+  hostingAccounts,
+  hostingAccountsAfter,
+  HostingRefusal(..),
+  hostingAdmit,
+  hostingBlobBytes,
+  hostingByDid,
+  hostingByHandle,
+  hostingByIdentifier,
+  hostingEmpty,
+  hostingRefusalMessage,
+  hostingServerSecret,
+  hostingStatus,
+  hostingSize,
+  hostingWithServerSecret,
+  hostingWithStatus,
+  hostingWithStore,
+  makeAccount,
+}
+import json.{Json(..), jObject}
+import bytes.{encodeUtf8}
+import list.{get, last}
+import string.{repeat}
+import lib.blob.{blobCid}
+import lib.store.{
+  Store,
+  storeBlobBytes,
+  storeEmpty,
+  storePreferences,
+  storePutBlob,
+  storeWithPreferences,
+}
+import test.fixture_support.{fixtureAccountOf, testKey}
+
+alice : Account
+alice = fixtureAccountOf "did:plc:aliceaccount" "alice.example"
+
+bob : Account
+bob = fixtureAccountOf "did:plc:bobaccount" "bob.example"
+
+-- | A store with no preferences.
+plainStore : Store
+plainStore = storeEmpty
+
+-- | A store carrying one preference item, so it is told apart from
+-- `plainStore`.
+markedStore : Store
+markedStore =
+  storeWithPreferences [jObject [("$type", JString "app.bsky.test")]] storeEmpty
+
+hasMark : Store -> Bool
+hasMark store = not (isEmpty (storePreferences store))
+
+admitted : Result HostingRefusal Hosting -> Hosting
+admitted result =
+  resultOrPanic
+    "hosting_test: admission failed"
+    (mapErr hostingRefusalMessage result)
+
+refusal : Result HostingRefusal Hosting -> Result HostingRefusal Unit
+refusal (Err why) = Err why
+refusal (Ok _) = Ok ()
+
+both : Hosting
+both = admitted (hostingAdmit bob plainStore (hostingOne alice markedStore))
+
+hostingOne : Account -> Store -> Hosting
+hostingOne account store = admitted (hostingAdmit account store hostingEmpty)
+
+didOf : Option (Account, Store) -> String
+didOf (Some (account, _)) = accountDid account
+didOf None = "none"
+
+markedOf : Option (Account, Store) -> String
+markedOf (Some (_, store)) = if hasMark store then "marked" else "plain"
+markedOf None = "none"
+
+test "nobody is hosted to begin with" = expectAll [
+  expectEqual 0 (hostingSize hostingEmpty),
+  expectEqual 0 (length (hostingAccounts hostingEmpty)),
+]
+
+test "an admitted account is hosted and found by its DID" =
+  let hosting = hostingOne alice markedStore
+  expectAll [
+    expectEqual 1 (hostingSize hosting),
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByDid "did:plc:aliceaccount" hosting)),
+    expectEqual
+      "marked"
+      (markedOf (hostingByDid "did:plc:aliceaccount" hosting)),
+  ]
+
+test "a second account with the same DID is refused" =
+  let imposter = fixtureAccountOf "did:plc:aliceaccount" "other.example"
+  expectEqual
+    (Err (DidAlreadyHosted "did:plc:aliceaccount"))
+    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+
+test "a second account whose handle differs only in case is refused" =
+  let imposter = fixtureAccountOf "did:plc:another" "ALICE.example"
+  expectEqual
+    (Err (HandleAlreadyHosted "ALICE.example"))
+    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+
+test "a refusal reads as the operator-facing text" = expectAll [
+  expectEqual
+    "hosting: DID already hosted: did:plc:aliceaccount"
+    (hostingRefusalMessage (DidAlreadyHosted "did:plc:aliceaccount")),
+  expectEqual
+    "hosting: handle already hosted: ALICE.example"
+    (hostingRefusalMessage (HandleAlreadyHosted "ALICE.example")),
+]
+
+test "a DID is compared exactly, not ignoring case" =
+  expectEqual
+    "none"
+    (didOf (hostingByDid "DID:PLC:ALICEACCOUNT" (hostingOne alice markedStore)))
+
+test "a handle is found whatever its case" =
+  let hosting = hostingOne alice markedStore
+  expectAll [
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByHandle "alice.example" hosting)),
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByHandle "Alice.EXAMPLE" hosting)),
+  ]
+
+test "an identifier is a DID when it matches one, else a handle" = expectAll [
+  expectEqual
+    "did:plc:bobaccount"
+    (didOf (hostingByIdentifier "did:plc:bobaccount" both)),
+  expectEqual
+    "did:plc:bobaccount"
+    (didOf (hostingByIdentifier "BOB.example" both)),
+  expectEqual
+    "did:plc:aliceaccount"
+    (didOf (hostingByIdentifier "alice.example" both)),
+]
+
+test "an unknown DID, handle or identifier finds nobody" = expectAll [
+  expectEqual "none" (didOf (hostingByDid "did:plc:nobody" both)),
+  expectEqual "none" (didOf (hostingByHandle "nobody.example" both)),
+  expectEqual "none" (didOf (hostingByIdentifier "nobody.example" both)),
+  expectEqual "none" (didOf (hostingByIdentifier "did:plc:nobody" hostingEmpty)),
+]
+
+test "hostingWithStore replaces the store of a hosted account" =
+  let replaced = hostingWithStore alice plainStore both
+  expectAll [
+    expectEqual
+      "plain"
+      (markedOf (hostingByDid "did:plc:aliceaccount" replaced)),
+    expectEqual "plain" (markedOf (hostingByDid "did:plc:bobaccount" replaced)),
+    expectEqual 2 (hostingSize replaced),
+  ]
+
+test "hostingWithStore does not admit an account that is not hosted" =
+  let replaced = hostingWithStore bob markedStore (hostingOne alice plainStore)
+  expectAll [
+    expectEqual 1 (hostingSize replaced),
+    expectEqual "none" (didOf (hostingByDid "did:plc:bobaccount" replaced)),
+  ]
+
+test "hostingAccounts is ascending by DID whatever the admission order" =
+  let forward =
+    admitted (hostingAdmit bob plainStore (hostingOne alice plainStore))
+  let backward =
+    admitted (hostingAdmit alice plainStore (hostingOne bob plainStore))
+  expectAll [
+    expectEqual
+      ["did:plc:aliceaccount", "did:plc:bobaccount"]
+      (map accountDid (hostingAccounts forward)),
+    expectEqual
+      ["did:plc:aliceaccount", "did:plc:bobaccount"]
+      (map accountDid (hostingAccounts backward)),
+    expectEqual
+      ["alice.example", "bob.example"]
+      (map accountHandle (hostingAccounts backward)),
+  ]
+
+-- # Pages by DID
+
+carol : Account
+carol = fixtureAccountOf "did:plc:carolaccount" "carol.example"
+
+trio : Hosting
+trio = admitted (hostingAdmit carol plainStore both)
+
+pageDids : Option String -> Int -> Hosting -> List String
+pageDids cursor n hosting =
+  map accountDid (hostingAccountsAfter cursor n hosting)
+
+test "a page of one account starts at the smallest DID and a cursor moves past it" = expectAll
+  [
+    expectEqual ["did:plc:aliceaccount"] (pageDids None 1 trio),
+    expectEqual
+      ["did:plc:bobaccount"]
+      (pageDids (Some "did:plc:aliceaccount") 1 trio),
+    expectEqual
+      ["did:plc:carolaccount"]
+      (pageDids (Some "did:plc:bobaccount") 1 trio),
+  ]
+
+test "the cursor's own account is not on the page it opens" =
+  expectEqual
+    ["did:plc:bobaccount", "did:plc:carolaccount"]
+    (pageDids (Some "did:plc:aliceaccount") 5 trio)
+
+test "a limit at or above the count returns every account, and 0 returns none" = expectAll
+  [
+    expectEqual (map accountDid (hostingAccounts trio)) (pageDids None 3 trio),
+    expectEqual (map accountDid (hostingAccounts trio)) (pageDids None 99 trio),
+    expectEqual [] (pageDids None 0 trio),
+    expectEqual [] (pageDids (Some "did:plc:aliceaccount") 0 trio),
+  ]
+
+test "a cursor at the last DID or past it leaves nothing" = expectAll [
+  expectEqual [] (pageDids (Some "did:plc:carolaccount") 5 trio),
+  expectEqual [] (pageDids (Some "did:plc:zzzz") 5 trio),
+]
+
+test "a cursor naming no hosted DID is a position in the order" = expectAll [
+  expectEqual
+    ["did:plc:bobaccount", "did:plc:carolaccount"]
+    (pageDids (Some "did:plc:aliceaccount0") 5 trio),
+  expectEqual ["did:plc:aliceaccount"] (pageDids (Some "did:plc:") 1 trio),
+  expectEqual
+    ["did:plc:carolaccount"]
+    (pageDids (Some "did:plc:bobaccountz") 1 trio),
+]
+
+test "paging an empty Hosting returns nothing" =
+  expectEqual [] (pageDids None 5 hostingEmpty)
+
+-- | Every page of `limit` accounts, followed by each page's last DID until a
+-- page comes back empty.
+walkPages : Int -> Hosting -> List String
+walkPages limit hosting = go None
+  where
+    go cursor = match hostingAccountsAfter cursor limit hosting
+      [] => []
+      page =>
+        let dids = map accountDid page
+        dids ++ go (last dids)
+
+prop "walking every page with any limit visits each hosted DID exactly once, ascending" (walk : (Int, List (Int, Int))) =
+  let (limit, ops) = walk
+  let hosting = fold applyOp hostingEmpty ops
+  walkPages ((limit % 8 + 8) % 8 + 1) hosting
+    == map accountDid (hostingAccounts hosting)
+
+test "the session secret is unset until configured, then readable" =
+  let configured = hostingWithServerSecret testKey hostingEmpty
+  expectAll [
+    expectTrue (isNone (hostingServerSecret hostingEmpty)),
+    expectTrue (isSome (hostingServerSecret configured)),
+  ]
+
+test "admitting an account keeps the configured session secret" =
+  let configured = hostingWithServerSecret testKey hostingEmpty
+  expectTrue
+    (isSome
+      (hostingServerSecret
+        (admitted (hostingAdmit alice plainStore configured))))
+
+-- # The running blob total
+
+-- | A store holding two blobs, whose sizes follow `seed`: 0 gives the empty
+-- store's neighbour (an empty blob and a one-byte one) and larger seeds give
+-- larger stores, so a replacement can shrink an account as well as grow it.
+blobStore : Int -> Store
+blobStore seed =
+  let size = (seed % 40 + 40) % 40
+  let first = encodeUtf8 (repeat size "a")
+  let second = encodeUtf8 (repeat (size + 1) "b")
+  let put =
+    bytes store =>
+      resultOrPanic
+        "hosting_test: blob store"
+        (storePutBlob (blobCid bytes) "application/octet-stream" bytes store)
+  put second (put first storeEmpty)
+
+-- | Six accounts an operation sequence picks among.
+accountPool : List Account
+accountPool = [
+  fixtureAccountOf "did:plc:poolaccounta" "a.pool.example",
+  fixtureAccountOf "did:plc:poolaccountb" "b.pool.example",
+  fixtureAccountOf "did:plc:poolaccountc" "c.pool.example",
+  fixtureAccountOf "did:plc:poolaccountd" "d.pool.example",
+  fixtureAccountOf "did:plc:poolaccounte" "e.pool.example",
+  fixtureAccountOf "did:plc:poolaccountf" "f.pool.example",
+]
+
+-- | One operation: the account at pool index `pick` is admitted with a store
+-- sized by `seed` if it is not hosted yet, and has its store replaced by one
+-- sized by `seed` if it is.
+applyOp : Hosting -> (Int, Int) -> Hosting
+applyOp hosting (pick, seed) = match get ((pick % 6 + 6) % 6) accountPool
+  None => hosting
+  Some account => match hostingByDid (accountDid account) hosting
+    Some _ => hostingWithStore account (blobStore seed) hosting
+    None => resultOr hosting (hostingAdmit account (blobStore seed) hosting)
+
+-- | What `hostingBlobBytes` is meant to equal: the sum of `storeBlobBytes`
+-- over every hosted account's store, recomputed from the accounts.
+blobBytesBySum : Hosting -> Int
+blobBytesBySum hosting =
+  sum
+    (map
+      (account => match hostingByDid (accountDid account) hosting
+        Some (_, store) => storeBlobBytes store
+        None => 0)
+      (hostingAccounts hosting))
+
+prop "hostingBlobBytes is the sum of the accounts' storeBlobBytes after any admits and replacements" (ops : List (Int, Int)) =
+  let end = fold applyOp hostingEmpty ops
+  hostingBlobBytes end == blobBytesBySum end
+
+test "the running blob total moves by exactly the difference a replacement makes" =
+  let grown = hostingOne alice (blobStore 10)
+  let shrunk = hostingWithStore alice (blobStore 3) grown
+  expectAll [
+    expectEqual (storeBlobBytes (blobStore 10)) (hostingBlobBytes grown),
+    expectEqual (storeBlobBytes (blobStore 3)) (hostingBlobBytes shrunk),
+    expectEqual 0 (hostingBlobBytes hostingEmpty),
+  ]
+
+-- # Each account's status
+
+test "an admitted account is Active, and so is one that is not hosted" = expectAll
+  [
+    expectEqual Active (hostingStatus alice (hostingOne alice plainStore)),
+    expectEqual Active (hostingStatus bob (hostingOne alice plainStore)),
+    expectEqual Active (hostingStatus alice hostingEmpty),
+  ]
+
+test "a status is set per account and changes no other account" =
+  let down = hostingWithStatus bob Deactivated both
+  expectAll [
+    expectEqual Active (hostingStatus alice down),
+    expectEqual Deactivated (hostingStatus bob down),
+    expectEqual Active (hostingStatus bob (hostingWithStatus bob Active down)),
+  ]
+
+test "a status leaves the lookups, the order, the size and the blob total as they were" =
+  let down = hostingWithStatus bob Deactivated both
+  expectAll [
+    expectEqual
+      (map accountDid (hostingAccounts both))
+      (map accountDid (hostingAccounts down)),
+    expectEqual (hostingSize both) (hostingSize down),
+    expectEqual (hostingBlobBytes both) (hostingBlobBytes down),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByDid "did:plc:bobaccount" down)),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByHandle "BOB.example" down)),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByIdentifier "bob.example" down)),
+  ]
+
+test "a status given to an account that is not hosted admits nothing and is not remembered" =
+  let down = hostingWithStatus bob Deactivated (hostingOne alice plainStore)
+  let later = admitted (hostingAdmit bob plainStore down)
+  expectAll [
+    expectEqual 1 (hostingSize down),
+    expectEqual Active (hostingStatus bob later),
+  ]
+
+test "replacing an account's store keeps its status" =
+  let down = hostingWithStatus alice Deactivated (hostingOne alice plainStore)
+  expectEqual
+    Deactivated
+    (hostingStatus alice (hostingWithStore alice markedStore down))
+
+-- What `makeAccount` says of a DID: unit when it admits the account, else
+-- the message it refused with.
+admittedDid : String -> Result String Unit
+admittedDid did = map (_ => ()) (makeAccount did "alice.example")
+
+test "a DID that fits a directory name is admitted" = expectAll [
+  expectEqual (Ok ()) (admittedDid ("did:web:" ++ repeat 247 "a")),
+  expectEqual (Ok ()) (admittedDid "did:plc:aliceaccount"),
+]
+
+test "a DID longer than a directory name is refused whole" =
+  expectEqual
+    (Err
+      "hosting: account DID is 256 bytes: layout 2 names the account's directories for its DID, and a directory name is at most 255 bytes")
+    (admittedDid ("did:web:" ++ repeat 248 "a"))

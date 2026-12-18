@@ -1,0 +1,252 @@
+{- | `shell.dirlock`: what a verb's run under the data lock stops on. The
+   lock-and-beat tail the account verbs share, `applyBeating`, applies each
+   step behind a beat, so a lock another process superseded stops the run
+   before the next write, and a failed step names itself.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, which the interpreter does not bind. -}
+
+import fs.{mkdirAll}
+import list.{sort}
+import string.{contains, startsWith}
+import shell.dirlock.{
+  LockBeat(..),
+  LockFault(..),
+  LockOutcome(..),
+  LockPeek(..),
+  RefusedAt(..),
+  acquireBeating,
+  applyBeating,
+  holdDataLock,
+  lockFaultDetail,
+  lockFaultMessage,
+  peekDataLock,
+  writtenAfter,
+}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectOkThen,
+  expectSatisfies,
+  expectTextContainsAll,
+}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{dataOf, run}
+
+-- Apply step `n` by writing a marker file named for it; step `failing` fails
+-- instead.
+markStep : String -> Int -> Int -> <FileWrite> Result String Unit
+markStep scratch failing n =
+  if n == failing then
+    Err "disk full"
+  else
+    writeFile "\{scratch}/data/step-\{intToString n}" ""
+
+-- The markers written, by name.
+markersOf : String -> <FileRead> Result String (List String)
+markersOf scratch = do
+  names <- listDir "\{scratch}/data"
+  Ok (sort (filter (startsWith "step-") names))
+
+-- Whether the run stopped on a lock lost before a step.
+lostBeforeStep : Result (LockFault step) a -> Bool
+lostBeforeStep (Err (LockLostBeforeStep _)) = True
+lostBeforeStep _ = False
+
+test "every step is applied behind a beat, in order, while the lock is held" = expectInScratch
+  (scratch => expectEqual (Ok (
+    LockAcquired,
+    Ok [(), (), ()],
+    ["step-1", "step-2", "step-3"],
+  )) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, outcome) <- mapErr
+      lockFaultDetail
+      (acquireBeating False (dataOf scratch))
+    let applied = applyBeating lock (markStep scratch 0) [1, 2, 3]
+    markers <- markersOf scratch
+    Ok (outcome, applied, markers)))
+
+test "a lock another process superseded stops the run before the first write" = expectInScratch
+  (scratch => expectEqual (Ok (True, [])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    () <- mkdirAll "\{scratch}/data/.lock/gen.5"
+    let applied = applyBeating lock (markStep scratch 0) [1, 2]
+    markers <- markersOf scratch
+    Ok (lostBeforeStep applied, markers)))
+
+test "a lock lost between two steps stops the run before the second" = expectInScratch
+  (scratch => expectEqual (Ok (True, ["step-1"])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    let supersedeAfterFirst =
+      step => do
+        () <- markStep scratch 0 step
+        mkdirAll "\{scratch}/data/.lock/gen.5"
+    let applied = applyBeating lock supersedeAfterFirst [1, 2]
+    markers <- markersOf scratch
+    Ok (lostBeforeStep applied, markers)))
+
+test "a step that fails names itself and stops the run after it" = expectInScratch
+  (scratch => expectEqual (Ok (Err (StepFailed 2 "disk full"), ["step-1"])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    let applied = applyBeating lock (markStep scratch 2) [1, 2, 3]
+    markers <- markersOf scratch
+    Ok (applied, markers)))
+
+test "a fault renders as the verb prints it, and its detail without the wording" =
+  expectEqual
+    [
+      "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable",
+      "step 3 failed: disk full. Run again to finish: every step is resumable",
+      "locked",
+      "data/ changed while this run was taking the data directory's lock (another process changed it); nothing but the lock was written. Run again",
+      "disk full",
+    ]
+    [
+      lockFaultMessage
+        (n => "step \{intToString n}")
+        (LockLostBeforeStep "data/.lock/gen.1 now holds the directory"),
+      lockFaultMessage
+        (n => "step \{intToString n}")
+        (StepFailed 3 "disk full"),
+      lockFaultMessage (n => "step \{intToString n}") (LockNotTaken "locked"),
+      lockFaultMessage (n => "step \{intToString n}") ChangedUnderLock,
+      lockFaultDetail (StepFailed 3 "disk full"),
+    ]
+
+test "a lost lock's message that ends in a full stop is not given a second one before the stop-before-the-next-write sentence" =
+  expectEqual
+    "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
+    (lockFaultMessage
+      (n => "step \{intToString n}")
+      (LockLostBeforeStep "data/.lock/gen.1 now holds the directory."))
+
+-- What the beat of a process whose lock another process took says, as the
+-- message alone.
+lostBeatMessage : LockBeat -> String
+lostBeatMessage (LockLost message) = message
+lostBeatMessage _ = ""
+
+-- A lost lock's message as a verb prints it, for the step wording the
+-- caller has no use for.
+printedLost : String -> String
+printedLost message =
+  lockFaultMessage (n => "step \{intToString n}") (LockLostBeforeStep message)
+
+test "the beat of a process whose lock another process took names another process, and prints with no doubled full stop" = expectInScratch
+  (scratch =>
+    expectOkThen
+      (message => expectAll [
+        expectTextContainsAll ["another process took the lock"] message,
+        expectSatisfies
+          "no full stop before the semicolon"
+          (not << contains ".;")
+          (printedLost message),
+      ])
+      (do
+        () <- mkdirAll "\{scratch}/data"
+        (lock, _) <- mapErr
+          lockFaultDetail
+          (acquireBeating False (dataOf scratch))
+        () <- mkdirAll "\{scratch}/data/.lock/gen.5"
+        Ok (lostBeatMessage (holdDataLock lock))))
+
+test "writtenAfter ends a refusal's message with what was left written, and adds no second full stop" = expectAll
+  [
+    expectEqual
+      "x cannot be read. Nothing was written"
+      (writtenAfter BeforeLock "x cannot be read"),
+    expectEqual
+      "x cannot be read. Nothing was written"
+      (writtenAfter BeforeLock "x cannot be read."),
+    expectEqual
+      "x cannot be read. Nothing but the lock was written"
+      (writtenAfter UnderLock "x cannot be read"),
+  ]
+
+-- The message the lock was refused with as `LockNotTaken`; any other outcome
+-- is an `Err` saying so.
+refusalOf : Result (LockFault step) a -> Result String String
+refusalOf (Err (LockNotTaken message)) = Ok message
+refusalOf (Err _) = Err "refused by something other than LockNotTaken"
+refusalOf (Ok _) = Err "the lock was taken"
+
+-- The lock was refused as `LockNotTaken`, with a message that contains
+-- `fragment`.
+refusedNamingFor : String -> Result (LockFault step) a -> Expectation
+refusedNamingFor fragment result =
+  expectOkThen (expectTextContainsAll [fragment]) (refusalOf result)
+
+-- The lock was refused as `LockNotTaken`, with a message that does not
+-- contain `fragment`.
+refusedNotNaming : String -> Result (LockFault step) a -> Expectation
+refusedNotNaming fragment result =
+  expectOkThen
+    (expectSatisfies "a refusal not naming \{fragment}" (message =>
+      not (contains fragment message)))
+    (refusalOf result)
+
+test "something that is not a directory at .lock is refused as foreign, however it got there, and --force-lock removes it" = expectInScratch
+  (scratch => expectOkThen expectAll (do
+    () <- mkdirAll "\{scratch}/data"
+    () <- writeFile "\{scratch}/data/.lock" "x"
+    let asFile =
+      refusedNamingFor
+        "is not a directory"
+        (acquireBeating False (dataOf scratch))
+    () <- removeFile "\{scratch}/data/.lock"
+    () <- run "ln" ["-s", "nowhere", "\{scratch}/data/.lock"]
+    let asLink =
+      refusedNamingFor
+        "is not a directory"
+        (acquireBeating False (dataOf scratch))
+    let forced = map snd (acquireBeating True (dataOf scratch))
+    Ok [
+      asFile,
+      asLink,
+      expectEqual (Ok LockAcquired) (mapErr lockFaultDetail forced),
+    ]))
+
+test "a data directory that is not there is refused as one the lock directory cannot be made in, not as a foreign lock" = expectInScratch
+  (scratch => expectAll [
+    refusedNamingFor
+      "cannot create the lock directory"
+      (acquireBeating False (dataOf "\{scratch}/missing")),
+    refusedNotNaming
+      "is not a directory"
+      (acquireBeating False (dataOf "\{scratch}/missing")),
+  ])
+
+-- What `peekDataLock` says of the data directory under `scratch`, as the
+-- constructor alone: the held message is the lock's own refusal text.
+peekedAs : String -> <Clock, FileRead> String
+peekedAs scratch = match peekDataLock (dataOf scratch)
+  LockFree => "free"
+  LockHeldLive message =>
+    if contains "already locked by another process" message then
+      "held"
+    else
+      "held: \{message}"
+  LockMisplaced message =>
+    if contains "is not a directory" message then
+      "misplaced"
+    else
+      "misplaced: \{message}"
+
+test "peeking at the lock finds it free, held by a live heartbeat, abandoned, or a file in its place, and writes nothing" = expectInScratch
+  (scratch => expectEqual (Ok ("free", "held", "free", "misplaced", True)) (do
+    () <- mkdirAll "\{scratch}/data"
+    absent <- Ok (peekedAs scratch)
+    (_, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    live <- Ok (peekedAs scratch)
+    () <- writeFile "\{scratch}/data/.lock/gen.0/owner" "1000\n"
+    stale <- Ok (peekedAs scratch)
+    () <- run "rm" ["-r", "\{scratch}/data/.lock"]
+    () <- writeFile "\{scratch}/data/.lock" "x"
+    misplaced <- Ok (peekedAs scratch)
+    kept <- readFile "\{scratch}/data/.lock"
+    Ok (absent, live, stale, misplaced, kept == "x")))

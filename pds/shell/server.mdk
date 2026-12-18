@@ -5,7 +5,7 @@
    framed by `http`'s `scanRequestBoundaryWithin` and by nothing else, are
    handed whole to `lib.server_core`'s `handleBytes`, and the response bytes it
    returns go back out. The successor `Store` is persisted through `shell.persist`
-   and `shell.blobfile` and then published into the one `Ref Store` every
+   and `shell.blobfile` and then published into the one `Ref Hosting` every
    connection task shares.
 
    The listener binds loopback and nothing else (`bindAddress`): the address
@@ -51,10 +51,11 @@ import async.{
 }
 import lib.accesslog.{
   AccessEvent(..),
+  AccountStatsEvent(..),
   StatsEvent(..),
   accessLogLine,
   responseStatusCode,
-  statsLogLine,
+  statsReport,
 }
 import lib.cid.{Cid, cidToString}
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
@@ -94,28 +95,21 @@ import lib.ratelimit.{
 }
 import hex.{encode}
 import map.{Map(..), delete, get, set}
-import lib.event_log_record.{
-  EventLogEntry(..),
-  eventLogFirstSeq,
-  eventLogRetentionSeconds,
-}
+import lib.event_log_record.{EventLogEntry(..), eventLogRetentionSeconds}
 import lib.blockstore.{blockStoreSize}
 import lib.repo.{
   Repo,
   repoAddedBlocks,
   repoCommitCid,
-  repoCommitSignedBytes,
   repoCommitTid,
   repoLatestCommit,
   repoStore,
 }
 import lib.tid.{tidToString}
 import lib.sync_event.{
-  syncAccountFrame,
   syncCommitEventFor,
   syncCommitFrame,
   syncIdentityFrame,
-  syncSyncFrame,
 }
 import lib.resource_limits.{
   maxHttpClientWireBytes,
@@ -132,22 +126,28 @@ import lib.handlers.{serviceAuthTokenResponse}
 import lib.jwt.{ServiceAuthRequest}
 import lib.pbkdf2.{Kdf}
 import lib.sign.{Sign}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  accountHandle,
+  hostingAccounts,
+  hostingByDid,
+}
 import lib.server_core.{
   ProxyAdmission(..),
   ProxyDecision(..),
   RequestContext(..),
+  Handled(..),
   Server,
   ServiceAuthDecision(..),
   UpgradeAdmission(..),
   UpgradeDecision(..),
-  accountDid,
-  accountHandle,
   classifyLogin,
   classifyProxy,
   classifyServiceAuth,
   classifyUpgrade,
   handleBytesAnnouncing,
-  serverAccount,
 }
 import lib.store.{
   Store,
@@ -170,19 +170,24 @@ import lib.xrpc.{
 }
 import net.{Connection, Listener, listen}
 import net_async as A
-import shell.blobfile.{blobFileCount, blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileCount, blobFileWrite}
 import shell.egress.{Egress, egressAppviews, egressCall}
-import shell.service_signer.{ServiceSigner, signServiceAuth}
+import shell.service_signer.{ServiceSigners, signServiceAuth}
 import shell.eventlog.{
-  eventLogDir,
   eventLogDiscardStaged,
-  eventLogHasEntries,
   eventLogNextSequence,
   eventLogPromote,
   eventLogStage,
-  eventLogStaged,
 }
 import shell.datadir.{DataDir}
+import shell.layout.{
+  AccountPlace,
+  accountDataDir,
+  accountPlace,
+  placeAccount,
+  placeHome,
+  placeLog,
+}
 import shell.rows.{Serve, ServeDeadline, Wire}
 import shell.persist.{
   persistCredential,
@@ -564,36 +569,58 @@ persistFailureBytes =
    stale while it was being derived is refused rather than applied. -}
 applyRequest : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   Option LoginVerdict ->
   Bytes ->
   <Clock, FileRead d, FileWrite d, Rand, Stderr | e> Bytes
-applyRequest server dir storeRef limiterRef login bytes =
-  let store = !storeRef
+applyRequest server dir hostingRef limiterRef login bytes =
+  let hosting = !hostingRef
   let nowSeconds = nowEpochSeconds ()
   let context = RequestContext {
     nowSeconds = nowSeconds,
     nonce = requestNonce (),
     login = login,
   }
-  let (next, response, announce, charge) =
-    handleBytesAnnouncing server context store bytes
-  let account = serverAccount server
-  let did = accountDid account
-  match chargeHandleUpdate limiterRef charge nowSeconds
+  let handled = handleBytesAnnouncing server context hosting bytes
+  match chargeHandleUpdate limiterRef handled.charge nowSeconds
     Some refusal => serializeResponse (withAllowOrigin refusal)
-    None => match persistTransition dir did nowSeconds store next
+    None => match persistAddressed dir nowSeconds hosting handled
       Err message =>
         let () =
           ePutStrLn "serve: persist failed, state not advanced: \{message}"
         persistFailureBytes
       Ok () =>
-        let () = storeRef := next
-        let () =
-          if announce then
-            announceIdentity dir nowSeconds did (accountHandle account)
-        response
+        let () = hostingRef := handled.hosting
+        let () = match handled.addressed
+          Some account =>
+            if handled.announce then
+              announceIdentity
+                dir
+                nowSeconds
+                (accountDid account)
+                (accountHandle account)
+          None => ()
+        handled.reply
+
+{- | Persist the transition of the account the seam reported, and of no other:
+   its `Store` before and after, into its own directory under `dir`
+   (`shell.layout`'s `accountDataDir`), with its event in `dir`'s log. A
+   request that addressed no account moved no `Store` and persists nothing. -}
+persistAddressed : DataDir d ->
+  Int ->
+  Hosting ->
+  Handled r ->
+  <FileRead d, FileWrite d> Result String Unit
+persistAddressed dir nowSeconds before handled = match handled.addressed
+  None => Ok ()
+  Some account => match (
+    hostingByDid (accountDid account) before,
+    hostingByDid (accountDid account) handled.hosting,
+  )
+    (Some (_, was), Some (_, now)) =>
+      persistTransition (accountPlace dir account) nowSeconds was now
+    _ => Err "the addressed account is not hosted"
 
 {- | Charge the per-DID updateHandle limit a handler's answer owes, if it
    owes one. `None` keeps the handler's answer; `Some` is the 429 to send in
@@ -650,23 +677,27 @@ announceIdentity dir nowSeconds did handle =
    `<dir>` itself, which it must, because the repo half here is skipped
    entirely on a transition that moved no commit. The other two halves
    reference nothing, are referenced by nothing, and create no directory, so
-   their position is free. -}
+   their position is free.
+
+   `place` holds the data directory whose event log the commit's event goes
+   to, and the directory of the account the event names, where every half of
+   its `Store` is kept: nothing here writes another account's files. -}
 export
-persistTransition : DataDir d ->
-  String ->
+persistTransition : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistTransition dir did nowSeconds before after = do
+persistTransition place nowSeconds before after = do
+  let home = placeHome place
   () <- if blobsMoved before after then
-    persistBlobHalf dir before after
+    persistBlobHalf home before after
   else
     Ok ()
-  () <- persistRepoHalf dir did nowSeconds before after
-  () <- persistCredentialHalf dir before after
-  () <- persistPreferencesHalf dir before after
-  persistSessionsHalf dir before after
+  () <- persistRepoHalf place nowSeconds before after
+  () <- persistCredentialHalf home before after
+  () <- persistPreferencesHalf home before after
+  persistSessionsHalf home before after
 
 {- | Persist the open session set when the transition moved it, which the
    three session routes do: createSession opens a family, refreshSession
@@ -750,29 +781,35 @@ repoAdvanced before after = match (storeRepo before, storeRepo after)
    header sets out each crash point. A persist that fails takes the staged
    entry back down with it, so a write the client was told did not happen
    leaves no event behind claiming it did. -}
-persistRepoHalf : DataDir d ->
-  String ->
+persistRepoHalf : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistRepoHalf dir did nowSeconds before after = match storeRepo after
+persistRepoHalf place nowSeconds before after = match storeRepo after
   None => Ok ()
   Some next =>
     if not (repoAdvanced before after) then
       Ok ()
     else do
-      _ <- stageCommitEvent dir did nowSeconds (storeRepo before) next
-      match persistRepo dir (storeRepo before) next
-        Err message => match eventLogDiscardStaged dir
+      let log = placeLog place
+      _ <- stageCommitEvent
+        log
+        (accountDid (placeAccount place))
+        nowSeconds
+        (storeRepo before)
+        next
+      match persistRepo (placeHome place) (storeRepo before) next
+        Err message => match eventLogDiscardStaged log
           Err _ => Err message
           Ok () => Err message
-        Ok () => eventLogPromote dir eventLogRetentionSeconds nowSeconds
+        Ok () => eventLogPromote log eventLogRetentionSeconds nowSeconds
 
 -- The event for a commit, recorded as pending before the commit itself is
 -- written. Its sequence number comes off disk rather than out of memory: a
 -- relay's cursor has to survive this process, so the counter it indexes has
 -- to as well.
+export
 stageCommitEvent : DataDir d ->
   String ->
   Int ->
@@ -791,160 +828,6 @@ stageCommitEvent dir did nowSeconds before after = do
     frameHex = encode frame,
   }
 
-{- | The four events a repository's creation emits, in the order
-   `com.atproto.sync.subscribeRepos` states them: `#identity`, `#account`,
-   `#commit`, `#sync`.
-
-   A relay subscribing from cursor 0 learns the DID, the handle it answers to,
-   that the account is active, and the repository's head before it sees the
-   first ordinary write — which is what makes an empty repository indexable at
-   all. Without them the stream begins mid-story: a `#commit` whose `since` is
-   null for a DID the reader has never been told about.
-
-   The `#commit` here is the GENESIS commit and needs no builder of its own.
-   `stageCommitEvent` with no prior repository is exactly it: `since` goes
-   null and `prevData` is omitted, which is what `optionalCommit None`
-   (`lib.sync_event`) already means.
-
-   Only that one anchors. The other three announce no repository mutation, so
-   `eventLogEntryOwed` always owes them and there is no head that could
-   contradict one — and the commit they describe is already on disk before the
-   first of them is staged, so none of them can publish state a reader cannot
-   fetch.
-
-   This runs on EVERY start and not only on the one that creates the
-   repository, because a start is the only place the sequence can be finished:
-   `--init` refuses a directory that already holds a repository, so a process
-   that died between two of the four would otherwise leave a stream that opens
-   mid-story for as long as that repository lives.
-
-   Nothing can interleave: this runs inside `configure`, before the listener
-   is bound, so there is no connection through which a write could reach the
-   log until all four are promoted.
-
-   How far the sequence got is read from one pointer file, so that pointer is
-   checked against the entries it indexes before any of the four is emitted
-   again: a pointer that says NOTHING was ever promoted, over an entry
-   directory that is not empty, describes a repository whose pointer was lost
-   rather than a fresh one, and re-minting the quartet there would publish a
-   second identity, account, commit and sync beside the first, which no
-   subscriber can reconcile. Such a start refuses instead. -}
-export
-completeGenesisEvents : DataDir d ->
-  String ->
-  String ->
-  Int ->
-  Repo ->
-  <FileRead d, FileWrite d> Result String Unit
-completeGenesisEvents dir did handle nowSeconds repo = do
-  () <- requireRecoveryApplied dir
-  resumeAt <- eventLogNextSequence dir
-  () <- refuseLostPointer dir resumeAt
-  genesisFrom resumeAt dir did handle nowSeconds repo
-
-{- | Refuse to read the log's pointer while a pending entry is still staged.
-
-   `refuseLostPointer` below reads the last-promoted pointer as the whole
-   truth about how far the quartet got, and that reading is true only of a log
-   nothing still owes. A staged entry is a promotion a previous process began
-   and did not finish: its entry file may already be beside the pointer while
-   the pointer still stands where it did, which is exactly the shape
-   `refuseLostPointer` refuses. Applying recovery first is what removes it, so
-   a caller that has not done so gets this refusal rather than a refusal
-   blaming the directory.
-
-   The check lives here, in front of the pointer read it protects, rather than
-   in the caller: a precondition written into the caller moves when the two
-   calls it orders are swapped, which is the one mutation it exists to
-   catch. -}
-requireRecoveryApplied : DataDir d -> <FileRead d> Result String Unit
-requireRecoveryApplied dir = match eventLogStaged dir
-  Err message => Err message
-  Ok None => Ok ()
-  Ok (Some _) =>
-    Err
-      "\{eventLogDir dir}: an event-log entry is still staged, so startup recovery has not run yet. The genesis events may only be completed after eventLogApplyRecovery has finished or dropped that entry — a pointer read over one describes a log mid-recovery, not a log. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
-
-{- | Refuse a log whose last-promoted pointer contradicts the entries beside
-   it, rather than treating it as a repository that has emitted nothing.
-
-   Checked in one direction only. A retention sweep unlinks entry files and
-   leaves the pointer where it stood, so a pointer standing over an empty
-   entry directory is ordinary and says nothing is wrong; the reverse — no
-   pointer at all over entries that exist — is reachable by no sequence
-   `shell.eventlog` writes, because a promotion writes the entry first and the
-   pointer second and the staged copy it leaves behind makes the pair run
-   again.
-
-   Deciding only, like `eventLogPlanRecovery`: naming what an operator has to
-   look at is the whole of the answer, because which of the two files is the
-   damaged one is not something this process can know. -}
-refuseLostPointer : DataDir d -> Int -> <FileRead d> Result String Unit
-refuseLostPointer dir resumeAt =
-  if resumeAt /= eventLogFirstSeq then
-    Ok ()
-  else match eventLogHasEntries dir
-    Err message => Err message
-    Ok False => Ok ()
-    Ok True =>
-      let log = eventLogDir dir
-      Err
-        "serve: \{log}: the last-promoted pointer records no promoted event, but the entry directory is not empty. Emitting the genesis events here would announce a second identity, account, commit and sync over history that already holds them. Compare \{log}/.last against \{log}/entries before starting this repository again."
-
-{- | The genesis events from `step` onward, where `step` is the sequence
-   number the next promoted event will take.
-
-   The next sequence number IS the step number, and the log alone decides it.
-   These four are the only events any repository emits before its listener is
-   bound, and `eventLogNextSequence` counts what was ever PROMOTED rather than
-   what is still readable — the retention sweep unlinks entry files and leaves
-   the pointer where it stood. So a log whose next number is 3 holds
-   `#identity` and `#account` and owes the other two, and one whose next
-   number is past the fourth owes nothing, on that start and on every later
-   one.
-
-   Each step is emitted by the call that would have emitted it on a first
-   start, and an already-promoted step is skipped rather than repeated:
-   `emitUnanchored` and `stageCommitEvent` take a fresh sequence number every
-   time they are called, so re-running step 1 would mint a fifth event rather
-   than replace the first. -}
-genesisFrom : Int ->
-  DataDir d ->
-  String ->
-  String ->
-  Int ->
-  Repo ->
-  <FileRead d, FileWrite d> Result String Unit
-genesisFrom x0 dir did handle nowSeconds repo = go x0
-  where
-    go 1 = do
-      let identityFrame = seq time => syncIdentityFrame seq time did handle
-      () <- emitUnanchored dir nowSeconds identityFrame
-      go 2
-    go 2 = do
-      let accountFrame = seq time => syncAccountFrame seq time did
-      () <- emitUnanchored dir nowSeconds accountFrame
-      go 3
-    go 3 = do
-      () <- stageCommitEvent dir did nowSeconds None repo
-      () <- eventLogPromote dir eventLogRetentionSeconds nowSeconds
-      go 4
-    go 4 = emitUnanchored dir nowSeconds (headSyncFrame did repo)
-    go _ = Ok ()
-
--- The `#sync` frame for a repository's current head: the one event that
--- states where the repository stands without describing how it got there.
-headSyncFrame : String -> Repo -> Int -> String -> Result String Bytes
-headSyncFrame did repo seq time =
-  let commit = repoLatestCommit repo
-  syncSyncFrame
-    seq
-    time
-    did
-    (repoCommitTid commit)
-    (repoCommitCid commit)
-    (repoCommitSignedBytes commit)
-
 {- | One event that announces no repository mutation: staged and promoted with
    nothing in between, because the state it describes is already durable.
 
@@ -952,6 +835,7 @@ headSyncFrame did repo seq time =
    the lexicon requires `seq` and `time` inside every event body and this log
    stores the finished bytes. The number comes off disk for the reason
    `stageCommitEvent` gives: a relay's cursor has to survive this process. -}
+export
 emitUnanchored : DataDir d ->
   Int ->
   (Int -> String -> Result String Bytes) ->
@@ -1014,10 +898,7 @@ blobWriteOwed before after cid =
 -- only a blob actually being written has its bytes copied at all. A CID the
 -- blob half lists and then cannot produce bytes for would be a torn store, so
 -- it refuses the persist rather than promoting a blob file over an empty one.
-blobRowsOwed : Store ->
-  Store ->
-  List Cid ->
-  Result String (List (Cid, String, Bytes))
+blobRowsOwed : Store -> Store -> List Cid -> Result String (List BlobRow)
 blobRowsOwed before after xs0 = go xs0
   where
     go [] = Ok []
@@ -1028,7 +909,13 @@ blobRowsOwed before after xs0 = go xs0
             "blob \{cidToString cid} is listed by the blob half but holds no bytes"
         Some bytes => do
           tail <- go rest
-          Ok ((cid, declaredMimeType after cid, bytes) :: tail)
+          Ok
+            (BlobRow {
+                cid = cid,
+                mimeType = declaredMimeType after cid,
+                bytes = bytes,
+              }
+              :: tail)
       else
         go rest
 
@@ -1044,6 +931,9 @@ persistBlobHalf dir before after = do
   rows <- blobRowsOwed before after (storeBlobCids after)
   blobFileWrite dir rows
 
+-- | The head commit of `repo`, as the text an event's anchor and a recovery
+-- plan's heads carry.
+export
 headText : Repo -> String
 headText repo = cidToString (repoCommitCid (repoLatestCommit repo))
 
@@ -1902,9 +1792,9 @@ readBufferLive (ReadBuffer b _) =
    per-connection fact this process can observe. The `Egress` is `None` unless
    `--appview-did` and `--egress-port` were both given, and `None` is what makes
    a server configured for no appview answer every `atproto-proxy` header the
-   way it did before there was an outbound path at all. The `ServiceSigner`
-   is held whether or not there is an `Egress`: a credential for this server's
-   own DID needs the account key and no outbound path.
+   way it did before there was an outbound path at all. The `ServiceSigners`
+   are held whether or not there is an `Egress`: a credential for a hosted
+   account's own DID needs that account's key and no outbound path.
 
    One value rather than three parameters, for the reason `admissionClasses`
    states about its own arguments: these are threaded through eleven functions
@@ -1920,15 +1810,15 @@ readBufferLive (ReadBuffer b _) =
    outbound path charges it. The derivation census joins them on the same
    argument: only the login path charges it, and it already holds this. -}
 export data Serving =
-  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus (Ref Bool) ServiceSigner
+  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus (Ref Bool) ServiceSigners
 
 export
 makeServing : TrustedProxy ->
   Option Egress ->
-  ServiceSigner ->
+  ServiceSigners ->
   Ref Int ->
   Serving
-makeServing trustedProxy egress signer inFlight =
+makeServing trustedProxy egress signers inFlight =
   Serving
     trustedProxy
     egress
@@ -1937,7 +1827,7 @@ makeServing trustedProxy egress signer inFlight =
     (newEgressCensus ())
     (DerivationCensus (Ref 0) (Ref Tip))
     (Ref False)
-    signer
+    signers
 
 export
 servingStopping : Serving -> Ref Bool
@@ -1947,8 +1837,8 @@ export
 servingTrustedProxy : Serving -> TrustedProxy
 servingTrustedProxy (Serving trustedProxy _ _ _ _ _ _ _) = trustedProxy
 
-servingSigner : Serving -> ServiceSigner
-servingSigner (Serving _ _ _ _ _ _ _ signer) = signer
+servingSigners : Serving -> ServiceSigners
+servingSigners (Serving _ _ _ _ _ _ _ signers) = signers
 
 servingEgress : Serving -> Option Egress
 servingEgress (Serving _ egress _ _ _ _ _ _) = egress
@@ -1967,47 +1857,76 @@ servingDerivationCensus (Serving _ _ _ _ _ census _ _) = census
 
 -- ── the stats line ──────────────────────────────────────────────────────────
 
--- | One sample of the process-wide stats line, read off whatever the
--- refs/store hold at the moment it runs and written to stdout. `dir`'s blob
--- count is the one field that costs a directory walk; a failed walk (an
--- unreadable shard, mid-write residue) drops this ONE line rather than the
--- server, since `statsLoop` tries again at the next interval regardless.
+-- | One sample of the stats lines, read off whatever the refs/store hold at
+-- the moment it runs and written to stdout: the server line, then one line
+-- per hosted account in DID order. Each account's blob count is a directory
+-- walk of that account's own directory; a failed walk (an unreadable shard,
+-- mid-write residue) drops that ONE account's line and is reported on stderr
+-- naming the account, since `statsLoop` tries again at the next interval
+-- regardless.
 emitStats : DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref Int ->
   Ref Int ->
   Ref Int ->
-  <FileRead d, Stdout> Unit
-emitStats dir storeRef active unframed subs =
-  let store = !storeRef
-  let (rev, blocks) = match storeRepo store
-    -- `storeSize`/the blob half's `BlockStore` counts BLOBS loaded into
-    -- memory, not this repository's commit/MST blocks — those live in the
-    -- `Repo`'s OWN `BlockStore` (`repoStore`), a distinct value despite the
-    -- shared type. Measured directly: a freshly `--init`ed repo reads
-    -- `storeSize store == 0` (no blob uploaded yet) while its genesis commit
-    -- already holds blocks, which `blockStoreSize (repoStore repo)` reports.
-    None => ("-", 0)
-    Some repo => (
-      tidToString (repoCommitTid (repoLatestCommit repo)),
-      blockStoreSize (repoStore repo),
-    )
-  match blobFileCount dir
-    Err _ => ()
-    Ok blobs =>
-      let () =
-        putStrLn
-          (statsLogLine StatsEvent {
-            active = !active,
-            unframed = !unframed,
-            subscriptions = !subs,
-            rev = rev,
-            blocks = blocks,
-            blobs = blobs,
-          })
-      flushStdout ()
+  <FileRead d, Stderr, Stdout> Unit
+emitStats dir hostingRef active unframed subs =
+  let hosting = !hostingRef
+  let accounts = hostingAccounts hosting
+  let server = StatsEvent {
+    active = !active,
+    unframed = !unframed,
+    subscriptions = !subs,
+    accounts = length accounts,
+  }
+  let report = statsReport server (accountStatsSamples dir hosting accounts)
+  let () = each ePutStrLn report.failures
+  let () = each putStrLn report.lines
+  flushStdout ()
 
--- | Emit one stats line, then sleep `interval` and do it again, forever.
+-- | The per-account stats samples for `accounts`, in the order given, each
+-- beside the DID it is about.
+accountStatsSamples : DataDir d ->
+  Hosting ->
+  List Account ->
+  <FileRead d> List (String, Result String AccountStatsEvent)
+accountStatsSamples dir hosting accounts =
+  map
+    (account => (accountDid account, accountStatsEvent dir hosting account))
+    accounts
+
+-- | One account's stats event. An account whose repository holds no commit
+-- reports the placeholder revision and no blocks.
+accountStatsEvent : DataDir d ->
+  Hosting ->
+  Account ->
+  <FileRead d> Result String AccountStatsEvent
+accountStatsEvent dir hosting account =
+  let did = accountDid account
+  let (rev, blocks) = match hostingByDid did hosting
+    None => ("-", 0)
+    Some (_, store) => match storeRepo store
+      -- `storeSize`/the blob half's `BlockStore` counts BLOBS loaded into
+      -- memory, not this repository's commit/MST blocks — those live in the
+      -- `Repo`'s OWN `BlockStore` (`repoStore`), a distinct value despite the
+      -- shared type. Measured directly: a freshly `--init`ed repo reads
+      -- `storeSize store == 0` (no blob uploaded yet) while its genesis commit
+      -- already holds blocks, which `blockStoreSize (repoStore repo)` reports.
+      None => ("-", 0)
+      Some repo => (
+        tidToString (repoCommitTid (repoLatestCommit repo)),
+        blockStoreSize (repoStore repo),
+      )
+  map
+    (blobs => AccountStatsEvent {
+      did = did,
+      rev = rev,
+      blocks = blocks,
+      blobs = blobs,
+    })
+    (blobFileCount (accountDataDir dir account))
+
+-- | Emit one stats sample, then sleep `interval` and do it again, forever.
 -- Spawned alongside `acceptLoop` (the same shape `pds/serve.mdk`'s `announce`
 -- spawns `announceToRelay` in) so the periodic sample runs concurrently with
 -- connection handling instead of blocking it — which is why the sleep is
@@ -2015,23 +1934,23 @@ emitStats dir storeRef active unframed subs =
 -- other one meanwhile, and not `time.sleep`/`sleepMs`, which blocks the
 -- single thread the whole scheduler — `acceptLoop` included — runs on.
 statsLoop : DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref Int ->
   Ref Int ->
   Ref Int ->
   Duration ->
   Ref Bool ->
-  Async <Clock, FileRead d, Stdout | e> Unit
+  Async <Clock, FileRead d, Stderr, Stdout | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
-statsLoop dir storeRef active unframed subs interval stopping = defer
+statsLoop dir hostingRef active unframed subs interval stopping = defer
   if !stopping then
     deferPure ()
   else defer
-    () <- liftIO (u => emitStats dir storeRef active unframed subs)
+    () <- liftIO (u => emitStats dir hostingRef active unframed subs)
     deadline <- deadlineAfter interval
     () <- awaitAny [deadline, waitFlag stopping]
-    statsLoop dir storeRef active unframed subs interval stopping
+    statsLoop dir hostingRef active unframed subs interval stopping
 
 -- ── the accept and connection loops ─────────────────────────────────────────
 
@@ -2042,13 +1961,13 @@ statsLoop dir storeRef active unframed subs interval stopping = defer
 export
 runServer : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Listener h ->
   Serving ->
   Duration ->
   Int ->
   Serve h d e (Result String Unit)
-runServer server dir storeRef lis serving statsInterval signalFd = defer
+runServer server dir hostingRef lis serving statsInterval signalFd = defer
   active <- liftIO (u => Ref 0)
   unframed <- liftIO (u => Ref 0)
   subscriptions <- liftIO (u => Ref 0)
@@ -2056,7 +1975,7 @@ runServer server dir storeRef lis serving statsInterval signalFd = defer
   _ <- spawn
     (statsLoop
       dir
-      storeRef
+      hostingRef
       active
       unframed
       subscriptions
@@ -2065,7 +1984,7 @@ runServer server dir storeRef lis serving statsInterval signalFd = defer
   outcome <- acceptLoop
     server
     dir
-    storeRef
+    hostingRef
     lis
     active
     unframed
@@ -2145,7 +2064,7 @@ acceptOrSignal lis signalFd = defer
 
 acceptLoop : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Listener h ->
   Ref Int ->
   Ref Int ->
@@ -2154,13 +2073,13 @@ acceptLoop : Server e ->
   Serving ->
   Int ->
   Serve h d e (Result String Unit)
-acceptLoop server dir storeRef lis active unframed limiterRef census serving signalFd =
+acceptLoop server dir hostingRef lis active unframed limiterRef census serving signalFd =
   defer
     accepted <- acceptOrSignal lis signalFd
     acceptStep
       server
       dir
-      storeRef
+      hostingRef
       lis
       active
       unframed
@@ -2172,7 +2091,7 @@ acceptLoop server dir storeRef lis active unframed limiterRef census serving sig
 
 acceptStep : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Listener h ->
   Ref Int ->
   Ref Int ->
@@ -2192,7 +2111,7 @@ acceptStep _ _ _ lis _ _ _ _ serving _ (Ok None) = defer
         "serve: SIGTERM received; admission stopped; draining connections"
     flushStdout ())
   deferPure (Ok ())
-acceptStep server dir storeRef lis active unframed limiterRef census serving signalFd (Ok (Some conn)) =
+acceptStep server dir hostingRef lis active unframed limiterRef census serving signalFd (Ok (Some conn)) =
   -- Both ceilings close the connection the same way, without a read:
   -- answering it would need the very socket work either ceiling exists to
   -- bound. A connection is charged to the un-framed census here, before it
@@ -2203,7 +2122,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
     acceptLoop
       server
       dir
-      storeRef
+      hostingRef
       lis
       active
       unframed
@@ -2219,7 +2138,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
         (serveConnection
           server
           dir
-          storeRef
+          hostingRef
           limiterRef
           census
           serving
@@ -2229,7 +2148,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
       acceptLoop
         server
         dir
-        storeRef
+        hostingRef
         lis
         active
         unframed
@@ -2245,7 +2164,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
 -- unconditionally without having to know whether that already happened.
 serveConnection : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2253,7 +2172,7 @@ serveConnection : Server e ->
   Ref Int ->
   Ref Int ->
   Serve h d e Unit
-serveConnection server dir storeRef limiterRef census serving conn active unframed =
+serveConnection server dir hostingRef limiterRef census serving conn active unframed =
   defer
     held <- liftIO (u => Ref True)
     -- Bound here rather than passed inline, because the retirement below needs
@@ -2263,7 +2182,7 @@ serveConnection server dir storeRef limiterRef census serving conn active unfram
     _ <- connectionLoop
       server
       dir
-      storeRef
+      hostingRef
       limiterRef
       census
       serving
@@ -2291,7 +2210,7 @@ serveConnection server dir storeRef limiterRef census serving conn active unfram
    and request budgets, exactly as a fresh connection's first one does. -}
 connectionLoop : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2300,7 +2219,7 @@ connectionLoop : Server e ->
   ReadBuffer ->
   Bool ->
   Serve h d e (Result String Unit)
-connectionLoop server dir storeRef limiterRef census serving conn slot pending firstRequest =
+connectionLoop server dir hostingRef limiterRef census serving conn slot pending firstRequest =
   defer
     stopping <- liftIO (u => pdsSignalRequested ())
     if stopping then
@@ -2311,7 +2230,7 @@ connectionLoop server dir storeRef limiterRef census serving conn slot pending f
       frameLoop
         server
         dir
-        storeRef
+        hostingRef
         limiterRef
         census
         serving
@@ -2330,7 +2249,7 @@ connectionLoop server dir storeRef limiterRef census serving conn slot pending f
 -- `respond` hands the next request a buffer rebased on its own first byte.
 frameLoop : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2341,7 +2260,7 @@ frameLoop : Server e ->
   HttpScan ->
   Bool ->
   Serve h d e (Result String Unit)
-frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
+frameLoop server dir hostingRef limiterRef census serving conn slot deadlines buf scan firstRequest =
   let scanned =
     scanRequestBoundaryWithin (readBufferBacking buf) (readBufferLen buf) 0 scan
   match scanned
@@ -2350,7 +2269,7 @@ frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf 
       respond
         server
         dir
-        storeRef
+        hostingRef
         limiterRef
         census
         serving
@@ -2361,7 +2280,7 @@ frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf 
         firstRequest
     (HttpFrameFailed _, _) =>
       let () = releaseUnframed slot
-      rejectBuffer server dir storeRef limiterRef conn buf firstRequest
+      rejectBuffer server dir hostingRef limiterRef conn buf firstRequest
     (HttpNeedMore, resumed) =>
       -- A scan that has passed the header section is no longer un-framed in
       -- the sense the census bounds, even though no request has framed yet:
@@ -2370,7 +2289,7 @@ frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf 
       framePending
         server
         dir
-        storeRef
+        hostingRef
         limiterRef
         census
         serving
@@ -2385,7 +2304,7 @@ frameLoop server dir storeRef limiterRef census serving conn slot deadlines buf 
 -- so a legitimate body that outlives it is not closed on it.
 framePending : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2396,7 +2315,7 @@ framePending : Server e ->
   HttpScan ->
   Bool ->
   Serve h d e (Result String Unit)
-framePending server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
+framePending server dir hostingRef limiterRef census serving conn slot deadlines buf scan firstRequest =
   match deadlines
     Deadlines headerDeadline deadline => defer
       late <- expired deadline
@@ -2409,7 +2328,7 @@ framePending server dir storeRef limiterRef census serving conn slot deadlines b
         readMore
           server
           dir
-          storeRef
+          hostingRef
           limiterRef
           census
           serving
@@ -2422,7 +2341,7 @@ framePending server dir storeRef limiterRef census serving conn slot deadlines b
 
 readMore : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2433,7 +2352,7 @@ readMore : Server e ->
   HttpScan ->
   Bool ->
   Serve h d e (Result String Unit)
-readMore server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
+readMore server dir hostingRef limiterRef census serving conn slot deadlines buf scan firstRequest =
   defer
     reserved <- reserveReadBuffer (servingBufferCensus serving) buf scan
     if not reserved then
@@ -2451,7 +2370,7 @@ readMore server dir storeRef limiterRef census serving conn slot deadlines buf s
             frameLoop
               server
               dir
-              storeRef
+              hostingRef
               limiterRef
               census
               serving
@@ -2705,7 +2624,7 @@ logAccessBytes trace responseBytes =
 -- rate-limited request costs a parse and a `step`, not a store transition.
 respond : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2715,7 +2634,7 @@ respond : Server e ->
   Int ->
   Bool ->
   Serve h d e (Result String Unit)
-respond server dir storeRef limiterRef census serving conn slot buf boundary firstRequest =
+respond server dir hostingRef limiterRef census serving conn slot buf boundary firstRequest =
   defer
     nowSeconds <- liftIO nowEpochSeconds
     -- The monotonic reading and not the wall-clock one above: a duration
@@ -2724,7 +2643,7 @@ respond server dir storeRef limiterRef census serving conn slot buf boundary fir
     respondAt
       server
       dir
-      storeRef
+      hostingRef
       limiterRef
       census
       serving
@@ -2738,7 +2657,7 @@ respond server dir storeRef limiterRef census serving conn slot buf boundary fir
 
 respondAt : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -2750,7 +2669,7 @@ respondAt : Server e ->
   Int ->
   Float ->
   Serve h d e (Result String Unit)
-respondAt server dir storeRef limiterRef census serving conn slot buf boundary firstRequest nowSeconds startedAt =
+respondAt server dir hostingRef limiterRef census serving conn slot buf boundary firstRequest nowSeconds startedAt =
   let parsed = parseRequestAt (readBufferBacking buf) 0 boundary
   let keepAlive = match parsed
     Ok request => requestKeepAlive request
@@ -2802,7 +2721,7 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
       sendAndContinue
         server
         dir
-        storeRef
+        hostingRef
         limiterRef
         census
         serving
@@ -2814,13 +2733,13 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
         (serializeResponse response)
     None => defer
       decision <- liftIO (u =>
-        upgradeDecision server storeRef nowSeconds parsed)
+        upgradeDecision server hostingRef nowSeconds parsed)
       match decision
         UpgradeAdmitted admission =>
           admitSubscription
             server
             dir
-            storeRef
+            hostingRef
             limiterRef
             census
             serving
@@ -2833,7 +2752,7 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
           sendAndContinue
             server
             dir
-            storeRef
+            hostingRef
             limiterRef
             census
             serving
@@ -2845,13 +2764,13 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
             (serializeResponse (withAllowOrigin refusal))
         NotAnUpgrade => defer
           proxy <- liftIO (u =>
-            proxyDecisionFor server serving storeRef nowSeconds parsed)
+            proxyDecisionFor server serving hostingRef nowSeconds parsed)
           match proxy
             ProxyAdmitted admission =>
               forwardProxied
                 server
                 dir
-                storeRef
+                hostingRef
                 limiterRef
                 census
                 serving
@@ -2867,7 +2786,7 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
               sendAndContinue
                 server
                 dir
-                storeRef
+                hostingRef
                 limiterRef
                 census
                 serving
@@ -2882,15 +2801,15 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
                 serviceAuthDecisionFor
                   server
                   serving
-                  storeRef
+                  hostingRef
                   nowSeconds
                   parsed)
               match credential
-                ServiceAuthMinted claims =>
+                ServiceAuthMinted account claims =>
                   sendAndContinue
                     server
                     dir
-                    storeRef
+                    hostingRef
                     limiterRef
                     census
                     serving
@@ -2899,12 +2818,12 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
                     rest
                     keepAlive
                     trace
-                    (mintedTokenBytes serving claims)
+                    (mintedTokenBytes serving account claims)
                 ServiceAuthRefused refusal =>
                   sendAndContinue
                     server
                     dir
-                    storeRef
+                    hostingRef
                     limiterRef
                     census
                     serving
@@ -2920,7 +2839,7 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
                   login <- settleLogin
                     server
                     serving
-                    storeRef
+                    hostingRef
                     parsed
                     (chargedIdentity identified)
                   match login
@@ -2928,7 +2847,7 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
                       sendAndContinue
                         server
                         dir
-                        storeRef
+                        hostingRef
                         limiterRef
                         census
                         serving
@@ -2944,14 +2863,14 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
                         applyRequest
                           server
                           dir
-                          storeRef
+                          hostingRef
                           limiterRef
                           (gateVerdict login)
                           requestBytes)
                       sendAndContinue
                         server
                         dir
-                        storeRef
+                        hostingRef
                         limiterRef
                         census
                         serving
@@ -2985,12 +2904,12 @@ respondAt server dir storeRef limiterRef census serving conn slot buf boundary f
    `applyRequest` at all. -}
 proxyDecisionFor : Server s ->
   Serving ->
-  Ref Store ->
+  Ref Hosting ->
   Int ->
   Result HttpParseFailure Request ->
   <Rand> ProxyDecision
 proxyDecisionFor _ _ _ _ (Err _) = NotProxied
-proxyDecisionFor server serving storeRef nowSeconds (Ok request) =
+proxyDecisionFor server serving hostingRef nowSeconds (Ok request) =
   classifyProxy
     server
     RequestContext {
@@ -2999,7 +2918,7 @@ proxyDecisionFor server serving storeRef nowSeconds (Ok request) =
       login = None,
     }
     (map egressAppviews (servingEgress serving))
-    !storeRef
+    !hostingRef
     request
 
 {- | Whether this request asked for a service credential of its own, asked of
@@ -3024,12 +2943,12 @@ proxyDecisionFor server serving storeRef nowSeconds (Ok request) =
    never reaches `applyRequest` at all. -}
 serviceAuthDecisionFor : Server s ->
   Serving ->
-  Ref Store ->
+  Ref Hosting ->
   Int ->
   Result HttpParseFailure Request ->
   <Rand> ServiceAuthDecision
 serviceAuthDecisionFor _ _ _ _ (Err _) = NotServiceAuth
-serviceAuthDecisionFor server serving storeRef nowSeconds (Ok request) =
+serviceAuthDecisionFor server serving hostingRef nowSeconds (Ok request) =
   classifyServiceAuth
     server
     RequestContext {
@@ -3038,7 +2957,7 @@ serviceAuthDecisionFor server serving storeRef nowSeconds (Ok request) =
       login = None,
     }
     (map egressAppviews (servingEgress serving))
-    !storeRef
+    !hostingRef
     request
 
 -- ── the login derivation path ───────────────────────────────────────────────
@@ -3065,12 +2984,12 @@ gateVerdict LoginOverCeiling = None
    that record, which is what lets `applyRequest` refuse the verdict if the
    record has been replaced by the time it runs. -}
 loginCheckFor : Server s ->
-  Ref Store ->
+  Ref Hosting ->
   Result HttpParseFailure Request ->
   <Rand> Option LoginCheck
 loginCheckFor _ _ (Err _) = None
-loginCheckFor server storeRef (Ok request) =
-  classifyLogin server (secureBytes saltBytes) !storeRef request
+loginCheckFor server hostingRef (Ok request) =
+  classifyLogin server (secureBytes saltBytes) !hostingRef request
 
 {- | How many HMAC calls one slice of a login's derivation pays for before it
    yields to every other connection.
@@ -3191,12 +3110,12 @@ deriveLogin check = match loginCheckVerdict check
    release. -}
 settleLogin : Server s ->
   Serving ->
-  Ref Store ->
+  Ref Hosting ->
   Result HttpParseFailure Request ->
   ClientIdentity ->
   Async <Kdf, Rand | e> LoginGate
-settleLogin server serving storeRef parsed identity = defer
-  started <- liftIO (u => loginCheckFor server storeRef parsed)
+settleLogin server serving hostingRef parsed identity = defer
+  started <- liftIO (u => loginCheckFor server hostingRef parsed)
   match started
     None => deferPure NotALogin
     Some check =>
@@ -3209,21 +3128,24 @@ settleLogin server serving storeRef parsed identity = defer
         deferPure (LoginDerived verdict)
 
 {- | What a client that asked for a service credential is answered: the
-   credential, signed here with the account's own repo key.
+   credential, signed here with the key of the account it was addressed to.
 
    Nothing about the claim set is chosen here, and the parameter says so: a
    `ServiceAuthRequest` is the pure classifier's own output and there is no
    other way to obtain one, so the issuer, the audience, the method and the
    expiry all arrive already decided. This function signs, and the key never
-   leaves `pds/shell/service_signer.mdk` — `signServiceAuth` takes the claim
-   set and returns a signature.
+   leaves `pds/shell/service_signer.mdk` — `signServiceAuth` takes the account
+   and the claim set and returns a signature.
 
-   An `Err` from the mint is 500: the key IS configured and the signature did
-   not come out, which is this server failing rather than this server
-   declining. -}
-mintedTokenBytes : Serving -> ServiceAuthRequest -> <Sign "service-auth"> Bytes
-mintedTokenBytes serving claims =
-  match signServiceAuth (servingSigner serving) claims
+   An `Err` from the mint is 500: the account was admitted and either the
+   signature did not come out or no signer is configured for it, which is this
+   server failing rather than this server declining. -}
+mintedTokenBytes : Serving ->
+  Account ->
+  ServiceAuthRequest ->
+  <Sign "service-auth"> Bytes
+mintedTokenBytes serving account claims =
+  match signServiceAuth (servingSigners serving) account claims
     Err _ => serializeResponse (withAllowOrigin serviceAuthMintFailureResponse)
     Ok minted =>
       serializeResponse (withAllowOrigin (serviceAuthTokenResponse minted))
@@ -3261,7 +3183,7 @@ serviceAuthMintFailureResponse =
    function a client can reach over the network. -}
 forwardProxied : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -3274,13 +3196,13 @@ forwardProxied : Server e ->
   RequestTrace ->
   ProxyAdmission ->
   Serve h d e (Result String Unit)
-forwardProxied server dir storeRef limiterRef census serving conn slot rest keepAlive nowSeconds identity trace admission =
+forwardProxied server dir hostingRef limiterRef census serving conn slot rest keepAlive nowSeconds identity trace admission =
   match applyRateLimit limiterRef identity [ProxyClass] nowSeconds
     Some refusal =>
       sendAndContinue
         server
         dir
-        storeRef
+        hostingRef
         limiterRef
         census
         serving
@@ -3295,7 +3217,7 @@ forwardProxied server dir storeRef limiterRef census serving conn slot rest keep
         sendAndContinue
           server
           dir
-          storeRef
+          hostingRef
           limiterRef
           census
           serving
@@ -3311,7 +3233,7 @@ forwardProxied server dir storeRef limiterRef census serving conn slot rest keep
           sendAndContinue
             server
             dir
-            storeRef
+            hostingRef
             limiterRef
             census
             serving
@@ -3332,7 +3254,7 @@ forwardProxied server dir storeRef limiterRef census serving conn slot rest keep
           continueAfterSend
             server
             dir
-            storeRef
+            hostingRef
             limiterRef
             census
             serving
@@ -3423,12 +3345,12 @@ proxyAnswerBytes _ (Ok answer) = match proxyUpstreamResponse answer
    sequence `applyRequest`'s own header describes. An admitted upgrade never
    reaches `applyRequest` at all. -}
 upgradeDecision : Server s ->
-  Ref Store ->
+  Ref Hosting ->
   Int ->
   Result HttpParseFailure Request ->
   <Rand> UpgradeDecision
 upgradeDecision _ _ _ (Err _) = NotAnUpgrade
-upgradeDecision server storeRef nowSeconds (Ok request) =
+upgradeDecision server hostingRef nowSeconds (Ok request) =
   classifyUpgrade
     server
     RequestContext {
@@ -3436,7 +3358,7 @@ upgradeDecision server storeRef nowSeconds (Ok request) =
       nonce = requestNonce (),
       login = None,
     }
-    !storeRef
+    !hostingRef
     request
 
 {- | Hand an admitted upgrade over to the streaming loop, or refuse it because
@@ -3460,7 +3382,7 @@ upgradeDecision server storeRef nowSeconds (Ok request) =
    returns, so an upgraded connection's teardown needs no special case. -}
 admitSubscription : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -3470,12 +3392,12 @@ admitSubscription : Server e ->
   RequestTrace ->
   UpgradeAdmission ->
   Serve h d e (Result String Unit)
-admitSubscription server dir storeRef limiterRef census serving conn slot rest trace admission =
+admitSubscription server dir hostingRef limiterRef census serving conn slot rest trace admission =
   if not (claimSubscription census) then
     sendAndContinue
       server
       dir
-      storeRef
+      hostingRef
       limiterRef
       census
       serving
@@ -3531,7 +3453,7 @@ subscriptionCeilingResponse =
 
 sendAndContinue : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -3542,13 +3464,13 @@ sendAndContinue : Server e ->
   RequestTrace ->
   Bytes ->
   Serve h d e (Result String Unit)
-sendAndContinue server dir storeRef limiterRef census serving conn slot rest keepAlive trace responseBytes =
+sendAndContinue server dir hostingRef limiterRef census serving conn slot rest keepAlive trace responseBytes =
   defer
     sent <- A.sendAllWithin writeTimeout conn responseBytes
     continueAfterSend
       server
       dir
-      storeRef
+      hostingRef
       limiterRef
       census
       serving
@@ -3565,7 +3487,7 @@ sendAndContinue server dir storeRef limiterRef census serving conn slot rest kee
 -- (`forwardProxied`) that has something to give back between the two.
 continueAfterSend : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
@@ -3578,7 +3500,7 @@ continueAfterSend : Server e ->
   Int ->
   Result String Unit ->
   Serve h d e (Result String Unit)
-continueAfterSend server dir storeRef limiterRef census serving conn slot rest keepAlive trace statusCode byteLength sent =
+continueAfterSend server dir hostingRef limiterRef census serving conn slot rest keepAlive trace statusCode byteLength sent =
   defer
     -- Logged after the write and whatever it returned: a response this server
     -- produced and then failed to deliver is exactly what an operator is
@@ -3592,7 +3514,7 @@ continueAfterSend server dir storeRef limiterRef census serving conn slot rest k
           connectionLoop
             server
             dir
-            storeRef
+            hostingRef
             limiterRef
             census
             serving
@@ -3613,19 +3535,19 @@ continueAfterSend server dir storeRef limiterRef census serving conn slot rest k
 -- there is no routed procedure to add a class for.
 rejectBuffer : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   Connection h ->
   ReadBuffer ->
   Bool ->
   Serve h d e (Result String Unit)
-rejectBuffer server dir storeRef limiterRef conn buf firstRequest = defer
+rejectBuffer server dir hostingRef limiterRef conn buf firstRequest = defer
   nowSeconds <- liftIO nowEpochSeconds
   startedAt <- liftIO (u => monotonic ())
   rejectBufferAt
     server
     dir
-    storeRef
+    hostingRef
     limiterRef
     conn
     buf
@@ -3635,7 +3557,7 @@ rejectBuffer server dir storeRef limiterRef conn buf firstRequest = defer
 
 rejectBufferAt : Server e ->
   DataDir d ->
-  Ref Store ->
+  Ref Hosting ->
   Ref RateLimitState ->
   Connection h ->
   ReadBuffer ->
@@ -3643,7 +3565,7 @@ rejectBufferAt : Server e ->
   Int ->
   Float ->
   Serve h d e (Result String Unit)
-rejectBufferAt server dir storeRef limiterRef conn buf firstRequest nowSeconds startedAt =
+rejectBufferAt server dir hostingRef limiterRef conn buf firstRequest nowSeconds startedAt =
   let charged =
     applyRateLimit
       limiterRef
@@ -3665,7 +3587,7 @@ rejectBufferAt server dir storeRef limiterRef conn buf firstRequest nowSeconds s
         deferPure sent
     None => defer
       response <- liftIO (u =>
-        applyRequest server dir storeRef limiterRef None (readBufferLive buf))
+        applyRequest server dir hostingRef limiterRef None (readBufferLive buf))
       sent <- A.sendAllWithin writeTimeout conn response
       _ <- liftIO (u => logAccessBytes trace response)
       deferPure sent

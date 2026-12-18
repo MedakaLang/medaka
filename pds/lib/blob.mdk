@@ -17,7 +17,11 @@
 import json.{Json(..), get, jObject, stringify}
 import lib.cid.{Cid, cidForRaw, cidFromString, cidToString}
 import lib.dagcbor.{DagCbor(..)}
-import lib.resource_limits.{checkAccountBlobBytes, checkBlobBytes}
+import lib.resource_limits.{
+  checkAccountBlobBytes,
+  checkBlobBytes,
+  checkServerBlobBytes,
+}
 import list.{lookup, reverse}
 import regex.{Regex, isFullMatch, mustCompile}
 import string.{contains}
@@ -106,13 +110,15 @@ sniffMimeType bytes =
     None
 
 {- | Admit a blob's bytes and declared MIME type against every pure blob
-   policy: MIME shape, the per-blob size cap, and the per-account size cap
-   given the account's current blob usage before this upload. On success,
-   the returned `BlobRef` carries the actual content CID and byte count — the
-   caller never supplies either. -}
+   policy: MIME shape, the per-blob size cap, the per-account size cap given
+   the account's current blob usage before this upload, and the server-wide
+   cap given the usage summed over every hosted account (the first `Int` is
+   the account's, the second the server's). On success, the returned
+   `BlobRef` carries the actual content CID and byte count — the caller never
+   supplies either. -}
 export
-admitBlob : Int -> String -> Bytes -> Result String BlobRef
-admitBlob accountUsedBytes mimeType bytes = do
+admitBlob : Int -> Int -> String -> Bytes -> Result String BlobRef
+admitBlob accountUsedBytes serverUsedBytes mimeType bytes = do
   let size = B.length bytes
   if not (validMimeShape mimeType) then
     Err "blob: mimeType must be of the form type/subtype"
@@ -120,6 +126,7 @@ admitBlob accountUsedBytes mimeType bytes = do
     Ok ()
   () <- checkBlobBytes size
   () <- checkAccountBlobBytes (accountUsedBytes + size)
+  () <- checkServerBlobBytes (serverUsedBytes + size)
   Ok (BlobRef (blobCid bytes) mimeType size)
 
 -- ── the `blob` ref JSON shape, both directions ──────────────────────────────

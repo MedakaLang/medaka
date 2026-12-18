@@ -1,0 +1,821 @@
+{- | `shell.layout`: which layout a data directory holds, and where each hosted
+   account's directory and secrets are.
+
+   Each `Layout` case is read off a scratch directory built for it: fresh
+   (nothing but the lock, or the residue of a `layout` write), legacy (a
+   layout-1 entry, an empty `accounts/` an upgrade left, a mount's
+   `lost+found`), and layout 2, whose file must say exactly `2\n`. Every
+   `hostedAccounts` refusal has its own directory, as has every
+   `tombstonesIn` refusal, and `createAccount` is checked to publish a whole
+   account whatever a crashed earlier attempt left under `.staging`.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and creating an account builds a repository through
+   `buildCommit`, neither of which the interpreter binds. -}
+
+import fs.{mkdirAll}
+import bytes as B
+import hex.{decode, encode}
+import list.{sort}
+import string.{endsWith}
+import lib.cid.{cidForRaw, cidToBytes}
+import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
+import lib.hosting.{Account, accountDid}
+import lib.pbkdf2.{Kdf}
+import lib.repo.{
+  Repo,
+  repoCommitCid,
+  repoExportBlocks,
+  repoInitFromKeyBytes,
+  repoLatestCommit,
+}
+import lib.sign.{Sign}
+import lib.tid.{tidParse}
+import shell.account_add.{
+  AccountAddRefusal(..),
+  AddObservation(..),
+  planAccountAdd,
+}
+import shell.account_load.{loadCredential}
+import shell.blobfile.{
+  BlobRow(..),
+  blobFileBytes,
+  blobFileNonRegular,
+  blobFileRead,
+  blobFileWrite,
+}
+import shell.blockfile.{shardName}
+import shell.datadir.{DataDir(..), dataDirAt, requireRegularIn}
+import shell.persist.{persistLoad, persistLoadPreferences}
+import shell.layout.{
+  ExportsState(..),
+  KeyFile(..),
+  Layout(..),
+  ListingRefusal(..),
+  accountDataDir,
+  accountDirOf,
+  accountKeyPath,
+  accountPasswordPath,
+  accountSecretsDir,
+  bundleShapeRefusal,
+  createAccount,
+  exportsStateIn,
+  hostedAccounts,
+  keyFileIn,
+  legacyLayoutMessage,
+  legacyLayoutVerbMessage,
+  listingRefusalMessage,
+  passwordBeside,
+  readHexBytes,
+  readIfPresent,
+  readLayout,
+  stageBundleDirs,
+  stagedAccountBlocker,
+  stagedBundleBlocker,
+  tombstoneDid,
+  tombstonesIn,
+  writeAccountKeyOf,
+  writeLayout,
+}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErrContains,
+}
+import test.vector_runner.{expectInScratch, inScratch}
+import scratch_support.{fixtureKeyHex, mustAccount, run}
+
+-- # Scratch directories
+
+-- Make each path under `root`: a name ending in `/` is a directory, any
+-- other a file holding `text`.
+plant : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+plant root entries =
+  forEach
+    ((name, text) =>
+      if endsWith "/" name then
+        mkdirAll "\{root}/\{name}"
+      else
+        writeFile "\{root}/\{name}" text)
+    entries
+
+-- `read` of a fresh scratch directory holding `entries`, which is removed
+-- afterwards.
+readPlanted : (String -> <FileRead> Result String a) ->
+  List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String a
+readPlanted read entries = do
+  result <- inScratch (dir => do
+    () <- plant dir entries
+    read dir)
+  result
+
+-- The layout of a scratch directory holding `entries`.
+layoutOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String Layout
+layoutOf entries = readPlanted (dir => readLayout (dataDirAt dir)) entries
+
+-- The accounts a scratch directory holding `entries` hosts, as DIDs.
+hostedOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+hostedOf entries =
+  readPlanted
+    (dir =>
+      map
+        (map accountDid)
+        (mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))))
+    entries
+
+-- The tombstones a scratch directory holding `entries` has, as DIDs, beside
+-- the accounts it hosts.
+tombstonesOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+tombstonesOf entries =
+  readPlanted
+    (dir => do
+      hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+      tombstones <- mapErr
+        listingRefusalMessage
+        (tombstonesIn (dataDirAt dir) hosted)
+      Ok (map tombstoneDid tombstones))
+    entries
+
+-- # Fixture accounts
+
+didA : String
+didA = "did:plc:layoutaccount000000000001"
+
+didB : String
+didB = "did:plc:layoutaccount000000000002"
+
+-- The files of one account directory under `accounts/`, with `genesis`
+-- holding `progress`.
+accountFiles : String -> String -> String -> List (String, String)
+accountFiles did handle progress = [
+  ("accounts/\{did}/", ""),
+  ("accounts/\{did}/handle", "\{handle}\n"),
+  ("accounts/\{did}/genesis", progress),
+]
+
+-- # Layout
+
+test "a directory holding nothing, or only the lock and a layout write's residue, is fresh" = expectAll
+  [
+    expectEqual (Ok LayoutFresh) (layoutOf []),
+    expectEqual (Ok LayoutFresh) (layoutOf [(".lock/", "")]),
+    expectEqual
+      (Ok LayoutFresh)
+      (layoutOf [(".lock/", ""), ("layout.tmp", "2\n")]),
+  ]
+
+test "a directory with no layout file that holds anything else is legacy: layout 1, a partial upgrade, a mount root" = expectAll
+  [
+    expectEqual (Ok LayoutLegacy) (layoutOf [("head", "bafy")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [(".lock/", ""), ("events/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("accounts/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("lost+found/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("session-secret", "00")]),
+  ]
+
+test "a layout file saying exactly 2 is layout 2; any other content is refused" = expectAll
+  [
+    expectEqual (Ok LayoutAccounts) (layoutOf [("layout", "2\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "2")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "1\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "2\r\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "")]),
+  ]
+
+test "writeLayout writes exactly 2 and a newline, and leaves a layout-2 directory alone" = expectInScratch
+  (dir =>
+    let first = do
+      () <- writeLayout (dataDirAt dir)
+      () <- writeLayout (dataDirAt dir)
+      text <- readFile "\{dir}/layout"
+      names <- listDir dir
+      layout <- readLayout (dataDirAt dir)
+      Ok (text, sort names, layout)
+    expectEqual (Ok ("2\n", ["layout"], LayoutAccounts)) first)
+
+-- # Hosted accounts
+
+test "the hosted accounts are the account directories, ascending by DID, with .staging skipped" = expectAll
+  [
+    expectEqual (Ok []) (hostedOf []),
+    expectEqual (Ok []) (hostedOf [("accounts/", "")]),
+    expectEqual
+      (Ok [didA, didB])
+      (hostedOf
+        (accountFiles didB "b.layout.test" "complete\n"
+          ++ accountFiles didA "a.layout.test" "unplanned\n"
+          ++ [("accounts/.staging/did:plc:staged/", "")])),
+  ]
+
+test "the hosted accounts skip .deleted, empty or holding tombstones" = expectAll
+  [
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/.deleted/", "")])),
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [
+            ("accounts/.deleted/\{didB}/", ""),
+            ("accounts/.deleted/\{didB}/status", "deleted complete\n"),
+          ])),
+  ]
+
+test "an undecodable status file, or one naming deleted, is refused (SF-D1, SF-D2)" = expectAll
+  [
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deactivated unplanned\n")])),
+    expectErrContains
+      "\"deactivated planned 1 01\\n\""
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deactivated planned 1 01\n")])),
+    expectErrContains
+      "only a tombstone"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deleted unplanned\n")])),
+  ]
+
+test "the tombstones are the directories under .deleted, ascending by DID, each admitted" = expectAll
+  [
+    expectEqual
+      (Ok [])
+      (tombstonesOf (accountFiles didA "a.layout.test" "complete\n")),
+    expectEqual
+      (Ok [didA, didB])
+      (tombstonesOf [
+        ("accounts/.deleted/\{didB}/", ""),
+        ("accounts/.deleted/\{didB}/status", "deleted complete\n"),
+        ("accounts/.deleted/\{didA}/", ""),
+        ("accounts/.deleted/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "is not a tombstone"
+      (tombstonesOf [("accounts/.deleted/not-a-did/", "")]),
+    expectErrContains
+      "one DID cannot be both hosted and deleted"
+      (tombstonesOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [
+            ("accounts/.deleted/\{didA}/", ""),
+            ("accounts/.deleted/\{didA}/status", "deleted complete\n"),
+          ])),
+    expectErrContains
+      "no genesis file to derive one from"
+      (tombstonesOf [("accounts/.deleted/\{didB}/", "")]),
+    expectErrContains
+      "it is not a directory"
+      (tombstonesOf [
+        ("accounts/.deleted/", ""),
+        ("accounts/.deleted/\{didB}", ""),
+      ]),
+  ]
+
+-- The entry a listing refused as unexaminable, if it did.
+refusedEntry : Result ListingRefusal a -> Option String
+refusedEntry (Err (EntryOutsideGrant path _)) = Some path
+refusedEntry _ = None
+
+test "an entry of accounts/ that is listed but cannot be examined is refused naming it, however late it sorts (EntryOutsideGrant)" = expectInScratch
+  (dir => expectEqual (Ok (Some "\{dir}/accounts/zz-link")) (do
+    () <- plant dir (accountFiles didA "a.layout.test" "unplanned\n")
+    () <- run "ln" ["-s", "../nowhere", "\{dir}/accounts/zz-link"]
+    Ok (refusedEntry (hostedAccounts (dataDirAt dir)))))
+
+test "an entry of accounts/.deleted/ that is listed but cannot be examined is refused naming it (EntryOutsideGrant)" = expectInScratch
+  (dir => expectEqual (Ok (Some "\{dir}/accounts/.deleted/\{didB}")) (do
+    () <- plant
+      dir
+      (accountFiles didA "a.layout.test" "unplanned\n"
+        ++ [("accounts/.deleted/", "")])
+    () <- run "ln" ["-s", "../../nowhere", "\{dir}/accounts/.deleted/\{didB}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    Ok (refusedEntry (tombstonesIn (dataDirAt dir) hosted))))
+
+test "a link that stays inside the data directory is read through" = expectInScratch
+  (dir => expectEqual (Ok [didA]) (do
+    () <- plant dir [
+      ("accounts/", ""),
+      ("store/\{didA}/", ""),
+      ("store/\{didA}/handle", "a.layout.test\n"),
+      ("store/\{didA}/genesis", "unplanned\n"),
+    ]
+    () <- run "ln" ["-s", "../store/\{didA}", "\{dir}/accounts/\{didA}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    Ok (map accountDid hosted)))
+
+-- A data directory under `dir/fifo` holding account A with `files` written and
+-- a fifo at the name `fifo` in its directory; the data directory's path.
+fifoCase : String ->
+  String ->
+  List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String String
+fifoCase dir fifo files = do
+  let root = "\{dir}/\{fifo}"
+  () <- plant
+    root
+    ([("accounts/\{didA}/", "")]
+      ++ map ((name, text) => ("accounts/\{didA}/\{name}", text)) files)
+  () <- run "mkfifo" ["\{root}/accounts/\{didA}/\{fifo}"]
+  Ok root
+
+aHandle : (String, String)
+aHandle = ("handle", "a.layout.test\n")
+
+aGenesis : (String, String)
+aGenesis = ("genesis", "complete\n")
+
+test "a fifo at handle, genesis or status refuses the listing rather than blocking on a read" = expectInScratch
+  (dir =>
+    expectAll
+      (map
+        ((fifo, files) => expectErrContains "would block or fail; remove it" (do
+          root <- fifoCase dir fifo files
+          discard
+            (mapErr listingRefusalMessage (hostedAccounts (dataDirAt root)))))
+        [
+          ("handle", [aGenesis]),
+          ("genesis", [aHandle]),
+          ("status", [aHandle, aGenesis]),
+        ]))
+
+test "a fifo at head, credential or preferences is refused by the loader that would read it" = expectInScratch
+  (dir => expectAll [
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "head" []
+      discard (persistLoad (accountDirOf (dataDirAt root) didA))),
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "credential" []
+      discard (loadCredential (accountDirOf (dataDirAt root) didA))),
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "preferences" []
+      discard (persistLoadPreferences (accountDirOf (dataDirAt root) didA))),
+  ])
+
+test "a fifo where a blob's bytes or sidecar is, and no other entry, is named by blobFileNonRegular" = expectInScratch
+  (dir => expectEqual (Ok [
+    "\{dir}/blobs/0a/0155",
+    "\{dir}/blobs/0a/0156.mime",
+  ]) (do
+    () <- plant dir [
+      ("blobs/0a/", ""),
+      ("blobs/0a/0157", "bytes"),
+      ("blobs/0a/0157.mime", "image/png"),
+      ("blobs/0a/0158/", ""),
+      ("blobs/.staging/", ""),
+      ("blobs/zz/", ""),
+    ]
+    () <- forEach
+      (name => run "mkfifo" ["\{dir}/blobs/\{name}"])
+      ["0a/0156.mime", "0a/0155", ".staging/0159", "zz/0160"]
+    Ok (blobFileNonRegular (dataDirAt dir))))
+
+test "blobFileBytes is the length of the bytes blobFileRead returns, and a blob with no sidecar counts for nothing" = expectInScratch
+  (dir => expectEqual (Ok (Ok 9, Ok 9)) (do
+    small <- decode "0102030405"
+    other <- decode "06070809"
+    bare <- decode "0a0b0c0d0e0f"
+    let kept = [
+      BlobRow { cid = cidForRaw small, mimeType = "image/png", bytes = small },
+      BlobRow { cid = cidForRaw other, mimeType = "image/jpeg", bytes = other },
+    ]
+    () <- blobFileWrite
+      (dataDirAt dir)
+      (kept
+        ++ [
+          BlobRow { cid = cidForRaw bare, mimeType = "image/png", bytes = bare },
+        ])
+    let bareCid = cidForRaw bare
+    () <- removeFile
+      "\{dir}/blobs/\{shardName bareCid}/\{encode (cidToBytes bareCid)}.mime"
+    Ok (
+      blobFileBytes (dataDirAt dir),
+      map
+        (sum << map (row => B.length row.bytes))
+        (blobFileRead (dataDirAt dir)),
+    )))
+
+test "blobFileBytes counts a bytes file with its sidecar and nothing else, and no blobs directory is zero" = expectInScratch
+  (dir => expectEqual (Ok (Ok 0, Ok 5)) (do
+    let before = blobFileBytes (dataDirAt dir)
+    () <- plant dir [
+      ("blobs/0a/", ""),
+      ("blobs/0a/0157", "12345"),
+      ("blobs/0a/0157.mime", "image/png"),
+      ("blobs/0a/0158", "orphan bytes"),
+      ("blobs/0a/0159.mime", "image/png"),
+      ("blobs/0a/0160/", ""),
+      ("blobs/0a/0160.mime", "image/png"),
+      ("blobs/.staging/", ""),
+      ("blobs/.staging/0161", "staged"),
+      ("blobs/zz/", ""),
+      ("blobs/zz/0162", "stray"),
+      ("blobs/zz/0162.mime", "image/png"),
+    ]
+    Ok (before, blobFileBytes (dataDirAt dir))))
+
+test "a fifo as a tombstone is refused as not a directory" = expectInScratch
+  (dir => expectErrContains "it is not a directory" (do
+    () <- plant
+      dir
+      (accountFiles didA "a.layout.test" "complete\n"
+        ++ [("accounts/.deleted/", "")])
+    () <- run "mkfifo" ["\{dir}/accounts/.deleted/\{didB}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    discard
+      (mapErr listingRefusalMessage (tombstonesIn (dataDirAt dir) hosted))))
+
+test "requireRegularIn accepts an absent name and a file, and refuses a directory, a fifo and a link to nothing" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok ()) (requireRegularIn (dataDirAt dir) "absent"),
+    expectEqual (Ok ()) (do
+      () <- plant dir [("file", "x")]
+      requireRegularIn (dataDirAt dir) "file"),
+    expectErrContains "is a directory" (do
+      () <- plant dir [("sub/", "")]
+      requireRegularIn (dataDirAt dir) "sub"),
+    expectErrContains "not a regular file" (do
+      () <- run "mkfifo" ["\{dir}/fifo"]
+      requireRegularIn (dataDirAt dir) "fifo"),
+    expectErrContains "cannot be examined" (do
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
+      requireRegularIn (dataDirAt dir) "dangling"),
+  ])
+
+test "a directory whose name is not a DID is refused" =
+  expectErrContains
+    "is not an account directory"
+    (hostedOf (accountFiles "not-a-did" "a.layout.test" "complete\n"))
+
+test "a directory with no handle file, or a handle that is not one line, is refused" = expectAll
+  [
+    expectErrContains
+      "has no `handle` file"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "not one line"
+      (hostedOf
+        (accountFiles didA "a.layout.test\nb.layout.test" "complete\n")),
+    expectErrContains
+      "not one line"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/handle", "a.layout.test"),
+        ("accounts/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "account handle"
+      (hostedOf (accountFiles didA "not a handle" "complete\n")),
+  ]
+
+test "a missing or undecodable genesis file is refused (G-D6, G-D7)" = expectAll
+  [
+    expectErrContains
+      "genesis is missing"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/handle", "a.layout.test\n"),
+      ]),
+    expectErrContains
+      "planned 2 2"
+      (hostedOf (accountFiles didA "a.layout.test" "planned 2 2")),
+  ]
+
+test "two DIDs differing only by case are refused: one directory on a case-insensitive filesystem" =
+  expectErrContains
+    "differ only by case"
+    (hostedOf
+      (accountFiles "did:web:Layout.example" "a.layout.test" "complete\n"
+        ++ accountFiles "did:web:layout.example" "b.layout.test" "complete\n"))
+
+test "two accounts whose handles are equal ignoring case are refused, whichever spelling the second uses" = expectAll
+  [
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "a.layout.test" "unplanned\n")),
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "A.LAYOUT.TEST" "unplanned\n")),
+  ]
+
+-- What `account add` says of adding `account` beside `hosted`, if it refuses.
+addRefusal : Account -> List Account -> Option AccountAddRefusal
+addRefusal account hosted = match planAccountAdd account AddObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok hosted,
+  tombstones = Ok [],
+  stagingBlocked = None,
+  key = True,
+  password = True,
+  hostedPassword = None,
+}
+  Err refusal => Some refusal
+  Ok _ => None
+
+-- Whether the next start refuses the directory holding `first` and `second`,
+-- and what an add of `second` beside `first` answers: the two must agree.
+startAndAdd : (String, String) ->
+  (String, String) ->
+  <Exec, FileRead, FileWrite> (Bool, Option AccountAddRefusal)
+startAndAdd (firstDid, firstHandle) (secondDid, secondHandle) =
+  let listed =
+    hostedOf
+      (accountFiles firstDid firstHandle "complete\n"
+        ++ accountFiles secondDid secondHandle "unplanned\n")
+  (
+    isErr listed,
+    addRefusal (mustAccount secondDid secondHandle) [
+      mustAccount firstDid firstHandle,
+    ],
+  )
+
+test "the next start and an add agree on a colliding pair, and on one that does not collide" = expectAll
+  [
+    expectEqual
+      (
+        True,
+        Some
+          (DidCaseCollision "did:web:layout.example" "did:web:Layout.example"),
+      )
+      (startAndAdd
+        ("did:web:Layout.example", "a.layout.test")
+        ("did:web:layout.example", "b.layout.test")),
+    expectEqual
+      (True, Some (HandleCollision "A.LAYOUT.TEST" didA))
+      (startAndAdd (didA, "a.layout.test") (didB, "A.LAYOUT.TEST")),
+    expectEqual
+      (False, None)
+      (startAndAdd (didA, "a.layout.test") (didB, "b.layout.test")),
+  ]
+
+-- # Paths
+
+test "each account's directory and secrets are one component named by its DID" =
+  let account = mustAccount didA "a.layout.test"
+  let dirOf = (DataDir root) => root
+  expectAll [
+    expectEqual
+      "data/accounts/\{didA}/"
+      (dirOf (accountDataDir (DataDir "data/") account)),
+    expectEqual "secrets/accounts/\{didA}/" (dirOf (accountSecretsDir account)),
+    expectEqual "secrets/accounts/\{didA}/key.hex" (accountKeyPath account),
+    expectEqual
+      "secrets/accounts/\{didA}/password"
+      (accountPasswordPath account),
+  ]
+
+-- # Creating an account
+
+fixtureRepo : String -> <Sign "commit"> Repo
+fixtureRepo did =
+  resultOrPanic
+    "layout_test: fixture repository"
+    (repoInitFromKeyBytes
+      did
+      (resultOrPanic "layout_test: hex" (decode fixtureKeyHex))
+      (resultOrPanic "layout_test: tid" (tidParse "3lba2s5ykxs2a")))
+
+fixtureCredential : Unit -> <Kdf> CredentialRecord
+fixtureCredential () =
+  resultOrPanic
+    "layout_test: credential"
+    (makeCredential
+      (resultOrPanic
+        "layout_test: hex"
+        (decode "000102030405060708090a0b0c0d0e0f"))
+      4
+      (passwordFromText "correct horse battery staple"))
+
+-- `createAccount` for account A over `dir`, then what `dir` holds.
+createdIn : String ->
+  <FileRead, FileWrite, Kdf, Sign "commit"> Result String (List String, List String, List String, String)
+createdIn dir = do
+  let account = mustAccount didA "a.layout.test"
+  let repo = fixtureRepo didA
+  blocks <- repoExportBlocks repo
+  () <- createAccount
+    (dataDirAt dir)
+    account
+    (repoCommitCid (repoLatestCommit repo))
+    blocks
+    (fixtureCredential ())
+  home <- listDir "\{dir}/accounts/\{didA}"
+  staging <- listDir "\{dir}/accounts/.staging"
+  hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+  genesis <- readFile "\{dir}/accounts/\{didA}/genesis"
+  Ok (sort home, staging, map accountDid hosted, genesis)
+
+test "createAccount publishes the whole account in one rename, leaving .staging empty" = expectInScratch
+  (dir =>
+    expectEqual
+      (Ok (
+        ["blocks", "credential", "genesis", "handle", "head"],
+        [],
+        [didA],
+        "unplanned\n",
+      ))
+      (createdIn dir))
+
+test "createAccount finishes over what a crashed attempt left under .staging" = expectInScratch
+  (dir => expectEqual (Ok (
+    ["blocks", "credential", "genesis", "handle", "head"],
+    [],
+    [didA],
+    "unplanned\n",
+  )) (do
+    () <- plant dir [
+      ("accounts/.staging/\{didA}/", ""),
+      ("accounts/.staging/\{didA}/handle", "a.layout.test\n"),
+      ("accounts/.staging/\{didA}/head.tmp", "torn"),
+      ("accounts/.staging/\{didA}/genesis", "complete\n"),
+    ]
+    createdIn dir))
+
+test "createAccount builds anew over what an import left under .staging, so no entry the created state lacks is published" = expectInScratch
+  (dir => expectEqual (Ok (
+    ["blocks", "credential", "genesis", "handle", "head"],
+    [],
+    [didA],
+    "unplanned\n",
+  )) (do
+    () <- plant dir [
+      ("accounts/.staging/\{didA}/", ""),
+      ("accounts/.staging/\{didA}/genesis", "complete\n"),
+      ("accounts/.staging/\{didA}/status", "active unplanned\n"),
+      ("accounts/.staging/\{didA}/preferences", "[]"),
+      ("accounts/.staging/\{didA}/blobs/0a/", ""),
+      ("accounts/.staging/\{didA}/blobs/0a/0155", "stale"),
+      ("accounts/.staging/\{didA}/sessions", "[]"),
+    ]
+    createdIn dir))
+
+-- # Bundles and entries read from listings
+
+-- `exports/` of a scratch directory.
+exportsAt : String -> DataDir *
+exportsAt dir = dataDirAt "\{dir}/exports"
+
+test "stageBundleDirs makes the staged chain of a bundle and removes what an interrupted build left in it" = expectInScratch
+  (dir => expectEqual (Ok (Ok [], None, Ok [])) (do
+    () <- mkdirAll
+      "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}/blocks"
+    () <- writeFile
+      "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}/leftover"
+      "x"
+    () <- stageBundleDirs (exportsAt dir) didA
+    let home = "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}"
+    let keys = "\{dir}/exports/.staging/\{didA}/secrets/accounts/\{didA}"
+    Ok (listDir home, stagedBundleBlocker (exportsAt dir) didA, listDir keys)))
+
+test "stagedBundleBlocker and stagedAccountBlocker name the first directory of the chain that is not one, and nothing below an absent one" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok None) (do
+      () <- mkdirAll "\{dir}/exports"
+      Ok (stagedBundleBlocker (exportsAt dir) didA)),
+    expectEqual (Ok (Some "\{dir}/exports/.staging/\{didA}")) (do
+      () <- mkdirAll "\{dir}/exports/.staging"
+      () <- writeFile "\{dir}/exports/.staging/\{didA}" "x"
+      Ok (stagedBundleBlocker (exportsAt dir) didA)),
+    expectEqual None (stagedAccountBlocker (dataDirAt dir) didA),
+    expectEqual (Ok (Some "\{dir}/accounts/.staging/\{didB}")) (do
+      () <- mkdirAll "\{dir}/accounts/.staging"
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/accounts/.staging/\{didB}"]
+      Ok (stagedAccountBlocker (dataDirAt dir) didB)),
+  ])
+
+test "bundleShapeRefusal accepts exactly data/accounts/<did> and secrets/accounts/<did>, and names an extra entry, a missing directory or a file" = expectInScratch
+  (dir =>
+    let bundle = "\{dir}/exports/\{didA}"
+    expectAll [
+      expectEqual (Ok None) (do
+        () <- mkdirAll "\{bundle}/data/accounts/\{didA}"
+        () <- mkdirAll "\{bundle}/secrets/accounts/\{didA}"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+      expectEqual (Ok
+        (Some
+          "\{bundle}/notes is not part of a bundle, which holds only data, secrets there")) (do
+        () <- writeFile "\{bundle}/notes" "x"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+      expectEqual (Ok (Some "\{bundle}/secrets/accounts is missing")) (do
+        () <- run "rm" ["-rf", "\{bundle}/notes", "\{bundle}/secrets/accounts"]
+        () <- mkdirAll "\{bundle}/secrets"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+    ])
+
+test "writeAccountKeyOf writes the key's hex on one line at 0600 and replaces a key already there" = expectInScratch
+  (dir => expectEqual (Ok ("0102\n", 384, "0304\n")) (do
+    () <- mkdirAll "\{dir}/\{didA}"
+    first <- decode "0102"
+    second <- decode "0304"
+    () <- writeAccountKeyOf (dataDirAt dir) didA first
+    let path = "\{dir}/\{didA}/key.hex"
+    written <- readFile path
+    mode <- fileMode path
+    () <- writeAccountKeyOf (dataDirAt dir) didA second
+    replaced <- readFile path
+    Ok (written, mode, replaced)))
+
+test "readIfPresent answers a file's text, None for a name the listing lacks, and refuses a fifo and a link to nothing naming the entry" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (Some "text"), Ok None]) (do
+      () <- writeFile "\{dir}/file" "text"
+      Ok (map (readIfPresent (dataDirAt dir)) ["file", "absent"])),
+    expectEqual (Err
+      "\{dir}/fifo: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it") (do
+      () <- run "mkfifo" ["\{dir}/fifo"]
+      readIfPresent (dataDirAt dir) "fifo"),
+    expectErrContains "\{dir}/dangling: unreadable" (do
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
+      discard (readIfPresent (dataDirAt dir) "dangling")),
+  ])
+
+test "readHexBytes refuses a fifo at the owner-only mode before opening it, and reads the regular file beside it" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Err
+      "session-token secret \{dir}/fifo is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it") (do
+      () <- run "mkfifo" ["-m", "600", "\{dir}/fifo"]
+      discard (readHexBytes "session-token secret" "\{dir}/fifo")),
+    expectEqual (Ok "00ff") (do
+      () <- writeFileMode "\{dir}/file" 384 "00ff\n"
+      map encode (readHexBytes "session-token secret" "\{dir}/file")),
+  ])
+
+test "exportsStateIn is ready at 0700 and narrower, over at a wider mode, and absent for a name that is not a directory" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [ExportsReady, ExportsReady, ExportsOver 493]) (do
+      () <- forEach
+        (name => mkdirAll "\{dir}/\{name}")
+        ["own", "narrow", "wide"]
+      () <- run "chmod" ["0700", "\{dir}/own"]
+      () <- run "chmod" ["0500", "\{dir}/narrow"]
+      () <- run "chmod" ["0755", "\{dir}/wide"]
+      Ok
+        (map
+          (name => exportsStateIn (dataDirAt "\{dir}/\{name}"))
+          ["own", "narrow", "wide"])),
+    expectEqual (Ok [True, True]) (do
+      () <- writeFile "\{dir}/file" "x"
+      Ok
+        (map
+          (name => match exportsStateIn (dataDirAt "\{dir}/\{name}")
+            ExportsAbsent _ => True
+            _ => False)
+          ["file", "nowhere"])),
+  ])
+
+test "keyFileIn and passwordBeside grade the secrets directory from its listing: absent, regular, and an entry that is neither" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok (KeyFileAbsent, False)) (do
+      () <- mkdirAll "\{dir}/\{didA}"
+      Ok (keyFileIn (dataDirAt dir) didA, passwordBeside (dataDirAt dir) didA)),
+    expectEqual (Ok (KeyFileRegular, True)) (do
+      () <- writeFile "\{dir}/\{didA}/key.hex" "00\n"
+      () <- writeFile "\{dir}/\{didA}/password" "pw\n"
+      Ok (keyFileIn (dataDirAt dir) didA, passwordBeside (dataDirAt dir) didA)),
+    expectEqual (Ok (
+      KeyFileRefused "\{dir}/\{didB}/key.hex is not a regular file",
+      False,
+    )) (do
+      () <- mkdirAll "\{dir}/\{didB}/key.hex"
+      Ok (keyFileIn (dataDirAt dir) didB, passwordBeside (dataDirAt dir) didB)),
+  ])
+
+-- The refusal an operator reads over a layout-1 directory is pinned whole, so
+-- a rewording is a decision made here and not by whatever helper both sides of
+-- a composed comparison call.
+test "the legacy-layout refusal reads as the operator sees it, with the command that finishes the upgrade" = expectAll
+  [
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish"
+      (legacyLayoutMessage "data/" "" ["head", "blocks"]),
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+      (legacyLayoutVerbMessage "" ["head", "blocks"]),
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+      (legacyLayoutVerbMessage ", and it hosts no account this verb can name" [
+        "head",
+      ]),
+  ]

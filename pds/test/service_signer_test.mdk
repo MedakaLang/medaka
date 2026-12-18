@@ -1,0 +1,140 @@
+{- | Tests for `pds/shell/service_signer.mdk`: a service-auth token is signed
+   with the key of the account the request was addressed to, and an account
+   with no row gets a refusal and no token.
+
+   The table has two rows here so that the lookup is observable: with one row,
+   a signer that ignored its account argument would pass every cell. -}
+
+import test.{expectEqual, expectErr, expectNotEqual, expectSatisfies}
+import base64.{decodeUrlSafe}
+import bytes.{Bytes, decodeUtf8}
+import hex.{decode}
+import string.{contains, split}
+import lib.hosting.{Account}
+import lib.jwt.{ServiceAuthRequest, ServiceAuthRequest(..)}
+import lib.sign.{SecretKey, Sign, secretKeyFromBytes}
+import shell.service_signer.{
+  ServiceSigners,
+  makeServiceSigners,
+  signServiceAuth,
+}
+import test.fixture_support.{fixtureAccountOf}
+
+hexBytes : String -> Bytes
+hexBytes value = resultOrPanic "service_signer_test: hex" (decode value)
+
+keyOne : SecretKey
+keyOne =
+  resultOrPanic
+    "service_signer_test"
+    (secretKeyFromBytes
+      (hexBytes
+        "0000000000000000000000000000000000000000000000000000000000000001"))
+
+keyTwo : SecretKey
+keyTwo =
+  resultOrPanic
+    "service_signer_test"
+    (secretKeyFromBytes
+      (hexBytes
+        "0000000000000000000000000000000000000000000000000000000000000002"))
+
+alice : Account
+alice = fixtureAccountOf "did:plc:aliceaaaaaaaaaaaaaaaaaaa" "alice.example.com"
+
+bob : Account
+bob = fixtureAccountOf "did:plc:bobbbbbbbbbbbbbbbbbbbbbb" "bob.example.com"
+
+carol : Account
+carol = fixtureAccountOf "did:plc:carolcccccccccccccccccccc" "carol.example.com"
+
+-- The claim set carries the issuer the classifier chose; the signer only signs.
+requestFor : String -> ServiceAuthRequest
+requestFor issuer = ServiceAuthRequest {
+  iss = issuer,
+  aud = "did:web:appview.example",
+  lxm = Some "app.bsky.feed.getTimeline",
+  jti = "0123456789abcdef0123456789abcdef",
+  iat = 1700000000,
+  exp = None,
+}
+
+signers : ServiceSigners
+signers =
+  resultOrPanic
+    "service_signer_test: signers"
+    (makeServiceSigners [(alice, keyOne), (bob, keyTwo)])
+
+tokenFor : Account -> String -> <Sign "service-auth"> Result String String
+tokenFor account issuer = signServiceAuth signers account (requestFor issuer)
+
+signatureSegment : String -> String
+signatureSegment token = match split "." token
+  [_, _, sigSeg] => sigSeg
+  _ => "malformed"
+
+-- Local decoding, so the grader does not borrow the codec of the thing it
+-- grades.
+claimsText : String -> String
+claimsText token = match split "." token
+  [_, claimsSeg, _] => paddedText claimsSeg
+  _ => "malformed"
+
+paddedText : String -> String
+paddedText segment =
+  let padded = match stringLength segment % 4
+    2 => "\{segment}=="
+    3 => "\{segment}="
+    _ => segment
+  match decodeUrlSafe padded
+    Ok bytes =>
+      optionOrPanic "service_signer_test: not UTF-8" (decodeUtf8 bytes)
+    Err message => panic "service_signer_test: \{message}"
+
+test "a signer for the admitted account signs, and the token names that issuer" =
+  expectSatisfies
+    "an Ok token whose payload iss is alice's DID"
+    (result => match result
+      Ok token =>
+        contains
+          "\"iss\":\"did:plc:aliceaaaaaaaaaaaaaaaaaaa\""
+          (claimsText token)
+      Err _ => False)
+    (tokenFor alice "did:plc:aliceaaaaaaaaaaaaaaaaaaa")
+
+test "an account with no row is refused and nothing is signed" =
+  expectErr (tokenFor carol "did:plc:carolcccccccccccccccccccc")
+
+test "the refusal names no DID and no key" =
+  expectEqual
+    (tokenFor carol "did:plc:carolcccccccccccccccccccc")
+    (Err "no service signer for this account")
+
+test "an empty table refuses every account" =
+  expectErr
+    (signServiceAuth
+      (resultOrPanic "service_signer_test: signers" (makeServiceSigners []))
+      alice
+      (requestFor "did:plc:aliceaaaaaaaaaaaaaaaaaaa"))
+
+test "two accounts' rows sign the same claims with different keys" =
+  expectNotEqual
+    (map signatureSegment (tokenFor alice "did:plc:aliceaaaaaaaaaaaaaaaaaaa"))
+    (map signatureSegment (tokenFor bob "did:plc:aliceaaaaaaaaaaaaaaaaaaa"))
+
+test "the row looked up is the addressed account's, not the first row" =
+  expectEqual
+    (map signatureSegment (tokenFor bob "did:plc:bobbbbbbbbbbbbbbbbbbbbbb"))
+    (map
+      signatureSegment
+      (signServiceAuth
+        (resultOrPanic
+          "service_signer_test: signers"
+          (makeServiceSigners [(bob, keyTwo)]))
+        bob
+        (requestFor "did:plc:bobbbbbbbbbbbbbbbbbbbbbb")))
+
+test "a list naming one DID twice is refused, naming no DID and no key" =
+  expectEqual
+    (Err "service_signer: DID listed twice")
+    (map (_ => ()) (makeServiceSigners [(alice, keyOne), (alice, keyTwo)]))

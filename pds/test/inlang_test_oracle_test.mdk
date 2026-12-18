@@ -111,7 +111,6 @@ suites =
       -- stays on eval
       ("ratelimit_test", (43, Eval)),
       ("websocket_test", (43, NativeSpeed)),
-      ("datadir_test", (4, NativeCapability)),
       ("event_log_test", (22, NativeCapability)),
       ("sync_event_test", (7, NativeCapability)),
       ("lexicon_corpus_test", (5, NativeCapability)),
@@ -119,7 +118,38 @@ suites =
       ("lexicon_write_test", (21, NativeCapability)),
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
       ("authority_pins_test", (14, NativeCapability)),
-      ("sandbox_agreement_test", (7, NativeCapability)),
+      ("sandbox_agreement_test", (14, NativeCapability)),
+      ("hosting_test", (13, Eval)),
+      ("addressing_test", (17, Eval)),
+      -- builds two repositories through `buildCommit`, which the interpreter binds no extern for
+      ("account_isolation_test", (18, NativeCapability)),
+      ("service_signer_test", (6, NativeSpeed)),
+      ("genesis_progress_test", (22, Eval)),
+      ("status_progress_test", (25, Eval)),
+      -- spawns mktemp and rm for its scratch directories and builds a
+      -- repository through `buildCommit`
+      ("layout_test", (14, NativeCapability)),
+      -- copies the layout-1 fixture with cp, builds repositories through
+      -- `repoFromBlocks`, and spawns mktemp and rm for its scratch directories
+      ("layout_upgrade_test", (70, NativeCapability)),
+      -- spawns mktemp, rm, chmod and a background sh for its scratch
+      -- directories, and signs a genesis commit through `buildCommit`
+      ("account_add_test", (52, NativeCapability)),
+      -- spawns mktemp, rm, ln and a background sh for its scratch directories
+      ("account_status_test", (38, NativeCapability)),
+      -- spawns mktemp, rm, cp, ln, mkfifo and chmod for its scratch
+      -- directories, and signs a genesis commit through `buildCommit`
+      ("account_export_test", (21, NativeCapability)),
+      -- spawns mktemp, rm, cp, ln, mkfifo and chmod for its scratch
+      -- directories, and signs a genesis commit through `buildCommit`
+      ("account_import_test", (28, NativeCapability)),
+      -- builds its row's repository through `buildCommit`
+      ("genesis_test", (1, NativeCapability)),
+      -- spawns mktemp and rm for its scratch directories
+      ("dirlock_test", (11, NativeCapability)),
+      -- spawn mktemp, rm, mkfifo and ln for their scratch directories
+      ("datadir_test", (9, NativeCapability)),
+      ("account_load_test", (4, NativeCapability)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -275,7 +305,7 @@ exemptNames = map fst exempt
 
 libSuites : List (String, String, Int)
 libSuites = [
-  ("lib", "accesslog", 1),
+  ("lib", "accesslog", 4),
   ("lib", "base58", 3),
   ("lib", "blob", 6),
   ("lib", "field", 2),
@@ -308,7 +338,10 @@ libExempt = [
   ("dagcbor", "0 assertions"),
   ("did_key", "0 assertions"),
   ("event_log_record", "0 assertions"),
+  ("genesis_progress", "0 assertions"),
   ("hmac_sha256", "0 assertions"),
+  ("addressing", "0 assertions"),
+  ("hosting", "0 assertions"),
   ("jwt", "0 assertions"),
   ("lexicon", "0 assertions"),
   ("lexicon_schemas", "0 assertions"),
@@ -320,9 +353,11 @@ libExempt = [
   ("query_params", "0 assertions"),
   ("ratelimit", "0 assertions"),
   ("repo", "0 assertions"),
+  ("request_fields", "0 assertions"),
   ("secp256k1", "0 assertions"),
   ("server_core", "0 assertions"),
   ("sign", "0 assertions"),
+  ("status_progress", "0 assertions"),
   ("store", "0 assertions"),
   ("sync_event", "0 assertions"),
   ("tid", "0 assertions"),
@@ -334,7 +369,15 @@ libExempt = [
   ("dirlock", "0 assertions"),
   ("egress", "0 assertions"),
   ("eventlog", "0 assertions"),
+  ("genesis", "0 assertions"),
   ("keygen", "0 assertions"),
+  ("layout", "0 assertions"),
+  ("layout_upgrade", "0 assertions"),
+  ("account_add", "0 assertions"),
+  ("account_export", "0 assertions"),
+  ("account_import", "0 assertions"),
+  ("account_load", "0 assertions"),
+  ("account_status", "0 assertions"),
   ("persist", "0 assertions"),
   ("rows", "0 assertions"),
   ("server", "0 assertions"),
@@ -358,6 +401,16 @@ libKnownNames = libRosterNames ++ libExemptNames
 libKeyOf : String -> String -> String
 libKeyOf dir name = "\{dir}/\{name}"
 
+-- The cell's value, computed by `compute` on first use and kept; every suite
+-- is spawned once per cell however many assertions grade it.
+memoized : Ref (Option a) -> (Unit -> <Exec, IO> a) -> <Exec, IO> a
+memoized cell compute = match !cell
+  Some v => v
+  None =>
+    let v = compute ()
+    cell := Some v
+    v
+
 -- Every `pds/lib/`/`pds/shell/` module run exactly once under the eval
 -- engine, shared by every assertion below — memoized the same way `results`
 -- is, and spawned in the same batch.
@@ -365,7 +418,7 @@ libResultsCell : Ref (Option (List (String, (Int, Result String Int))))
 libResultsCell = Ref None
 
 libResults : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-libResults () = cachedResults LibRow libResultsCell
+libResults () = memoized libResultsCell (unit => resultsOfKind LibRow)
 
 -- Grades one `pds/lib/`/`pds/shell/` module's floor, same shape as
 -- `floorExpectation`.
@@ -374,7 +427,7 @@ libFloorExpectation dir name = match lookup (libKeyOf dir name) (libResults ())
   None => Fail "pds/\{dir}/\{name}.mdk has no `libResults` entry" "" ""
   Some (floor, counted) => expectFloor "pds/\{dir}/\{name}.mdk" floor counted
 
-test "pds/lib/accesslog.mdk executed >= 1 assertions" =
+test "pds/lib/accesslog.mdk executed >= 4 assertions" =
   libFloorExpectation "lib" "accesslog"
 
 test "pds/lib/base58.mdk executed >= 3 assertions" =
@@ -535,17 +588,7 @@ resultsCell : Ref (Option (List (String, (Int, Result String Int))))
 resultsCell = Ref None
 
 results : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-results () = cachedResults SuiteRow resultsCell
-
-cachedResults : RowKind ->
-  Ref (Option (List (String, (Int, Result String Int)))) ->
-  <Exec, IO> List (String, (Int, Result String Int))
-cachedResults kind cell = match !cell
-  Some v => v
-  None =>
-    let v = resultsOfKind kind
-    cell := Some v
-    v
+results () = memoized resultsCell (unit => resultsOfKind SuiteRow)
 
 {- | Grades one suite's floor. The message names the file and both numbers
    on a miss; a run that failed outright reports the spawn's own text
@@ -602,6 +645,54 @@ test "pds/test/car_store_test.mdk executed >= 12 assertions" =
 test "pds/test/repo_tid_test.mdk executed >= 15 assertions" =
   floorExpectation "repo_tid_test"
 
+test "pds/test/hosting_test.mdk executed >= 13 assertions" =
+  floorExpectation "hosting_test"
+
+test "pds/test/addressing_test.mdk executed >= 17 assertions" =
+  floorExpectation "addressing_test"
+
+test "pds/test/account_isolation_test.mdk executed >= 18 assertions" =
+  floorExpectation "account_isolation_test"
+
+test "pds/test/service_signer_test.mdk executed >= 6 assertions" =
+  floorExpectation "service_signer_test"
+
+test "pds/test/genesis_progress_test.mdk executed >= 22 assertions" =
+  floorExpectation "genesis_progress_test"
+
+test "pds/test/status_progress_test.mdk executed >= 25 assertions" =
+  floorExpectation "status_progress_test"
+
+test "pds/test/layout_test.mdk executed >= 14 assertions" =
+  floorExpectation "layout_test"
+
+test "pds/test/layout_upgrade_test.mdk executed >= 70 assertions" =
+  floorExpectation "layout_upgrade_test"
+
+test "pds/test/account_add_test.mdk executed >= 52 assertions" =
+  floorExpectation "account_add_test"
+
+test "pds/test/account_status_test.mdk executed >= 38 assertions" =
+  floorExpectation "account_status_test"
+
+test "pds/test/account_export_test.mdk executed >= 21 assertions" =
+  floorExpectation "account_export_test"
+
+test "pds/test/account_import_test.mdk executed >= 28 assertions" =
+  floorExpectation "account_import_test"
+
+test "pds/test/genesis_test.mdk executed >= 1 assertions" =
+  floorExpectation "genesis_test"
+
+test "pds/test/dirlock_test.mdk executed >= 11 assertions" =
+  floorExpectation "dirlock_test"
+
+test "pds/test/datadir_test.mdk executed >= 9 assertions" =
+  floorExpectation "datadir_test"
+
+test "pds/test/account_load_test.mdk executed >= 4 assertions" =
+  floorExpectation "account_load_test"
+
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"
 
@@ -653,9 +744,6 @@ test "pds/test/egress_census_test.mdk executed >= 9 assertions" =
 test "pds/test/websocket_test.mdk executed >= 43 assertions" =
   floorExpectation "websocket_test"
 
-test "pds/test/datadir_test.mdk executed >= 4 assertions" =
-  floorExpectation "datadir_test"
-
 test "pds/test/event_log_test.mdk executed >= 22 assertions" =
   floorExpectation "event_log_test"
 
@@ -677,7 +765,7 @@ test "pds/test/lexicon_write_test.mdk executed >= 21 assertions" =
 test "pds/test/authority_pins_test.mdk executed >= 14 assertions" =
   floorExpectation "authority_pins_test"
 
-test "pds/test/sandbox_agreement_test.mdk executed >= 7 assertions" =
+test "pds/test/sandbox_agreement_test.mdk executed >= 14 assertions" =
   floorExpectation "sandbox_agreement_test"
 
 -- # Non-vacuity

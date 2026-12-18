@@ -66,6 +66,7 @@ import lib.sign.{
   SecretKey, secretKeyFromBytes, signCommitDigest, signatureCompact
 }
 import lib.sync_event.{
+  AccountEventStatus(..),
   SyncCommitEvent(..),
   SyncRepoOp(..),
   syncAccountFrame,
@@ -231,10 +232,23 @@ test "an #identity frame names the handle beside the DID and nothing else" =
 
 test "an #account frame states active and carries no status" =
   let (header, body) =
-    frameParts (syncAccountFrame sampleSeq sampleTime sampleDid)
+    frameParts (syncAccountFrame sampleSeq sampleTime sampleDid EventActive)
   expectEqual
     (textOf header "t", keysOf body, boolOf body "active")
     ("#account", ["did", "seq", "time", "active"], Some True)
+
+test "an #account frame for a deactivated or deleted account states active false and its status" =
+  let stated =
+    status =>
+      let (_, body) =
+        frameParts (syncAccountFrame sampleSeq sampleTime sampleDid status)
+      (keysOf body, boolOf body "active", textOf body "status")
+  expectEqual
+    (
+      (["did", "seq", "time", "active", "status"], Some False, "deactivated"),
+      (["did", "seq", "time", "active", "status"], Some False, "deleted"),
+    )
+    (stated EventDeactivated, stated EventDeleted)
 
 test "a #sync frame's CAR is rooted at and holds only the commit block" =
   let frame =

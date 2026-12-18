@@ -236,7 +236,7 @@ bareServiceDid : String -> String
 bareServiceDid serviceId = stripDidFragment serviceId
 
 {- | The bare DID the header named, or `None` when it named no DID at all.
-   Admission is `lib.atsyntax`'s, the same validator the configured account's
+   Admission is `lib.atsyntax`'s, the same validator every hosted account's
    own DID passed. -}
 export
 proxyServiceDid : String -> Option String

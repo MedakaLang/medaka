@@ -43,14 +43,23 @@ import string.{
   lines,
   replace,
   replaceAll,
+  split,
   startsWith,
   stripPrefix,
   stripSuffix,
+  toInt,
   trim,
   unlines,
   words,
 }
-import test.{Expectation(..), expectFindings, expectNoFindings}
+import test.{
+  Expectation(..),
+  expectEqual,
+  expectFindings,
+  expectNoFindings,
+  fail,
+}
+import lib.resource_limits.{maxServerBlobBytes}
 import test_process.{scratchDir, underRoot}
 
 -- # The files
@@ -193,7 +202,24 @@ healthpingTimerDirectives = [
 ]
 
 healthpingTimerForbidden : List (String, String)
-healthpingTimerForbidden = [("persistent-replay", "^Persistent=true$")]
+healthpingTimerForbidden = [
+  ("persistent-replay", "^Persistent=true$"),
+  ("unit-dependency", unitDependency),
+]
+
+{- | A dependency directive naming the timer's service, at any indent and with
+   or without spaces around the `=`. The tab is a real tab, as in the Caddy
+   rosters.
+
+   A timer activates the service of the same name, so `Requires=`, `Wants=`,
+   `BindsTo=` and `PartOf=` add nothing but harm: the service runs whenever
+   the timer starts, and stopping the service stops the timer. `WantedBy=`
+   in `[Install]` is a different directive and does not match. -}
+unitDependency : String
+unitDependency = "^[ \t]*(Requires|Wants|BindsTo|PartOf)[ \t]*="
+
+backupTimerForbidden : List (String, String)
+backupTimerForbidden = [("unit-dependency", unitDependency)]
 
 {- | `curl -f` is what makes the ping conditional on a healthy answer rather
    than on a reachable socket: without it a 500 is still an exit-0 fetch and
@@ -525,12 +551,52 @@ boundedBy : String -> String -> String
 boundedBy path line =
   "\{path}: the firehose block carries `\{trim line}`, which bounds a subscription rather than a request"
 
--- | `firehoseTimeouts` over a mutant, with the mutant's own failure
--- reported as the check's.
-firehoseTimeoutsIn : Result String String ->
-  <FileRead> Result String (List String)
-firehoseTimeoutsIn (Err e) = Err e
-firehoseTimeoutsIn (Ok path) = firehoseTimeouts path
+{- | The address list of every site a Caddyfile opens at brace depth 0, one
+   list of hostnames per site, in file order. Comment lines are skipped, and
+   so is a depth-0 `{` with no address, which is Caddy's global options
+   block and serves nothing.
+
+   One site block's directives cover every hostname in its address list. A
+   second block would need every directive of the roster again, and a
+   hostname given only to the second would be proxied without the first's
+   HSTS header, body limit and `X-Forwarded-For` pin. -}
+siteAddresses : List String -> List (List String)
+siteAddresses ls = siteAddressesAt 0 (filter (l => not (isComment l)) ls)
+
+siteAddressesAt : Int -> List String -> List (List String)
+siteAddressesAt _ [] = []
+siteAddressesAt depth (line :: rest) =
+  let later = siteAddressesAt (depth + braceDelta line) rest
+  match siteOpening depth line
+    Some hosts => hosts :: later
+    None => later
+
+-- | The hostnames of the site `line` opens, when it opens one.
+siteOpening : Int -> String -> Option (List String)
+siteOpening depth line =
+  let address = trim line |> stripSuffix "{" |> optionOr "" |> trim
+  if depth == 0 && braceDelta line > 0 && address /= "" then
+    Some (map trim (split "," address))
+  else
+    None
+
+-- | The site address lists of the file at `path`.
+siteAddressesOf : String -> <FileRead> Result String (List (List String))
+siteAddressesOf path = match readFile path
+  Err e => Err "could not read \{path}: \{e}"
+  Ok content => Ok (siteAddresses (lines content))
+
+{- | One violation line unless `path` opens exactly one site block. The line
+   names every address list found, so a second block is read off the failure
+   rather than counted. -}
+siteBlockFindings : String -> <FileRead> Result String (List String)
+siteBlockFindings path = do
+  sites <- siteAddressesOf path
+  match sites
+    [_] => Ok []
+    _ => Ok [
+      "\{path}: opens \{intToString (length sites)} site blocks (\{debug sites}), not one: every hostname must share the one block's hardening directives",
+    ]
 
 {- | One violation line per `--bind` on the unit's command line, in both
    spellings an argument parser takes (`--bind ADDR` and `--bind=ADDR`).
@@ -541,11 +607,38 @@ firehoseTimeoutsIn (Ok path) = firehoseTimeouts path
    Comment lines are skipped, since the unit's header names the flag in
    prose. -}
 bindFlags : String -> <FileRead> Result String (List String)
-bindFlags path = match readFile path
+bindFlags path = do
+  tokens <- unitTokens path
+  Ok (map (boundTo path) (bindValues tokens))
+
+-- Every word on the unit's uncommented lines.
+unitTokens : String -> <FileRead> Result String (List String)
+unitTokens path = match readFile path
   Err e => Err "could not read \{path}: \{e}"
   Ok content =>
-    let tokens = flatMap words (filter (l => not (isComment l)) (lines content))
-    Ok (map (boundTo path) (bindValues tokens))
+    Ok (flatMap words (filter (l => not (isComment l)) (lines content)))
+
+{- | One violation line per account flag on the unit's command line.
+
+   `pdsd` hosts the accounts `data/accounts/` lists: `--did` and `--handle`
+   without `--init` are refused, and `--init` is refused over a data
+   directory that already hosts an account, so a unit passing any of the
+   three does not start (after its first run, for `--init`). The first
+   account is created by hand, once. -}
+accountFlags : String -> <FileRead> Result String (List String)
+accountFlags path = do
+  tokens <- unitTokens path
+  Ok
+    (map
+      (token =>
+        "\{path}: ExecStart passes \{token}, which pdsd refuses: it hosts the accounts data/accounts/ lists")
+      (filter isAccountFlag tokens))
+
+isAccountFlag : String -> Bool
+isAccountFlag token =
+  any
+    (flag => token == flag || startsWith "\{flag}=" token)
+    ["--did", "--handle", "--init"]
 
 isComment : String -> Bool
 isComment line = startsWith "#" (trim line)
@@ -560,12 +653,6 @@ bindValues (token :: rest) = match stripPrefix "--bind=" token
 boundTo : String -> String -> String
 boundTo path addr =
   "\{path}: ExecStart passes --bind \{addr}, a flag pdsd refuses: it listens on loopback only"
-
--- | `bindFlags` over a mutant, with the mutant's own failure reported as the
--- check's.
-bindFlagsIn : Result String String -> <FileRead> Result String (List String)
-bindFlagsIn (Err e) = Err e
-bindFlagsIn (Ok path) = bindFlags path
 
 -- # The real tree
 
@@ -584,10 +671,6 @@ stopTimeoutFindings path = do
     Ok []
   else
     Ok ["\{path}: expected only TimeoutStopSec=110s"]
-
-stopTimeoutIn : Result String String -> <FileRead> Result String (List String)
-stopTimeoutIn (Err e) = Err e
-stopTimeoutIn (Ok path) = stopTimeoutFindings path
 
 test "pds.service has exactly one effective 110s stop timeout" =
   expectNoFindings
@@ -614,10 +697,57 @@ test "Caddyfile has no TCP pass-through in front of pdsd" =
     "pds/Caddyfile carries a layer4 pass-through"
     (presentForbidden (caddyfile ()) caddyForbidden)
 
+test "Caddyfile opens exactly one site block, so every hostname shares its directives" =
+  expectNoFindings
+    "pds/Caddyfile opens more or fewer than one site block"
+    (siteBlockFindings (caddyfile ()))
+
+test "site parser: hostnames in one comma-separated address list are one site" =
+  expectEqual
+    [["a.example.com", "b.example.com"]]
+    (siteAddresses [
+      "# a comment {",
+      "a.example.com, b.example.com {",
+      "\theader {",
+      "\t\tX-One \"1\"",
+      "\t}",
+      "}",
+    ])
+
+test "site parser: two blocks at depth 0 are two sites, in file order" =
+  expectEqual
+    [["a.example.com"], ["b.example.com"]]
+    (siteAddresses [
+      "a.example.com {",
+      "\trespond \"a\"",
+      "}",
+      "",
+      "b.example.com {",
+      "\trespond \"b\"",
+      "}",
+    ])
+
+test "site parser: a global options block is not a site" =
+  expectEqual
+    [["a.example.com"]]
+    (siteAddresses [
+      "{",
+      "\tadmin off",
+      "}",
+      "a.example.com {",
+      "\trespond \"a\"",
+      "}",
+    ])
+
 test "pds.service passes no --bind" =
   expectNoFindings
     "pds/pds.service passes a --bind flag pdsd refuses"
     (bindFlags (service ()))
+
+test "pds.service passes no --did, --handle or --init" =
+  expectNoFindings
+    "pds/pds.service passes an account flag pdsd refuses"
+    (accountFlags (service ()))
 
 test "pds-egress.service carries every required hardening directive" =
   expectNoFindings
@@ -685,6 +815,11 @@ test "pds-backup.timer replays a missed backup" =
     "pds/pds-backup.timer is missing a required directive"
     (missingDirectives (backupTimer ()) backupTimerDirectives)
 
+test "pds-backup.timer does not require its service" =
+  expectNoFindings
+    "pds-backup.timer names its service in a dependency directive, which runs a backup at every timer start"
+    (presentForbidden (backupTimer ()) backupTimerForbidden)
+
 test "pds-healthping.service probes the health route and fails on HTTP errors" =
   expectNoFindings
     "pds/pds-healthping.service is missing a required directive"
@@ -702,7 +837,7 @@ test "pds-healthping.timer carries its own schedule directives" =
 
 test "pds-healthping.timer does not replay a missed ping" =
   expectNoFindings
-    "pds/pds-healthping.timer replays missed pings, which reports health for an outage"
+    "pds/pds-healthping.timer replays a missed ping or requires its service"
     (presentForbidden (healthpingTimer ()) healthpingTimerForbidden)
 
 test "pds-alert@.service carries its own oneshot and curl directives" =
@@ -733,10 +868,6 @@ alertLimitFindings path = do
     Ok [
       "\{path}: expected only StartLimitIntervalSec=infinity, StartLimitBurst=1 and RemainAfterExit=yes",
     ]
-
-alertLimitIn : Result String String -> <FileRead> Result String (List String)
-alertLimitIn (Err e) = Err e
-alertLimitIn (Ok path) = alertLimitFindings path
 
 test "pds-alert@.service retains one incident and one failed attempt" =
   expectNoFindings
@@ -838,7 +969,8 @@ test "mutation control: a stripped 110s stop allowance is caught" =
 test "mutation control: a later 90s stop allowance is caught" =
   expectFindings
     "a later 90s TimeoutStopSec overriding 110s"
-    (stopTimeoutIn
+    (flatMap
+      stopTimeoutFindings
       (mutantOf
         (service ())
         "pds.service.short-stop-timeout"
@@ -929,7 +1061,8 @@ test "mutation control: a stripped OOMPolicy on pds.service is caught" =
 test "mutation control: a pds.service bound to the wildcard address is caught" =
   expectFindings
     "a --bind 0.0.0.0 on pds.service"
-    (bindFlagsIn
+    (flatMap
+      bindFlags
       (mutantOf
         (service ())
         "pds.service.bind-wildcard"
@@ -938,7 +1071,8 @@ test "mutation control: a pds.service bound to the wildcard address is caught" =
 test "mutation control: a pds.service bound with --bind= to a public address is caught" =
   expectFindings
     "a --bind=203.0.113.7 on pds.service"
-    (bindFlagsIn
+    (flatMap
+      bindFlags
       (mutantOf
         (service ())
         "pds.service.bind-equals"
@@ -947,11 +1081,24 @@ test "mutation control: a pds.service bound with --bind= to a public address is 
 test "mutation control: an explicit loopback --bind is caught too" =
   expectFindings
     "an explicit --bind 127.0.0.1 on pds.service"
-    (bindFlagsIn
+    (flatMap
+      bindFlags
       (mutantOf
         (service ())
         "pds.service.bind-loopback"
         (substituting "--port 8080" "--bind 127.0.0.1 --port 8080")))
+
+test "mutation control: a pds.service still passing --did and --handle is caught" =
+  expectFindings
+    "--did and --handle on pds.service"
+    (flatMap
+      accountFlags
+      (mutantOf
+        (service ())
+        "pds.service.account-flags"
+        (substituting
+          "--port 8080"
+          "--did did:web:pds.example.com --handle=alice.pds.example.com --port 8080")))
 
 test "mutation control: an alert unit that forgets its successful incident is caught" =
   expectFindings
@@ -966,7 +1113,8 @@ test "mutation control: an alert unit that forgets its successful incident is ca
 test "mutation control: a later RemainAfterExit=no is caught" =
   expectFindings
     "a later RemainAfterExit=no overriding incident retention"
-    (alertLimitIn
+    (flatMap
+      alertLimitFindings
       (mutantOf
         (alertService ())
         "pds-alert.service.retention-overridden"
@@ -1003,7 +1151,7 @@ alertLimitOverridden () =
 test "mutation control: a later alert burst override is caught" =
   expectFindings
     "a later StartLimitBurst=10 overriding the one-start limit"
-    (alertLimitIn (alertLimitOverridden ()))
+    (flatMap alertLimitFindings (alertLimitOverridden ()))
 
 test "mutation control: the overridden alert copy still passes its roster" =
   expectNoFindings
@@ -1094,7 +1242,7 @@ firehoseBounded () =
 test "mutation control: a request timeout inside the firehose block is caught" =
   expectFindings
     "a request timeout inside the firehose block"
-    (firehoseTimeoutsIn (firehoseBounded ()))
+    (flatMap firehoseTimeouts (firehoseBounded ()))
 
 test "mutation control: the firehose-bounded copy still passes the roster" =
   expectNoFindings
@@ -1104,7 +1252,8 @@ test "mutation control: the firehose-bounded copy still passes the roster" =
 test "mutation control: a Caddyfile with no firehose block at all is caught" =
   expectFindings
     "a Caddyfile serving the upgrade under the request path's timeouts"
-    (firehoseTimeoutsIn
+    (flatMap
+      firehoseTimeouts
       (mutantOf
         (caddyfile ())
         "Caddyfile.no-firehose"
@@ -1154,6 +1303,59 @@ test "mutation control: the layer4 copy still passes the proxied roster" =
   expectNoFindings
     "the layer4 copy was expected to pass the proxied roster"
     (missingIn (layer4InFront ()) caddyProxiedDirectives)
+
+{- | The Caddyfile with a second site block, for a second hostname, appended.
+
+   The block carries every directive the roster asks for, so the roster and
+   the proxied roster both still pass over this copy and only the one-site
+   check can tell it from the original. Both halves are asserted. -}
+withSecondSite : List String -> List String
+withSecondSite ls =
+  ls
+    ++ [
+      "",
+      "second.example.com {",
+      "\theader {",
+      "\t\tStrict-Transport-Security \"max-age=31536000\"",
+      "\t}",
+      "\trequest_body {",
+      "\t\tmax_size 5242880",
+      "\t}",
+      "\tlog {",
+      "\t\toutput stderr",
+      "\t}",
+      "\treverse_proxy 127.0.0.1:8080 {",
+      "\t\theader_up X-Forwarded-For {remote_host}",
+      "\t\ttransport http {",
+      "\t\t\tread_timeout 30s",
+      "\t\t}",
+      "\t}",
+      "}",
+    ]
+
+secondSiteCopy : Unit -> <Exec, FileRead, FileWrite, IO> Result String String
+secondSiteCopy () =
+  mutantOf (caddyfile ()) "Caddyfile.second-site" withSecondSite
+
+test "mutation control: a second site block in the Caddyfile is caught" =
+  expectFindings
+    "a second site block appended to the Caddyfile"
+    (flatMap siteBlockFindings (secondSiteCopy ()))
+
+test "mutation control: the second-site copy still passes the directive roster" =
+  expectNoFindings
+    "the second-site copy was expected to pass the directive roster"
+    (missingIn (secondSiteCopy ()) caddyDirectives)
+
+test "mutation control: the second-site copy has the original's sites plus the second" =
+  match (
+    siteAddressesOf (caddyfile ()),
+    flatMap siteAddressesOf (secondSiteCopy ()),
+  )
+    (Ok before, Ok after) =>
+      expectEqual (before ++ [["second.example.com"]]) after
+    (Err e, _) => fail "could not read pds/Caddyfile: \{e}"
+    (_, Err e) => fail "could not make the second-site copy: \{e}"
 
 test "mutation control: a dropped egress IPAddressDeny range is caught" =
   expectFindings
@@ -1269,6 +1471,66 @@ test "mutation control: a replaying healthping timer is caught" =
     "a replaying healthping timer (Persistent=true)"
     (presentIn (replayingHealthpingTimer ()) healthpingTimerForbidden)
 
+test "mutation control: a backup timer that requires its service is caught" =
+  expectFindings
+    "a backup timer carrying Requires=pds-backup.service"
+    (presentIn
+      (mutantOf
+        (backupTimer ())
+        "pds-backup.timer.requires"
+        (appending "Requires=pds-backup.service"))
+      backupTimerForbidden)
+
+test "mutation control: a backup timer that wants its service is caught" =
+  expectFindings
+    "a backup timer carrying Wants=pds-backup.service"
+    (presentIn
+      (mutantOf
+        (backupTimer ())
+        "pds-backup.timer.wants"
+        (appending "Wants=pds-backup.service"))
+      backupTimerForbidden)
+
+test "mutation control: an indented, spaced Requires = on the backup timer is caught" =
+  expectFindings
+    "a backup timer carrying ` Requires = pds-backup.service`"
+    (presentIn
+      (mutantOf
+        (backupTimer ())
+        "pds-backup.timer.requires-spaced"
+        (appending " Requires = pds-backup.service"))
+      backupTimerForbidden)
+
+test "mutation control: a backup timer that is part of its service is caught" =
+  expectFindings
+    "a backup timer carrying PartOf=pds-backup.service"
+    (presentIn
+      (mutantOf
+        (backupTimer ())
+        "pds-backup.timer.partof"
+        (appending "PartOf=pds-backup.service"))
+      backupTimerForbidden)
+
+test "mutation control: a healthping timer that wants its service is caught" =
+  expectFindings
+    "a healthping timer carrying Wants=pds-healthping.service"
+    (presentIn
+      (mutantOf
+        (healthpingTimer ())
+        "pds-healthping.timer.wants"
+        (appending "Wants=pds-healthping.service"))
+      healthpingTimerForbidden)
+
+test "mutation control: a healthping timer that requires its service is caught" =
+  expectFindings
+    "a healthping timer carrying Requires=pds-healthping.service"
+    (presentIn
+      (mutantOf
+        (healthpingTimer ())
+        "pds-healthping.timer.requires"
+        (appending "Requires=pds-healthping.service"))
+      healthpingTimerForbidden)
+
 test "mutation control: the Persistent=true copy still passes the timer roster" =
   expectNoFindings
     "the Persistent=true copy was expected to pass the directive roster"
@@ -1297,6 +1559,58 @@ test "mutation control: a healthping probe that ignores HTTP errors is caught" =
         (substitutingAll "curl -fsS" "curl -sS"))
       healthpingServiceDirectives)
 
+-- ## The server blob budget against the memory ceiling
+
+{- | A systemd byte size such as `512M` in bytes, or `None` for a spelling this
+   gate does not read (it reads only the `K`, `M` and `G` suffixes). -}
+systemdBytes : String -> Option Int
+systemdBytes value =
+  bytesBySuffix [("G", 1073741824), ("M", 1048576), ("K", 1024)] value
+
+bytesBySuffix : List (String, Int) -> String -> Option Int
+bytesBySuffix [] _ = None
+bytesBySuffix ((suffix, unit) :: rest) value = match stripSuffix suffix value
+  Some n => map (unit * _) (toInt n)
+  None => bytesBySuffix rest value
+
+{- | One violation line unless the unit text's `MemoryMax=` is at least twice
+   `maxServerBlobBytes`: the blob half of every `Store` is resident, so the
+   server blob budget may take at most half of the ceiling the kernel kills
+   the unit at. -}
+blobBudgetFindings : String -> String -> List String
+blobBudgetFindings path text =
+  match filter (startsWith "MemoryMax=") (lines text)
+    [line] => match option None systemdBytes (stripPrefix "MemoryMax=" line)
+      Some ceiling =>
+        if 2 * maxServerBlobBytes <= ceiling then
+          []
+        else
+          [
+            "\{path}: 2 * maxServerBlobBytes (\{2 * maxServerBlobBytes}) exceeds \{line}",
+          ]
+      None => ["\{path}: cannot read the byte size in `\{line}`"]
+    rows =>
+      ["\{path}: expected exactly one MemoryMax= line, found \{length rows}"]
+
+blobBudgetIn : String -> <FileRead> Result String (List String)
+blobBudgetIn path = map (blobBudgetFindings path) (readFile path)
+
+test "pds.service MemoryMax holds twice the server blob budget" =
+  expectNoFindings
+    "pds/pds.service MemoryMax is under twice maxServerBlobBytes"
+    (blobBudgetIn (service ()))
+
+-- The unit text is rewritten in the string, so no file in the tree is touched.
+test "mutation control: a MemoryMax under twice the blob budget is caught" =
+  expectFindings
+    "pds.service with MemoryMax=256M"
+    (map
+      (text =>
+        blobBudgetFindings
+          "pds.service"
+          (replaceAll "MemoryMax=512M" "MemoryMax=256M" text))
+      (readFile (service ())))
+
 -- # Non-vacuity
 
 {- | Every roster entry and forbidden pattern this module grades, counted.
@@ -1323,6 +1637,7 @@ gradedPatterns =
     + length outboundUnitForbidden
     + length backupServiceDirectives
     + length backupTimerDirectives
+    + length backupTimerForbidden
     + length healthpingServiceDirectives
     + length healthpingServiceForbidden
     + length healthpingTimerDirectives
@@ -1331,9 +1646,9 @@ gradedPatterns =
     + length alertServiceForbidden
 
 patternFloor : Int
-patternFloor = 114
+patternFloor = 116
 
-test "deploy_config_lint grades at least PATTERN_FLOOR=114 patterns" =
+test "deploy_config_lint grades at least PATTERN_FLOOR=116 patterns" =
   if gradedPatterns >= patternFloor then
     Pass
       ">= \{intToString patternFloor} patterns"
@@ -1360,9 +1675,9 @@ declaredAssertions () =
     (readFile (underRoot "pds/test/deploy_config_lint_test.mdk"))
 
 assertionFloor : Int
-assertionFloor = 69
+assertionFloor = 89
 
-test "deploy_config_lint declares at least ASSERTION_FLOOR=69 `test` blocks" =
+test "deploy_config_lint declares at least its assertion floor of `test` blocks" =
   let want = ">= \{intToString assertionFloor} `test` blocks"
   match declaredAssertions ()
     Err e =>

@@ -46,9 +46,9 @@
 
    Two limits an operator should know, both real:
 
-   - `EEXIST` is read as the error token of the host's message (`errCode`),
-     because the file primitives return no typed errno. `stdlib/fs`'s
-     `mkdirAll` already turns on the same distinction.
+   - The file primitives return the host's error text and no errno, so a
+     `makeDir` that fails is told "the name is taken" from every other fault by
+     listing the directory, never by matching the text.
    - The window is a bet that a live server writes a twenty-byte file at least
      once every `lockStaleAfterMillis`. A holder stalled longer than that can
      have its lock reclaimed under it, and will find out at its next beat.
@@ -56,8 +56,7 @@
      rather than waiting the window out. -}
 
 import io.{writeFilePrivate}
-import string.{stripPrefix, toInt, trim}
-import fs.{errCode}
+import string.{stripPrefix, stripSuffix, toInt, trim}
 import time.{Duration, millis, nowEpochMillis, sleep}
 import shell.datadir.{DataDir(..)}
 
@@ -74,6 +73,47 @@ export data DataLock (d : Authority FileWrite*) = DataLock (String @d) Int
    server holds the directory now; it is terminal, and a caller that goes on
    writing after one is the two-writer case this module exists to prevent. -}
 public export data LockBeat = LockHeld | LockBeatFailed String | LockLost String
+
+{- | How `acquireDataLock` took the lock. A run that adopted a lock another
+   process left behind must say so, because that is also what a run which
+   STOLE one from a stalled holder would look like, and only the operator can
+   tell those apart afterwards. -}
+public export data LockOutcome =
+  -- No generation existed: nobody had held the directory.
+  | LockAcquired
+  -- The holder's heartbeat had not moved for this many seconds.
+  | LockReclaimed Int
+  -- `--force-lock` took it without grading the holder.
+  | LockForced
+  deriving (Eq, Debug)
+
+{- | When a verb's refusal was made: before the data lock was taken, when
+   nothing was written, or under it, when the lock's own generation file
+   was. A plan made under the lock refuses where the one made before it did
+   not when the directory changed while a stale lock was waited out. -}
+public export data RefusedAt = BeforeLock | UnderLock deriving (Eq, Debug)
+
+-- | What a refusal made at `at` leaves written, as a clause.
+export
+writtenClause : RefusedAt -> String
+writtenClause BeforeLock = "nothing was written"
+writtenClause UnderLock = "nothing but the lock was written"
+
+-- | `writtenClause` as a sentence of its own.
+export
+writtenSentence : RefusedAt -> String
+writtenSentence BeforeLock = "Nothing was written"
+writtenSentence UnderLock = "Nothing but the lock was written"
+
+{- | A refusal's `message`, then what the refusal left written, as the next
+   sentence: a message that already ends in a full stop is not given a second
+   one. -}
+export
+writtenAfter : RefusedAt -> String -> String
+writtenAfter at message = "\{withoutFullStop message}. \{writtenSentence at}"
+
+withoutFullStop : String -> String
+withoutFullStop message = optionOr message (stripSuffix "." message)
 
 {- | How often the holder must refresh its heartbeat. `pds/serve.mdk` spawns
    the loop that does it, beside the loop that emits the stats line. -}
@@ -105,7 +145,11 @@ claimAttempts = 4
 -- the data directory's root path, with its trailing separator.
 export
 dataLockPath : (dir : String @FileWrite*) -> String @dir
-dataLockPath dir = "\{dir}.lock"
+dataLockPath dir = "\{dir}\{lockDirName}"
+
+-- The lock directory's name in the data directory's listing.
+lockDirName : String
+lockDirName = ".lock"
 
 generationPrefix : String
 generationPrefix = "gen."
@@ -154,6 +198,14 @@ generationNumbers (name :: rest) = match stripPrefix generationPrefix name
     None => generationNumbers rest
     Some n =>
       if n < 0 then generationNumbers rest else n :: generationNumbers rest
+
+-- Whether generation `n` is in the lock directory's listing, which is how a
+-- failed `makeDir` of it is told "another process made it first" from every
+-- other fault (see `nameTaken`).
+generationTaken : (dir : String @FileRead*) -> Int -> <FileRead dir> Bool
+generationTaken dir n = match generations dir
+  Err _ => False
+  Ok numbers => elem n numbers
 
 -- The holder's generation, or `None` for a lock directory nobody has claimed.
 highest : List Int -> Option Int
@@ -216,7 +268,7 @@ prepareLockDir : Bool ->
 prepareLockDir force dir = match makeDir (dataLockPath dir)
   Ok () => Ok ()
   Err message =>
-    if errCode message /= "EEXIST" then
+    if not (nameTaken dir lockDirName) then
       Err (cannotCreateMessage dir message)
     else if directoryAt (dataLockPath dir) then
       Ok ()
@@ -227,6 +279,15 @@ prepareLockDir force dir = match makeDir (dataLockPath dir)
       Ok () => match makeDir (dataLockPath dir)
         Err second => Err (cannotCreateMessage dir second)
         Ok () => Ok ()
+
+-- Whether `name` is in the listing of `dir`. A failed `makeDir` returns the
+-- host's error text and no errno, so "the name is taken" is read from the
+-- directory instead of from the text: it is true of a link, a file and a
+-- directory alike, and of a link that points at nothing.
+nameTaken : (dir : String @FileRead*) -> String -> <FileRead dir> Bool
+nameTaken dir name = match listDir dir
+  Err _ => False
+  Ok names => elem name names
 
 directoryAt : (path : String) -> <FileRead path> Bool
 directoryAt path = match statFile path
@@ -243,14 +304,12 @@ directoryAt path = match statFile path
    whoever won it, because the operator asserted nothing about a server that
    started a moment ago.
 
-   The second half of the result is what taking it took, for the startup line.
-   A start that adopted a lock another process left behind must say so,
-   because that is also what a start which STOLE one from a stalled holder
-   would look like, and only the operator can tell those apart afterwards. -}
+   The second half of the result is what taking it took, for the line the
+   caller prints. -}
 export
 acquireDataLock : Bool ->
   DataDir d ->
-  <Clock, FileRead d, FileWrite d> Result String (DataLock d, String)
+  <Clock, FileRead d, FileWrite d> Result String (DataLock d, LockOutcome)
 acquireDataLock force (DataDir root) = do
   () <- prepareLockDir force root
   contend force root claimAttempts
@@ -262,17 +321,17 @@ acquireDataLock force (DataDir root) = do
 contend : Bool ->
   (dir : String @FileWrite*) ->
   Int ->
-  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, String)
+  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, LockOutcome)
 contend force dir attempts =
   if attempts <= 0 then
     Err (contendedMessage dir)
   else do
     numbers <- generations dir
     match highest numbers
-      None => claim dir 0 "acquired" attempts
+      None => claim dir 0 LockAcquired attempts
       Some held =>
         if force then
-          claim dir (held + 1) "taken with --force-lock" attempts
+          claim dir (held + 1) LockForced attempts
         else if beatMoves
           dir
           held
@@ -283,7 +342,7 @@ contend force dir attempts =
           claim
             dir
             (held + 1)
-            "reclaimed after \{intToString (lockStaleAfterMillis / 1000)}s with no heartbeat from the previous holder"
+            (LockReclaimed (lockStaleAfterMillis / 1000))
             attempts
 
 -- Creating the generation IS taking the lock: of every process that reaches
@@ -300,12 +359,12 @@ contend force dir attempts =
 -- or the event log's own directory is.
 claim : (dir : String @FileWrite*) ->
   Int ->
-  String ->
+  LockOutcome ->
   Int ->
-  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, String)
+  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, LockOutcome)
 claim dir n outcome attempts = match makeDir (generationPath dir n)
   Err message =>
-    if errCode message == "EEXIST" then
+    if generationTaken dir n then
       contend False dir (attempts - 1)
     else
       Err (cannotClaimMessage dir n message)
@@ -375,13 +434,113 @@ requireDataLock lock = match holdDataLock lock
   LockBeatFailed message => Err message
   LockLost message => Err message
 
+{- | What a read-only look at the lock found: nobody holds it, a process whose
+   heartbeat is fresh holds it (the message says which generation and how long
+   ago it beat), or what stands at its path is not a directory, so no run could
+   take it. -}
+public export data LockPeek =
+  | LockFree
+  | LockHeldLive String
+  | LockMisplaced String
+  deriving (Eq, Debug)
+
+{- | Look at the lock without taking it, waiting on it or writing anything: the
+   generations are read, and the highest one holds the directory when its
+   heartbeat is younger than the stale window. A verb that plans before it
+   takes the lock uses this to tell a plan that saw another process's writes
+   from a directory that is really refused. -}
+export
+peekDataLock : DataDir d -> <Clock, FileRead d> LockPeek
+peekDataLock (DataDir root) =
+  if nameTaken root lockDirName && not (directoryAt (dataLockPath root)) then
+    LockMisplaced (foreignLockMessage root)
+  else match generations root
+    Err _ => LockFree
+    Ok numbers => match highest numbers
+      None => LockFree
+      Some held => match toInt (trim (ownerText root held))
+        None => LockFree
+        Some beat =>
+          if nowEpochMillis () - beat < lockStaleAfterMillis then
+            LockHeldLive (heldMessage root held)
+          else
+            LockFree
+
+{- | Why a run that took the data lock stopped, for a verb whose steps are
+   `step`: the lock was refused, the plan made under it differs from the one
+   made before it, the lock was lost before a step, or a step failed. A verb
+   wraps one in its own refusal sum; `lockFaultMessage` renders it. -}
+public export data LockFault step =
+  | LockNotTaken String
+  | ChangedUnderLock
+  | LockLostBeforeStep String
+  | StepFailed step String
+  deriving (Eq, Debug)
+
+{- | `acquireDataLock`, then one beat to prove the lock is held before the
+   caller plans again under it. -}
+export
+acquireBeating : Bool ->
+  DataDir d ->
+  <Clock, FileRead d, FileWrite d> Result (LockFault step) (DataLock d, LockOutcome)
+acquireBeating force dir = do
+  (lock, outcome) <- mapErr LockNotTaken (acquireDataLock force dir)
+  () <- mapErr LockLostBeforeStep (requireDataLock lock)
+  Ok (lock, outcome)
+
+{- | `apply` over each of `steps` in turn, with a beat in front of every one so
+   a lock lost to another process stops the run before the next write. The
+   results are the steps' own, in order. -}
+export
+applyBeating : DataLock d ->
+  (step -> <e> Result String b) ->
+  List step ->
+  <Clock, FileRead d, FileWrite d | e> Result (LockFault step) (List b)
+applyBeating lock apply steps =
+  traverse
+    (step => do
+      () <- mapErr LockLostBeforeStep (requireDataLock lock)
+      mapErr (StepFailed step) (apply step))
+    steps
+
+{- | The plan made under the lock must be the one made before it: the listing
+   could change while a stale lock was being waited out, and what a verb built
+   before the lock was built for the plan it then had. -}
+export
+requireSamePlan : Eq plan => plan -> plan -> Result (LockFault step) Unit
+requireSamePlan before under =
+  if under == before then Ok () else Err ChangedUnderLock
+
+{- | The fault's own message, without a verb's wording around it, for a caller
+   that has no step names. -}
+export
+lockFaultDetail : LockFault step -> String
+lockFaultDetail (LockNotTaken message) = message
+lockFaultDetail ChangedUnderLock = changedUnderLockText
+lockFaultDetail (LockLostBeforeStep message) = message
+lockFaultDetail (StepFailed _ message) = message
+
+{- | The fault as a verb prints it; `stepName` names the step that failed. -}
+export
+lockFaultMessage : (step -> String) -> LockFault step -> String
+lockFaultMessage _ (LockNotTaken message) = message
+lockFaultMessage _ ChangedUnderLock = changedUnderLockText
+lockFaultMessage _ (LockLostBeforeStep message) =
+  "\{withoutFullStop message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
+lockFaultMessage stepName (StepFailed step message) =
+  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+
+changedUnderLockText : String
+changedUnderLockText =
+  "data/ changed while this run was taking the data directory's lock (another process changed it); nothing but the lock was written. Run again"
+
 -- ── refusals ────────────────────────────────────────────────────────────────
 -- Every one of these names the path it is about and what to do about it. A
 -- lock refusal an operator cannot act on is an outage with a errno attached.
 
 heldMessage : (dir : String @FileRead*) -> Int -> <Clock, FileRead dir> String
 heldMessage dir n =
-  "data directory \{dir} is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowEpochMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
+  "data directory \{dir} is already locked by another process (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowEpochMillis ())}): a running server or another operator verb. Two processes over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the server, or wait for the other run to finish; pass --force-lock only if no live process holds the lock."
 
 cannotCreateMessage : String -> String -> String
 cannotCreateMessage dir message =
@@ -413,8 +572,8 @@ contendedMessage dir =
 
 supersededMessage : String -> Int -> Int -> String
 supersededMessage dir mine held =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another server reclaimed it while this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat. This process must not write anything further beneath \{dir}; the server holding \{generationPath dir held} owns it."
+  "data directory \{dir}: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another process took the lock, either because this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat or because it was forced. This process must not write anything further beneath \{dir}; the process holding \{generationPath dir held} owns it."
 
 vanishedMessage : String -> Int -> String
 vanishedMessage dir mine =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this server. This process must not write anything further beneath \{dir}; stop it and start one server over \{dir}."
+  "data directory \{dir}: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this process. This process must not write anything further beneath \{dir}; once it has stopped, run one process over \{dir}."

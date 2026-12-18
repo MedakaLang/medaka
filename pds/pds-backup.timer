@@ -8,10 +8,14 @@
 # should run at the next boot, because the point is to have an archive. A
 # dead-man's-switch ping that never ran must NOT be replayed later — replaying
 # it would report health for a window the box spent switched off.
+#
+# There is no Requires=pds-backup.service here, and there must not be: it would
+# run a backup at every start of this timer (each boot and `enable --now`), and
+# a `systemctl stop pds-backup.service` would silently stop the timer with it.
+# A timer already activates the unit of the same name.
 
 [Unit]
 Description=Daily encrypted off-box backup of the Medaka PDS
-Requires=pds-backup.service
 
 [Timer]
 OnCalendar=*-*-* 04:00:00

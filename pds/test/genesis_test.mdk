@@ -1,0 +1,40 @@
+{- | `shell.genesis`: performing a start's plan.
+
+   A plan carries the event log it was made against and that log's next
+   sequence, and every place in it is built from that log, so a plan cannot
+   send an event to a log whose sequence nobody checked. What is left to
+   refuse is a log that moved after the plan was made: it is refused before
+   anything is read past the pointer or written. The data directory here
+   does not exist, which is what shows nothing was.
+
+   Native: the account's repository is built through `buildCommit`, which
+   the interpreter binds no extern for. -}
+
+import hex.{decode}
+import lib.hosting.{makeAccount}
+import lib.repo.{repoInitFromKeyBytes}
+import lib.tid.{tidParse}
+import shell.datadir.{dataDirAt}
+import shell.genesis.{completeAccountsGenesis, planInitGenesis}
+import test.{expectErrContains}
+import scratch_support.{fixtureKeyHex}
+
+test "a plan is performed only against the next sequence it was made against" =
+  let account =
+    resultOrPanic
+      "genesis_test: account"
+      (makeAccount "did:web:genesis.example" "genesis.test")
+  let repo =
+    resultOrPanic
+      "genesis_test: repository"
+      (repoInitFromKeyBytes
+        "did:web:genesis.example"
+        (resultOrPanic "genesis_test: hex" (decode fixtureKeyHex))
+        (resultOrPanic "genesis_test: tid" (tidParse "3lba2s5ykxs2a")))
+  let plan =
+    resultOrPanic
+      "genesis_test: plan"
+      (planInitGenesis (dataDirAt "/nonexistent/genesis-log") 7 (account, repo))
+  expectErrContains
+    "genesis was planned against next sequence 7, but the log's next sequence is 1"
+    (completeAccountsGenesis plan 0)

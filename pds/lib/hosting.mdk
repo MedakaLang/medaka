@@ -1,0 +1,244 @@
+{- | Who is hosted here, and each one's state.
+
+   An `Account` is one hosted identity: a DID and a handle that have passed
+   atproto identifier admission. `Hosting` is the set of accounts a server
+   hosts, each paired with its own `Store`, and the one session secret the
+   server signs tokens with. The PDS's own hostname is not part of an account;
+   it belongs to the host (`lib.server_core`'s `PdsHost`).
+
+   `Hosting` keeps two invariants that `hostingAdmit` enforces and nothing else
+   can break, because its representation is private: no two accounts share a
+   DID (compared exactly, since a DID's method-specific identifier is
+   case-sensitive), and no two share a handle (compared case-insensitively,
+   since a handle is a domain name).
+
+   `Hosting` also answers the status of every account it holds: an account
+   `hostingAdmit` admitted is `Active` until `hostingWithStatus` says
+   otherwise. -}
+
+import list.{take}
+import map as M
+import string.{byteLength, equalsIgnoreCaseAscii, toLowerAscii}
+import lib.atsyntax.{validateDid, validateHandle}
+import lib.jwt.{SessionKey}
+import lib.store.{Store, storeBlobBytes}
+
+{- | One hosted identity: the repository owner's DID and handle. Its
+   constructor is private so every value has passed atproto identifier
+   admission (`lib.atsyntax`). -}
+export data Account = Account String String
+
+{- | Admit one account. The DID and the handle are graded by the shared
+   `lib.atsyntax` validators (NOT by `lib.repo`'s own divergent `validateDid`,
+   which wrongly accepts digits in a DID method). A DID too long to name a
+   directory is refused too, since layout 2 keeps the account in one. -}
+export
+makeAccount : String -> String -> Result String Account
+makeAccount did handle = do
+  () <- validateDid did
+  () <- if byteLength did > didNameLimit then
+    Err
+      "hosting: account DID is \{intToString (byteLength did)} bytes: layout 2 names the account's directories for its DID, and a directory name is at most \{intToString didNameLimit} bytes"
+  else
+    Ok ()
+  () <- match validateHandle handle
+    Err message => Err "hosting: account handle: \{message}"
+    Ok () => Ok ()
+  Ok (Account did handle)
+
+-- The longest DID that can name a directory: the filesystem's name limit.
+didNameLimit : Int
+didNameLimit = 255
+
+-- | The repository owner's DID.
+export
+accountDid : Account -> String
+accountDid (Account did _) = did
+
+-- | The repository owner's handle.
+export
+accountHandle : Account -> String
+accountHandle (Account _ handle) = handle
+
+{- | Whether the identifier a login presented names this account.
+
+   atproto lets a client log in with either its handle or its DID. A handle is
+   compared case-insensitively (atproto handles are domain names, which are);
+   a DID is compared exactly, because DID method-specific identifiers are
+   case-sensitive. -}
+export
+identifiesAccount : Account -> String -> Bool
+identifiesAccount account identifier =
+  equalsIgnoreCaseAscii identifier (accountHandle account)
+    || identifier == accountDid account
+
+{- | Whether a hosted account answers for itself. A deleted account is not
+   hosted at all, so it has no constructor here. -}
+public export data AccountStatus = Active | Deactivated deriving (Eq, Debug)
+
+{- | The accounts a server hosts, each with its `Store`, the server's session
+   secret, and the blob bytes held across every account. `byDid` holds the
+   state; `byHandle` maps a lowercased handle to its DID so a lookup by handle
+   is a map lookup, not a scan. `blobBytes` is a running sum of
+   `storeBlobBytes` over `byDid`, kept by `hostingAdmit` and
+   `hostingWithStore` so reading it is O(1) however many accounts there are.
+   `inactive` holds the DID of every account that is not `Active`, so an
+   account no entry names is `Active` and no admission path can forget to
+   state a status. -}
+export data Hosting = Hosting {
+  byDid : M.Map String (Account, Store),
+  byHandle : M.Map String String,
+  inactive : M.Map String AccountStatus,
+  secret : Option SessionKey,
+  blobBytes : Int,
+}
+
+-- | A server that hosts nobody and holds no session secret.
+export
+hostingEmpty : Hosting
+hostingEmpty = Hosting {
+  byDid = M.Tip,
+  byHandle = M.Tip,
+  inactive = M.Tip,
+  secret = None,
+  blobBytes = 0,
+}
+
+-- | The server's session secret, which every hosted account's tokens are
+-- signed with.
+export
+hostingWithServerSecret : SessionKey -> Hosting -> Hosting
+hostingWithServerSecret secret hosting = { hosting | secret = Some secret }
+
+-- | The session secret, `None` until one is configured.
+export
+hostingServerSecret : Hosting -> Option SessionKey
+hostingServerSecret hosting = hosting.secret
+
+{- | The blob bytes held across every hosted account: the sum of
+   `storeBlobBytes` over the accounts' stores. -}
+export
+hostingBlobBytes : Hosting -> Int
+hostingBlobBytes hosting = hosting.blobBytes
+
+-- Why `hostingAdmit` refused an account, carrying the DID or handle that
+-- was already hosted.
+-- Two String-carrying constructors, but not a `Result`: both arms are the
+-- refusal, and which one it is is the payload.
+-- lint-disable-next-line rule-clone-type
+public export data HostingRefusal =
+  | DidAlreadyHosted String
+  | HandleAlreadyHosted String
+  deriving (Eq, Debug)
+
+-- | The operator-facing text of a refusal.
+export
+hostingRefusalMessage : HostingRefusal -> String
+hostingRefusalMessage (DidAlreadyHosted did) =
+  "hosting: DID already hosted: \{did}"
+hostingRefusalMessage (HandleAlreadyHosted handle) =
+  "hosting: handle already hosted: \{handle}"
+
+{- | Host `account` with `store`, `Active`. Refused when its DID is already
+   hosted (exact comparison) or its handle is (case-insensitive comparison). -}
+export
+hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
+hostingAdmit account store hosting =
+  let did = accountDid account
+  let handleKey = toLowerAscii (accountHandle account)
+  if M.has did hosting.byDid then
+    Err (DidAlreadyHosted did)
+  else if M.has handleKey hosting.byHandle then
+    Err (HandleAlreadyHosted (accountHandle account))
+  else
+    let admitted = { hosting |
+      byDid = M.set did (account, store) hosting.byDid,
+      byHandle = M.set handleKey did hosting.byHandle,
+      blobBytes = hosting.blobBytes + storeBlobBytes store,
+    }
+    Ok admitted
+
+-- | The account hosted under exactly this DID, with its `Store`.
+export
+hostingByDid : String -> Hosting -> Option (Account, Store)
+hostingByDid did hosting = M.get did hosting.byDid
+
+-- | The account whose handle is `handle`, compared case-insensitively.
+export
+hostingByHandle : String -> Hosting -> Option (Account, Store)
+hostingByHandle handle hosting = do
+  did <- M.get (toLowerAscii handle) hosting.byHandle
+  hostingByDid did hosting
+
+{- | The account `identifier` names: a DID when it is exactly a hosted DID,
+   otherwise a handle. -}
+export
+hostingByIdentifier : String -> Hosting -> Option (Account, Store)
+hostingByIdentifier identifier hosting = match hostingByDid identifier hosting
+  Some found => Some found
+  None => hostingByHandle identifier hosting
+
+{- | Replace the `Store` of an account that is already hosted. An account that
+   is not hosted is not admitted by this: the result is unchanged. -}
+export
+hostingWithStore : Account -> Store -> Hosting -> Hosting
+hostingWithStore account store hosting =
+  let did = accountDid account
+  match M.get did hosting.byDid
+    Some (hosted, old) => { hosting |
+      byDid = M.set did (hosted, store) hosting.byDid,
+      blobBytes = hosting.blobBytes - storeBlobBytes old + storeBlobBytes store,
+    }
+    None => hosting
+
+-- | The status of a hosted account. An account that is not hosted has none to
+-- report and reads `Active`: whether it exists is what `hostingByDid` answers.
+export
+hostingStatus : Account -> Hosting -> AccountStatus
+hostingStatus account hosting =
+  optionOr Active (M.get (accountDid account) hosting.inactive)
+
+{- | Give an account that is already hosted a status. An account that is not
+   hosted is not admitted by this: the result is unchanged. -}
+export
+hostingWithStatus : Account -> AccountStatus -> Hosting -> Hosting
+hostingWithStatus account status hosting =
+  let did = accountDid account
+  if M.has did hosting.byDid then match status
+    Active => { hosting | inactive = M.delete did hosting.inactive }
+    Deactivated => { hosting | inactive = M.set did status hosting.inactive }
+  else
+    hosting
+
+-- | Every hosted account, ascending by DID.
+export
+hostingAccounts : Hosting -> List Account
+hostingAccounts hosting = map fst (M.values hosting.byDid)
+
+{- | At most `n` hosted accounts strictly after the cursor DID, ascending by
+   DID. `None` starts at the smallest DID. A cursor that names no hosted DID is
+   a position in the order, so the accounts above it are returned. The read
+   costs `O(log n + limit)`: it descends to the cursor and stops at the page. -}
+export
+hostingAccountsAfter : Option String -> Int -> Hosting -> List Account
+hostingAccountsAfter cursor n hosting =
+  let found = M.entriesFrom cursor (Some (n + 1)) hosting.byDid
+  found |> dropCursorKey cursor |> take n |> map (hosted => fst (snd hosted))
+
+{- | Drop the entry the cursor itself names. A range resumed at the cursor is
+   inclusive (`entriesFrom`), while a page cursor is exclusive, so the page
+   before it ends on the entry the next page opens on whenever the keyed
+   collection still holds that key. A cursor naming an absent key drops
+   nothing: a cursor is a position in the order rather than a key, and the
+   range already began past it. -}
+export
+dropCursorKey : Option String -> List (String, a) -> List (String, a)
+dropCursorKey None entries = entries
+dropCursorKey _ [] = []
+dropCursorKey (Some cursor) (entries@((key, _) :: rest)) =
+  if key == cursor then rest else entries
+
+-- | How many accounts are hosted.
+export
+hostingSize : Hosting -> Int
+hostingSize hosting = M.size hosting.byDid

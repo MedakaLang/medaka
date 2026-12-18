@@ -1,0 +1,58 @@
+{- | How a request's query parameters and JSON body fields are read and refused,
+   with the wire messages every reader shares.
+
+   `lib.addressing` reads the field that names an account before any handler
+   runs, and `lib.handlers` reads the rest after, so both refuse a malformed
+   field with the same bytes by calling the readers here. -}
+
+import http.{QueryParam, Response}
+import json.{Json(..), get}
+import lib.query_params as QueryParams
+import lib.xrpc.{invalidRequestResponse, repoNotFoundResponse}
+
+{- | A query parameter that may be absent. A repeat is refused, because a
+   request that names the parameter twice has an ambiguous meaning and is
+   rejected rather than resolved to whichever copy comes first. -}
+export
+optionalParam : String -> List QueryParam -> Result Response (Option String)
+optionalParam name params =
+  mapErr invalidRequestResponse (QueryParams.soleParam name params)
+
+-- | A query parameter that must appear exactly once.
+export
+requiredParam : String -> List QueryParam -> Result Response String
+requiredParam name params = do
+  found <- optionalParam name params
+  toResult
+    (invalidRequestResponse "Query parameter '\{name}' is required")
+    found
+
+-- | A request body that must be a JSON object.
+export
+requireObject : Json -> Result Response Unit
+requireObject (JObject _) = Ok ()
+requireObject _ =
+  Err (invalidRequestResponse "Request body must be a JSON object")
+
+-- | A body field that must be present and a string.
+export
+requiredString : String -> Json -> Result Response String
+requiredString name body = match get name body
+  None => Err (invalidRequestResponse "Request field '\{name}' is required")
+  Some (JString value) => Ok value
+  Some _ =>
+    Err (invalidRequestResponse "Request field '\{name}' must be a string")
+
+{- | The refusal for a body or query field that is not an at-identifier:
+   the field's name, then `lib.atsyntax`'s message. -}
+export
+invalidAtIdentifier : String -> String -> Response
+invalidAtIdentifier field message =
+  invalidRequestResponse
+    "Request field '\{field}' is not a valid at-identifier: \{message}"
+
+-- | The refusal for a repository this server does not host.
+export
+repositoryNotHosted : String -> Response
+repositoryNotHosted target =
+  repoNotFoundResponse "This server does not host the repository '\{target}'"

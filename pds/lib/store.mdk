@@ -26,14 +26,11 @@
    serializes, or otherwise copies a `Store` is copying the signing key. See
    `pds/README.md` § "The Store is secret-bearing".
 
-   The **auth half** is everything the session routes rest on: the server's
-   own HS256 session-token secret (`lib.jwt`), `None` until one is configured;
-   the account's password credential (`lib.credential`), `None` until one is
-   bootstrapped; and the open sessions. The session secret is the SERVER's
-   secret and not the account's signing key, and a `Store` without one can
-   verify no credential at all, so every gated route refuses; a `Store`
-   without a credential record can open no session at all, so `createSession`
-   refuses.
+   The **auth half** is what the session routes rest on for this account: its
+   password credential (`lib.credential`), `None` until one is bootstrapped,
+   and its open sessions. A `Store` without a credential record can open no
+   session at all, so `createSession` refuses. The HS256 session-token secret
+   is not here: it is the server's, and lives in `lib.hosting`.
 
    The session set is grouped into families, one per login: each family's open
    sessions and the refresh tokens it has consumed or superseded, all of it
@@ -66,7 +63,6 @@ import lib.blockstore.{
 }
 import lib.cid.{Cid, cidToString}
 import lib.credential.{CredentialRecord}
-import lib.jwt.{SessionKey}
 import lib.repo.{Repo}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
@@ -122,12 +118,14 @@ data SupersededRefresh = SupersededRefresh Bytes Bytes Int
 data Sessions =
   Sessions (List SessionRecord) (List ConsumedRefresh) (List SupersededRefresh)
 
--- The three secret-bearing parts of a `Store`, kept as one field so the blob
--- and repository halves are not respelled every time one of them changes.
-data Auth = Auth (Option SessionKey) (Option CredentialRecord) Sessions
+-- The two secret-bearing parts of an account's `Store` beside its signing key,
+-- kept as one field so the blob and repository halves are not respelled every
+-- time one of them changes. The session-token secret is the SERVER's and
+-- lives in `lib.hosting`.
+data Auth = Auth (Option CredentialRecord) Sessions
 
 emptyAuth : Auth
-emptyAuth = Auth None None (Sessions [] [] [])
+emptyAuth = Auth None (Sessions [] [] [])
 
 {- | The blob half: verified content-addressed bytes (`BlockStore` — the same
    verification `lib.repo`'s own internal block store uses), an index of the
@@ -219,39 +217,19 @@ storeWithRepo : Repo -> Store -> Store
 storeWithRepo repo (Store blocks _ auth prefs) =
   Store blocks (Some repo) auth prefs
 
-{- | Successor store carrying the server's own session-token secret, already
-   admitted by `lib.jwt.sessionKeyFromBytes`. The repository and blob halves
-   are untouched.
-
-   The secret is a SECOND secret in a `Store` that already carries the
-   account's signing key, so the same "never log, serialize, or copy a
-   `Store`" rule covers it. -}
-export
-storeWithServerSecret : SessionKey -> Store -> Store
-storeWithServerSecret secret (Store blocks repo (Auth _ credential sessions) prefs) =
-  Store blocks repo (Auth (Some secret) credential sessions) prefs
-
-{- | The server's session-token secret, or `None` when no session secret is
-   configured — in which case no credential can be verified at all and every
-   gated route refuses. -}
-export
-storeServerSecret : Store -> Option SessionKey
-storeServerSecret (Store _ _ (Auth secret _ _) _) = secret
-
-{- | Successor store carrying the account's password credential. It is a THIRD
-   secret-bearing part of a `Store` (with the account signing key and the
-   session secret), and the same "never log, serialize, or copy a `Store`"
-   rule covers it. -}
+{- | Successor store carrying the account's password credential. It is a
+   secret-bearing part of a `Store` beside the account signing key, and the
+   same "never log, serialize, or copy a `Store`" rule covers it. -}
 export
 storeWithCredential : CredentialRecord -> Store -> Store
-storeWithCredential credential (Store blocks repo (Auth secret _ sessions) prefs) =
-  Store blocks repo (Auth secret (Some credential) sessions) prefs
+storeWithCredential credential (Store blocks repo (Auth _ sessions) prefs) =
+  Store blocks repo (Auth (Some credential) sessions) prefs
 
 {- | The account's password credential, or `None` when none is configured — in
    which case no session can be opened at all and `createSession` refuses. -}
 export
 storeCredential : Store -> Option CredentialRecord
-storeCredential (Store _ _ (Auth _ credential _) _) = credential
+storeCredential (Store _ _ (Auth credential _) _) = credential
 
 {- | The account's `app.bsky` preference set, in the order `putPreferences`
    last wrote it. Empty on a fresh account that has never called
@@ -367,11 +345,11 @@ withoutFamily family (Sessions open consumed superseded) =
     (filter (entry => not (ctEq family (supersededFamily entry))) superseded)
 
 withSessions : Sessions -> Store -> Store
-withSessions sessions (Store blocks repo (Auth secret credential _) prefs) =
-  Store blocks repo (Auth secret credential sessions) prefs
+withSessions sessions (Store blocks repo (Auth credential _) prefs) =
+  Store blocks repo (Auth credential sessions) prefs
 
 storeSessions : Store -> Sessions
-storeSessions (Store _ _ (Auth _ _ sessions) _) = sessions
+storeSessions (Store _ _ (Auth _ sessions) _) = sessions
 
 openIn : Bytes -> Bytes -> Int -> Bytes -> Sessions -> Sessions
 openIn access refresh expires family (Sessions open consumed superseded) =

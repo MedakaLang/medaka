@@ -150,6 +150,19 @@ listedCids bytes = match map (get "cids") (jsonBody bytes)
   Some (Some (JArray entries)) => stringEntries (toList entries)
   _ => []
 
+-- | The `did` of each row of a listRepos response's `repos`, or `[]` when
+-- there is none.
+export
+listedRepoDids : Bytes -> List String
+listedRepoDids bytes = match map (get "repos") (jsonBody bytes)
+  Some (Some (JArray rows)) => flatMap rowDid (toList rows)
+  _ => []
+
+rowDid : Json -> List String
+rowDid row = match get "did" row
+  Some (JString did) => [did]
+  _ => []
+
 stringEntries : List Json -> List String
 stringEntries [] = []
 stringEntries ((JString value) :: rest) = value :: stringEntries rest
@@ -184,13 +197,19 @@ expectedError status reason code message =
   encodeUtf8
     "HTTP/1.1 \{intToString status} \{reason}\r\naccess-control-allow-origin: *\r\ncontent-type: application/json\r\ncontent-length: \{intToString (B.length (encodeUtf8 body))}\r\n\r\n\{body}"
 
+-- | One string field of a response body, or `None` if absent, not a string,
+-- or the body is not UTF-8 JSON.
+export
+optionalStringField : String -> Bytes -> Option String
+optionalStringField name bytes = match map (get name) (jsonBody bytes)
+  Some (Some (JString value)) => Some value
+  _ => None
+
 -- | One string field of a response body, or `""` if absent or the body is
 -- not UTF-8 JSON.
 export
 stringField : String -> Bytes -> String
-stringField name bytes = match map (get name) (jsonBody bytes)
-  Some (Some (JString value)) => value
-  _ => ""
+stringField name bytes = optionOr "" (optionalStringField name bytes)
 
 ignoreResult : Result a b -> Unit
 ignoreResult (Ok _) = ()

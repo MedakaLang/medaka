@@ -42,14 +42,18 @@ public export data EventLogEntry = EventLogEntry {
 }
 
 {- | Whether a pending entry left behind by a dead process is still owed, given
-   the head that repository actually persisted — the whole recovery
+   the heads every hosted repository actually persisted — the whole recovery
    discriminator, taken over plain values so it is gradeable without a data
    directory.
 
-   An ANCHORED entry is owed exactly when the persisted head is its anchor. A
-   caller stages before it persists the commit, so an anchor the head does not
-   name is an event whose commit never landed: it is owed to nobody and
-   announcing it would publish a mutation no reader can fetch.
+   An ANCHORED entry is owed exactly when some hosted repository's persisted
+   head is its anchor. A caller stages before it persists the commit, so an
+   anchor no head names is an event whose commit never landed: it is owed to
+   nobody and announcing it would publish a mutation no reader can fetch.
+   Asking every head rather than the staging account's is exact, because a
+   commit CID hashes a signed commit that carries its DID: no two accounts'
+   heads are equal. The log is shared, so the staging account is not known
+   to recovery; the list is checked once per start.
 
    An UNANCHORED entry is ALWAYS owed, and the asymmetry is not a shrug. There
    is no fact on disk that could make such an entry false, and finishing is the
@@ -65,10 +69,40 @@ public export data EventLogEntry = EventLogEntry {
    the commit that state lands with, or a crash between the stage and that
    state reaching disk publishes an event nothing corroborates. -}
 export
-eventLogEntryOwed : Option String -> EventLogEntry -> Bool
-eventLogEntryOwed headCommitCid entry = match entry.anchorCommitCid
+eventLogEntryOwed : List String -> EventLogEntry -> Bool
+eventLogEntryOwed heads entry = match entry.anchorCommitCid
   None => True
-  Some anchor => headCommitCid == Some anchor
+  Some anchor => elem anchor heads
+
+{- | Refuse an owed entry that would move the log backwards: one numbered
+   below the last promoted entry, given the log's next sequence `next`.
+
+   No crash leaves one. A promotion's last step, the unlink of the staged
+   copy, is the only one a power loss can undo, and the entry it resurrects
+   is numbered `next - 1`. Promoting an entry numbered lower would set the
+   pointer back over entries that exist, and the next append would number a
+   second entry the same as one already in the log.
+
+   An entry numbered AHEAD of the log is not refused: that is a lost pointer
+   over the entry just promoted, and promoting it again restores the pointer
+   without duplicating anything. -}
+export
+eventLogAdmitOwed : Int -> EventLogEntry -> Result String Unit
+eventLogAdmitOwed next entry =
+  if entry.seq < next - 1 then
+    Err
+      "eventlog: the staged entry is numbered \{intToString entry.seq}, but the log has promoted through \{intToString (next - 1)}. Promoting it would move the last-promoted pointer backwards and the next event would reuse a sequence number. No crash leaves this state; compare the staged entry with the log before starting again."
+  else
+    Ok ()
+
+{- | The log's next sequence number once startup recovery has run, given its
+   next number now and the staged entry recovery will promote (`None` when it
+   promotes nothing). Deciding it before recovery writes anything is what
+   lets a start plan every account's genesis first. -}
+export
+eventLogNextAfterRecovery : Int -> Option EventLogEntry -> Int
+eventLogNextAfterRecovery next None = next
+eventLogNextAfterRecovery _ (Some owed) = eventLogNextSeq owed.seq
 
 {- | The sequence number of a repository's first emitted event.
 

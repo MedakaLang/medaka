@@ -1,0 +1,478 @@
+{- | Writing one hosted account, with its signing key, to a bundle under
+   `exports/<did>/`, with the server stopped: the operator's
+   `pdsd account export --did D`.
+
+   `observeAccountExport` reads what the plan needs and writes nothing;
+   `planAccountExport` decides, purely, what is left to do or why the account
+   cannot be exported; `runAccountExport` is the verb: observe and plan with
+   nothing written, take the data lock, observe and plan again under it, then
+   apply. The rows BK0-BK4 cited below are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (8)-(9): `account export`, `account import`".
+
+   The bundle is the deployment's own layout restricted to one account:
+   `exports/<did>/data/accounts/<did>/` and
+   `exports/<did>/secrets/accounts/<did>/key.hex`, so the same path functions
+   of `shell.layout` name its files. It is built under
+   `exports/.staging/<did>/` and published by one `rename`, so a bundle under
+   its final name is always whole, and a run that stopped partway leaves a
+   build the next run removes and makes again from the account as it is then.
+   The steps are the crash story, and fixed:
+
+   1. the staged directories, after the build an interrupted run left is
+      removed (BK-W1);
+   2. the account's files, written by the writers the account itself uses
+      (BK-W2): `handle`, `genesis`, `status` when the source has one, the
+      repository, the blobs, the credential, and the preferences when there
+      are any;
+   3. the key, staged and renamed so a crash leaves no torn key (BK-W3);
+   4. the publishing `rename`, then both directories flushed (BK-W4).
+
+   The bundle is written from the values the start's own loaders return
+   (`shell.account_load`), never by copying files: an account the next start
+   would refuse is refused here, and no residue (`*.tmp`, `blocks/.staging/`,
+   sessions, the password file) can reach a bundle. Sessions are never
+   written: a token is signed by the server's own secret, and one from a
+   backup would readmit a refresh token revoked since. Two things follow
+   from writing what the loaders admit: a blob whose `.mime` sidecar fails
+   `validMimeShape` is dropped by the blob loader, so it is not exported,
+   and the `genesis` and `status` the bundle holds are the values this
+   server read, re-encoded.
+
+   `exports/` is made by the operator, `install -d -m 0700`, because no
+   primitive gives a directory its mode. This verb never makes it, and
+   refuses one that is absent or wider than 0700. A bundle holds a signing
+   key and never lies under `data/`. Nothing here writes `events/`, and
+   nothing under `data/` but the lock generation. -}
+
+import lib.genesis_progress.{GenesisProgress}
+import lib.hosting.{Account, accountDid}
+import lib.status_progress.{StatusProgress}
+import shell.account_load.{
+  LoadedAccount(..),
+  accountEntriesRefusal,
+  loadAccountState,
+  loadFaultDetail,
+}
+import shell.blobfile.{blobFileWrite}
+import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome,
+  RefusedAt(..),
+  acquireBeating,
+  applyBeating,
+  lockFaultMessage,
+  requireSamePlan,
+  writtenAfter,
+  writtenClause,
+  writtenSentence,
+}
+import shell.layout.{
+  ExportsState(..),
+  KeyFile(..),
+  Layout(..),
+  ListingRefusal(..),
+  accountDataDir,
+  accountDirOf,
+  accountKeyOf,
+  accountKeyIn,
+  accountEntryLinked,
+  bundleDataDir,
+  bundleEntryOf,
+  bundleSecretsDir,
+  bundleStagingIn,
+  exportsAbsentMessage,
+  exportsInstallCommand,
+  exportsOverMessage,
+  exportsStateIn,
+  keyFileIn,
+  legacyLayoutVerbMessage,
+  listingRefusalMessage,
+  observeDirectory,
+  passwordBeside,
+  readGenesisProgress,
+  readHexBytes,
+  readHostedStatus,
+  readIfPresent,
+  readSigningKeyAt,
+  requireNamedLayout,
+  sameDidIn,
+  stageBundleDirs,
+  stagedBundleBlocker,
+  stagedBundleDirOf,
+  stagedBundleEntryOf,
+  stagingBlockedMessage,
+  statusName,
+  writeAccountKeyOf,
+  writeGenesisProgress,
+  writeHandle,
+  writeStatusProgress,
+}
+import shell.persist.{persistCredential, persistPreferences, persistSave}
+
+-- | One durable step of an export, in the order they run.
+public export data ExportStep =
+  | MakeStagedDirs
+  | WriteHandle
+  | WriteGenesis
+  | WriteStatus
+  | WriteRepository
+  | WriteBlobs
+  | WriteCredential
+  | WritePreferences
+  | WriteKey
+  | PublishBundle
+  deriving (Eq, Debug)
+
+{- | Why an account cannot be exported. Each refusal before `ExportLock` is
+   made with nothing written, the lock included; `ExportLock` carries a
+   refusal of the lock, and the ones after it leave the lock generation the
+   run took, and `StepFailed` and `LockLostBeforeStep` the steps before them.
+   `ExportRefusedUnderLock` is a refusal of the plan made under the lock,
+   which says that the lock was written. -}
+public export data ExportRefusal =
+  | ExportUsage String
+  | ExportDataDir String
+  | ExportLayoutUnreadable String
+  | ExportLegacyLayout (List String)
+  | ExportListing ListingRefusal
+  | ExportNotHosted String
+  | ExportDeleted String String
+  | ExportLinkedAccount String
+  | ExportsMissing String
+  | ExportsWide Int
+  | BundleRefused String
+  | BundleExists String
+  | ExportStagingNotDirectory String
+  | ExportKeyMissing String
+  | ExportKeyRefused String
+  | ExportPasswordPresent String
+  | AccountRefused String
+  | ExportRefusedUnderLock ExportRefusal
+  | ExportLock (LockFault ExportStep)
+  deriving (Eq, Debug)
+
+-- | What a finished run did: the steps it applied, and how it took the data
+-- lock.
+public export data ExportOutcome =
+  ExportOutcome (List ExportStep) LockOutcome
+  deriving (Eq, Debug)
+
+-- | What the account's key file is: not there, one the start would refuse, or
+-- one it would read.
+public export data KeyState =
+  | KeyAbsent
+  | KeyUnusable String
+  | KeyUsable
+  deriving (Eq, Debug)
+
+{- | What the data directory, the secrets and `exports/` hold for one DID, as
+   far as the plan reads them. `topNames` is read only for a legacy
+   directory, and `tombstones` (the DIDs under `accounts/.deleted/`) only
+   for a layout-2 one. `linked`, `bundle`, `staging`, `key`, `password` and
+   `source` are read only for a hosted DID: `bundle` is what `exports/<did>`
+   is, `staging` the first directory of the staged build that is something
+   else, and `password` whether a password file (or an entry that cannot be
+   examined where it would be) sits beside the key, which the start refuses
+   beside a credential. -}
+public export data ExportObservation = ExportObservation {
+  layout : Result String Layout,
+  topNames : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
+  linked : Bool,
+  exports : ExportsState,
+  bundle : Result String EntryKind,
+  staging : Option String,
+  key : KeyState,
+  password : Bool,
+  source : Option (Result String LoadedAccount),
+}
+
+-- # The plan
+
+{- | The steps `o` needs to export `did`, or why it cannot be.
+
+   Pure. The refusals are checked in a fixed order and the first one wins, so
+   a directory with two problems is told about the same one on every run. -}
+export
+planAccountExport : String ->
+  ExportObservation ->
+  Result ExportRefusal (List ExportStep)
+planAccountExport did o = do
+  _ <- requireNamedLayout
+    ExportLayoutUnreadable
+    ExportLegacyLayout
+    o.layout
+    o.topNames
+  hosted <- mapErr ExportListing o.hosted
+  tombstones <- mapErr ExportListing o.tombstones
+  () <- if any (account => accountDid account == did) hosted then
+    Ok ()
+  else match sameDidIn did tombstones
+    Some name => Err (ExportDeleted did name)
+    None => Err (ExportNotHosted did)
+  () <- if o.linked then Err (ExportLinkedAccount did) else Ok ()
+  () <- match o.exports
+    ExportsReady => Ok ()
+    ExportsAbsent message => Err (ExportsMissing message)
+    ExportsOver mode => Err (ExportsWide mode)
+  () <- match o.bundle
+    Err message => Err (BundleRefused message)
+    Ok EntryAbsent => Ok ()
+    Ok _ => Err (BundleExists did)
+  () <- match o.staging
+    Some path => Err (ExportStagingNotDirectory path)
+    None => Ok ()
+  () <- match o.key
+    KeyAbsent => Err (ExportKeyMissing did)
+    KeyUnusable message => Err (ExportKeyRefused message)
+    KeyUsable => Ok ()
+  () <- if o.password then Err (ExportPasswordPresent did) else Ok ()
+  source <- match o.source
+    Some (Ok given) => Ok given
+    Some (Err message) => Err (AccountRefused message)
+    None => Err (AccountRefused "the account was not loaded")
+  Ok (stepsFor source)
+
+-- What the bundle needs written for `source`: the status, the blobs and the
+-- preferences only when the source has some.
+stepsFor : LoadedAccount -> List ExportStep
+stepsFor source =
+  [MakeStagedDirs, WriteHandle, WriteGenesis]
+    ++ (if isSome source.state.status then [WriteStatus] else [])
+    ++ [WriteRepository]
+    ++ (if isEmpty source.state.blobs then [] else [WriteBlobs])
+    ++ [WriteCredential]
+    ++ (if isEmpty source.state.preferences then [] else [WritePreferences])
+    ++ [WriteKey, PublishBundle]
+
+-- # Observing
+
+{- | Read what the plan needs for `did`. Writes nothing. The account's own
+   files are read only after the shape of its directory has been graded
+   (`accountEntriesRefusal`), so a fifo or a link out of the grant is refused
+   by name and never opened. -}
+export
+observeAccountExport : DataDir d ->
+  DataDir a ->
+  DataDir e ->
+  String ->
+  <FileRead d, FileRead a, FileRead e> ExportObservation
+observeAccountExport dir keys exports did =
+  let (view, _) = observeDirectory dir
+  let target = match view.hosted
+    Ok accounts => find (account => accountDid account == did) accounts
+    Err _ => None
+  ExportObservation {
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones = view.tombstones,
+    linked = match target
+      Some account => accountEntryLinked dir (accountDid account)
+      None => False,
+    exports = exportsStateIn exports,
+    bundle = match target
+      Some account => entryKindIn exports (accountDid account)
+      None => Ok EntryAbsent,
+    staging =
+      flatMap
+        (account => stagedBundleBlocker exports (accountDid account))
+        target,
+    key = match target
+      Some account => keyState keys (accountDid account)
+      None => KeyAbsent,
+    password = match target
+      Some account => passwordBeside keys (accountDid account)
+      None => False,
+    source = map (account => loadSource dir keys account) target,
+  }
+
+-- What `did`'s key file is, graded as the start grades it: present in its
+-- directory's listing, a regular file, at a mode no wider than 0600, hex, and
+-- a key.
+keyState : DataDir a -> String -> <FileRead a> KeyState
+keyState keys did = match entryKindIn keys did
+  Err message => KeyUnusable "\{did}'s secrets cannot be examined: \{message}"
+  Ok EntryAbsent => KeyAbsent
+  Ok EntryDirectory => match keyFileIn keys did
+    KeyFileRefused message => KeyUnusable message
+    KeyFileAbsent => KeyAbsent
+    KeyFileRegular => match readSigningKeyAt (accountKeyOf keys did)
+      Err message => KeyUnusable message
+      Ok _ => KeyUsable
+  Ok _ => KeyUnusable "secrets/accounts/\{did} is not a directory"
+
+-- The account as the start admits it: the shape of its directory graded, then
+-- its state loaded under its key, with the progress files read as they stand.
+loadSource : DataDir d ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead a> Result String LoadedAccount
+loadSource dir keys account = do
+  let home = accountDataDir dir account
+  () <- accountEntriesRefusal home
+  key <- readSigningKeyAt (accountKeyIn keys account)
+  state <- mapErr
+    loadFaultDetail
+    (loadAccountState home (accountDid account) key hostedProgress)
+  Ok LoadedAccount { account = account, state = state }
+
+-- The `genesis` and `status` an account directory holds, as they stand; an
+-- account with no `status` file has none.
+hostedProgress : DataDir d ->
+  <FileRead d> Result String (GenesisProgress, Option StatusProgress)
+hostedProgress home = do
+  genesis <- readGenesisProgress home
+  present <- readIfPresent home statusName
+  status <- match present
+    Some _ => map Some (readHostedStatus home)
+    None => Ok None
+  Ok (genesis, status)
+
+-- # Applying
+
+{- | Perform `steps` for `source`'s account, in order, stopping at the first
+   that fails. `steps` is a prefix of a plan in a test that interrupts an
+   export, and a whole plan otherwise; no step reads the directory to decide
+   whether to run. -}
+export
+applyAccountExport : DataDir a ->
+  DataDir e ->
+  LoadedAccount ->
+  List ExportStep ->
+  <FileRead a, FileRead e, FileWrite e> Result ExportRefusal Unit
+applyAccountExport keys exports source steps =
+  forEach
+    (step =>
+      mapErr
+        (message => ExportLock (StepFailed step message))
+        (applyStep keys exports source step))
+    steps
+
+applyStep : DataDir a ->
+  DataDir e ->
+  LoadedAccount ->
+  ExportStep ->
+  <FileRead a, FileRead e, FileWrite e> Result String Unit
+applyStep keys exports source step =
+  let did = accountDid source.account
+  let staged = stagedBundleDirOf exports did
+  let home = accountDirOf (bundleDataDir staged) did
+  match step
+    MakeStagedDirs => stageBundleDirs exports did
+    WriteHandle => writeHandle home source.account
+    WriteGenesis => writeGenesisProgress home source.state.genesis
+    WriteStatus => match source.state.status
+      Some progress => writeStatusProgress home progress
+      None => Ok ()
+    WriteRepository => persistSave home source.state.head source.state.blocks
+    WriteBlobs => blobFileWrite home source.state.blobs
+    WriteCredential => persistCredential home source.state.credential
+    WritePreferences => persistPreferences home source.state.preferences
+    WriteKey => do
+      bytes <- readHexBytes "signing key" (accountKeyIn keys source.account)
+      writeAccountKeyOf (bundleSecretsDir staged) did bytes
+    PublishBundle => publishBundle exports did
+
+-- The publishing `rename`, then `exports/` and `exports/.staging/` flushed.
+publishBundle : DataDir e -> String -> <FileWrite e> Result String Unit
+publishBundle (exports@(DataDir root)) did = do
+  () <- rename (stagedBundleEntryOf exports did) (bundleEntryOf exports did)
+  () <- fsync root
+  fsync (bundleStagingIn exports)
+
+-- # The verb
+
+{- | Export `did` from `dir`, the operator's way: plan with nothing written (so
+   a refused run leaves the data tree, the secrets and `exports/`
+   byte-identical, the lock included), take the data lock, plan again under it
+   and apply, with a beat in front of every step so a lock lost to another
+   process stops the run.
+
+   `force` is `--force-lock`. A plan made under the lock that differs from
+   the one made before it refuses with nothing written but the lock
+   generation. -}
+export
+runAccountExport : Bool ->
+  DataDir d ->
+  DataDir a ->
+  DataDir e ->
+  String ->
+  <Clock, FileRead d, FileWrite d, FileRead a, FileRead e, FileWrite e> Result ExportRefusal ExportOutcome
+runAccountExport force dir keys exports did = do
+  before <- planAccountExport did (observeAccountExport dir keys exports did)
+  (lock, outcome) <- mapErr ExportLock (acquireBeating force dir)
+  let observed = observeAccountExport dir keys exports did
+  under <- mapErr ExportRefusedUnderLock (planAccountExport did observed)
+  () <- mapErr ExportLock (requireSamePlan before under)
+  source <- match observed.source
+    Some (Ok given) => Ok given
+    _ => Err (AccountRefused "the account was not loaded")
+  _ <- mapErr
+    ExportLock
+    (applyBeating lock (applyStep keys exports source) under)
+  Ok (ExportOutcome under outcome)
+
+-- # Rendering
+
+-- The step's name in a refusal.
+stepName : ExportStep -> String
+stepName MakeStagedDirs =
+  "making the staged bundle directories under exports/.staging/"
+stepName WriteHandle = "writing the bundle's handle"
+stepName WriteGenesis = "writing the bundle's genesis file"
+stepName WriteStatus = "writing the bundle's status file"
+stepName WriteRepository = "writing the bundle's repository"
+stepName WriteBlobs = "writing the bundle's blobs"
+stepName WriteCredential = "writing the bundle's credential"
+stepName WritePreferences = "writing the bundle's preferences"
+stepName WriteKey = "writing the bundle's signing key"
+stepName PublishBundle = "publishing the bundle under exports/"
+
+{- | The refusal as the verb prints it after `account export: `. A refusal made
+   before the lock says that nothing was written; one made under it, that
+   only the lock was. -}
+export
+accountExportRefusalMessage : ExportRefusal -> String
+accountExportRefusalMessage refusal = refusalText BeforeLock refusal
+
+-- The refusal's text when it was made at `at`.
+refusalText : RefusedAt -> ExportRefusal -> String
+refusalText _ (ExportUsage message) = message
+refusalText _ (ExportDataDir message) = message
+refusalText _ (ExportLayoutUnreadable message) = message
+refusalText at (ExportLegacyLayout names) =
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText at (ExportListing refusal) =
+  writtenAfter at (listingRefusalMessage refusal)
+refusalText at (ExportNotHosted did) =
+  "\{did} is not hosted by this data directory (data/accounts/\{did}/ does not exist), so there is nothing to export; \{writtenClause at}"
+refusalText at (ExportDeleted did name) =
+  if name == did then
+    "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account has no content left to export. \{writtenSentence at}"
+  else
+    "\{did} is not hosted, and data/accounts/.deleted/\{name}/ is the tombstone of a DID that differs from it only by case; a deleted account has no content left to export. \{writtenSentence at}"
+refusalText at (ExportLinkedAccount did) =
+  "data/accounts/\{did} is a symbolic link, not a directory, so an export would read through it; put the real directory there in place of the link. \{writtenSentence at}"
+refusalText at (ExportsMissing message) =
+  "\{exportsAbsentMessage message}. Make it once as the account that runs the verbs, \{exportsInstallCommand}: no program here can give a directory its mode, and a bundle holds a signing key. \{writtenSentence at}"
+refusalText at (ExportsWide mode) =
+  "\{exportsOverMessage mode}. \{writtenSentence at}"
+refusalText at (BundleRefused message) =
+  "exports/ holds an entry this run cannot examine where the bundle goes: \{message}; move it aside, or put the real directory there, and run again. \{writtenSentence at}"
+refusalText at (BundleExists did) =
+  "exports/\{did} already exists, and an export never overwrites a bundle; move it off this machine or remove it, then run again. \{writtenSentence at}"
+refusalText at (ExportStagingNotDirectory path) =
+  "\{stagingBlockedMessage "bundle" path}. \{writtenSentence at}"
+refusalText at (ExportKeyMissing did) =
+  "no signing key at secrets/accounts/\{did}/key.hex, and a bundle without its key cannot be hosted; \{writtenClause at}"
+refusalText at (ExportKeyRefused message) = writtenAfter at message
+refusalText at (ExportPasswordPresent did) =
+  "secrets/accounts/\{did}/password is still present beside the credential the account holds, which the next start refuses, so the account is not exported; delete it. \{writtenSentence at}"
+refusalText at (AccountRefused message) =
+  "the account cannot be read the way a start reads it, so no bundle is written from it: \{message}. \{writtenSentence at}"
+refusalText _ (ExportRefusedUnderLock refusal) = refusalText UnderLock refusal
+refusalText _ (ExportLock fault) = lockFaultMessage stepName fault

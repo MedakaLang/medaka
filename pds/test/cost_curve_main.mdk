@@ -28,45 +28,50 @@ import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
 import json.{Json(..), jObject, stringify}
 import string.{toInt}
-import lib.cid.{Cid}
-import lib.handlers.{pdsServer, serverLinksEmpty}
+import lib.handlers.{serverLinksEmpty}
 import lib.repo.{Repo, repoFromBlocks}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..)}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeRepo,
   storePutBlob,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.sync_event.{syncCommitEventFor}
-import shell.blobfile.{blobFileRead}
+import shell.blobfile.{BlobRow(..), blobFileRead}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistLoad}
+import lib.hosting.{Account, makeAccount}
+import shell.layout.{flatPlace}
 import shell.server.{persistTransition}
-import test.fixture_support.{testKey, testNonce}
+import test.fixture_support.{
+  FixtureServer,
+  fixtureHandleBytes,
+  fixtureServerWith,
+  fixtureStore,
+  testKey,
+  testNonce,
+}
 import test.response_support.{firstLineText}
+import scratch_support.{fixtureKeyHex}
 import lib.jwt.{mintAccessToken}
 
 -- ── the corpus account, matching `synth_repo_main.mdk`'s fixed identity ─────
-
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
 
 corpusDid : String
 corpusDid = "did:plc:synthrepocorpus000000000"
 
 hostText : String
 hostText = "pds.example"
+
+-- The corpus account, admitted, for the persist seam.
+corpusAccount : Account
+corpusAccount =
+  resultOrPanic
+    "cost_curve: corpus account not admitted"
+    (makeAccount corpusDid handleText)
 
 handleText : String
 handleText = "synth.example"
@@ -76,7 +81,7 @@ corpusSecret =
   resultOrPanic
     "cost_curve: bad signing key"
     (secretKeyFromBytes
-      (resultOrPanic "cost_curve: malformed hex" (decode secretHex)))
+      (resultOrPanic "cost_curve: malformed hex" (decode fixtureKeyHex)))
 
 -- ── loading the corpus exactly as `pds/serve.mdk` does ──────────────────────
 
@@ -89,20 +94,20 @@ loadRepo dir =
     Ok repo => repo
     Err message => panic "cost_curve: corpus repository rejected: \{message}"
 
-admitBlobs : List (Cid, String, Bytes) -> Store -> Store
+admitBlobs : List BlobRow -> Store -> Store
 admitBlobs [] store = store
-admitBlobs ((cid, mimeType, bytes) :: rest) store =
-  match storePutBlob cid mimeType bytes store
+admitBlobs (row :: rest) store =
+  match storePutBlob row.cid row.mimeType row.bytes store
     Ok next => admitBlobs rest next
     Err message => panic "cost_curve: corpus blob rejected: \{message}"
 
 loadStore : String -> <FileRead, Mint "access"> Store
 loadStore dir =
-  let base = storeFromRepo (loadRepo dir)
+  let base = fixtureStore (loadRepo dir)
   let withBlobs = match blobFileRead (dataDirAt dir)
     Ok rows => admitBlobs rows base
     Err message => panic "cost_curve: corpus blobs unreadable: \{message}"
-  let next = storeWithServerSecret testKey withBlobs
+  let next = withBlobs
   storeSessionOpen
     (sessionFingerprint (benchToken ()))
     (sessionFingerprint "cost_curve: no refresh token in this probe")
@@ -164,22 +169,28 @@ createRequest () =
 
 {- | Answer the same request `n` times against the same store, summing each
    answer's length so no repetition can be discarded unevaluated. -}
-repeatRequest : Server e -> Store -> Bytes -> Int -> Int -> <e> Int
+repeatRequest : FixtureServer e -> Store -> Bytes -> Int -> Int -> <e> Int
 repeatRequest server store request n0 acc0 = go n0 acc0
   where
     go n acc =
       if n <= 0 then
         acc
       else
-        let (_, responseBytes) = handleBytes server benchContext store request
+        let (_, responseBytes) =
+          fixtureHandleBytes server benchContext store request
         go (n - 1) (acc + B.length responseBytes)
 
 micros : Float -> Int -> Int
 micros elapsed reps = floatToInt (elapsed * 1000000.0 / intToFloat reps)
 
-measure : String -> Server e -> Store -> Bytes -> Int -> <Clock, IO | e> Unit
+measure : String ->
+  FixtureServer e ->
+  Store ->
+  Bytes ->
+  Int ->
+  <Clock, IO | e> Unit
 measure label server store request reps =
-  let (_, first) = handleBytes server benchContext store request
+  let (_, first) = fixtureHandleBytes server benchContext store request
   let start = monotonicSec ()
   let a0 = allocBytes ()
   let checksum = repeatRequest server store request reps 0
@@ -194,9 +205,7 @@ run : String ->
   <Clock, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 run dir collection reps =
   let store = loadStore dir
-  let server = match pdsServer (mustAccount ()) serverLinksEmpty "cost-curve"
-    Ok value => value
-    Err message => panic "cost_curve: server setup failed: \{message}"
+  let server = costServer ()
   let () =
     measure
       "listRecords"
@@ -220,10 +229,9 @@ run dir collection reps =
       (queryRequest "com.atproto.sync.listBlobs?did=\{corpusDid}&limit=25")
       reps
 
-mustAccount : Unit -> Account
-mustAccount _ = match makeAccount corpusDid handleText hostText
-  Ok account => account
-  Err message => panic "cost_curve: account setup failed: \{message}"
+costServer : Unit -> FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+costServer _ =
+  fixtureServerWith serverLinksEmpty "cost-curve" corpusDid handleText hostText
 
 mustInt : String -> Int
 mustInt text =
@@ -241,8 +249,7 @@ repeatPersist dir store n0 = go n0
       if n <= 0 then
         ()
       else match (persistTransition
-        (dataDirAt dir)
-        corpusDid
+        (flatPlace (dataDirAt dir) corpusAccount)
         benchInstant
         store
         store)
@@ -286,11 +293,9 @@ runCommitEvent : String ->
   <Clock, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 runCommitEvent dir reps =
   let store = loadStore dir
-  let server = match pdsServer (mustAccount ()) serverLinksEmpty "cost-curve"
-    Ok value => value
-    Err message => panic "cost_curve: server setup failed: \{message}"
+  let server = costServer ()
   let (written, response) =
-    handleBytes server benchContext store (createRequest ())
+    fixtureHandleBytes server benchContext store (createRequest ())
   let after =
     optionOrPanic "cost_curve: the write left no repository" (storeRepo written)
   let start = monotonicSec ()

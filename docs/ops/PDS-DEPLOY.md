@@ -72,33 +72,39 @@ sets it against anything but Caddy on the same box.
 
 3. **Generate the secrets, with `pds keygen`** (`shell/keygen.mdk`) — not by
    hand and not with `chmod`-and-hope. `pdsd` reads its secrets from fixed
-   paths under its working directory, and no flag names them:
-   `secrets/key.hex` (the signing key, required), `secrets/token.hex` (the
-   session-token secret; when absent the server generates one into
-   `data/session-secret` instead) and `secrets/password` (step 4). `keygen`
-   writes the first two at mode `0600`, refuses to overwrite either, and
-   prints the `did:key` the signing key corresponds to. `--key` and
-   `--token-secret` are switches choosing which to generate.
+   paths under its working directory, and no flag names them. Each hosted
+   account has a directory of its own, `secrets/accounts/<did>/`, holding
+   `key.hex` (the account's signing key, required) and, only while the
+   account is being created, `password` (step 4); the server's one
+   `secrets/token.hex` (the session-token secret; when absent the server
+   generates one into `data/session-secret` instead) sits beside it. `keygen`
+   writes the key and the token secret at mode `0600`, refuses to overwrite
+   either, and prints the `did:key` the signing key corresponds to. `--key`
+   and `--token-secret` are switches choosing which to generate, and `--key`
+   takes the account it is for: `--did` and `--handle`, which name the
+   directory `keygen` creates and are refused without `--key`.
 
    Run it **as the service account**, from `/opt/pds`, so the files it writes
    are owned by the user that has to read them (step 1):
 
    ```sh
    cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen \
-     --key --token-secret
+     --key --did <did> --handle <handle> --token-secret
    ```
 
-   `keygen` creates `secrets/` when it is absent, but only at the runtime's
+   `keygen` creates `secrets/`, `secrets/accounts/` and
+   `secrets/accounts/<did>/` when they are absent, but only at the runtime's
    default directory mode (`0755` before the umask; nothing in the runtime can
-   set a directory's mode), so create it yourself at `0700` as step 1 does.
+   set a directory's mode), so create `secrets/` yourself at `0700` as step 1
+   does: that is what keeps the directories beneath it private.
 
    The printed `did:key` names the signing key itself; it is not the
    account DID this deployment serves. `did:web` is the identity method
    this tree implements (P2, `docs/design/ATPROTO-PDS-DESIGN.md`) — the
-   account's `--did` is `did:web:<hostname>`, and `--hostname` is what
+   account's DID is `did:web:<hostname>`, and `--hostname` is what
    serves `/.well-known/did.json` for it.
 
-   ⚠️ **The hostname cannot carry a port.** `makeAccount` grades it with
+   ⚠️ **The hostname cannot carry a port.** `makeHost` grades it with
    `validateHandle` (ASCII domain labels, `[a-zA-Z0-9-]` plus dots), so a
    `host:port` value is refused before the bind and the percent-encoded
    `did:web` form the spec describes for that case cannot arise here.
@@ -106,54 +112,87 @@ sets it against anything but Caddy on the same box.
    ⚠️ **The account DID must match `did:web:<hostname>` exactly, including
    case.** The comparison that decides whether `/.well-known/did.json` serves
    the account's document or the server's is exact (`wellKnownDidJson`), and
-   is deliberately not folded — a `did:web:PDS.Example.com` account with
-   `--hostname pds.example.com` is refused at startup rather than silently
+   is deliberately not folded — a `did:web:pds.example.com` account with
+   `--hostname PDS.Example.com` is refused at startup rather than silently
    taking the server-document arm (`requireDidHostnameCase`, `pds/serve.mdk`;
    `#3091`).
+
+   ⚠️ **`--init` refuses a `did:web` DID this server can never serve**, before
+   it reads or writes anything: one with an upper-case letter, a trailing dot, a
+   percent-encoded character or a path after its host. `account add` makes the
+   same refusal, so the two ways of creating an account agree. A start that
+   hosts the accounts `data/accounts/` lists does not make it: an account
+   already hosted stays hosted.
 
 4. **Write the account password to a file, never an argument** — an
    argument is visible in `ps` output to every account on the box. `printf`
    is a shell builtin, so the password never appears in `ps` either:
 
    ```sh
-   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/password)
-   chown pds:pds secrets/password && chmod 0600 secrets/password
+   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/accounts/<did>/password)
+   chown pds:pds secrets/accounts/<did>/password && chmod 0600 secrets/accounts/<did>/password
    ```
 
    The `chown` is not optional. Written by root, the file is `root:root`, and
    step 5's genesis runs as `pds`: it passes the mode check and then fails to
-   read the file (`unreadable password file secrets/password: Permission
-   denied`). `secrets/` itself is `pds:pds` at `0700` from step 1, which is
-   what lets the `pds` user reach the file at all, and what lets step 3's
-   `keygen` write into it.
+   read the file (`unreadable password file
+   secrets/accounts/<did>/password: Permission denied`). `secrets/` itself is
+   `pds:pds` at `0700` from step 1, and `keygen` made
+   `secrets/accounts/<did>/` as `pds` in step 3, which is what lets the `pds`
+   user reach the file at all.
 
-5. **Genesis run**, on the loopback default, to create the repository
-   (`--init`) and bootstrap the credential from `secrets/password`. Run it
-   **as the service account**, from `/opt/pds`, same as step 3's `keygen` — a
-   root-run genesis leaves `data/`'s contents `root`-owned, which the `pds`
+5. **Genesis run**, on the loopback default, to create the account and its
+   repository (`--init`) and bootstrap its credential from
+   `secrets/accounts/<did>/password`. `--init` creates the first account in a
+   fresh data directory (one holding nothing but `.lock`) and writes
+   `data/layout` saying `2`; `--did` and `--handle` are taken **only** with
+   `--init`, and a start without `--init` that passes either is refused. Run
+   it **as the service account**, from `/opt/pds`, same as step 3's `keygen` —
+   a root-run genesis leaves `data/`'s contents `root`-owned, which the `pds`
    user cannot read any better than the wrong-owner signing key step 1 warns
    about:
 
    ```sh
    cd /opt/pds && runuser -u pds -- sh -c 'umask 077 && exec /opt/pds/current/pdsd \
-     --did <did> --handle <handle> --hostname <hostname> \
-     --port 8080 --init'
+     --init --did <did> --handle <handle> --hostname <hostname> \
+     --port 8080'
    ```
 
-   Stop it once it reports readiness (`serve: listening on 127.0.0.1:8080`),
-   then **delete `secrets/password`**: the data directory now holds both the
-   repository and the credential, the password itself is never stored, and a
-   start that finds `secrets/password` beside an existing credential refuses
-   rather than leave a plaintext copy of it on disk. Every subsequent run
-   omits `--init`.
+   `--init` is one of two ways to create the first account. The other is
+   `pdsd account add`, which needs no server running and is also how every
+   later account is added ("Adding an account" below):
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account add \
+     --did <did> --handle <handle> --hostname <hostname>
+   ```
+
+   On a fresh data directory it writes `data/layout` and then the account, and
+   it **removes `secrets/accounts/<did>/password` itself** as its last step,
+   so the deletion this step goes on to describe is not yours to do. It
+   starts nothing: the first start of the server (step 6, with no `--init`)
+   emits the account's genesis events. Both ways build the account through the
+   same code, and both are supported; pick one per account. `--hostname` is
+   the server's own, the value `pds.service`'s `ExecStart` passes, not
+   the account's.
+
+   With `--init`: stop the server once it reports readiness
+   (`serve: listening on 127.0.0.1:8080`),
+   then **delete `secrets/accounts/<did>/password`**: the account's directory
+   under `data/accounts/<did>/` now holds both the repository and the
+   credential, the password itself is never stored, and a start that finds
+   the password file beside an existing credential refuses rather than leave a
+   plaintext copy of it on disk. Every subsequent run omits `--init`, `--did`
+   and `--handle`: the server hosts the accounts `data/accounts/` lists.
 
    Replacing the password later is the same bootstrap without `--init`: stop
-   the server, remove `data/credential`, write the new password to
-   `secrets/password`, start once, then delete `secrets/password` again. A
-   start with no credential and no `secrets/password` refuses rather than
-   serving an account nobody can log in to.
+   the server, remove `data/accounts/<did>/credential`, write the new
+   password to `secrets/accounts/<did>/password`, start once, then delete
+   that file again. A start with no credential and no password file refuses
+   rather than serving an account nobody can log in to.
 
-   `head`, `preferences`, everything under `events/**` (minus raw block/blob
+   `data/layout`, each account's `head`, `preferences` and `sessions`,
+   everything under `events/**` (minus raw block/blob
    bytes), and every `blobs/**/*.mime` sidecar are written at mode `0600`
    regardless of umask. `blocks/**` and `blobs/**/<digest>` (the raw block
    and blob bytes, the paths with no `.mime` suffix) have no explicit-mode
@@ -162,7 +201,8 @@ sets it against anything but Caddy on the same box.
    command above sets the same umask for a one-off run. **Only the top-level
    `data/` itself is `0700` already, from step 1's `install -d ... -m 0700`.**
    Every directory genesis creates beneath it — `.lock`, `.lock/gen.<n>`,
-   `blocks`, `blocks/.staging`, the block and blob shards, `events`,
+   `accounts`, `accounts/<did>`, `accounts/<did>/blocks`,
+   `accounts/<did>/blocks/.staging`, the block and blob shards, `events`,
    `events/.staging`, `events/entries` — has no explicit-mode creation
    primitive either and follows the same process umask as the raw bytes
    files, so it is `0755` under a default `022` umask and `0700` only when
@@ -178,11 +218,15 @@ sets it against anything but Caddy on the same box.
 
 6. **Install the systemd unit** (`pds/pds.service`) — copy it to
    `/etc/systemd/system/pds.service`, replace its placeholders (paths,
-   `--did`/`--handle`/`--hostname`, the service user), then:
+   `--hostname`, the service user), then:
 
    ```sh
    systemctl daemon-reload && systemctl enable --now pds
    ```
+
+   The unit passes neither `--did` nor `--handle`: the accounts are the
+   listing of `data/accounts/`, and a start that is given either without
+   `--init` is refused.
 
    The template passes `--trusted-proxy` deliberately: Caddy, on the same
    box, forwards `X-Forwarded-For`, and per-identity rate limiting
@@ -224,9 +268,17 @@ sets it against anything but Caddy on the same box.
    (`[WEB-PREVIEW-SILENT]`, `AGENTS.md`):
 
    ```sh
-   curl -sS https://<hostname>/.well-known/atproto-did
+   curl -sS -H 'Host: <handle>' http://127.0.0.1:<port>/.well-known/atproto-did
    curl -sS https://<hostname>/xrpc/com.atproto.server.describeServer
    ```
+
+   `/.well-known/atproto-did` answers by `Host`: it names the account whose
+   **handle** is the host, and any other host is `404 Not served here`. The
+   first line asks from the box, so it works whatever the handle is.
+   `https://<handle>/.well-known/atproto-did` answers publicly only if the
+   handle's own host is routed to this server (a Caddy site for it); a handle
+   that differs from `<hostname>` and has no such site resolves by DNS TXT
+   instead, and the public URL is not the check.
 
 ## Versioned releases and rollback
 
@@ -489,8 +541,9 @@ else under `data/`, and a second start over a held directory exits nonzero
 naming the lock, having swept nothing, bound nothing, and generated nothing.
 
 ```
-serve: data directory data/ is already locked by a running server
-(data/.lock/gen.4, last heartbeat 0s ago). …
+serve: data directory data/ is already locked by another process
+(data/.lock/gen.4, last heartbeat 0s ago): a running server or another
+operator verb. …
 ```
 
 `<data>/.lock` is a directory, and it is a container rather than the lock
@@ -577,13 +630,18 @@ write; the online alternative, if you cannot stop it, is to snapshot the
 repository through the server's own request path — `com.atproto.sync.getRepo`,
 which IS serialized against writes — rather than by copying files.
 
-What has to be in a backup, and why `getRepo` alone is not one: the repository
-blocks (`<data>/blocks`), the blobs (`<data>/blobs` — not in the CAR; a blob is
-not part of the signed block graph), the head pointer (`<data>/head`), the
-account credential (`<data>/credential`), the session-token secret (whichever of
-`secrets/token.hex` or `<data>/session-secret` this deployment uses), and **the
-signing key** (`secrets/key.hex`). Losing the signing key loses the ability to sign any
-future commit for this DID; it is the one file no later work can reconstruct.
+What has to be in a backup, and why `getRepo` alone is not one: `data/layout`;
+for each account, under `<data>/accounts/<did>/`, the repository blocks
+(`blocks`), the blobs (`blobs` — not in the CAR; a blob is not part of the
+signed block graph), the head pointer (`head`), the account credential
+(`credential`), `handle`, `genesis`, `status` (once a verb has written one),
+`preferences` and `sessions`; the tombstone of every account that was deleted
+(`<data>/accounts/.deleted/`); the event log
+(`<data>/events`); the session-token secret (whichever of `secrets/token.hex` or
+`<data>/session-secret` this deployment uses); and **every account's signing
+key** (`secrets/accounts/<did>/key.hex`). Losing a signing key loses the ability
+to sign any future commit for that DID; it is the one file no later work can
+reconstruct.
 
 An archive taken this way also carries `<data>/.lock` and whatever
 generation was inside it, because they are directories under `data/` like
@@ -614,21 +672,32 @@ curl -sS "http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepo?did=<did>" \
 ```
 
 **Restore.** Restore into a directory of its own, never over a live one, and
-bring the secrets back with it:
+bring the secrets back with it. A restore into a directory of its own leaves a
+running server alone, so it needs no `systemctl stop pds`; stop the live server
+only if the restored one is to replace it. For an archive the scheduled backup
+made, run the drill below instead of these commands: it does the same steps
+with its guards.
 
 ```sh
-systemctl stop pds
 mkdir -p /opt/pds-restored
 tar -xpf /backup/pds-<stamp>.tar -C /opt/pds-restored
-chmod 0600 /opt/pds-restored/secrets/key.hex \
-  /opt/pds-restored/secrets/token.hex /opt/pds-restored/data/credential
+chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
+  /opt/pds-restored/secrets/token.hex \
+  /opt/pds-restored/data/accounts/<did>/credential
 ```
 
 Then start `pds serve` from `/opt/pds-restored` as its working directory, so it
 reads the restored `secrets/` and serves the restored `data/`,
 **without `--init`** — the restored directory already holds a
-repository, and a second genesis against one is refused (`#2481`). Verify the
-restore rather than assuming it:
+repository, and a second genesis against one is refused (`#2481`). Start it
+with `--port 0` and no `--relay-port`: the kernel picks a free port, so it
+cannot collide with a live server, and with no relay port nothing is announced
+to a relay. An archive from before the box was upgraded to layout 2 has no
+`data/layout`; run `upgrade-layout` over the restored directory first
+("Upgrading to account directories"). Verify the restore rather than assuming
+it. The `repo-<stamp>.car` comparison below applies to a **manual** backup that
+also took the online snapshot above; the scheduled backup writes only the
+encrypted tar and never makes a `.car`:
 
 ```sh
 curl -sS "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getRepo?did=<did>" \
@@ -636,23 +705,359 @@ curl -sS "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getRepo?did=<did>" \
 curl -sS -D - -o /dev/null "http://127.0.0.1:<port>/xrpc/com.atproto.sync.getBlob?did=<did>&cid=<a known blob CID>"
 ```
 
+**The restore drill: an archive the scheduled backup made.** The archive is
+encrypted to a key that never reaches the box, so the first step happens on
+your own machine, and the drill runs on the box on the decrypted copy:
+
+```sh
+# on your own machine, with the identity file (the private half) that is not on the box
+age -d -i <identity> pds-<stamp>.tar.age > pds-<stamp>.tar
+# copy the tar to a 0700 scratch directory on the box, outside /opt/pds
+install -d -m 0700 /var/tmp/pds-drill
+# then, on the box, from a checkout of this repository:
+sh pds/tools/restore_drill.sh --archive /var/tmp/pds-drill/pds-<stamp>.tar \
+  --pdsd /opt/pds/current/pdsd --hostname <hostname> \
+  --expect-rev <rev> --expect-blobs <n> [--expect-records <n>] \
+  [--did <did> --handle <handle>] [--password-file <file>]
+```
+
+The decrypted tar holds the signing key in the clear: delete it when the drill
+has passed. `--did` and `--handle` are required for a layout-1 archive (no
+`data/layout`, taken before the upgrade) because nothing in a layout-1
+directory names the handle; give the values the layout-1 unit's `ExecStart`
+passed. A layout-2 archive names its own account, and `--did`/`--handle`, if
+given, must match it. `--password-file` is a `0600` file holding the account's
+password: with it the drill logs in once and writes one record, and without it
+the drill prints `step 5: no --password-file: login and write skipped` and
+goes on. The drill
+extracts the archive into a fresh `0700` directory under `/var/tmp`, runs
+`upgrade-layout` over a layout-1 copy (deleting a stray `secrets/password`
+from the copy and saying so), starts the server, prints what it serves,
+compares it with the `--expect-*` values, then cuts an `account export` bundle,
+imports it into a second fresh directory, serves that and requires the same
+`getRepo`. The last line is `restore_drill: PASS` or `restore_drill: FAIL …`.
+
+- **It never touches `/opt/pds`.** It refuses an `--archive` or `--work` at or
+  under `/opt/pds`; the only thing it uses from there is the `--pdsd` binary,
+  which it executes.
+- **It serves only on `127.0.0.1`, with the relay off:** every server it starts
+  gets `--port 0`, and it checks the server's own `serve: config` line for
+  `bind=127.0.0.1` and `relay=no` before the first request.
+- **It prints no secret.** The session-token secret appears as its source line
+  and a short digest of the value; the key, the token and the password are
+  never printed or put on a command line.
+- **It restores exactly one account.** It refuses an archive whose
+  `data/accounts/` holds more than one, loudly: `restore_drill: step 3 FAILED:
+  data/accounts/ holds N accounts; the drill restores exactly one`, exit 1. The
+  scheduled backup archives every account, so once the box hosts a second
+  account the drill cannot run on its archive. Extending the drill is planned
+  with the second-account work; until then it is an exercise for a
+  one-account archive.
+- **The expected values come from the night the archive was made.** An archive
+  is older than the live server, so "equal to live" is the wrong comparison.
+  Read the head rev and the blob count from the `serve: stats account did=…
+  rev=… blobs=…` line the server printed on its restart after that night's
+  backup (`journalctl -u pds`, near the time in the object's name, which is
+  UTC). On a night the backup found the unit stopped or failed there was no
+  restart and so no such line: use the last `serve: stats account` line before
+  the unit was stopped, or omit `--expect-rev` and `--expect-blobs` (each
+  is optional) and compare the `head rev=… blobs=…` line the drill prints with
+  that line by eye.
+  Pass `--expect-records` only if you recorded the count that night; otherwise
+  the drill prints the count it serves.
+- **`account import` takes whatever head a bundle carries and does not check
+  that it is the newest.** The drill's equality of the imported server's
+  `getRepo` with the restored server's is what notices a bundle whose head is
+  an older one.
+
+As of 2026-11-23 no restore drill has been run on a real archive. It is owed:
+the owner decrypts the newest object on their own machine and runs the drill
+above. Replace this sentence with the date of the first run.
+
 This procedure is rehearsed by a gate, not only written down: case 33 of
 `pds/test/serve_e2e.sh` takes a backup of a stopped server, restores it into a
 separate data directory, starts a server on the restored copy, and requires
 that server's `getRepo` export to byte-match the original's, both blobs to come
 back under their declared media types, and a new signed write to be accepted.
 
+**A backup taken before a delete brings the account back.** A whole-directory
+backup holds what the directory held when it was taken: the account's
+repository, its credential and its signing key, and no tombstone. Restored, the
+account is hosted again and ACTIVE, and its past events are in the restored log.
+A relay that saw `deleted` for the DID when the delete was announced has no way
+to know that. After restoring a backup older than a delete, run `pdsd account
+delete --did <did>` against the restored directory again (with the restored
+server stopped), and start it: the next start emits `deleted` once more. This
+procedure restores the whole directory or nothing. To bring back **one account**
+from a backup, cut its bundle out of the archive and import it into the live
+directory: "Backing up and restoring one account" below does that, and its
+restore-over-itself procedure makes the relays hear `deleted` first.
+
+## Backing up and restoring one account
+
+"Backup and restore" above takes the whole directory: every account, the event
+log and the secrets, or nothing. Two verbs move **one** account instead:
+
+- `pdsd account export --did <did>` writes the account's repository, blobs,
+  preferences, credential and signing key to a bundle under `exports/<did>/`;
+- `pdsd account import --did <did> --hostname <server-hostname>` hosts the
+  account from a bundle under `exports/<did>/`, in this data directory or in
+  another server's.
+
+Both are run **with the server stopped**, as the service account and from
+`/opt/pds`, like `account add`: each takes the data-directory lock, and a
+running server refuses it with everything as it was. `--force-lock` means what
+it means for `account add` (step 4 there). Neither verb prints a secret. With
+the `backup.sh` that reads the unit's state installed ("Scheduled encrypted
+backups" has the steps; `grep -c ActiveState /opt/pds/backup.sh` prints more
+than 0), a scheduled backup that finds the unit stopped and a verb holding the
+lock fails and pages (`OnFailure=`) instead of archiving a directory being
+written, so a verb run need not pause the backup timer. Until that script is
+installed, pause `pds-backup.timer` for any verb run (`systemctl stop
+pds-backup.timer`, then `systemctl start pds-backup.timer` when the verb is
+done): the old script archives mid-verb and starts the server regardless. The
+check is made once, as the backup starts; a verb started in the seconds the
+archive takes is not seen.
+
+**The bundle.** It is the deployment's own layout restricted to one account, so
+the same paths name the same things:
+
+```text
+exports/<did>/data/accounts/<did>/     blobs  blocks  credential  genesis  handle  head  preferences  status
+exports/<did>/secrets/accounts/<did>/key.hex
+```
+
+`preferences` and `status` are there when the account has them. The bundle holds what a start would
+serve for the account and nothing else: no `sessions`, no `password` file, no
+leftover `*.tmp` or `blocks/.staging`, no tombstone and none of the event log.
+An import writes the account from the bundle's values and never copies a file
+across, so none of those can reach the server it is imported into.
+
+A blob is carried only if a start would serve it. A blob whose `.mime` sidecar
+is not a media type of the shape `type/subtype` is dropped, silently, every time
+the server loads its blobs, so an export does not write it and an import cannot
+bring it back. "Byte-identical blobs" holds for the blobs the server was serving.
+
+**A bundle holds the account's signing key.** Whoever has the bundle can sign
+commits as the account. So `exports/` is made **once, by the operator, at
+`0700`**, and the verbs refuse it if it is missing or readable by any other
+account (they cannot create it: nothing in the language can give a directory its
+mode). Move each bundle off the machine as soon as it is written, encrypt it
+where it is kept, and delete it here:
+
+```sh
+install -d -m 0700 -o pds -g pds /opt/pds/exports
+```
+
+`exports/` may be a symbolic link to a directory on another disk: the verbs
+follow a link at `exports/` itself (the `0700` they check is the target's), and
+refuse any link below it that leaves `exports/`.
+
+### Export
+
+```sh
+systemctl stop pds
+cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account export --did did:web:<hostname>
+```
+
+It prints how it took the data lock, then one line, and writes
+`exports/did:web:<hostname>/`:
+
+```text
+account export: data directory lock: acquired
+account export: exported did:web:<hostname> to exports/did:web:<hostname>/; it holds the account's signing key: move it off this machine and delete it here
+```
+
+The bundle is built in `exports/.staging/` and published by one rename, so
+`exports/<did>/` is either absent or whole. A re-run after an interrupted export
+removes what it left in `exports/.staging/<did>/` and builds the bundle again
+from the account as it is then. An export never overwrites a bundle:
+move the old one off the box or remove it first. It refuses a DID this server
+does not host, a deleted one (naming the tombstone), an account whose directory
+is a link, an account the next start would refuse (it reads the account the way
+a start does), and a `secrets/accounts/<did>/password` still lying beside the
+credential. Every refusal is made before anything is written.
+
+Start the server again (`systemctl start pds`): an export changes nothing the
+server serves.
+
+### Import
+
+An import needs a server that can hold the account:
+
+1. **A session-token secret, a `secrets/accounts/` directory and `exports/`.** A
+   server that has run `keygen` has the first two. A data directory that has not
+   needs them first, because the import places the account's key under
+   `secrets/accounts/` and will not make that directory; `exports/` is made at
+   `0700` as above:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen --token-secret
+   install -d -o pds -g pds /opt/pds/secrets/accounts
+   install -d -m 0700 -o pds -g pds /opt/pds/exports
+   ```
+
+2. **The bundle at `exports/<did>/`**, with its modes kept (the key is `0600` and
+   a wider one is refused): see "Migrating to another server" and "Cutting a
+   bundle from a whole backup" below.
+3. **For a `did:web` account, its hostname reaching this server**: steps 1 to 3
+   of "Adding an account" (DNS, the Caddy site, the certificate).
+
+Then, with the server stopped:
+
+```sh
+cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account import \
+  --did did:web:<hostname> --hostname <server-hostname>
+```
+
+`--hostname` is the server's, as for `account add`. The handle is the bundle's:
+there is no `--handle`. The verb prints how it took the data lock, then one
+line, and no secret:
+
+```text
+account import: data directory lock: acquired
+account import: imported did:web:<hostname> with handle <handle>; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit; did:web:<hostname> is a did:web identity, so <hostname> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
+```
+
+It places the key at `secrets/accounts/<did>/key.hex`, builds the account under
+`data/accounts/.staging/<did>/` and publishes it by one rename. The account is
+then in the state the next start announces: its `genesis` file says `complete`
+(the repository already exists, so there is no genesis `#commit` to emit) and
+its `status` file says `active unplanned`, or `deactivated unplanned` if the
+bundle was deactivated. The bundle's sessions and its progress are never
+carried: an imported account has no session, and its users log in again with
+their password.
+
+An import refuses what the next start would refuse, before it writes anything:
+a DID that is already hosted, a bundle whose repository does not load under its
+own key, a handle another account holds, a staged event-log entry
+(`data/events/.staged`: start the server once and stop it), a key already in
+place that is not the bundle's, and blobs over the server's caps.
+
+Start the server (`systemctl start pds`) and verify as in "Adding an account",
+swapping the genesis events for the announcement below.
+
+**An interrupted import.** If the verb is killed, or the box loses power, **run
+the same command again**: each step is resumable (the key is placed first, then
+the account is staged, then published), and a re-run finishes the import. The
+re-run removes what the first run staged under `data/accounts/.staging/<did>/`
+and builds the account again from the bundle as it is then. If the
+first run had already published the account, the re-run says
+`… is already hosted` and writes nothing, and the next start announces the
+account once. Do not `account add` the same DID before the re-run: an add in that
+window (with a password file written by hand) removes what the import staged and
+creates a new, empty account under the bundle's key, and the re-run then says
+`already hosted`, so what is served is the new empty repository and not the
+bundle's.
+
+### What relays see
+
+The next start after an import emits, in this order, `#account` with
+`active=true`, `#identity` and `#sync` of the account's head, and no `#commit`
+(an imported deactivated account emits `#account` with `active=false
+status=deactivated` alone). The `#sync`'s `rev` is the rev of the head the
+bundle carried, and `getRepoStatus` says the same `rev`. A write after the
+import is a `#commit` whose `since` is that `rev`. That is the sequence the
+reference PDS emits for an account that is activated after its repository is
+imported; it is inferred from that code and **was not run against a relay**.
+The activation of a deactivated account (`account activate`) emits the same
+three events.
+
+### Restoring one account over itself
+
+A bundle, or an older whole backup cut into a bundle, restores an account that
+is still hosted. The import refuses a DID that is hosted, so the account is
+deleted first, and the relays are told so: they see `deleted`, then the
+activation, rather than meeting a `#sync` whose head is older than the one they
+hold (inferred from the protocol; not run against a relay). With the server
+stopped, as the service account and from `/opt/pds`:
+
+```sh
+systemctl stop pds
+runuser -u pds -- /opt/pds/current/pdsd account delete --did <did>
+systemctl start pds       # emits '#account active=false status=deleted' once
+systemctl stop pds
+cat data/accounts/.deleted/<did>/status        # deleted complete
+runuser -u pds -- rm -r data/accounts/.deleted/<did>
+runuser -u pds -- /opt/pds/current/pdsd account import --did <did> --hostname <server-hostname>
+systemctl start pds       # emits #account active=true, #identity, #sync
+```
+
+Remove the tombstone **only once its `status` reads `deleted complete`**. The
+import refuses a tombstone in any capitals, and says which remedy applies: for a
+deletion no start has announced yet it asks for a start first, because removing
+the tombstone then would lose the `deleted` event for good; for an announced one
+it asks for the tombstone to be removed by hand.
+
+### Migrating to another server
+
+The other server has its own data directory, event log and session-token secret.
+Export on this one, copy the bundle to the other with its modes (`tar` over
+`ssh` does; so does `rsync -a`), and import there:
+
+```sh
+cd /opt/pds && tar -C exports -cpf - did:web:<hostname> \
+  | ssh <other-box> 'cd /opt/pds && runuser -u pds -- tar -xpf - -C exports'
+```
+
+On the other box, prepare it as under "Import" and run `account import` with
+**its** `--hostname`. The imported account is announced there as a new
+`#account`, `#identity` and `#sync`, from that server's log. A session token
+minted by the first server is refused by the second (a different secret), and
+its holders log in again. Both servers serve the account until the first one
+runs `account delete` for it; do not leave both reachable under one hostname.
+
+### Cutting a bundle from a whole backup
+
+A whole-directory backup (`tar -cpf … -C /opt/pds data secrets`, "Backup and
+restore") holds each account's directory and key at the bundle's own paths, so
+one account's bundle is two members of it:
+
+```sh
+cd /opt/pds && runuser -u pds -- mkdir exports/did:web:<hostname>
+runuser -u pds -- tar -xpf /backup/pds-<stamp>.tar -C exports/did:web:<hostname> \
+  data/accounts/did:web:<hostname> secrets/accounts/did:web:<hostname>/key.hex
+```
+
+`-p` keeps the key at `0600`. The account's `sessions` file comes out with it
+and is ignored by the import. Then import as above, into this data directory
+(after the delete under "Restoring one account over itself") or another's.
+
 ## Scheduled encrypted backups
 
 The manual procedure above is what `pds/backup.sh` automates, driven by
-`pds/pds-backup.service` + `pds/pds-backup.timer` (daily, 04:00, randomized).
+`pds/pds-backup.service` + `pds/pds-backup.timer` (daily at 04:00, plus a random
+delay of up to 30 minutes).
 It follows the same consistency rule for the same reason: it **stops the
 server** to take the archive. This box has no snapshot facility to use instead
 — plain ext4, no LVM, no btrfs — so the stop is the only correct option
 available, not a preference. The outage is the archive only: the server is
-started again before the upload runs, and `backup.sh`'s `trap` restarts it on
-*any* exit, so a failed archive or a failed upload cannot leave the deployment
-down.
+started again before the upload runs.
+
+What `backup.sh` does depends on the state it finds the unit in, read once on
+entry (`systemctl show -p LoadState -p ActiveState`). This is the script in this repository:
+a box runs it only after the install steps below, and the script a box had
+installed before (no `ActiveState` in it) stops and starts the unit whatever the
+state.
+
+| The unit is | The run |
+|---|---|
+| not loaded (`LoadState` is `not-found`, `error` or `masked`), or its load state cannot be read | exits 1 naming the load state before anything is stopped; archives nothing. An unknown `PDS_UNIT` would otherwise read as `inactive` and archive a deployment that is not the one the config names. |
+| `active`, `activating` or `reloading` | stops it, archives, starts it again before the upload. A `trap` starts it again on any exit of a run that stopped it, so a failed archive or upload cannot leave a serving deployment down. |
+| `inactive`, and a `pdsd` process is running or the newest `data/.lock/gen.<n>/owner` changes within four seconds | an operator verb (`account …`, `upgrade-layout`) is rewriting `data/`: the run archives nothing, starts nothing and exits 1 naming the holder, so `OnFailure=` pushes. |
+| `inactive`, nobody running | archives it as found and leaves it stopped: the operator stopped it, and a start would announce a deleted account's removal early. |
+| `failed` | archives it as found and leaves it `failed`: a start would clear the failure the owner was paged for. |
+| anything else | exits 1 naming the state; archives nothing. |
+
+The run starts the unit only if it stopped it. Before the tar it also refuses
+an archive that lacks an account's head or key (layout 2: `data/layout`, and
+per account `data/accounts/<name>/head` with `secrets/accounts/<name>/key.hex`;
+layout 1: `data/head` and `secrets/key.hex`), logging the layout and the
+account count. If `BACKUP_PING_URL` is set in `backup.env` (an install step,
+below), it fetches that URL after the `ok` line and only then; a failed ping is logged and does not fail the
+run. The script does not take the data-directory lock itself, so the two verb
+tests above are all it has against an operator verb; a verb started during the
+seconds of the tar is not detected.
 
 Two dependencies, neither in the base system, both refused by name if absent:
 
@@ -723,6 +1128,8 @@ PDS_UNIT=pds.service
 AGE_RECIPIENT=age1...
 RCLONE_CONFIG_PATH=/etc/pds/rclone.conf
 RCLONE_REMOTE=r2:medaka-pds-backups
+# an install step, see below: a dead-man's-switch URL fetched after each good backup
+#BACKUP_PING_URL=https://hc-ping.com/your-uuid
 EOF
 chmod 0600 /etc/pds/backup.env
 install -m 0755 pds/backup.sh /opt/pds/backup.sh
@@ -730,17 +1137,78 @@ cp pds/pds-backup.service pds/pds-backup.timer /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now pds-backup.timer
 ```
 
+One more install step, before you run the block above (the `cat >` rewrites
+`backup.env`, so the ping URL goes into its here-document, in place of the
+commented placeholder line, and not after it): create a
+second check at your dead-man's-switch service (the same kind of service as
+`HEALTHCHECK_URL` in `alert.env`, but its own check, not the healthping one)
+with **period 1 day and grace at least 2 hours**, because the timer fires at
+04:00 plus up to 30 minutes of random delay and the run itself takes minutes.
+Put its URL in `/etc/pds/backup.env` as `BACKUP_PING_URL=...` (owned by root,
+mode `0600`, as the other variables are; the sample above has the line
+commented out only because it holds a placeholder). `backup.sh` then fetches the
+URL after each backup that reached its `ok` line, and only then. A backup that
+fails sends nothing, so the switch fires on silence as well as on a push, which
+is what covers a timer that stopped or a box that is down. **Until
+`BACKUP_PING_URL` is set, nothing reports a backup timer that stops being
+scheduled:** a stopped or disabled timer runs nothing, so `OnFailure=` never
+fires.
+
+**The timers carry no `Requires=`, and an older copy did.** Both
+`pds-backup.timer` and `pds-healthping.timer` were once installed with a
+`Requires=` on their own service. That line made every start of the timer run
+the service at once, and made a stop of the service stop the timer. For the
+backup timer it meant two things. Starting it (a boot, `enable --now`, the
+restart in step 11 of "Upgrading to account directories") ran a backup
+immediately, which stopped `pds` for several seconds: the restart after the
+2026-11-23 upgrade stopped it for 8 s. And `systemctl stop pds-backup.service`,
+to abort a run, stopped the timer too, with no failure for `OnFailure=` to
+report and no backup after it. A timer already activates the unit of the same
+name, so the checked-in files carry no `Requires=` and a test forbids it. With
+them, starting the timer runs a backup only to catch up a 04:00 run missed
+while it was stopped (`Persistent=true`, systemd.timer(5), and then after the
+random delay).
+
+A box installed from the older files has to be moved to the new ones by the
+owner. **Do not `restart` or `start` either timer while the old file is
+loaded:** it runs a backup and stops the server for a few seconds. Install the
+files, reload, and check:
+
+```sh
+install -m 0755 pds/backup.sh /opt/pds/backup.sh
+cp pds/pds-backup.timer pds/pds-healthping.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl cat pds-backup.timer | grep -c '^Requires='       # must print 0
+systemctl cat pds-healthping.timer | grep -c '^Requires='   # must print 0
+grep -c ActiveState /opt/pds/backup.sh                      # must print more than 0
+```
+
+`systemctl cat` prints the file on disk, so run it after the copy, and expect
+the next 04:00 run to be the first backup under the new script: read it from
+`journalctl -u pds-backup.service`. The last line is the check that the
+installed `backup.sh` is the one that reads the unit's state (the table above);
+the older script has no `ActiveState` in it. This install also needs the
+dead-man's-switch check and its `BACKUP_PING_URL=...` line in
+`/etc/pds/backup.env` described above, which an older install never had.
+
+**Run a backup by hand with `systemctl start pds-backup.service`, never
+`sh /opt/pds/backup.sh`.** The unit is a oneshot, so systemd serializes its
+runs; two direct runs overlap, and the second archives across the first one's
+restart of the server.
+
 Set an R2 lifecycle rule to expire old objects rather than pruning from the
 script: the box holds write credentials, and a box compromise that can also
 delete history is a worse position than one that can only add to it.
 
 🚨 **This box cannot verify its own backups are restorable.** It holds no
 private key, by design, so nothing here can decrypt what it just wrote.
-`backup.sh` checks that the archive is non-empty and that the uploaded object's
-size matches the local one — that is all it can honestly claim. **The restore
-drill (criterion D5) is a manual exercise on a machine that holds the private
-key, and it is the only thing that proves a backup is good.** Run it before the
-first real post, and on a stated interval after.
+`backup.sh` checks that the archive is non-empty, that the tree it archives
+holds an account's head and key, and that the uploaded object's size matches the
+local one — that is all it can honestly claim. **The restore drill (criterion
+D5) is a manual exercise that starts on a machine that holds the private key,
+and it is the only thing that proves a backup is good** ("Backup and restore" above).
+Run it before the first real post. No interval for repeating it is set
+anywhere in the tree: choose one, and note the date of each run.
 
 ## Stopping the server
 
@@ -756,9 +1224,7 @@ systemd does not kill the app before its logged deadline. Inspect the
 journal for `serve: shutdown complete; connections drained` (exit 0). A
 `shutdown deadline (95s)` line is a forced stop, not a drained one: inspect
 and verify event-log recovery on restart as in the runbook's
-[graceful stop](PDS-RUNBOOK.md#graceful-stop-during-a-soak). Do not infer
-backup behavior from this section; the backup deployment must be reconciled
-separately from the checked-in stop/start script.
+[graceful stop](PDS-RUNBOOK.md#graceful-stop-during-a-soak).
 
 ## Down-detection: two mechanisms, deliberately
 
@@ -817,7 +1283,8 @@ dead-man's switch eligible to alert even after the push unit is saturated.
 `Persistent=` is set on the backup timer and deliberately absent from the
 healthping timer. A missed backup should run late — the point is to have an
 archive. A missed liveness ping must never be replayed: a catch-up ping at boot
-would report health for exactly the window the box spent switched off.
+would report health for exactly the window the box spent switched off. Neither
+timer carries a `Requires=` on its service (see "Scheduled encrypted backups").
 
 ```sh
 cat >/etc/pds/alert.env <<'EOF'
@@ -849,6 +1316,12 @@ manual test push would suppress the next real failure.
 
 ## Upgrading from the flag layout
 
+This section moves a box from flags to fixed paths and is the first half of
+a two-step upgrade for a box older than account directories: when it is
+done, the box is still a layout-1 data directory, and "Upgrading to account
+directories" below finishes the job. A box that already runs fixed paths
+(`secrets/key.hex`, `data/` at the top) skips straight to that section.
+
 A box deployed before the secrets and the data directory moved to fixed
 paths runs a unit whose `ExecStart` passes `--key` and `--data`, and its
 genesis run passed `--token-secret` and `--password-file` too. The current
@@ -857,11 +1330,12 @@ binary refuses all four, and `--bind`, as unknown flags (`unrecognized flag
 automatically. With the server stopped (`systemctl stop pds`), from
 `/opt/pds`:
 
-1. **Put the files where the code reads them.** The working directory is
-   `/opt/pds`. The server serves `data/` beneath it and reads
+1. **Put the files where the layout-1 code read them.** The working directory is
+   `/opt/pds`. A layout-1 server served `data/` beneath it and read
    `secrets/key.hex` (the signing key), `secrets/token.hex` (the session-token
    secret, when present) and `secrets/password` (only while bootstrapping a
-   credential). The old procedure already used `/opt/pds/data`,
+   credential); "Upgrading to account directories" then moves the key. The
+   old procedure already used `/opt/pds/data`,
    `/opt/pds/secrets/key.hex` and `/opt/pds/secrets/token.hex`, so a box that
    followed it has nothing to move. Anything the old unit named elsewhere
    moves to those names, owned by `pds` at `0600` (the directories at
@@ -875,20 +1349,24 @@ automatically. With the server stopped (`systemctl stop pds`), from
 
 2. **Delete `secrets/password` once the credential exists.** The old
    procedure said only to stop passing `--password-file`, so the file is
-   usually still there. The new server refuses to start with it beside
+   usually still there. The layout-1 server refuses to start with it beside
    `data/credential` (`serve: refusing to start: data/credential already
-   exists and secrets/password is still present; …`), because the password is
-   never stored and a plaintext copy left on disk would be:
+   exists and secrets/password is still present; …`), and `pds upgrade-layout`
+   refuses a directory that still has it (`upgrade-layout: secrets/password is
+   still present beside the credential: delete it before upgrading …`). A
+   server that has already been upgraded says the same about the account's
+   own files (`serve: refusing to start: data/accounts/<did>/credential
+   already exists and secrets/accounts/<did>/password is still present; …`).
+   The password is never stored, and a plaintext copy left on disk would be:
 
    ```sh
    test -f data/credential && rm -f secrets/password
    ```
 
-3. **Reinstall the unit from `pds/pds.service`**, rather than editing the old
-   one: copy it to `/etc/systemd/system/pds.service`, replace its
-   placeholders as step 6 of the procedure says, then `systemctl daemon-reload
-   && systemctl start pds`. The template names no file: every path above is
-   fixed.
+3. **Do not start the server yet.** The current binary refuses a layout-1
+   directory (see "Upgrading to account directories"), so the next step is that
+   section's, which also installs the current unit from `pds/pds.service`. The
+   template names no file: every path above is fixed.
 
 4. **Expect every open session to be logged out once.** Each client signs in
    again with the password; nothing else is lost. The reason is which secret
@@ -911,11 +1389,838 @@ automatically. With the server stopped (`systemctl stop pds`), from
 Then wait for `serve: listening on` in the journal, as "Versioned releases
 and rollback" describes, before checking anything.
 
+## Upgrading to account directories
+
+A data directory written before account directories is **layout 1**: the
+account's repository, credential, preferences and sessions sit at the top of
+`data/`, and its signing key is `secrets/key.hex`. The current binary hosts the
+accounts `data/accounts/` lists, one directory per DID (**layout 2**,
+`data/layout` saying `2`), each with its key at
+`secrets/accounts/<did>/key.hex`, and it refuses a layout-1 directory rather
+than guess. Nothing is migrated automatically: the operator runs one verb,
+`pdsd upgrade-layout`, with the server stopped. This is the procedure the
+refusal names, and the one the live box needs before it is given a binary from
+the account-directory line.
+
+A box older than the fixed-path layout does "Upgrading from the flag layout"
+first, which leaves a layout-1 directory, and then this.
+
+**What the verb does.** Every refusal the next start would make for the
+account is made first, with nothing written: the verb has no inverse, so a
+directory it finished and the new binary then refused could be recovered only
+from the backup. Before it writes anything it checks the DID against
+`--hostname` as the start does, reads the session-token secret the start would
+read (`secrets/token.hex`, else `data/session-secret`), grades the signing key
+and the account's six entries (a symbolic link, a fifo, or a file where a
+directory belongs is refused by name), and loads the account with the start's
+own loaders: the repository under the DID and the key, the credential, the
+blobs, the preferences and the sessions. It takes the data-directory lock (so
+it refuses while a server holds it), refuses before writing anything if the
+directory is in a state it cannot upgrade without a decision of yours (below),
+and then moves the
+signing key to `secrets/accounts/<did>/key.hex` (a rename, never a copy, so no
+second readable copy of the key exists at any moment), moves the account's six
+entries (`head`, `blocks`, `blobs`, `credential`, `preferences`, `sessions`)
+into `data/accounts/<did>/`, writes the account's `handle` and `genesis` there,
+and writes `data/layout` **last**. Every step is skipped when the directory
+already shows it done, so a run after a crash or a `^C` finishes the job and
+reaches the tree an uninterrupted run reaches; until `data/layout` exists,
+`serve` refuses the directory. `genesis` is written as `complete` when the
+event log already holds the account's four genesis events, so the server
+emits no second set of them at the next start. The verb prints how it took the
+lock and the number of steps (`upgrade-layout: upgraded data/ to layout 2 in N
+steps; start the server without --did and --handle`), and no secret.
+
+**What has and has not been run.** The verb is graded by `pds/test/layout_upgrade_test.mdk`
+over a copy of `pds/fixtures/layout1/`, a layout-1 directory written by the
+layout-1 binary with test-only secrets: straight through, and interrupted after
+every step and re-run, both reaching the same tree. `pds/test/upgrade_layout_e2e.sh`
+runs the built binary over the same fixtures, killed at every step. The
+rehearsal script `pds/tools/rehearse_upgrade.sh` (step 5 below) has been run
+over the fixture and over a store of 1,000 records written by the layout-1
+binary. Nothing has been run against a live box's data directory; the first run
+on it is the operator's, after the rehearsal on a copy.
+
+**A large store.** The verb plans twice: before it takes the lock, and again
+under it, because the directory could have changed while a stale lock was
+waited out. The second plan loads the repository, the blobs and the credential
+as the start does and makes no heartbeat in between: it takes about 0.12 s per
+1,000 records, so from about 25,000 records it outlasts the 3 s window after
+which another process may take the lock. Only a contender can take it then, and when one does the run stops before
+any write, with `stopped before the next write` below, and can be run again. On
+a store that size, make sure no other process is running over the directory.
+A refusal made within 3 s of a run that was killed says the directory is held
+by another process: the killed run's lock has not gone stale yet. Wait, and run
+again.
+
+**Stop conditions.** Stop, and leave the service stopped, on: any refusal of
+`--plan`; a non-zero exit from the rehearsal script or from the verb; a
+`rehearse: FAIL` line; a recorded value in step 10 that differs. A refusal is
+read in "What the refusal messages mean" below. A verb that exited non-zero
+after its first write is resumable: fix what it names and run it again (a
+re-run converges). If the live `--plan` (step 7) refuses, nothing was written and
+`current` was not repointed: start the service as it was.
+
+**Procedure**, from `/opt/pds`, as root unless a line says `runuser`. The old
+release stays installed throughout: the remedy for a staged event-log entry
+and the rollback both need the old binary.
+
+1. **Stage the new release; repoint nothing.** Build from a clean checkout,
+   with `--stamp-build`, into its own directory ("Versioned releases and
+   rollback"):
+
+   ```sh
+   STAMP=$(git rev-parse --short=9 HEAD)
+   mkdir -p /opt/pds/releases/$STAMP
+   ./medaka build pds/serve.mdk -o /opt/pds/releases/$STAMP/pdsd --stamp-build
+   /opt/pds/releases/$STAMP/pdsd --version   # must not say -dirty
+   readlink /opt/pds/current                 # still the OLD release
+   ```
+
+   A `-dirty` stamp means the checkout was not clean: the rehearsal script
+   refuses it, and so should you.
+
+2. **Record the values the upgrade must not change**, with the service still
+   running. After step 10 compares them.
+
+   ```sh
+   readlink /opt/pds/current; /opt/pds/current/pdsd --version
+   systemctl cat pds > /var/tmp/pds.unit.before                                       # step 9 compares against this
+   curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getLatestCommit?did=<did>'   # head rev
+   curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.repo.describeRepo?repo=<did>'     # handle
+   cat /opt/pds/data/events/.last                                                     # last event sequence
+   journalctl -u pds -b --no-pager | grep 'serve: session-token secret' | tail -n 1
+   journalctl -u pds -b --no-pager | grep 'serve: stats' | tail -n 1
+   ```
+
+   The journal lines are the secret's source
+   (`serve: session-token secret: secrets/token.hex` or
+   `data/session-secret`) and `serve: stats … rev=… blocks=… blobs=…`. For the
+   number of records, page `com.atproto.repo.listRecords` (`limit=100`, until
+   no cursor) for each collection `describeRepo` lists, as the rehearsal does.
+
+3. **Pause the timers for the window**, and restore both in step 11.
+   `pds-backup.timer` (daily, 04:00) stops and restarts the service, and
+   `pds-healthping.timer` pings an external service that alerts when pings
+   stop; a start in the middle of the upgrade is refused by design, so this is
+   noise rather than damage, but it would also leave a confusing archive. With
+   the `backup.sh` that reads the unit's state installed ("Scheduled encrypted
+   backups" has the steps), a backup that finds the unit stopped and the verb
+   running fails and pages instead of archiving; pause the timers anyway, so
+   the page is not one you must explain. Until that script is installed (the
+   box has the older one if `grep -c ActiveState /opt/pds/backup.sh` prints
+   0), the pause is not a courtesy: the old script archives mid-verb and
+   starts the server regardless.
+
+   ```sh
+   systemctl stop pds-backup.timer pds-healthping.timer
+   ```
+
+   Silence or extend the external dead-man's switch for the window yourself.
+   The timers are enabled, so a reboot brings both back: do not leave the box
+   between this step and step 11.
+
+4. **Stop the service, and take a backup.** The backup is the rollback.
+
+   ```sh
+   systemctl stop pds
+   tar -cpf /backup/pds-pre-accounts-$(date +%Y%m%dT%H%M%S).tar -C /opt/pds data secrets
+   ```
+
+   `-p` keeps the `0600` modes. Check the archive lists `secrets/key.hex` and
+   `data/head` before going on. Then check the key has one name:
+   `stat -c %h /opt/pds/secrets/key.hex` must print `1`. The verb moves the
+   key by rename, so a hard link to it made elsewhere (a `cp -l`, a snapshot
+   tool) would survive as a second readable copy, and the verb cannot see a
+   link count; remove such a link before going on.
+
+5. **Rehearse on a copy.** The rehearsal runs the old binary, the plan, the
+   upgrade, the new binary, the same reads through both, one write and a
+   restart, and a rollback drill, over a copy of the directory. It needs the
+   account's password, in a file only you can read, for the one write. Make the
+   copy from the archive, in a `0700` directory outside `/opt/pds`, from the
+   checkout the new binary was built from:
+
+   ```sh
+   RH=$(mktemp -d /var/tmp/pds-copy.XXXXXX)
+   tar -xpf /backup/pds-pre-accounts-<stamp>.tar -C "$RH"
+   sh pds/tools/rehearse_upgrade.sh --copy "$RH" \
+     --old /opt/pds/releases/<old-stamp>/pdsd --new /opt/pds/releases/$STAMP/pdsd \
+     --hostname <hostname> --did <did> --handle <handle> --password-file <file, mode 0600>
+   rm -rf "$RH"
+   ```
+
+   It prints each step as `rehearse: step N: …`, and the last line must be
+   `rehearse: PASS`. The `data directory lock: reclaimed after 3s with no
+   heartbeat from the previous holder` lines in it are expected: a stopped
+   server leaves its lock and the next start waits 3 seconds and takes it. The
+   script refuses a copy under `/opt/pds`, a link, a `-dirty` binary, and
+   anything but an ephemeral port on `127.0.0.1` (relay off, checked from the
+   server's own config line before the first request); it never prints the key,
+   the password or a token, kills every server it started, and removes its work
+   directory (`0700`, under `/var/tmp`). Nothing about the copy ever listens on
+   a public interface. Remove the password file afterwards. Its last steps show
+   the remedy before you need it: the old binary over the upgraded directory
+   refuses and says why, and restoring the untouched copy makes it serve again.
+
+6. **Delete `secrets/password` if it is still there**, and
+   `secrets/accounts/<did>/password` too. The verb refuses a directory that
+   still has the password beside the credential at either path (the same rule
+   `serve` has), and a directory with no `credential` at all, because a
+   directory that never finished its first bootstrap holds nothing an upgrade
+   needs to keep.
+
+   ```sh
+   test -f data/credential && rm -f secrets/password secrets/accounts/<did>/password
+   ```
+
+7. **Plan on the live directory, then install the new release.** Run the
+   live `--plan` first, as the staged release's own binary, while `current`
+   still names the old one (step 8 describes what it prints and the flags it
+   takes):
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/releases/$STAMP/pdsd upgrade-layout --plan \
+     --did <did> --handle <handle> --hostname <hostname>
+   ```
+
+   A refusal here is a stop condition: nothing was written and nothing was
+   repointed, so start the service as it was. When it exits 0, install the new
+   release; that is the first change to which release the service runs. Keep the
+   old release directory.
+
+   ```sh
+   ln -sfn /opt/pds/releases/$STAMP /opt/pds/current
+   ```
+
+8. **Run the verb as the service account**, after the `--plan` of step 7. `--plan`
+   makes every refusal the run makes before its lock and prints
+   the steps instead of taking them, so nothing is written, not even the lock
+   (the tree is byte-identical afterwards), and it prints no secret. It exits 0
+   with the steps, or with `data/ is already layout 2; nothing to do`, and 1
+   with the refusal as `upgrade-layout --plan: <the run's refusal>`. It takes
+   the flags the run takes, except `--force-lock`, which it refuses. Over the
+   test fixture it prints:
+
+   ```text
+   upgrade-layout --plan: data/ is layout 1; upgrading it takes 11 steps:
+   upgrade-layout --plan:  1. move secrets/key.hex to secrets/accounts/did:plc:rehearsallayoutone0001/key.hex
+   upgrade-layout --plan:  2. create data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  3. move data/head into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  4. move data/blocks into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  5. move data/blobs into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  6. move data/preferences into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  7. move data/sessions into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  8. move data/credential into data/accounts/did:plc:rehearsallayoutone0001/
+   upgrade-layout --plan:  9. write data/accounts/did:plc:rehearsallayoutone0001/handle: rehearsal.test
+   upgrade-layout --plan: 10. write data/accounts/did:plc:rehearsallayoutone0001/genesis: complete
+   upgrade-layout --plan: 11. write data/layout: 2
+   upgrade-layout --plan: left in place: data/events, secrets/token.hex
+   upgrade-layout --plan: the next start hosts did:plc:rehearsallayoutone0001 as rehearsal.test; nothing was written
+   ```
+
+   The `left in place` line names every other top-level entry of `data/` and
+   `secrets/` (the start ignores them; a refusal would leave no remedy for a
+   mount's `lost+found`). A directory an interrupted run left part-way lists
+   only the steps that are left, numbered from 1.
+
+   `--did` and `--handle` are the
+   account the layout-1 directory holds: the DID its signing key and
+   repository were made for, and its handle. A `--did` that is not that DID is
+   refused (the repository does not load under it) before anything moves.
+   `--handle` is **not** checked against anything: the verb writes whatever it
+   is given into `data/accounts/<did>/handle`, and the server answers to that
+   handle from the next start, logins included. Copy it from the handle the
+   live server answers to (`describeRepo`'s `handle`, recorded in step 2), not
+   from memory. `--hostname` is required, and is the `--hostname` the new unit
+   (step 9) passes, exactly as the unit spells it: a `did:web` DID whose host
+   is that hostname in different case is refused, as the start refuses it.
+   Run it with `umask 077`, and do not skip that: the runtime's directory
+   primitive takes no mode, so the verb creates the four directories of the new
+   layout (`data/accounts/`, `data/accounts/<did>/`, `secrets/accounts/`,
+   `secrets/accounts/<did>/`) with the process's umask, and under a looser one
+   they are made `0755` and show the DID to every local user. The key and the
+   files the verb writes are `0600` either way.
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- sh -c 'umask 077 && exec /opt/pds/current/pdsd upgrade-layout --did "$1" --handle "$2" --hostname "$3"' sh <did> <handle> <hostname>
+   ```
+
+   After a stopped server it prints `upgrade-layout: data directory lock:
+   reclaimed after 3s with no heartbeat from the previous holder`: expected,
+   not an error. It ends with `upgrade-layout: upgraded data/ to layout 2 in
+   <n> steps; start the server without --did and --handle`. Run it again and it
+   answers `upgrade-layout: data/ is already layout 2; nothing to do` and
+   writes nothing. `--force-lock` takes the lock without waiting for a
+   heartbeat that stopped; use it only for a lock a dead server left behind.
+   A symbolic link among the account's entries, at the key, or anywhere
+   beneath `blocks/` and `blobs/` (a shard directory, a block or blob file, a
+   `.mime` file, `.staging`), whatever it points at, is refused by name (a
+   file or directory must be there): remove the link and copy the real thing
+   to its path (`cp -pR`, keeping `0600` on a file), then run again.
+
+9. **Edit the live unit**: take `--did` and `--handle` off its `ExecStart`
+   and change nothing else. A start that is given either without `--init` is
+   refused. Do not install `pds/pds.service` afresh over a unit that already
+   runs: the template passes only `--hostname`, `--port` and
+   `--trusted-proxy`, so it would silently drop `--appview-did`,
+   `--egress-port`, `--proxy-audience` and `--relay-port` and any other flag
+   the box was given. After the edit, `systemctl cat pds | diff
+   /var/tmp/pds.unit.before -` (recorded in step 2) shows only the two removed
+   flags. Then:
+
+   ```sh
+   systemctl daemon-reload && systemctl start pds
+   ```
+
+   The first start prints the same `reclaimed after 3s` lock line.
+
+10. **Verify, and compare with step 2**, once `serve: listening on` is in the
+    journal (see "Versioned releases and rollback" for how long to wait):
+
+    ```sh
+    curl -sS -H 'Host: <handle>' http://127.0.0.1:8080/.well-known/atproto-did   # prints <did>
+    journalctl -u pds -n 40 --no-pager | grep -E 'serve: (config|event log|stats|session-token)'
+    readlink /opt/pds/current; /opt/pds/current/pdsd --version                   # the new stamp
+    curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getLatestCommit?did=<did>'
+    cat /opt/pds/data/events/.last
+    ```
+
+    The config line reads `serve: config accounts=1 hostname=… data=… bind=…`.
+    The stats lines are one server line, `serve: stats active=…
+    unframed=… subscriptions=… accounts=1`, then one per account,
+    `serve: stats account did=<did> rev=… blocks=… blobs=…`. Compare each
+    value you recorded: the head rev, `blocks` and `blobs` are equal; the
+    handle is equal; the `serve: session-token secret:` line is the same line;
+    the last event sequence is the same; the number of records is equal; the
+    version stamp and `readlink` name the new release. Expect `serve: event log
+    recovery: settled` and **no** new `#identity`, `#account`, `#commit` or
+    `#sync` events (the rehearsal over the test-only fixture showed exactly
+    that: five entries before and after, the next write sequence 6). A saved
+    session still refreshes, because the credential and the sessions moved with
+    the account and the session-token secret stayed where it was.
+
+11. **Restore the timers**, and the external dead-man's switch:
+
+    ```sh
+    systemctl start pds-backup.timer pds-healthping.timer
+    ```
+
+    If the installed `pds-backup.timer` still has `Requires=` (check:
+    `systemctl cat pds-backup.timer | grep -c '^Requires='` prints more than
+    0), this start runs a backup at once and stops the server again for a few
+    seconds: install the current timer files first ("Scheduled encrypted
+    backups").
+
+    Keep the old release directory, and the backup, until the new server has
+    served for a while: both are the rollback. **Retention rule:** keep the
+    rollback archive from step 4 (`/backup/pds-pre-accounts-*.tar` as written
+    there; `/var/backups/pds-upgrade/*.tar` if you kept it in that directory)
+    and the previous release until the new server has served for a few days and
+    one scheduled backup and one restore drill ("Backup and restore") are good.
+    Then delete the archive: it holds a second plaintext copy of every signing
+    key, off the encrypted path the scheduled backups take.
+
+**Rollback.** The backup is the only rollback for the data; the verb has no
+inverse. Stop the service, move the upgraded `data/` and `secrets/` aside,
+restore the archive over `/opt/pds`, repoint `current` at the old release
+(`ln -sfn /opt/pds/releases/<old-stamp> /opt/pds/current`) and reinstall the
+previous unit (the layout-1 unit passes `--did` and `--handle`), as "Versioned
+releases and rollback" describes. Writes made after the upgrade are in the
+moved-aside directories, not the restored ones. The old binary refuses the
+upgraded directory (`serve: unreadable signing key secrets/key.hex`); step 5's
+drill shows it.
+
+**What the refusal messages mean.** Every refusal below happens before the
+lock is taken or before anything is written, and leaves the directory byte for
+byte as it was.
+
+| `serve` or `--init` says | What it means | What to do |
+|---|---|---|
+| `refusing to start: <data>/ has no layout file and is not fresh (it holds …)` | A layout-1 directory, or an upgrade that did not finish (some entries moved, `layout` not yet written). | Stop, run the verb above, start again. |
+| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Edit the live unit: take `--did` and `--handle` off its `ExecStart` and change nothing else (step 9). Do not install the template over it. |
+| `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
+| `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
+| `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
+| `upgrade-layout: data directory <data>/ is already locked by another process` | A server, or another operator verb, holds the lock. | Stop the server (`systemctl stop pds`), or wait for the other run to finish. |
+| `upgrade-layout: data/ changed while this run was taking the data directory's lock …` | Something changed `data/` while a stale lock was waited out, so the plan under the lock was not the one printed before it. Nothing but the lock was written. | Run `--plan` and then the verb again. |
+| ``upgrade-layout: step `…` failed: …. Run again to finish: every step is resumable`` | A step failed after the first write (a full disk, a read-only mount, a directory where a staged file was). The message names the step and its path. | Fix what it names, then run the verb again: a re-run plans only what is left. |
+| `upgrade-layout: … stopped before the next write. Run again once the other process is gone: …` | Another process took the lock between two steps, because this run went longer than 3 s without a heartbeat or because it was forced (see "A large store"). | Find that process and stop it, then run the verb again. |
+| `upgrade-layout --plan: --force-lock takes the data directory's lock, which --plan only looks at: …` | `--plan` and `--force-lock` were given together. | Drop `--force-lock`. |
+| `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the OLD release's binary once over the directory (`/opt/pds/releases/<old-stamp>/pdsd --did <did> --handle <handle> --hostname <hostname>`, which stays installed for this) and stop it, so its recovery settles the entry, then run the verb. |
+| `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
+| `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
+| `upgrade-layout:` an entry both at the top of `data/` and in the account's directory, or a key at both paths or neither | Two copies of one thing: someone moved a file by hand. | Decide which is the live one, move the other away, run the verb again. |
+| `upgrade-layout:` a `--did` that is not the one an earlier interrupted run used | The first run named another account. | Re-run with the DID the first run was given. |
+| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries, or a shard directory, block file, blob file, `.mime` file or `.staging` beneath `blocks/` or `blobs/`, is a link. The verb moves entries by rename, which would move the link and not what it points to, and a relative link then points at nothing one directory deeper. | Remove the link and copy the entry itself to its path (`cp -pR <target> <path>`, keeping mode `0600` for a file), then run the verb again. `cp` onto the link itself would copy the target onto itself. |
+| `upgrade-layout: data/<store>/.staging is not a directory, …` or `data/events is not a directory, …` | A file, a fifo or a link that cannot be followed where the server's startup sweep reads a directory. | Move it aside, then run the verb again. |
+| `upgrade-layout: data/accounts/<did>/handle is not a regular file, and the upgrade writes a file there …` (also `genesis`, their `.tmp`, and `data/layout.tmp`) | A directory, a fifo or a link where a step writes. | Move it aside, then run the verb again. |
+| `upgrade-layout: the signing key cannot be read as the next start reads it: …` | `secrets/key.hex` is a link, a fifo or a directory, or cannot be examined. | Remove the link and copy the key file itself to `secrets/key.hex` (`cp -p`), mode `0600`. |
+| `upgrade-layout: data/<name>.tmp is a directory where an interrupted replace leaves a staged file, …` | A directory where the residue of an interrupted write belongs. | Move it aside, then run the verb again. |
+| `upgrade-layout: the next start would refuse the account's credential` (or blobs, preferences, sessions, or the session-token secret) `: …` | The new binary would refuse the start; the layout-1 binary refuses the same. | Fix what the message names (usually a mode: `chmod 0600`), then run the verb again. |
+| `upgrade-layout: secrets/accounts/<did>/password is present beside the credential, …` | A password left at the account's own path. | Delete it. |
+| `upgrade-layout: data/accounts/.deleted holds tombstones, …` | Not a directory a layout-1 server left. | Restore `data/` from the backup, or move the directory aside. |
+| `upgrade-layout: --did … and --hostname … name the same did:web host in different case; …` | The DID and the unit's hostname disagree only by case. | Match the case exactly. |
+
+A refused `serve` start under systemd restarts every `RestartSec` seconds and
+refuses each time without writing; `systemctl stop pds` ends it.
+
+## Adding an account
+
+A server hosts the accounts `data/accounts/` lists, one directory per DID
+("Upgrading to account directories" says what is in one). `pdsd account add`
+adds one to a data directory **with the server stopped**: the verb takes the
+data-directory lock, so it refuses while a server holds it. (With the
+`backup.sh` that reads the unit's state installed, a scheduled backup that
+finds the unit stopped during the verb fails and pages rather than archiving;
+until it is installed, pause `pds-backup.timer` for the verb, because the old
+script archives mid-verb and starts the server regardless. See "Backing up and
+restoring one account".) It leaves the
+account waiting for its genesis events, and the next start of the server
+emits them: an `#identity`, an `#account`, a `#commit` and a `#sync` event,
+after any account that was already waiting. The sequence is the whole of
+it, from `/opt/pds`; the numbered steps below are the order to run them in.
+
+`account add` makes a new, empty repository under a new key. To host an account
+that already has one, from a bundle or from a backup, see "Backing up and
+restoring one account".
+
+**Why a hostname of its own.** An account's DID is `did:web:<hostname>`, and
+anyone who has to verify it, a relay included, resolves it by fetching
+`https://<hostname>/.well-known/did.json`. atproto accepts only
+hostname-level `did:web` (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`
+§1), so a second account cannot live at a path under the first one's host:
+each needs a name of its own that reaches this server over TLS. The server
+tells the accounts apart by the request's `Host`, compared without its port
+and case-insensitively (design §4.2); a name that no account answers to gets
+`404`. So the DID names the host alone, in lower case, with no port (`%3A`)
+and no path: `account add` (and `--init`) refuses any other `did:web`, whose
+document this server could never serve. An account whose handle is a different domain than its DID's host
+resolves its handle by a DNS TXT record, or by routing that domain here too.
+
+1. **DNS.** Point `<hostname>` at this box, as the server's own `--hostname`
+   is. Check from anywhere:
+
+   ```sh
+   getent hosts <hostname>
+   ```
+
+   Do not go on until it names this box's address: Caddy cannot get a
+   certificate for a name that does not reach it.
+
+2. **Add the name to the Caddy site and reload.** `pds/Caddyfile` has ONE site
+   block, and the hostnames are its one comma-separated address list, so every
+   hostname gets the same hardening directives (HSTS, the body limit, the
+   `X-Forwarded-For` pin, the firehose timeouts). Never add a second block:
+   `deploy_config_lint_test` refuses a Caddyfile with more than one.
+
+   ```text
+   pds.example.com, <hostname> {
+   ```
+
+   Then validate and reload:
+
+   ```sh
+   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+   ```
+
+3. **Check the certificate**, with `pds` still running. Caddy gets one for each
+   name in the list when it loads the config; the journal says so
+   (`journalctl -u caddy -n 40 --no-pager`). The name must now reach the
+   server and be answered by it as a name no account holds yet:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<hostname>/xrpc/_health
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<hostname>/.well-known/did.json
+   ```
+
+   The first prints `200`, from the server; the second prints `404`, because no
+   account answers to the name yet. A TLS error on either means step 1 or 2 is
+   not done.
+
+4. **Stop `pds`**, and wait for it to finish (see "Stopping the server"):
+
+   ```sh
+   systemctl stop pds
+   ```
+
+   `--force-lock` is for a lock a dead server left behind, and does not
+   replace this step. Used against a server that is running, it takes the lock
+   from it: the server's next heartbeat finds the lock gone, prints `serve:
+   data directory data/: this process held data/.lock/gen.9, and
+   data/.lock/gen.10 now holds the directory …` and exits (in a rehearsal, within
+   half a second of the verb starting). Nothing durable is lost, because the
+   server's writes and the verb's touch different paths, but every open request
+   is dropped, every firehose subscriber disconnects, and systemd restarts the
+   server five seconds later.
+
+5. **Generate the account's key**, as the service account, from `/opt/pds`.
+   This is step 3 of "Procedure" for one more account, without
+   `--token-secret`, which already exists:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen \
+     --key --did did:web:<hostname> --handle <handle>
+   ```
+
+   It prints `keygen: wrote signing key
+   secrets/accounts/<did>/key.hex (mode 0600)` and the public key, and
+   refuses to overwrite a key that exists. `--did` must be `did:web:` followed
+   by the hostname in lower case, with no port, no path and no trailing dot (step 7 refuses any
+   other), and **exactly as the server's `--hostname` spells it when they
+   name the same host**, because the comparison that picks the account's
+   `did.json` over the server's is exact ("Procedure" step 3).
+
+6. **Write the password file**, as step 4 of "Procedure" does, including the
+   `chown` and `chmod`:
+
+   ```sh
+   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/accounts/did:web:<hostname>/password)
+   chown pds:pds secrets/accounts/did:web:<hostname>/password && chmod 0600 secrets/accounts/did:web:<hostname>/password
+   ```
+
+   The verb refuses an empty file and one wider than `0600`. One trailing
+   newline is stripped, so `printf 'pw\n'` and `printf 'pw'` are the same
+   password.
+
+7. **Run the verb, as the service account**, from `/opt/pds`:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account add \
+     --did did:web:<hostname> --handle <handle> --hostname <server-hostname>
+   ```
+
+   `--hostname` is the **server's** hostname, the one `pds.service`'s
+   `ExecStart` passes, and not the new account's: the verb needs it to apply
+   the case rule of step 5 before writing anything. It takes about three
+   seconds when a stopped server's lock is still on disk, and says so. It
+   prints three lines and no secret:
+
+   ```text
+   account add: data directory lock: reclaimed after 3s with no heartbeat from the previous holder
+   account add: added did:web:<hostname> with handle <handle>; secrets/accounts/did:web:<hostname>/password was removed, and the next start emits its genesis events
+   account add: did:web:<hostname> is a did:web identity, so <hostname> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
+   ```
+
+   The password file is gone afterwards, and the account's directory is
+   `data/accounts/did:web:<hostname>/`, holding the credential that replaces it.
+   If the run is interrupted after the account is in place and before the
+   password is removed, the server refuses to start (below); run the same
+   command again and it finishes, printing `… was already added by an
+   interrupted run; … password was removed` and exiting 0. A third run says the
+   account is already hosted and writes nothing.
+
+   🚨 **Run it as the service account, never as root.** A file created by root
+   under `data/accounts/<did>/` or `secrets/accounts/<did>/` is `root:root` at
+   `0600`, which `pds` cannot read, and the next start refuses (measured, with
+   the new account's directory owned by root and the rest by the service
+   account: `serve: unreadable data/accounts/did:web:<hostname>/handle:
+   Permission denied`, exit 1). A refused start stops **every** account, not
+   just the new one, and under systemd it restarts and refuses every
+   `RestartSec` until the ownership is fixed (`chown -R pds:pds data secrets`).
+   The verb cannot refuse a root run for you: the runtime exposes no file
+   owner to check.
+
+8. **Start `pds`**, and wait for `serve: listening on` ("Versioned releases and
+   rollback"):
+
+   ```sh
+   systemctl start pds
+   journalctl -u pds -n 20 --no-pager | grep -E 'serve: (config|event log|stats)'
+   ```
+
+   Expect `serve: config accounts=<n> …` with the count one higher, `serve:
+   event log recovery: settled`, and one `serve: stats account did=<did> …`
+   line per account, the new one among them. As in step 7, a start right after a
+   stop reclaims the old lock and takes about three seconds.
+
+**Verify**, from the box, with the server running. Each `curl` that asks by
+host sends the `Host` header a public request would; swap the `http://127.0.0.1`
+URL for `https://<hostname>` to go through Caddy and TLS as well:
+
+```sh
+curl -sS -H 'Host: <hostname>' http://127.0.0.1:8080/.well-known/did.json
+curl -sS -H 'Host: <hostname>' http://127.0.0.1:8080/.well-known/atproto-did
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.repo.describeRepo?repo=<handle>'
+curl -sS http://127.0.0.1:8080/xrpc/com.atproto.sync.listRepos
+```
+
+- `did.json` is the account's document: `id` is the new DID, and the
+  `service` entry's `serviceEndpoint` is `https://<server-hostname>`, the
+  server's own name, not the account's.
+- `atproto-did` prints the DID alone.
+- `describeRepo` names the DID and the handle, with `"handleIsCorrect":true`.
+- `listRepos` lists every hosted account in DID order, the new one included.
+  It pages: `?limit=1` returns one repository and a `cursor` (the last DID it
+  covered), and `?cursor=<that>` returns the rest. The `cursor` is absent on the
+  last page.
+
+**The new account's genesis events on the firehose.** The log from sequence 0
+holds every account's four events, in the order the server emitted them. The
+new account's are the last four, one `#identity`, `#account`, `#commit` and
+`#sync`, each naming its DID. `curl` speaks WebSocket and prints the frames;
+the stream stays open, so `curl` stops at its time limit with exit 28:
+
+```sh
+f=$(mktemp); curl -sS --no-buffer -m 3 \
+  'wss://<server-hostname>/xrpc/com.atproto.sync.subscribeRepos?cursor=0' > "$f"
+grep -a -oE '#(identity|account|commit|sync)' "$f" | tail -4
+grep -a -o 'did:web:<hostname>' "$f" | sort -u
+```
+
+The first `grep` prints the four event names, and the second the DID.
+
+**Tell the relay.** A relay crawls a server by its hostname, and the new
+account is reachable from the server's own name: `did.json`'s
+`serviceEndpoint` above. So a relay already crawling this server should need
+no call for the new account's hostname. That is inferred from
+`serviceEndpoint`, not run against a relay. With `--relay-port` the server repeats
+its `com.atproto.sync.requestCrawl` at every start ("Discovery: announcing to
+a relay"), which step 8 was. Without it, ask the relay yourself, with the
+**server's** hostname:
+
+```sh
+curl -sS -X POST -H 'Content-Type: application/json' \
+  -d '{"hostname":"<server-hostname>"}' \
+  https://<relay>/xrpc/com.atproto.sync.requestCrawl
+```
+
+**What the verb refuses.** Every refusal below is made before anything is
+written, prints `account add: <message>` on stderr and exits 1. Made before
+the lock is taken, as each one below was, it leaves `data/` and `secrets/` as
+they were, byte for byte, and says `nothing was written`. The same check is
+made again under the lock, in case `data/` changed while a stale lock was
+waited out; a refusal made there leaves the lock's own generation file
+(`data/.lock/gen.<n>`) and nothing else, and says
+`nothing but the lock was written` instead. The messages are quoted from a
+run, with the DIDs and paths of that run shortened to `<did>` and `<path>`.
+
+| `account add` says | What it means | What to do |
+|---|---|---|
+| `data directory data/ is already locked by another process (…): a running server or another operator verb. …` | A server, or another operator verb (`account add`, `upgrade-layout`, `account deactivate`, `activate` or `delete`), holds the lock. | `systemctl stop pds` (step 4), or wait for the other run to finish. `--force-lock` only if no live process holds it. |
+| `<did> is already hosted (data/accounts/<did>/ exists) and secrets/accounts/<did>/password is not there to finish an interrupted add; there is nothing to add, and nothing was written` | The account exists and was finished. | Nothing; this is the answer to a second run. |
+| `<did> is already hosted with the handle <stored>, not <handle>, and secrets/accounts/<did>/password is left from an add of it that did not finish. Run again with --handle <stored> to finish it; this verb does not change a hosted account's handle. Nothing was written` | A re-run over an interrupted add gave another `--handle` than the first run. | Run it again with the first run's `--handle`. |
+| `<did> differs only by case from <other>, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written` | A hosted DID spelled with other capitals. | Choose another DID. |
+| `the handle <handle> is already the handle of <did> (handles compare ignoring case), and a handle names one account. Nothing was written` | A hosted account has the handle in any case. | Choose another handle. |
+| `<did> is a did:web identity this server can never serve: <reason>. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written` | The DID's host has a `%3A` port or another percent-encoded character, a path after it (`did:web:<host>:u:<name>`), a trailing dot, or an upper-case letter. | Use `did:web:<hostname>` in lower case, as step 5 writes it. |
+| `--did <did> and --hostname <host> name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did did:web:<host>)` | The DID's host is the server's, spelled with other capitals. | Spell the DID as `--hostname` does. |
+| `no signing key at secrets/accounts/<did>/key.hex: write it first with `pdsd keygen --key --did <did> --handle <handle>`, giving this run's --handle. Nothing was written` | Step 5 was not run, or named another DID. | Run `keygen --key`. |
+| `signing key <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The key's mode is wider than `0600`. | `chmod 0600`. A key that was ever readable is a leaked key: generate another. |
+| `no password file at <path>: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written` | Step 6 was not run. | Write it. |
+| `password file <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The password file's mode is wider than `0600`. | `chmod 0600`. |
+| `<path>: the password file is empty` | The file has no password in it. | Write one. |
+| `data/ has no layout file and is not fresh (it holds …), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (…); nothing was written` | A directory from before account directories. | "Upgrading to account directories". |
+| `missing required flag --hostname` | A flag is missing (`--did`, `--handle` and `--hostname` are all required). | Pass it. |
+
+The first start after a run that stopped between the account's commit and the
+password's removal refuses with `serve: refusing to start: data/accounts/<did>/credential
+already exists and secrets/accounts/<did>/password is still present; the password is
+never stored, so delete secrets/accounts/<did>/password now that the credential holds
+it (…)`. Running step 7 again is the remedy, since it removes the file only after it
+checks the file against the stored credential; a bare `rm` of that one file also works.
+A password file that does not match the stored credential is refused as such, and
+nothing is removed.
+
+**What has and has not been run.** The verb and the server behind it are graded by
+`pds/test/account_add_test.mdk` and, through the built binary with two and then three
+accounts, by the two-account section of `pds/test/serve_e2e.sh`: both accounts'
+genesis quartets in order, logins, writes and their isolation, `did.json` and
+`atproto-did` by host, `listRepos` paging, a crash and restart, and a third account
+added while the server is stopped. Steps 1 to 3 (DNS, Caddy, the certificate) belong to
+the box and are not exercised there. This section's commands were also run once in
+a scratch directory standing in for `/opt/pds`, with `--hostname` and a `Host`
+header standing in for DNS and Caddy. They have **not** been run against the live
+box: the first real second account is the operator's.
+
+## Deactivating or deleting an account
+
+Three verbs change whether the server hosts an account. Each is run **with the
+server stopped**: it takes the data-directory lock, as `account add` does, and
+a running server refuses it with the directory untouched. None of them writes
+the event log; the next start emits the event, once, even if that start is
+killed and run again. With the `backup.sh` that reads the unit's state
+installed ("Scheduled encrypted backups" has the steps), a scheduled backup that
+finds the unit stopped while one of them runs fails and pages instead of
+archiving, and a backup that finds the unit stopped and nobody running archives
+it as it is and leaves it stopped: it does not start the server, so a
+deactivation or delete announces nothing early. Until that script is installed,
+pause `pds-backup.timer` for any verb run, because the old script archives
+mid-verb and starts the server regardless, which would announce the change
+early.
+
+| Verb | What it does | What the next start emits |
+|---|---|---|
+| `pdsd account deactivate --did <did>` | Keeps the account's directory and key, and stops serving its content: reads of its repository answer `RepoDeactivated`, its writes are refused, `getRepoStatus` and `listRepos` say `active: false, status: "deactivated"`, and a login answers with `active: false`. | `#account` with `active=false status=deactivated`, after any account's genesis events that are still owed. |
+| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then an `#identity` naming the account's DID and handle, then a `#sync` of the account's head. |
+| `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible on this server** except from a bundle or a backup ("Backing up and restoring one account"). | `#account` with `active=false status=deleted`, once. |
+
+`--force-lock` is the same flag, with the same meaning, as for `account add`
+(step 4 there): for a lock a dead server left behind, never a substitute for
+stopping the server.
+
+**Procedure.** The sequence is the same for each verb, from `/opt/pds`:
+
+1. **Stop `pds`** and wait for it to finish ("Stopping the server"):
+
+   ```sh
+   systemctl stop pds
+   ```
+
+2. **Run the verb, as the service account**, naming the DID:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account deactivate --did did:web:<hostname>
+   ```
+
+   It takes about three seconds when a stopped server's lock is still on disk,
+   and says so. It prints two lines and no secret, here for `deactivate`:
+
+   ```text
+   account deactivate: data directory lock: reclaimed after 3s with no heartbeat from the previous holder
+   account deactivate: did:web:<hostname> is deactivated; the next start emits #account active=false status=deactivated
+   ```
+
+   `activate` prints `… is active; the next start emits #account active=true,
+   then an #identity and a #sync of its head`. `delete` prints:
+
+   ```text
+   account delete: did:web:<hostname> is deleted: its content, key and password are removed, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; the next start emits #account active=false status=deleted
+   ```
+
+   Running a verb over an account already in the state it asks for exits 0,
+   says `is already deactivated` (or `active`, or `deleted`) and writes
+   nothing, not even the lock. `activate` over a `deactivate`, or `deactivate`
+   over an `activate`, that no start has announced yet is refused with nothing
+   written: the account's `status` file holds the status the next start is to
+   announce, and it says so (`… status file holds deactivated, which no start has
+   announced yet …`). Start the server once and stop it, then run the verb
+   again.
+
+   🚨 **Run it as the service account, never as root.** This is the mechanism
+   "Adding an account" step 7 measured: a file the verb creates as root under
+   `data/accounts/` is `root:root` at `0600`, which `pds` cannot read, and the
+   next start refuses for **every** account until the ownership is fixed
+   (`chown -R pds:pds data secrets`). That measurement was of `account add`;
+   these verbs write through the same call, and the failure was not separately
+   reproduced for them.
+
+3. **Start `pds`**, wait for `serve: listening on`, and look for the event's
+   effect:
+
+   ```sh
+   systemctl start pds
+   journalctl -u pds -n 20 --no-pager | grep -E 'serve: (config|event log|stats)'
+   ```
+
+   Expect `serve: config accounts=<n> …` (after a `delete`, one fewer),
+   `serve: event log recovery: settled`, and one `serve: stats account did=<did> …`
+   line per hosted account: a deactivated account is still hosted and keeps its
+   line, and a deleted one has none. As in "Adding an account" step 8, a start
+   right after a stop reclaims the old lock and takes about three seconds.
+
+**Verify**, from the box, with the server running. After a `deactivate`:
+
+```sh
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepoStatus?did=<did>'
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepo?did=<did>'
+curl -sS http://127.0.0.1:8080/xrpc/com.atproto.sync.listRepos
+f=$(mktemp); curl -sS --no-buffer -m 3 \
+  'ws://127.0.0.1:8080/xrpc/com.atproto.sync.subscribeRepos?cursor=0' > "$f"
+grep -a -oE 'deactivated|deleted' "$f" | sort | uniq -c
+```
+
+- `getRepoStatus` answers `{"did":"<did>","active":false,"status":"deactivated"}`,
+  with no `rev`.
+- `getRepo` (and `getLatestCommit`, `getRecord`, `describeRepo`) answers `400`
+  `RepoDeactivated`.
+- `listRepos` keeps the account's row, with `"active":false,"status":"deactivated"`.
+- The last command prints `1 deactivated` for the first deactivation in this
+  log: the one `#account` event. (curl stops at its time limit with exit 28, as
+  in "Adding an account".)
+- After `activate`, `getRepoStatus` answers `{"did":"<did>","active":true,"rev":"<rev>"}`,
+  and the log holds an `#account`, an `#identity` and a `#sync` event for the
+  DID after the deactivation.
+- After a `delete`, `getRepoStatus` and `getRepo` for the DID answer `400`
+  `RepoNotFound`, as for a DID never hosted; `/.well-known/did.json` and
+  `/.well-known/atproto-did` at the account's host answer `404`; its login
+  answers as an unknown identifier's does; `listRepos` omits it; and the same
+  `grep` prints `1 deleted`.
+
+**The tombstone, and how to host a deleted DID again.** `delete` commits by one
+`rename` of `data/accounts/<did>/` to `data/accounts/.deleted/<did>/`, writes
+that directory's `status` file, removes everything else in it and the account's
+`secrets/accounts/<did>/`, and last of all that key and password. The result,
+once the next start has run, is one file:
+
+```sh
+ls -A data/accounts/.deleted/did:web:<hostname>/        # status
+cat data/accounts/.deleted/did:web:<hostname>/status    # deleted complete
+```
+
+The server hosts the listing of `data/accounts/` minus `.staging` and
+`.deleted`, reads no key for a tombstone, and refuses `account add` of the same
+DID, in any capitals, so a deleted account is never hosted again by accident:
+
+```text
+account add: did:web:<hostname> was deleted from this server, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written
+```
+
+To host the DID again, remove the tombstone as the service account, write a new
+key with `keygen` (the delete removed the old one, so `keygen` does not refuse),
+write the password file, and add the account as in "Adding an account" steps 5
+to 8:
+
+```sh
+cd /opt/pds && runuser -u pds -- rm -r data/accounts/.deleted/did:web:<hostname>
+```
+
+The next start emits a new genesis quartet for it. That is a new repository
+under a new key, not the old one restored. Whether a relay that has seen
+`deleted` for the DID takes it back was not run against a relay.
+
+To host the DID again with its **old** repository, key and credential, restore it
+from a bundle or a backup instead: remove the tombstone as above, once its
+`status` reads `deleted complete`, and run `account import` ("Backing up and
+restoring one account"). The import refuses the DID while the tombstone exists,
+in any capitals, and names which of the two remedies applies. The next start
+then emits `#account`, `#identity` and `#sync`, and no genesis quartet.
+
+A delete does not purge the DID's past events: they stay in the event log
+until its retention (three days) sweeps them, which is the time-limited
+backfill window the account lifecycle guide says need not be purged. The
+handle is free the moment the account directory is gone.
+
+**What the verbs refuse.** Every refusal is made before anything is written
+(or, for the lock, before the lock is taken), prints
+`account <verb>: <message>` on stderr and exits 1. One made before the lock,
+as each one below was, leaves `data/` and `secrets/` byte for byte as they
+were. The plan is made again under the lock, in case `data/` changed while a
+stale lock was waited out; a refusal made there leaves `data/` and `secrets/`
+as they were apart from the lock's own generation file (`data/.lock/gen.<n>`),
+and its message ends `nothing but the lock was written` in place of
+`nothing was written`. Quoted from a run, with the DIDs shortened to `<did>`:
+
+| The verb says | What it means | What to do |
+|---|---|---|
+| `data directory data/ is already locked by another process (data/.lock/gen.<n>, last heartbeat <n>s ago): a running server or another operator verb. Two processes over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. …` | A server or another operator verb holds the lock. | `systemctl stop pds`. `--force-lock` only if no live process holds it. |
+| `<did> is not hosted here: data/accounts/<did>/ does not exist and no tombstone names it. Nothing was written` | The DID is not hosted. | Check the DID (`ls data/accounts`). |
+| `<did> was deleted: data/accounts/.deleted/<did>/ is its tombstone, and a deleted account has no hosting status to change. Nothing was written` | `deactivate` or `activate` over a deleted account. | Nothing; see the tombstone section above to host it again. |
+| `<did>'s genesis file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written` | The account's own events are half announced (`status` instead of `genesis` for a status event; a `delete` is refused over either). | Do as it says: start the server once and stop it. |
+| `data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written` | `delete` only: a start was cut off mid-write. | The same. |
+| `<did> is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written` | `delete` of the last account. | Add another account first. |
+| `<did> differs only by case from the deleted account whose tombstone is data/accounts/.deleted/<other>/; … Move that tombstone aside first; nothing was written` | `delete` where a tombstone differs from the DID only in capitals. | Move that tombstone aside. |
+| `data/accounts/<did> is a symbolic link, not the account's directory: … Put the account's directory itself at data/accounts/<did> in place of the link, then run again; nothing was written` (or, for `data/accounts/.deleted/<did>`, "not the account's tombstone directory") | `delete` over an account whose directory was replaced by a link, or a resumed `delete` over a tombstone that was. The removal would empty what the link points to. | Put the directory itself where the link is, then run again. |
+| `… The next start would refuse this directory too; nothing was written` | `data/` itself would make a start refuse (a damaged `status` or `genesis` file in any account, say). | Fix what the message names; the start would refuse it the same way. |
+
+A delete cut off partway (the process killed, the lock taken away) leaves the
+account either still hosted, or a tombstone with some of its content left. Run
+the same `delete` again: every step is resumable and a re-run finishes it.
+
 ## Upgrade note: pre-existing secrets at a wider mode
 
 A secret file written before the KDF-and-keygen slice (`#2659`'s
 `readHexBytes` hardening) may be world- or group-readable. `pds serve` now
-refuses to start on any hex secret file (`secrets/key.hex`,
+refuses to start on any hex secret file (`secrets/accounts/<did>/key.hex`,
 `secrets/token.hex`) wider than `0600`, and on `<data>/session-secret` the same way. The remedy is
 `chmod 0600 <path>` — or regeneration, since a secret that was ever
 world-readable is a leaked secret, not merely a permission bug.

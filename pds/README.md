@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It serves one account, loopback-only behind a reverse proxy, and it is
+account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` or `pdsd account add` creates the first, and `pdsd account add` adds each later one with the server stopped (docs/ops/PDS-DEPLOY.md § "Adding an account"); `pdsd account deactivate`, `activate` and `delete` stop and resume hosting one, also with the server stopped (§ "Deactivating or deleting an account"); `pdsd account export` writes one account to a bundle and `pdsd account import` hosts one from a bundle, in this data directory or another server's (§ "Backing up and restoring one account"). One operator runs it, behind a same-box reverse proxy, for every account it hosts. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 
@@ -19,9 +19,12 @@ Build the compiler first (see the [README](../README.md#install)), then:
 ./pdsd --version
 ```
 
-Serving needs a data directory, secrets, and the account's DID and handle;
+Serving needs a data directory and secrets; the first run also needs the DID
+and handle of the account to create (`--init --did D --handle H`, once).
 `docs/ops/PDS-DEPLOY.md` walks through generating the secrets with `pdsd keygen`
-and every `serve` flag, and is the operator's document. `serve` binds loopback
+and every `serve` flag, and is the operator's document; a data directory
+written before account directories is upgraded with `pdsd upgrade-layout`, as
+its "Upgrading to account directories" section says. `serve` binds loopback
 only, with no flag to change that, and terminates no TLS: a reverse proxy on the
 same machine does that.
 
@@ -228,7 +231,7 @@ manifest, and is not called `pds/main.mdk` for that reason.
 
 ```text
 serve : List String ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 ```
 
 `medaka manifest pds/serve.mdk --fn serve` prints that row as
@@ -237,7 +240,7 @@ serve : List String ->
 ```toml
 [package.capabilities]
 Clock = true
-FileRead = ["data/*", "secrets/key.hex", "secrets/password", "secrets/token.hex"]
+FileRead = ["data/*", "secrets/accounts/*", "secrets/token.hex"]
 FileWrite = "data/*"
 Kdf = true
 Mint = ["access", "refresh"]
@@ -354,9 +357,9 @@ trailer, and chunk counts. `pds/test/protocol_all_engines_test.mdk` requires exa
 eval/native/Wasm agreement on its hand-authored protocol cells and runs a
 native direct-red mutation of the empty reg-name port cell's expected response.
 
-`pds/lib/server_core.mdk`'s `Account` — the repository owner's DID, the owner's
-handle, and this PDS's hostname — is admitted by `pds/lib/atsyntax.mdk`'s
-validators, which are the ones graded against the official atproto interop
+`pds/lib/hosting.mdk`'s `Account` — the repository owner's DID and the owner's
+handle — and `pds/lib/server_core.mdk`'s `PdsHost` — this PDS's hostname — are
+admitted by `pds/lib/atsyntax.mdk`'s validators, which are the ones graded against the official atproto interop
 corpora. (`pds/lib/repo.mdk` still carries its own older, divergent
 `validateDid`, which wrongly accepts digits in a DID method; record admission
 does not go through it.) The account is configuration on the `Server`, not an
@@ -435,18 +438,23 @@ as a query endpoint is: GET only (405 otherwise), no request body framing (400
 otherwise). Every OTHER path outside `/xrpc/` still 404s with
 `NotFound`/`XRPC route not found`, unchanged.
 
+Both are addressed by the request's `Host` (`lib.addressing`), compared
+without its port and trailing dot and case-insensitively.
 `/.well-known/did.json` serves **the document its own DID subject owes a
-resolver**, which depends on the account's DID method. When the account DID is
-`did:web:<this hostname>`, the server and the hosted account are the same
-subject and this URL is where that DID resolves, so it serves the ACCOUNT's
-document — the one `describeRepo` reports as `didDoc`, carrying the repository
-signing key under `#atproto` and an `alsoKnownAs` naming the handle. Under any
-other DID method the two subjects are distinct, and it serves this PDS's own
-did:web document, keyed by the hostname `makeAccount` admitted, which describes
-the SERVER's atproto service endpoint and carries no key.
-`/.well-known/atproto-did` serves the
-hosted account's DID as bare `text/plain; charset=utf-8`, with no trailing
-newline.
+resolver**. At the host of a hosted `did:web:<host>` account, the server and
+the account are the same subject and this URL is where that DID resolves, so
+it serves the ACCOUNT's document — the one `describeRepo` reports as `didDoc`,
+carrying the repository signing key under `#atproto` and an `alsoKnownAs`
+naming the handle. The comparison is the lower-cased host against
+`did:web:<host>` exactly, so a `did:web` DID with an upper-case letter is never
+served at any host. At this PDS's own hostname, when no account holds that
+`did:web`, it serves this PDS's own did:web document, keyed by the hostname
+`makeHost` admitted, which describes the SERVER's atproto service endpoint and
+carries no key. At any other host, or at the host of a `did:web` account that
+holds no repository, it is 404 `Not served here`.
+`/.well-known/atproto-did` serves the DID of the account whose handle is the
+host, as bare `text/plain; charset=utf-8`, with no trailing newline; any other
+host is 404.
 
 `pds/test/read_routes_all_engines_test.mdk` grades the repository-FREE half of all of
 this — both well-knowns as a `did:key` account answers them, `resolveHandle` in
@@ -506,8 +514,9 @@ addressing.
   per-client rate limiting (#2612, see "Rate
   limiting and `--trusted-proxy`"), the read-path cost bound (#2478), and the
   quadratic framing rescan (#2571). What is not claimed is a hardened
-  multi-tenant service: this is a single-account server run by one operator
-  behind a same-box reverse proxy, and the two caveat lists in the introduction
+  multi-tenant service: this is a server run by one operator behind a
+  same-box reverse proxy that hosts every account in `data/accounts/`, and
+  the two caveat lists in the introduction
   are the honest limits of what has been checked. The remaining launch criteria
   are tracked in `docs/ops/PDS-LAUNCH-PLAN.md`.
 - **Lexicon validation covers the reference's twenty collections.** With
@@ -518,19 +527,20 @@ addressing.
   clusters. A collection outside the
   twenty is stored and reported `"unknown"`, where the reference refuses it.
   `validate: false` stores the record as given and reports `"unknown"`.
-- **One account per server.** `Server` carries exactly one `Account` and
-  `Store` exactly one `Repo`. A `repo` field naming anything but that account's
-  DID or handle is `RepoNotFound`. `resolveHandle` resolves exactly the one
-  handle that server hosts and nothing else, and `describeRepo`'s
-  `handleIsCorrect` is `true` by that same construction — `makeAccount`
-  admitted the DID/handle pair and `resolveHandle` answers from it — not by a
-  bidirectional resolution this core cannot perform.
+- **One account loaded per server.** The pure core addresses each request to
+  one hosted account (`Hosting`, `lib.addressing`) and hands a handler that
+  account's `Store` alone; the shell loads and persists one. A write whose
+  `repo` names another hosted account is refused 401, one naming no hosted
+  account `RepoNotFound`. `resolveHandle` resolves any hosted handle, and
+  `describeRepo`'s `handleIsCorrect` is `true` because `makeAccount` admitted
+  the DID/handle pair, not by a bidirectional resolution this core cannot
+  perform.
 - **`describeRepo`'s `didDoc` is synthesized, not resolved.** There is no DID
   resolver in the pure core, so the document is built from state this server
   actually holds: `id`/`alsoKnownAs`/`serviceEndpoint` from configuration, and
   a `#atproto` `Multikey` verification method whose `publicKeyMultibase` is
   `repoPublicKey`'s — the key that signed the commits this server serves, so a
-  verifier can check a commit signature against it. When `--did` names a
+  verifier can check a commit signature against it. When an account's DID is a
   `did:plc:` or `did:web:` whose real document lives elsewhere, this one
   restates the operator's own configuration rather than that document.
 - **No `since` on `sync.getRepo`.** Incremental sync is not implemented, so the

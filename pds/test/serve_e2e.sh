@@ -166,7 +166,8 @@ TOKEN_SECRET_HEX='7f1c0a6d2b93e45880ac31f6d5e27b04913ca8e6f27d4b51a03c8e19d6b472
 
 # The account password. It reaches the server in a FILE and never as an
 # argument value: an argument is visible in `ps` output to every user on the
-# box, which is why `pds/serve.mdk` reads `secrets/password` and takes no
+# box, which is why `pds/serve.mdk` reads `secrets/accounts/<did>/password`
+# and takes no
 # `--password`. The trailing newline is deliberate — it is what every editor
 # and `printf %s\n` leaves, and the server strips exactly one.
 PASSWORD='s-sessions e2e gate password'
@@ -203,21 +204,28 @@ chmod 600 "$WORK/key.hex" "$WORK/token.hex" "$WORK/password"
 
 # secrets_root <dir> <key file> <token file> <password file>: make <dir> a
 # working directory the server can run in, holding copies of the given files
-# at the fixed paths it reads (`secrets/key.hex`, `secrets/token.hex`,
-# `secrets/password`). `-` leaves that file out. `cp -p` keeps each file's
-# mode, which is what the private-mode cases below grade.
+# at the fixed paths it reads ($DID's `secrets/accounts/$DID/key.hex` and
+# `secrets/accounts/$DID/password`, and `secrets/token.hex`). `-` leaves that
+# file out. `cp -p` keeps each file's mode, which is what the private-mode
+# cases below grade.
 secrets_root() {
-  mkdir -p "$1/secrets"
-  [ "$2" = - ] || cp -p "$2" "$1/secrets/key.hex"
+  mkdir -p "$1/secrets/accounts/$DID"
+  [ "$2" = - ] || cp -p "$2" "$1/secrets/accounts/$DID/key.hex"
   [ "$3" = - ] || cp -p "$3" "$1/secrets/token.hex"
-  [ "$4" = - ] || cp -p "$4" "$1/secrets/password"
+  [ "$4" = - ] || cp -p "$4" "$1/secrets/accounts/$DID/password"
 }
 
 # Two working directories carry almost every case. RUN is the steady-state
 # layout: a signing key and a session-token secret, and no password, because
-# a server that finds `secrets/password` beside an existing credential refuses
-# to start. BOOT adds the password, for a run over a data directory that holds
-# no credential yet. The gate runs from RUN unless a case says otherwise.
+# a server that finds the password file beside an existing credential refuses
+# to start. BOOT adds the password, for the `--init` run that creates the
+# account, which derives its credential from it. The gate runs from RUN unless
+# a case says otherwise.
+#
+# Every data directory's first start is `--init --did "$DID" --handle
+# "$HANDLE"`, which creates layout 2 with that one account; every later start
+# passes neither flag, since the server hosts the accounts `data/accounts/`
+# lists and refuses both without `--init`.
 RUN="$WORK/run"
 BOOT="$WORK/boot"
 secrets_root "$RUN" "$WORK/key.hex" "$WORK/token.hex" -
@@ -317,40 +325,25 @@ start_server() {
   extra=$1
   outfile=$2
   errfile=$3
-  # The password is only present on a genesis (--init) run over a directory
-  # that holds no credential yet: a resumed run, or a genesis run over a
-  # directory `seed_credential` already wrote one into, finds an existing
-  # credential, and a `secrets/password` beside one gets refused (F1, #2604)
+  # The password is only present on the genesis (--init) run, which derives
+  # the account's credential from it: a resumed run finds an existing
+  # credential, and a password file beside one gets refused (F1, #2604)
   # rather than silently keeping the old password.
-  cwd="$RUN"
-  if [ "$extra" = "--init" ] && [ ! -e "$DATA/credential" ]; then
-    cwd="$BOOT"
+  if [ "$extra" = "--init" ]; then
+    (enter_root "$BOOT" "$DATA" && exec "$WORK/pdsd" \
+      --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+      --port 0) \
+      >"$outfile" 2>"$errfile" &
+  else
+    (enter_root "$RUN" "$DATA" && exec "$WORK/pdsd" \
+      --hostname "$HOSTNAME" --port 0) \
+      >"$outfile" 2>"$errfile" &
   fi
-  # shellcheck disable=SC2086 # $extra is a single optional flag, no quoting needed
-  (enter_root "$cwd" "$DATA" && exec "$WORK/pdsd" \
-    --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
-    --port 0 $extra) \
-    >"$outfile" 2>"$errfile" &
   SERVER_PID=$!
 }
 
 client() {
   "$WORK/client" "$@"
-}
-
-# seed_credential <data dir>: write a credential for $PASSWORD, derived at a
-# count of 4, into that directory, in the three lines the server keeps there.
-# A server started over it loads that record instead of deriving one at the
-# shipped count, which is a cost this gate would otherwise pay once per data
-# directory and pay more of with every raise of `defaultIterations`. The first
-# successful login still re-derives the record at the shipped count, once.
-# Only the cases about the bootstrap itself start without one: they run in a
-# working directory holding secrets/password, and a server given both refuses
-# to start.
-seed_credential() {
-  client credential-at 4 "$PASSWORD" > "$1/credential" \
-    || fail "could not seed a credential into $1"
-  chmod 600 "$1/credential"
 }
 
 # The event-stream driver. A separate binary rather than more subcommands on
@@ -362,7 +355,6 @@ subclient() {
 
 # ── first instance: genesis, then cases 1-8 ─────────────────────────────────
 
-seed_credential "$DATA"
 start_server --init "$WORK/serve1.out" "$WORK/serve1.err"
 PORT1=$(wait_for_port "$WORK/serve1.out") || {
   cat "$WORK/serve1.err" >&2
@@ -486,8 +478,7 @@ client get-preferences "$PORT1" "$TOKEN" fixture \
 MAIN_SERVER_PID="$SERVER_PID"
 DATACORS="$WORK/data-cors/data"
 mkdir -p "$DATACORS"
-seed_credential "$DATACORS"
-(enter_root "$RUN" "$DATACORS" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATACORS" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servecors.out" 2>"$WORK/servecors.err" &
@@ -500,7 +491,7 @@ require_empty "$WORK/servecors.err" 'case 4f startup'
 CORSLOGIN=$(client login "$PORTCORS" "$HANDLE" "$PASSWORD") \
   || fail 'case 4f: could not log in to the dedicated CORS server'
 CORSTOKEN=${CORSLOGIN%% *}
-mkdir "$DATACORS/preferences.tmp"
+mkdir "$DATACORS/accounts/$DID/preferences.tmp"
 client put-preferences-cors "$PORTCORS" "$CORSTOKEN" 500 \
   || fail 'case 4f: a persist failure did not answer 500 with the allow-origin header'
 grep -F -q 'persist failed, state not advanced: EISDIR: ' "$WORK/servecors.err" \
@@ -646,12 +637,15 @@ done
 #    Finally the startup lines, which say what this process was configured to
 #    do and what it found in the event log — the two facts an operator reading
 #    an incident cannot reconstruct from the request lines.
-grep -Eq '^serve: config did=.* handle=.* hostname=.* data=.* bind=127\.0\.0\.1 trusted-proxy=no appview=no relay=no$' \
+grep -Eq '^serve: config accounts=1 hostname=.* data=.* bind=127\.0\.0\.1 trusted-proxy=no appview=no relay=no$' \
   "$WORK/serve1.out" \
   || fail '7b: startup logged no configuration summary'
 grep -Eq '^serve: event log recovery: (settled|promoted|discarded)$' \
   "$WORK/serve1.out" \
   || fail '7b: startup logged no event-log recovery outcome'
+grep -Eq '^serve: blob usage: [0-9]+ of 268435456 bytes$' "$WORK/serve1.out" \
+  || fail '7b: startup logged no blob usage against the server budget'
+echo "BLOBUSAGE: PASS $(grep -E '^serve: blob usage: ' "$WORK/serve1.out")"
 # Which session-token secret signs this run's tokens. A token verifies only
 # under the secret that signed it, so a change of source logs every session
 # out, and this line is the trace that change leaves.
@@ -853,7 +847,7 @@ client get-blob "$PORT2" "$DID" "$BLOB2_CID" "$BLOB2_MIME" "$BLOB2_TEXT" \
 
 # The blob is on disk beside the repository's blocks, not inside them: a blob
 # is not part of the signed block graph and must never reach `repoFromBlocks`.
-[ -d "$DATA/blobs" ] || fail 'case 14: no blobs directory beneath data/'
+[ -d "$DATA/accounts/$DID/blobs" ] || fail 'case 14: no blobs directory beneath data/'
 
 # 33a. the ONLINE half of the backup/restore rehearsal (#2613), taken while this
 #    server is still up: the repository serialized through the server's own
@@ -878,7 +872,7 @@ require_empty "$WORK/serve2.err" 'resumed server (post-run)'
 # The first fixture's MIME sidecar on disk, found by its declared type (the
 # two fixtures declare different ones) rather than by its CID-hex file name.
 blob1_sidecar() {
-  grep -l -F -x "$BLOB_MIME" "$1"/blobs/*/*.mime 2>/dev/null | head -1
+  grep -l -F -x "$BLOB_MIME" "$1/accounts/$DID"/blobs/*/*.mime 2>/dev/null | head -1
 }
 
 # start_resume_with <data> <working dir> <out> <err>: a resumed run (no
@@ -887,7 +881,7 @@ blob1_sidecar() {
 # so neither secret can be the original by default.
 start_resume_with() {
   (enter_root "$2" "$1" && exec "$WORK/pdsd" \
-    --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+    --hostname "$HOSTNAME" \
     --port 0) \
     >"$3" 2>"$4" &
   SERVER_PID=$!
@@ -937,7 +931,7 @@ residue_case() {
 DATA15="$WORK/data15/data"
 mkdir -p "$(dirname "$DATA15")"
 cp -R "$DATA" "$DATA15"
-touch "$DATA15/blobs/.DS_Store"
+touch "$DATA15/accounts/$DID/blobs/.DS_Store"
 residue_case case15 "$DATA15" served
 
 # 16. the REVERSE torn write: a blob's bytes were promoted and its sidecar was
@@ -982,7 +976,7 @@ residue_case case18 "$DATA18" skipped
 DATA15B="$WORK/data15b/data"
 mkdir -p "$(dirname "$DATA15B")"
 cp -R "$DATA" "$DATA15B"
-touch "$DATA15B/blocks/.DS_Store"
+touch "$DATA15B/accounts/$DID/blocks/.DS_Store"
 start_resume_at "$DATA15B" "$WORK/case15b.out" "$WORK/case15b.err"
 PORT15B=$(wait_for_port "$WORK/case15b.out") || {
   cat "$WORK/case15b.err" >&2
@@ -1015,7 +1009,7 @@ echo 'case 15b: started over stray blocks/ residue, repository and blob intact'
 BACKUP="$WORK/backup"
 mkdir -p "$BACKUP"
 cp -R "$DATA" "$BACKUP/data"
-cp "$RUN/secrets/key.hex" "$BACKUP/key.hex"
+cp "$RUN/secrets/accounts/$DID/key.hex" "$BACKUP/key.hex"
 cp "$RUN/secrets/token.hex" "$BACKUP/token.hex"
 
 # The restore is a THIRD location, not the backup read in place: restoring over
@@ -1023,11 +1017,11 @@ cp "$RUN/secrets/token.hex" "$BACKUP/token.hex"
 # the restored copy's own files this case grades.
 RESTORED="$WORK/restored/data"
 RESTORED_ROOT="$WORK/restored-root"
-RESTORED_KEY="$RESTORED_ROOT/secrets/key.hex"
+RESTORED_KEY="$RESTORED_ROOT/secrets/accounts/$DID/key.hex"
 RESTORED_TOKEN="$RESTORED_ROOT/secrets/token.hex"
 mkdir -p "$(dirname "$RESTORED")"
 cp -R "$BACKUP/data" "$RESTORED"
-mkdir -p "$RESTORED_ROOT/secrets"
+mkdir -p "$RESTORED_ROOT/secrets/accounts/$DID"
 cp "$BACKUP/key.hex" "$RESTORED_KEY"
 cp "$BACKUP/token.hex" "$RESTORED_TOKEN"
 # A restore has to reproduce the MODES as well as the bytes: `pds serve` refuses
@@ -1035,8 +1029,8 @@ cp "$BACKUP/token.hex" "$RESTORED_TOKEN"
 # does not start at all. `cp -R` is not `cp -a`; the procedure in the ops doc
 # preserves modes, and this re-asserts them rather than assuming the copy did.
 chmod 600 "$RESTORED_KEY" "$RESTORED_TOKEN"
-if [ -f "$RESTORED/credential" ]; then
-  chmod 600 "$RESTORED/credential"
+if [ -f "$RESTORED/accounts/$DID/credential" ]; then
+  chmod 600 "$RESTORED/accounts/$DID/credential"
 fi
 if [ -f "$RESTORED/session-secret" ]; then
   chmod 600 "$RESTORED/session-secret"
@@ -1044,7 +1038,7 @@ fi
 
 # The original directory must come out of this untouched — the restored server
 # is a second server over its own files, not a second handle on these.
-ORIGINAL_HEAD=$(cksum "$DATA/head")
+ORIGINAL_HEAD=$(cksum "$DATA/accounts/$DID/head")
 
 start_resume_with "$RESTORED" "$RESTORED_ROOT" \
   "$WORK/serve33.out" "$WORK/serve33.err"
@@ -1087,7 +1081,7 @@ wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve33.err" 'case 33 restored server (post-run)'
 
-[ "$(cksum "$DATA/head")" = "$ORIGINAL_HEAD" ] \
+[ "$(cksum "$DATA/accounts/$DID/head")" = "$ORIGINAL_HEAD" ] \
   || fail 'case 33: the restored server wrote into the ORIGINAL data directory'
 echo "case 33: restored from backup, getRepo export byte-identical ($RESTORED_REPO), both blobs intact, restored copy writable"
 
@@ -1135,10 +1129,10 @@ SERVER_PID=""
 #    not be able to widen either of them.
 [ -f "$DATA10/session-secret" ] \
   || fail 'case 13: first run did not generate a session secret'
-[ -f "$DATA10/credential" ] \
+[ -f "$DATA10/accounts/$DID/credential" ] \
   || fail 'case 13: first run did not store an account credential'
 require_owner_only "$DATA10/session-secret" 'case 13: generated session secret'
-require_owner_only "$DATA10/credential" 'case 13: stored credential'
+require_owner_only "$DATA10/accounts/$DID/credential" 'case 13: stored credential'
 grep -Fqx 'serve: session-token secret: data/session-secret (generated by this run)' \
   "$WORK/serve10a.out" \
   || fail 'case 13: startup did not name the generated data/session-secret'
@@ -1158,8 +1152,8 @@ fi
 [ "$GENERATED_SECRET" != "$TOKEN_SECRET_HEX" ] \
   || fail 'case 13: the generated session secret is a hardcoded constant'
 
-[ -f "$DATA10/head" ] || fail 'case 10: genesis did not persist a head file'
-HEAD_BEFORE=$(cksum "$DATA10/head")
+[ -f "$DATA10/accounts/$DID/head" ] || fail 'case 10: genesis did not persist a head file'
+HEAD_BEFORE=$(cksum "$DATA10/accounts/$DID/head")
 
 # A pre-fix binary does not error out here at all: it silently treats the
 # unreadable-under-this-key head as "no repo yet" and starts a second,
@@ -1189,7 +1183,7 @@ wait "$SERVER_PID" 2>/dev/null || RC10B=$?
 SERVER_PID=""
 [ "$RC10B" -ne 0 ] || fail 'case 10: second --init with a different key exited 0'
 
-HEAD_AFTER=$(cksum "$DATA10/head")
+HEAD_AFTER=$(cksum "$DATA10/accounts/$DID/head")
 [ "$HEAD_BEFORE" = "$HEAD_AFTER" ] \
   || fail 'case 10: second --init with a different key modified the existing head file'
 
@@ -1226,7 +1220,7 @@ run_until_exit() {
   SERVER_PID=""
 }
 
-# 25. a secrets/key.hex any other account on the box can read is refused
+# 25. a signing key any other account on the box can read is refused
 #    BEFORE the listener binds. The exit status alone would also be produced
 #    by a malformed DID or an unreadable file, so this asserts the refusal's
 #    own identity — its message — and that the readiness line never appeared.
@@ -1239,7 +1233,7 @@ run_until_exit "$WORK/root25" "$DATA25" "$WORK/serve25.out" "$WORK/serve25.err" 
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25: a 0644 signing key was accepted'
-grep -F "signing key secrets/key.hex is mode 0644, readable by accounts other than its owner" \
+grep -F "signing key secrets/accounts/$DID/key.hex is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25.err" >/dev/null \
   || fail 'case 25: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25.out" >/dev/null 2>&1; then
@@ -1249,7 +1243,7 @@ if grep -F "$SECRET_HEX" "$WORK/serve25.err" >/dev/null 2>&1; then
   fail 'case 25: the refusal printed the signing key itself'
 fi
 
-# 25a. a secrets/password any other account on the box can read is refused
+# 25a. a password file any other account on the box can read is refused
 #    BEFORE the listener binds, the same way case 25's signing key is.
 DATA25A="$WORK/data25a/data"
 mkdir -p "$DATA25A"
@@ -1260,17 +1254,17 @@ run_until_exit "$WORK/root25a" "$DATA25A" "$WORK/serve25a.out" "$WORK/serve25a.e
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25a: a 0644 password file was accepted'
-grep -F "password file secrets/password is mode 0644, readable by accounts other than its owner" \
+grep -F "password file secrets/accounts/$DID/password is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25a.err" >/dev/null \
   || fail 'case 25a: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25a.out" >/dev/null 2>&1; then
   fail 'case 25a: the listener bound before the password file was graded'
 fi
-[ ! -e "$DATA25A/credential" ] \
+[ ! -e "$DATA25A/accounts/$DID/credential" ] \
   || fail 'case 25a: a refused password file still produced a credential'
 
-# 25b. a data/credential any other account on the box can read is refused
-#    BEFORE the listener binds, on a RESUME (no secrets/password): first
+# 25b. an account credential any other account on the box can read is
+#    refused BEFORE the listener binds, on a RESUME (no password file): first
 #    bootstrap a real credential, then widen its mode and start again.
 DATA25B="$WORK/data25b/data"
 mkdir -p "$DATA25B"
@@ -1286,39 +1280,39 @@ wait_for_port "$WORK/serve25b_bootstrap.out" >/dev/null \
 kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
-chmod 644 "$DATA25B/credential"
+chmod 644 "$DATA25B/accounts/$DID/credential"
 run_until_exit "$WORK/root25b" "$DATA25B" "$WORK/serve25b.out" "$WORK/serve25b.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
 [ "$RC" -ne 0 ] || fail 'case 25b: a 0644 credential file was accepted'
-grep -F "credential data/credential is mode 0644, readable by accounts other than its owner" \
+grep -F "credential data/accounts/$DID/credential is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25b.err" >/dev/null \
   || fail 'case 25b: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25b.out" >/dev/null 2>&1; then
   fail 'case 25b: the listener bound before the credential file was graded'
 fi
 
-# 25d. a secrets/password left beside an existing data/credential is refused
+# 25d. a password file left beside an existing credential is refused
 #    BEFORE the listener binds, and the credential is left as it was. This is
 #    the state a box deployed before the password had to be deleted is in, so
 #    the refusal must say what to do. Case 25b's credential, back at 0600, so
 #    the leftover password is the only thing wrong.
-chmod 600 "$DATA25B/credential"
-CREDENTIAL_BEFORE=$(cksum < "$DATA25B/credential")
+chmod 600 "$DATA25B/accounts/$DID/credential"
+CREDENTIAL_BEFORE=$(cksum < "$DATA25B/accounts/$DID/credential")
 run_until_exit "$WORK/root25b-boot" "$DATA25B" "$WORK/serve25d.out" "$WORK/serve25d.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
-[ "$RC" -ne 0 ] || fail 'case 25d: secrets/password beside a credential was accepted'
-grep -F "data/credential already exists and secrets/password is still present" \
+[ "$RC" -ne 0 ] || fail 'case 25d: a password file beside a credential was accepted'
+grep -F "data/accounts/$DID/credential already exists and secrets/accounts/$DID/password is still present" \
   "$WORK/serve25d.err" >/dev/null \
   || fail 'case 25d: the refusal did not name the leftover password file'
-grep -F "delete secrets/password" "$WORK/serve25d.err" >/dev/null \
+grep -F "delete secrets/accounts/$DID/password" "$WORK/serve25d.err" >/dev/null \
   || fail 'case 25d: the refusal did not name the remedy'
 if grep -F 'serve: listening on' "$WORK/serve25d.out" >/dev/null 2>&1; then
-  fail 'case 25d: the listener bound with secrets/password beside a credential'
+  fail 'case 25d: the listener bound with a password file beside a credential'
 fi
-[ "$(cksum < "$DATA25B/credential")" = "$CREDENTIAL_BEFORE" ] \
-  || fail 'case 25d: the refused run changed data/credential'
+[ "$(cksum < "$DATA25B/accounts/$DID/credential")" = "$CREDENTIAL_BEFORE" ] \
+  || fail 'case 25d: the refused run changed the credential'
 
 # 25c. a --did did:web that names this server's own --hostname in different
 #    case is refused BEFORE the listener binds (#3091): `wellKnownDidJson`'s
@@ -1328,13 +1322,13 @@ fi
 DATA25C="$WORK/data25c/data"
 mkdir -p "$DATA25C"
 run_until_exit "$BOOT" "$DATA25C" "$WORK/serve25c.out" "$WORK/serve25c.err" \
-  --did "did:web:PDS.Test" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --did "did:web:$HOSTNAME" --handle "$HANDLE" --hostname "PDS.Test" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25c: a case-mismatched did:web was accepted'
-grep -F -e "did:web:PDS.Test and --hostname $HOSTNAME name the same did:web host in different case" \
+grep -F -e "did:web:$HOSTNAME and --hostname PDS.Test name the same did:web host in different case" \
   "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the mismatch'
-grep -F -e "e.g. --did did:web:$HOSTNAME" "$WORK/serve25c.err" >/dev/null \
+grep -F -e "e.g. --did did:web:PDS.Test" "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the remedy'
 if grep -F 'serve: listening on' "$WORK/serve25c.out" >/dev/null 2>&1; then
   fail 'case 25c: the listener bound before the did:web hostname case was graded'
@@ -1356,7 +1350,7 @@ run_until_exit "$WORK/root26" "$DATA26" "$WORK/serve26.out" "$WORK/serve26.err" 
 [ "$RC" -ne 0 ] || fail 'case 26: an empty password file was accepted'
 [ ! -e "$DATA26/session-secret" ] \
   || fail 'case 26: a failed configuration left a generated session secret behind'
-[ ! -e "$DATA26/credential" ] \
+[ ! -e "$DATA26/accounts/$DID/credential" ] \
   || fail 'case 26: a failed configuration left a credential behind'
 
 # 27. a secrets/token.hex with no entropy in it is refused before the bind.
@@ -1401,9 +1395,201 @@ for OLDFLAG in --key --token-secret --password-file --data; do
   if grep -F 'serve: listening on' "$WORK/serve27b.out" >/dev/null 2>&1; then
     fail "case 27b: the listener bound despite $OLDFLAG"
   fi
-  [ ! -e "$DATA27B/head" ] \
+  [ ! -e "$DATA27B/accounts/$DID/head" ] \
     || fail "case 27b: a run refused for $OLDFLAG still created a repository"
 done
+
+# ── the layout: what a start refuses, writing nothing ───────────────────────
+
+# tree_digest <dir>: every path under <dir>, its mode, and each file's
+# checksum, sorted: equal before and after a run exactly when the run left
+# every byte under <dir> as it found it.
+tree_digest() {
+  (cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r entry; do
+    if [ -f "$entry" ]; then
+      printf '%s %s %s\n' "$entry" "$(file_mode "$entry")" "$(cksum < "$entry")"
+    else
+      printf '%s %s\n' "$entry" "$(file_mode "$entry")"
+    fi
+  done)
+}
+
+# refused_unchanged <label> <secrets dir> <data dir> <needle> <flags...>: a
+# start over <data dir> must exit nonzero without binding, name <needle> on
+# stderr, and leave the directory byte-identical (no lock generation either).
+refused_unchanged() {
+  label=$1
+  rsecrets=$2
+  rdata=$3
+  needle=$4
+  shift 4
+  before=$(tree_digest "$rdata")
+  run_until_exit "$rsecrets" "$rdata" "$WORK/$label.out" "$WORK/$label.err" "$@"
+  [ "$RC" -ne 0 ] || fail "$label: the start was accepted"
+  grep -F -e "$needle" "$WORK/$label.err" >/dev/null \
+    || fail "$label: the refusal does not say $needle: $(cat "$WORK/$label.err")"
+  if grep -F 'serve: listening on' "$WORK/$label.out" >/dev/null 2>&1; then
+    fail "$label: the listener bound"
+  fi
+  [ "$(tree_digest "$rdata")" = "$before" ] \
+    || fail "$label: the refused start changed $rdata"
+}
+
+# (D-a, D-b, D-f and D-l below are decisions listed in
+# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md.)
+# 10b. --did and --handle without --init are refused over the layout-2
+#    directory case 10 created (D-a): the server hosts what data/accounts/
+#    lists, and the refusal names where accounts live and the upgrade.
+refused_unchanged case10b "$WORK/root10a" "$DATA10" \
+  'are taken only with --init' \
+  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+grep -F 'data/accounts/<did>/' "$WORK/case10b.err" >/dev/null \
+  || fail 'case 10b: the refusal does not name the account directory'
+grep -F 'Upgrading to account directories' "$WORK/case10b.err" >/dev/null \
+  || fail 'case 10b: the refusal does not name the upgrade'
+
+# 10b'. `--init` over a fresh directory, naming a did:web DID whose document no
+#    request can reach, is refused as `account add` refuses it, and the
+#    directory is left as it was found.
+DATA10G="$WORK/data10g/data"
+mkdir -p "$DATA10G"
+for UNSERVED in 'did:web:Carol.test' 'did:web:carol.test.' 'did:web:carol.test:u:dan' 'did:web:localhost%3A8443'; do
+  refused_unchanged case10g "$WORK/root10a" "$DATA10G" \
+    "--init: $UNSERVED is a did:web identity this server can never serve" \
+    --init --did "$UNSERVED" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+  [ -z "$(ls -A "$DATA10G")" ] || fail "case 10g: --init over $UNSERVED wrote into the fresh directory"
+done
+
+# 10c. --init over a directory that already hosts an account is refused before
+#    the lock, naming the account it hosts.
+refused_unchanged case10c "$WORK/root10a" "$DATA10" 'already hosts 1 account' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10d. a layout-1 directory (its account's entries at the top, no `layout`) is
+#    refused with and without --init, naming the upgrade (D-l).
+DATA10D="$WORK/data10d/data"
+mkdir -p "$DATA10D/.lock" "$DATA10D/blocks" "$DATA10D/events/entries"
+cp -p "$DATA10/accounts/$DID/head" "$DATA10/accounts/$DID/credential" "$DATA10D/"
+refused_unchanged case10d "$RUN" "$DATA10D" 'Upgrading to account directories' \
+  --hostname "$HOSTNAME" --port 0
+refused_unchanged case10d-init "$BOOT" "$DATA10D" 'is not fresh' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10e. an upgrade that did not finish (an empty data/accounts/ beside the log,
+#    no `layout`) is not fresh either, and is refused the same way (D-l).
+DATA10E="$WORK/data10e/data"
+mkdir -p "$DATA10E/accounts" "$DATA10E/events/entries"
+refused_unchanged case10e "$BOOT" "$DATA10E" 'is not fresh' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10f. layout 2 hosting nobody is refused without --init, naming it (D-f); a
+#    fresh directory likewise.
+DATA10F="$WORK/data10f/data"
+mkdir -p "$DATA10F"
+printf '2\n' > "$DATA10F/layout"
+refused_unchanged case10f "$RUN" "$DATA10F" 'hosts no account; create one with --init' \
+  --hostname "$HOSTNAME" --port 0
+DATA10G="$WORK/data10g/data"
+mkdir -p "$DATA10G"
+refused_unchanged case10g "$RUN" "$DATA10G" 'hosts no account yet' \
+  --hostname "$HOSTNAME" --port 0
+
+# ── two hosted accounts: a refusal for one writes nothing for the other ─────
+
+# serve_once <root> <label> <flags...>: start pdsd in <root> (which holds its
+# own secrets/ and data/), wait until it binds, and stop it.
+serve_once() {
+  sroot=$1
+  slabel=$2
+  shift 2
+  (cd "$sroot" && exec "$WORK/pdsd" "$@") \
+    >"$WORK/$slabel.out" 2>"$WORK/$slabel.err" &
+  SERVER_PID=$!
+  wait_for_port "$WORK/$slabel.out" >/dev/null || {
+    cat "$WORK/$slabel.err" >&2
+    fail "$slabel: the start did not bind"
+  }
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+# Every path under <dir> but the lock, for a refusal that is planned under
+# the lock: what it must leave unchanged is everything the start would write.
+tree_digest_but_lock() {
+  (cd "$1" && find . -path ./.lock -prune -o -print | LC_ALL=C sort \
+    | while IFS= read -r entry; do
+      if [ -f "$entry" ]; then
+        printf '%s %s %s\n' "$entry" "$(file_mode "$entry")" "$(cksum < "$entry")"
+      else
+        printf '%s %s\n' "$entry" "$(file_mode "$entry")"
+      fi
+    done)
+}
+
+# The second account, added by `pdsd account add` to the directory `--init`
+# made for $DID, the way an operator adds one: the key in place beforehand,
+# the password removed by the verb. It is left `unplanned`, so a start owes
+# its genesis events.
+DID2='did:plc:servee2egatefixture00002'
+HANDLE2='bob.test'
+mkdir -p "$WORK/two1/data" \
+  "$WORK/two1/secrets/accounts/$DID" "$WORK/two1/secrets/accounts/$DID2"
+cp -p "$WORK/key.hex" "$WORK/password" "$WORK/two1/secrets/accounts/$DID/"
+cp -p "$WORK/key10b.hex" "$WORK/two1/secrets/accounts/$DID2/key.hex"
+cp -p "$WORK/password" "$WORK/two1/secrets/accounts/$DID2/password"
+cp -p "$WORK/token.hex" "$WORK/two1/secrets/token.hex"
+serve_once "$WORK/two1" two1 \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+rm "$WORK/two1/secrets/accounts/$DID/password"
+(cd "$WORK/two1" && exec "$WORK/pdsd" account add --did "$DID2" \
+  --handle "$HANDLE2" --hostname "$HOSTNAME") \
+  >"$WORK/two1-add.out" 2>"$WORK/two1-add.err" \
+  || {
+    cat "$WORK/two1-add.err" >&2
+    fail 'case 10h fixture: account add of the second account was refused'
+  }
+[ "$(cat "$WORK/two1/data/accounts/$DID2/genesis")" = unplanned ] \
+  || fail 'case 10h fixture: the added account is not awaiting its genesis events'
+
+# 10h. two accounts whose handles are equal ignoring case are refused before
+#    the lock, in either spelling, and the second account's genesis quartet is
+#    not published under the handle the first one owns.
+for SPELLING in "$HANDLE" "$(printf '%s' "$HANDLE" | tr '[:lower:]' '[:upper:]')"; do
+  rm -rf "$WORK/two10h"
+  cp -Rp "$WORK/two1" "$WORK/two10h"
+  printf '%s\n' "$SPELLING" > "$WORK/two10h/data/accounts/$DID2/handle"
+  refused_unchanged case10h "$WORK/two10h" "$WORK/two10h/data" \
+    "answer to the handle $HANDLE" --hostname "$HOSTNAME" --port 0
+done
+
+# 10i. every refusal a start can read off the disk comes before its first
+#    write for any account. $DID has a pending password replacement (its
+#    credential removed, a new password file) and $DID2's sessions file is
+#    world-readable: the start refuses $DID2 and leaves $DID's credential
+#    unwritten, so once $DID2 is fixed the next start is not refused for a
+#    state the refused one left.
+cp -Rp "$WORK/two1" "$WORK/two10i"
+serve_once "$WORK/two10i" two10i-compose --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+rm "$WORK/two10i/data/accounts/$DID/credential"
+cp -p "$WORK/password" "$WORK/two10i/secrets/accounts/$DID/password"
+printf '' > "$WORK/two10i/data/accounts/$DID2/sessions"
+chmod 644 "$WORK/two10i/data/accounts/$DID2/sessions"
+BEFORE10I=$(tree_digest_but_lock "$WORK/two10i/data")
+run_until_exit "$WORK/two10i" "$WORK/two10i/data" "$WORK/case10i.out" \
+  "$WORK/case10i.err" --hostname "$HOSTNAME" --port 0 --force-lock
+[ "$RC" -ne 0 ] || fail 'case 10i: a world-readable sessions file was accepted'
+grep -F "sessions file data/accounts/$DID2/sessions is mode 0644" \
+  "$WORK/case10i.err" >/dev/null \
+  || fail "case 10i: the refusal does not name the sessions file: $(cat "$WORK/case10i.err")"
+[ "$(tree_digest_but_lock "$WORK/two10i/data")" = "$BEFORE10I" ] \
+  || fail "case 10i: the start refused for $DID2 wrote under data/"
+chmod 600 "$WORK/two10i/data/accounts/$DID2/sessions"
+serve_once "$WORK/two10i" case10i-fixed --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+require_owner_only "$WORK/two10i/data/accounts/$DID/credential" \
+  'case 10i: the credential the fixed start derived'
 
 # 28. `pds keygen` writes the secrets `serve` will not generate, at a mode
 #    `serve` will read back. A key written any wider would be refused by case
@@ -1411,7 +1597,7 @@ done
 #    It runs in a working directory with no `secrets/` yet, which it creates.
 KEYGEN_DIR="$WORK/keygen"
 mkdir -p "$KEYGEN_DIR"
-(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --token-secret) \
+(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE" --token-secret) \
   > "$WORK/keygen.out" 2> "$WORK/keygen.err" \
   || {
     cat "$WORK/keygen.err" >&2
@@ -1419,7 +1605,7 @@ mkdir -p "$KEYGEN_DIR"
   }
 require_empty "$WORK/keygen.err" 'case 28 keygen'
 [ -d "$KEYGEN_DIR/secrets" ] || fail 'case 28: keygen did not create secrets/'
-require_owner_only "$KEYGEN_DIR/secrets/key.hex" 'case 28: generated signing key'
+require_owner_only "$KEYGEN_DIR/secrets/accounts/$DID/key.hex" 'case 28: generated signing key'
 require_owner_only "$KEYGEN_DIR/secrets/token.hex" 'case 28: generated session-token secret'
 grep -E -q '^keygen: did:key did:key:zQ3s[1-9A-HJ-NP-Za-km-z]+$' "$WORK/keygen.out" \
   || fail 'case 28: keygen did not report a secp256k1 did:key'
@@ -1427,7 +1613,7 @@ grep -E -q '^keygen: public key 0[23][0-9a-f]{64}$' "$WORK/keygen.out" \
   || fail 'case 28: keygen did not report a compressed public key'
 # The scalar reaches its file and nothing else: what keygen printed must not
 # contain the bytes it wrote.
-KEYGEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/key.hex")
+KEYGEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/accounts/$DID/key.hex")
 KEYGEN_TOKEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/token.hex")
 if grep -F "$KEYGEN_SECRET" "$WORK/keygen.out" "$WORK/keygen.err" >/dev/null 2>&1 \
   || grep -F "$KEYGEN_TOKEN_SECRET" "$WORK/keygen.out" "$WORK/keygen.err" >/dev/null 2>&1
@@ -1435,16 +1621,16 @@ then
   fail 'case 28: keygen printed a secret it generated'
 fi
 # A second run over the same path must refuse rather than destroy the key.
-(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key) \
+(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE") \
   > "$WORK/keygen2.out" 2> "$WORK/keygen2.err" \
   && fail 'case 28: keygen overwrote an existing signing key'
 # Exactly one `keygen:` prefix: the wrapper in `pds/serve.mdk` adds it, so a
 # message that also carries its own reads `keygen: keygen refuses ...`.
-grep -F "keygen: refusing secrets/key.hex" "$WORK/keygen2.err" >/dev/null \
+grep -F "keygen: refusing secrets/accounts/$DID/key.hex" "$WORK/keygen2.err" >/dev/null \
   || fail 'case 28: the overwrite refusal did not name the path'
 grep -E -q '^keygen: keygen' "$WORK/keygen2.err" \
   && fail 'case 28: the refusal carries a doubled keygen: prefix'
-[ "$(tr -d '\n' < "$KEYGEN_DIR/secrets/key.hex")" = "$KEYGEN_SECRET" ] \
+[ "$(tr -d '\n' < "$KEYGEN_DIR/secrets/accounts/$DID/key.hex")" = "$KEYGEN_SECRET" ] \
   || fail 'case 28: the refused second keygen changed the key on disk'
 # A run that names one new destination and one that already exists must write
 # NEITHER. Refusing after the first write would leave a valid 0600 signing key
@@ -1452,10 +1638,10 @@ grep -E -q '^keygen: keygen' "$WORK/keygen2.err" \
 # half-finished state from a run that wrote nothing.
 KEYGEN3_DIR="$WORK/keygen3"
 secrets_root "$KEYGEN3_DIR" - "$KEYGEN_DIR/secrets/token.hex" -
-(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key --token-secret) \
+(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE" --token-secret) \
   > "$WORK/keygen3.out" 2> "$WORK/keygen3.err" \
   && fail 'case 28: keygen accepted an existing secrets/token.hex destination'
-[ ! -e "$KEYGEN3_DIR/secrets/key.hex" ] \
+[ ! -e "$KEYGEN3_DIR/secrets/accounts/$DID/key.hex" ] \
   || fail 'case 28: keygen left a signing key behind after refusing the run'
 # Neither switch is an error rather than a run that generates nothing.
 (cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen) \
@@ -1473,14 +1659,25 @@ grep -F "keygen: name at least one secret to generate" "$WORK/keygen5.err" \
 grep -F "keygen: unexpected argument $KEYGEN3_DIR/key.hex" "$WORK/keygen6.err" \
   >/dev/null \
   || fail 'case 28: keygen given a path after --key did not name the stray argument'
-[ ! -e "$KEYGEN3_DIR/key.hex" ] && [ ! -e "$KEYGEN3_DIR/secrets/key.hex" ] \
+[ ! -e "$KEYGEN3_DIR/key.hex" ] && [ ! -e "$KEYGEN3_DIR/secrets/accounts/$DID/key.hex" ] \
   || fail 'case 28: keygen given a path after --key still wrote a key'
+# 28a. a key is an account's key: `--key` without the account it is for is
+#    refused, and writes nothing (D-b).
+(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key) \
+  > "$WORK/keygen7.out" 2> "$WORK/keygen7.err" \
+  && fail 'case 28a: keygen --key without --did and --handle exited 0'
+grep -F "keygen: --key needs --did and --handle" "$WORK/keygen7.err" >/dev/null \
+  || fail 'case 28a: keygen --key without an account did not say what to name'
+[ -z "$(ls -A "$KEYGEN3_DIR/secrets/accounts/$DID")" ] \
+  || fail 'case 28a: keygen --key without an account still wrote a key'
 # 28b. and what keygen wrote is what serve accepts: a whole genesis server
 #    stands up on the generated key and the generated token secret, which is
 #    the only proof that keygen and serve agree on the file format and mode.
+#    The password `--init` derives the account's credential from is the one
+#    secret keygen does not write.
 DATA28="$WORK/data28/data"
 mkdir -p "$DATA28"
-seed_credential "$DATA28"
+cp -p "$WORK/password" "$KEYGEN_DIR/secrets/accounts/$DID/password"
 (enter_root "$KEYGEN_DIR" "$DATA28" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
@@ -1516,16 +1713,16 @@ wait_for_port "$WORK/serve29a.out" >/dev/null \
 kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
-SHIPPED_ITERATIONS=$(head -1 "$DATA29/credential")
+SHIPPED_ITERATIONS=$(head -1 "$DATA29/accounts/$DID/credential")
 OLD_ITERATIONS=$((SHIPPED_ITERATIONS / 2))
 [ "$OLD_ITERATIONS" -ge 1 ] || fail 'case 29: the shipped iteration count is too low to halve'
 client credential-at "$OLD_ITERATIONS" "$PASSWORD" > "$WORK/credential29.old" \
   || fail 'case 29: the client could not derive an old-count credential'
 [ "$(head -1 "$WORK/credential29.old")" = "$OLD_ITERATIONS" ] \
   || fail 'case 29: the derived credential does not name the old count'
-cp "$WORK/credential29.old" "$DATA29/credential"
-chmod 600 "$DATA29/credential"
-(enter_root "$RUN" "$DATA29" && exec "$WORK/pdsd" --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+cp "$WORK/credential29.old" "$DATA29/accounts/$DID/credential"
+chmod 600 "$DATA29/accounts/$DID/credential"
+(enter_root "$RUN" "$DATA29" && exec "$WORK/pdsd" --hostname "$HOSTNAME" \
   --port 0) \
   > "$WORK/serve29b.out" 2> "$WORK/serve29b.err" &
 SERVER_PID=$!
@@ -1533,13 +1730,13 @@ PORT29B=$(wait_for_port "$WORK/serve29b.out") \
   || fail 'case 29: the resumed server did not report readiness'
 client login-refused "$PORT29B" "$HANDLE" 'not the account password' \
   || fail 'case 29: a wrong password was not refused'
-cmp "$WORK/credential29.old" "$DATA29/credential" \
+cmp "$WORK/credential29.old" "$DATA29/accounts/$DID/credential" \
   || fail 'case 29: a FAILED login rewrote the stored credential'
 client login "$PORT29B" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 29: the login that should migrate the credential failed'
-[ "$(head -1 "$DATA29/credential")" = "$SHIPPED_ITERATIONS" ] \
+[ "$(head -1 "$DATA29/accounts/$DID/credential")" = "$SHIPPED_ITERATIONS" ] \
   || fail 'case 29: one successful login did not re-derive at the shipped count'
-require_owner_only "$DATA29/credential" 'case 29: the re-derived credential'
+require_owner_only "$DATA29/accounts/$DID/credential" 'case 29: the re-derived credential'
 client login "$PORT29B" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 29: the migrated credential does not verify the same password'
 kill "$SERVER_PID" 2>/dev/null
@@ -1551,7 +1748,7 @@ require_empty "$WORK/serve29b.err" 'case 29 resumed server'
 # 30. the server listens on loopback and nowhere else, and no flag chooses the
 #    address: an old invocation that still passes `--bind` is refused by the
 #    argument parser before anything is read or written, rather than having
-#    the address it named silently ignored. A secrets/password is present so
+#    the address it named silently ignored. A password file is present so
 #    that the missing-credential refusal cannot be the one that fires.
 DATA30="$WORK/data30/data"
 mkdir -p "$DATA30"
@@ -1566,7 +1763,7 @@ if grep -F 'serve: listening on' "$WORK/serve30.out" >/dev/null 2>&1; then
 fi
 [ ! -e "$DATA30/session-secret" ] \
   || fail 'case 30: a run refused for --bind left a generated session secret behind'
-[ ! -e "$DATA30/head" ] \
+[ ! -e "$DATA30/accounts/$DID/head" ] \
   || fail 'case 30: a run refused for --bind still created a repository'
 
 # ── a dedicated data dir: the event stream (#2891, #1697) ───────────────
@@ -1579,8 +1776,7 @@ fi
 
 DATASUB="$WORK/data-subscribe/data"
 mkdir -p "$DATASUB"
-seed_credential "$DATASUB"
-(enter_root "$RUN" "$DATASUB" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATASUB" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servesub.out" 2>"$WORK/servesub.err" &
@@ -1754,8 +1950,7 @@ require_empty "$WORK/servesub.err" 'subscription server (post-run)'
 
 DATARL="$WORK/data-ratelimit/data"
 mkdir -p "$DATARL"
-seed_credential "$DATARL"
-(enter_root "$RUN" "$DATARL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATARL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy) \
   >"$WORK/serverl.out" 2>"$WORK/serverl.err" &
@@ -1935,8 +2130,7 @@ require_empty "$WORK/serverl.err" 'rate-limit server (post-run)'
 # rather than wedging on the oversized value.
 DATAXFF="$WORK/data-xff/data"
 mkdir -p "$DATAXFF"
-seed_credential "$DATAXFF"
-(enter_root "$RUN" "$DATAXFF" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAXFF" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy) \
   >"$WORK/servexff.out" 2>"$WORK/servexff.err" &
@@ -2071,12 +2265,11 @@ grep -F "$APPVIEW_DID is configured as an audience twice" "$WORK/serve58c.err" \
 
 DATAPX="$WORK/data-proxy/data"
 mkdir -p "$DATAPX"
-seed_credential "$DATAPX"
 # `--trusted-proxy` is on for case 47 alone, which needs two distinct client
 # identities to show the proxied-read ceiling refuses one without refusing the
 # other. Cases 44-46 send no `X-Forwarded-For` and so share the one `direct`
 # bucket, exactly as they would on a server without the flag.
-(enter_root "$RUN" "$DATAPX" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAPX" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy \
   --appview-did "$APPVIEW_DID" --egress-port "$STUBPORT" \
@@ -2514,8 +2707,7 @@ STALLPORT=$(wait_for_stub_port "$WORK/stall.out" "$STUB_STALL_PID") || {
 
 DATAHOL="$WORK/data-proxy-stall/data"
 mkdir -p "$DATAHOL"
-seed_credential "$DATAHOL"
-(enter_root "$RUN" "$DATAHOL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAHOL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$STALLPORT") \
@@ -2582,8 +2774,7 @@ LINGERPORT=$(wait_for_stub_port "$WORK/linger.out" "$STUB_LINGER_PID") || {
 
 DATALNG="$WORK/data-proxy-linger/data"
 mkdir -p "$DATALNG"
-seed_credential "$DATALNG"
-(enter_root "$RUN" "$DATALNG" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATALNG" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$LINGERPORT") \
@@ -2654,8 +2845,7 @@ grep -F -q 'appview-stub: accept queue full' "$WORK/deaf.out" || {
 
 DATADEAF="$WORK/data-proxy-deaf/data"
 mkdir -p "$DATADEAF"
-seed_credential "$DATADEAF"
-(enter_root "$RUN" "$DATADEAF" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATADEAF" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$DEAFPORT") \
@@ -2811,8 +3001,7 @@ BULKPORT=$(wait_for_stub_port "$WORK/bulk.out" "$STUB_BULK_PID") || {
 
 DATABULK="$WORK/data-proxy-bulk/data"
 mkdir -p "$DATABULK"
-seed_credential "$DATABULK"
-(enter_root "$RUN" "$DATABULK" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATABULK" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$BULKPORT") \
@@ -2914,8 +3103,7 @@ QUEUEPORT=$(wait_for_stub_port "$WORK/queue.out" "$STUB_QUEUE_PID") || {
 
 DATAQUEUE="$WORK/data-proxy-queue/data"
 mkdir -p "$DATAQUEUE"
-seed_credential "$DATAQUEUE"
-(enter_root "$RUN" "$DATAQUEUE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAQUEUE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$QUEUEPORT") \
@@ -2971,8 +3159,7 @@ CRAWLPORT=$(wait_for_crawl_stub_port "$WORK/crawl.out" "$CRAWL_STUB_PID") || {
 
 DATACRAWL="$WORK/data-crawl/data"
 mkdir -p "$DATACRAWL"
-seed_credential "$DATACRAWL"
-(enter_root "$RUN" "$DATACRAWL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATACRAWL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --relay-port "$CRAWLPORT") \
   >"$WORK/servecrawl.out" 2>"$WORK/servecrawl.err" &
@@ -3030,8 +3217,7 @@ wait "$DEAD_STUB_PID" 2>/dev/null || true
 
 DATANOCRAWL="$WORK/data-crawl-unreachable/data"
 mkdir -p "$DATANOCRAWL"
-seed_credential "$DATANOCRAWL"
-(enter_root "$RUN" "$DATANOCRAWL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATANOCRAWL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --relay-port "$DEADPORT") \
   >"$WORK/servenocrawl.out" 2>"$WORK/servenocrawl.err" &
@@ -3076,8 +3262,7 @@ fi
 #    interval so this case does not wait the 60s default.
 DATASTATS="$WORK/data-stats/data"
 mkdir -p "$DATASTATS"
-seed_credential "$DATASTATS"
-(enter_root "$RUN" "$DATASTATS" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATASTATS" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --stats-interval-ms 200) \
   >"$WORK/servestats.out" 2>"$WORK/servestats.err" &
@@ -3109,13 +3294,13 @@ STATS_BLOB2_CID=$(
 [ -n "$STATS_BLOB2_CID" ] \
   || fail 'case 60: second uploadBlob on the stats-line server returned an empty CID'
 
-# Waits for a line with a NONZERO blobs field specifically, not merely a
-# well-shaped one: the very first tick fires before the two uploads above
+# Waits for an account line with a NONZERO blobs field specifically, not merely
+# a well-shaped one: the very first tick fires before the two uploads above
 # necessarily land, so a shape-only wait can break on that earlier line and
 # read it back as "no stats line yet" instead of "blobs not caught up yet".
 i=0
 while [ "$i" -lt 100 ]; do
-  if grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
+  if grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
     "$WORK/servestats.out"
   then
     break
@@ -3123,20 +3308,32 @@ while [ "$i" -lt 100 ]; do
   i=$((i + 1))
   sleep 0.1
 done
-STATS_LINE=$(grep -E '^serve: stats ' "$WORK/servestats.out" | tail -1)
+STATS_LINE=$(grep -E '^serve: stats active=' "$WORK/servestats.out" | tail -1)
 [ -n "$STATS_LINE" ] || {
   cat "$WORK/servestats.out" >&2
   fail 'case 60: no stats line was emitted within 10s'
 }
 printf '%s\n' "$STATS_LINE" \
-  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=1$' \
   || fail "case 60: stats line missing an expected field: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Fq ' rev=- ' \
-  && fail "case 60: a configured account repo's stats line carries no revision: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blocks=0 ' \
-  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blobs=0$' \
-  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $STATS_LINE"
+# One account line per hosted account, naming its DID; the server line carries
+# no per-repository field.
+ACCOUNT_LINE=$(grep -E '^serve: stats account ' "$WORK/servestats.out" | tail -1)
+[ -n "$ACCOUNT_LINE" ] || {
+  cat "$WORK/servestats.out" >&2
+  fail 'case 60: no per-account stats line was emitted within 10s'
+}
+printf '%s\n' "$ACCOUNT_LINE" \
+  | grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  || fail "case 60: account stats line missing an expected field: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq " did=$DID " \
+  || fail "case 60: account stats line does not name the account $DID: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq ' rev=- ' \
+  && fail "case 60: a configured account repo's stats line carries no revision: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blocks=0 ' \
+  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blobs=0$' \
+  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $ACCOUNT_LINE"
 
 kill "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true
@@ -3153,8 +3350,7 @@ require_empty "$WORK/servestats.err" 'case 60 (post-run)'
 
 DATALOCK="$WORK/data-lock/data"
 mkdir -p "$DATALOCK"
-seed_credential "$DATALOCK"
-(enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATALOCK" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servelock.out" 2>"$WORK/servelock.err" &
@@ -3174,22 +3370,22 @@ client query "$PORTLOCK" "$DID" \
 #    planted below is what a promotion the live server has in flight looks
 #    like on disk; that it is STILL THERE afterwards is the ordering claim,
 #    which the exit status on its own would not make.
-mkdir -p "$DATALOCK/blocks/.staging"
-printf 'in-flight\n' > "$DATALOCK/blocks/.staging/inflight"
+mkdir -p "$DATALOCK/accounts/$DID/blocks/.staging"
+printf 'in-flight\n' > "$DATALOCK/accounts/$DID/blocks/.staging/inflight"
 # `run_until_exit` binds $SERVER_PID to the process it runs, so the live
 # holder's pid is saved across it the way case 4f saves the main instance's.
 LOCK_HOLDER_PID="$SERVER_PID"
 run_until_exit "$RUN" "$DATALOCK" "$WORK/serve61.out" "$WORK/serve61.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
 SERVER_PID="$LOCK_HOLDER_PID"
 [ "$RC" -ne 0 ] \
   || fail 'case 61: a second process over a live data directory was accepted'
-grep -Fq 'is already locked by a running server' "$WORK/serve61.err" \
+grep -Fq 'is already locked by another process' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the lock'
 grep -Fq -e '--force-lock' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the remedy'
-[ -f "$DATALOCK/blocks/.staging/inflight" ] \
+[ -f "$DATALOCK/accounts/$DID/blocks/.staging/inflight" ] \
   || fail "case 61: the refused process swept the live holder's staged file"
 if grep -F 'serve: listening on' "$WORK/serve61.out" >/dev/null 2>&1; then
   fail 'case 61: the refused process bound a listener'
@@ -3212,7 +3408,7 @@ require_empty "$WORK/servelock.err" 'case 61 (post-run)'
 [ -d "$DATALOCK/.lock" ] \
   || fail 'case 62: a killed holder released its lock, so nothing is being tested'
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve62.out" 2>"$WORK/serve62.err" &
 SERVER_PID=$!
@@ -3223,7 +3419,7 @@ PORT62=$(wait_for_port "$WORK/serve62.out") || {
 require_empty "$WORK/serve62.err" 'case 62 startup'
 grep -Fq 'serve: data directory lock: taken with --force-lock' "$WORK/serve62.out" \
   || fail 'case 62: the run did not report forcing the lock'
-[ ! -e "$DATALOCK/blocks/.staging/inflight" ] \
+[ ! -e "$DATALOCK/accounts/$DID/blocks/.staging/inflight" ] \
   || fail 'case 62: the run that took the lock never reached the sweep'
 client query "$PORT62" "$DID" \
   || fail 'case 62: the server that forced the lock did not answer a request'
@@ -3237,7 +3433,7 @@ require_empty "$WORK/serve62.err" 'case 62 (post-run)'
 #    a flag after every kill would be an operator trained to always pass it,
 #    which is a lock nobody has.
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0) \
   >"$WORK/serve63.out" 2>"$WORK/serve63.err" &
 SERVER_PID=$!
@@ -3259,11 +3455,13 @@ require_empty "$WORK/serve63.err" 'case 63 (post-run)'
 #    documented (F5). A process that died between promoting an event's own
 #    file and moving the last-promoted pointer leaves the staged copy behind
 #    and the pointer where it stood — here, reconstructed by hand from the log
-#    this directory already holds. `configure` applies the event-log recovery
-#    BEFORE it completes the genesis quartet, and only in that order is this a
-#    start rather than a refusal: read first, the pointer says nothing was
-#    ever promoted over an entry directory that is not empty, which
-#    `refuseLostPointer` refuses. Swap those two calls and this case reds.
+#    this directory already holds. `configure` plans the genesis events
+#    against the log's next sequence as recovery WILL leave it, and applies the
+#    recovery BEFORE it emits any of them; only so is this a start rather than
+#    a refusal. Planned against the pointer as it stands, the log holds an
+#    entry numbered at or past the next sequence, which the genesis plan's
+#    lost-pointer refusal (`planAccountsGenesis`) refuses; emitted before the
+#    recovery, the staged entry is refused outright.
 LOCK_LAST_ENTRY=$(ls -1 "$DATALOCK/events/entries" | tail -1)
 [ -n "$LOCK_LAST_ENTRY" ] \
   || fail 'case 64: the event log holds no promoted entry to interrupt'
@@ -3271,7 +3469,7 @@ LOCK_ENTRIES_BEFORE=$(ls -1 "$DATALOCK/events/entries" | wc -l)
 cp "$DATALOCK/events/entries/$LOCK_LAST_ENTRY" "$DATALOCK/events/.staged"
 rm -f "$DATALOCK/events/.last"
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve64.out" 2>"$WORK/serve64.err" &
 SERVER_PID=$!
@@ -3287,7 +3485,7 @@ grep -Fq 'serve: event log recovery: promoted' "$WORK/serve64.out" \
 [ ! -e "$DATALOCK/events/.staged" ] \
   || fail 'case 64: the pending entry survived its own recovery'
 # The quartet was NOT re-minted over the history that already holds it, which
-# is the damage `refuseLostPointer` exists to prevent and which a recovery run
+# is the damage the lost-pointer refusal exists to prevent and which a recovery run
 # in the wrong order would either cause or falsely refuse.
 [ "$(ls -1 "$DATALOCK/events/entries" | wc -l)" = "$LOCK_ENTRIES_BEFORE" ] \
   || fail 'case 64: the genesis quartet was emitted a second time'
@@ -3350,8 +3548,7 @@ done
 WEDGE="$WORK/data-wedge-dir/data"
 mkdir -p "$WEDGE/.lock"
 printf 'left by something that is not a server\n' > "$WEDGE/.lock/README"
-seed_credential "$WEDGE"
-(enter_root "$RUN" "$WEDGE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$WEDGE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/serve66a.out" 2>"$WORK/serve66a.err" &
@@ -3386,8 +3583,7 @@ grep -Fq -e '--force-lock' "$WORK/serve66b.err" \
   || fail 'case 66: the refusal did not name the remedy'
 [ -f "$FWEDGE/.lock" ] \
   || fail 'case 66: the refused run removed the file it refused over'
-seed_credential "$FWEDGE"
-(enter_root "$RUN" "$FWEDGE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$FWEDGE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --force-lock) \
   >"$WORK/serve66c.out" 2>"$WORK/serve66c.err" &
@@ -3414,8 +3610,7 @@ SERVER_PID=""
 #    at its next beat instead of being written through.
 LOSER="$WORK/data-loser/data"
 mkdir -p "$LOSER"
-seed_credential "$LOSER"
-(enter_root "$RUN" "$LOSER" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$LOSER" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/serve67a.out" 2>"$WORK/serve67a.err" &
@@ -3429,7 +3624,7 @@ wait_for_port "$WORK/serve67a.out" >/dev/null || {
 # that needs reaping from here on.
 LOSER_PID="$SERVER_PID"
 (enter_root "$RUN" "$LOSER" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve67b.out" 2>"$WORK/serve67b.err" &
 SERVER_PID=$!
@@ -3464,7 +3659,6 @@ require_empty "$WORK/serve67b.err" 'case 67 (post-run)'
 # clean stop from a restart made safe by an earlier case's crash recovery.
 DATA="$WORK/data-term-idle/data"
 mkdir -p "$DATA"
-seed_credential "$DATA"
 start_server --init "$WORK/serve68.out" "$WORK/serve68.err"
 PORT68=$(wait_for_port "$WORK/serve68.out") || fail 'case 68: idle server did not start'
 kill -TERM "$SERVER_PID" || fail 'case 68: SIGTERM could not be sent'
@@ -3489,7 +3683,6 @@ require_empty "$WORK/serve68.err" 'case 68 idle shutdown'
 # contains the acknowledged record together rule out dropping work on stop.
 DATA="$WORK/data-term-active/data"
 mkdir -p "$DATA"
-seed_credential "$DATA"
 start_server --init "$WORK/serve69.out" "$WORK/serve69.err"
 PORT69=$(wait_for_port "$WORK/serve69.out") || fail 'case 69: active server did not start'
 LOGIN69=$(client login "$PORT69" "$HANDLE" "$PASSWORD") \
@@ -3617,12 +3810,12 @@ kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve71a.err" 'case 71 bootstrap server'
-SHIPPED71=$(head -1 "$DATA/credential")
+SHIPPED71=$(head -1 "$DATA/accounts/$DID/credential")
 SLOW_ITERATIONS=100000
 client credential-at "$SLOW_ITERATIONS" "$PASSWORD" > "$WORK/credential71.slow" \
   || fail 'case 71: the client could not derive a high-count credential'
-cp "$WORK/credential71.slow" "$DATA/credential"
-chmod 600 "$DATA/credential"
+cp "$WORK/credential71.slow" "$DATA/accounts/$DID/credential"
+chmod 600 "$DATA/accounts/$DID/credential"
 start_server '' "$WORK/serve71.out" "$WORK/serve71.err"
 PORT71=$(wait_for_port "$WORK/serve71.out") \
   || fail 'case 71: the high-count server did not start'
@@ -3647,7 +3840,7 @@ client kdf-flood "$PORT71" "$HANDLE" 'not the account password' 8 \
 #    neither would have derived.
 client login-race "$PORT71" "$HANDLE" "$PASSWORD" \
   || fail 'case 73: two logins graded against one record'
-[ "$(head -1 "$DATA/credential")" = "$SHIPPED71" ] \
+[ "$(head -1 "$DATA/accounts/$DID/credential")" = "$SHIPPED71" ] \
   || fail 'case 73: the winning login did not re-derive at the shipped count'
 client login "$PORT71" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 73: the re-derived credential does not verify the password'
@@ -3674,10 +3867,10 @@ SERVER_PID=""
 require_empty "$WORK/serve74a.err" 'case 74 bootstrap server'
 client credential-at "$SLOW_ITERATIONS" "$PASSWORD" > "$WORK/credential74.slow" \
   || fail 'case 74: the client could not derive a high-count credential'
-cp "$WORK/credential74.slow" "$DATA74/credential"
-chmod 600 "$DATA74/credential"
+cp "$WORK/credential74.slow" "$DATA74/accounts/$DID/credential"
+chmod 600 "$DATA74/accounts/$DID/credential"
 (enter_root "$RUN" "$DATA74" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --trusted-proxy) \
   >"$WORK/serve74.out" 2>"$WORK/serve74.err" &
 SERVER_PID=$!
@@ -3698,4 +3891,1658 @@ wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve74.err" 'case 74'
 
-echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds'
+# ── two accounts, driven through the built binary ───────────────────────────
+#
+# Every account here is made by `pdsd account add`, over a data directory that
+# no `--init` ever touched: the first on a fresh directory, the second on
+# layout 2. Both are `did:web` identities on hostnames of their own, beside
+# the server's own `--hostname`. The cases are one server's life in order:
+# create, refuse, first start, log in, write, route by Host, page, crash, add
+# a third account while stopped, and the stats lines; each prints one PASS
+# line carrying the values it graded.
+
+MA="$WORK/multi"
+MA_DID_A='did:web:a.two.test'
+MA_HOST_A='a.two.test'
+MA_DID_B='did:web:b.two.test'
+MA_HOST_B='b.two.test'
+MA_DID_C='did:web:c.two.test'
+MA_HOST_C='c.two.test'
+MA_PW_A='alpha two-account password'
+MA_PW_B='bravo two-account password'
+MA_PW_C='charlie two-account password'
+mkdir -p "$MA/data"
+
+ma_pass() {
+  printf 'PASS: two accounts, %s\n' "$1"
+}
+
+# ma_keygen <dir> <did> <handle> [--token-secret]: the key `account add` reads,
+# written the way an operator writes it.
+ma_keygen() {
+  (cd "$1" && "$WORK/pdsd" keygen --key --did "$2" --handle "$3" ${4:+"$4"}) \
+    >"$WORK/ma_keygen.out" 2>"$WORK/ma_keygen.err" \
+    || {
+      cat "$WORK/ma_keygen.err" >&2
+      fail "two accounts: keygen for $2 failed"
+    }
+}
+
+# ma_password <dir> <did> <text>: the password file `account add` derives the
+# credential from and then removes.
+ma_password() {
+  mkdir -p "$1/secrets/accounts/$2"
+  printf '%s\n' "$3" > "$1/secrets/accounts/$2/password"
+  chmod 600 "$1/secrets/accounts/$2/password"
+}
+
+# ma_add <dir> <label> <did> <handle>: one `pdsd account add`, its status in
+# RC and its streams in $WORK/<label>.{out,err}.
+ma_add() {
+  RC=0
+  (cd "$1" && exec "$WORK/pdsd" account add --did "$3" --handle "$4" \
+    --hostname "$HOSTNAME") \
+    >"$WORK/$2.out" 2>"$WORK/$2.err" || RC=$?
+}
+
+# ma_added <label> <did> <handle> <host>: the verb succeeded, said what it
+# added and where the hostname must route, and printed no secret.
+ma_added() {
+  [ "$RC" -eq 0 ] || fail "two accounts: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account add: added $2 with handle $3; secrets/accounts/$2/password was removed, and the next start emits its genesis events" "$WORK/$1.out" \
+    || fail "two accounts: $1 did not say what it added: $(cat "$WORK/$1.out")"
+  grep -Fq "account add: $2 is a did:web identity, so $4 must route to this server" "$WORK/$1.out" \
+    || fail "two accounts: $1 did not name the hostname to route: $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "two accounts: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  [ ! -e "$MA/secrets/accounts/$2/password" ] \
+    || fail "two accounts: $1 left the password file behind"
+}
+
+# ma_state: every byte of the account tree an `account add` may touch, the
+# lock aside (a running server rewrites its own heartbeat there) and then
+# which lock generations exist: a refusal changes none of it.
+ma_state() {
+  tree_digest_but_lock "$MA/data"
+  tree_digest "$MA/secrets"
+  ls "$MA/data/.lock" 2>/dev/null || true
+}
+
+# ma_refused <label> <needle> <did> <handle>: `account add` is refused, names
+# <needle>, claims nothing was added, and leaves data/ and secrets/ as found.
+ma_refused() {
+  mrbefore=$(ma_state)
+  ma_add "$MA" "$1" "$3" "$4"
+  [ "$RC" -ne 0 ] || fail "two accounts: $1 was accepted: $(cat "$WORK/$1.out")"
+  grep -Fq -e "$2" "$WORK/$1.err" \
+    || fail "two accounts: $1 does not say '$2': $(cat "$WORK/$1.err")"
+  if grep -Fq 'account add: added' "$WORK/$1.out"; then
+    fail "two accounts: $1 said it added the account"
+  fi
+  [ "$(ma_state)" = "$mrbefore" ] \
+    || fail "two accounts: the refused $1 changed data/ or secrets/"
+}
+
+# ma_start <label> <flags...>: start pdsd over $MA; its port in MA_PORT.
+ma_start() {
+  mslabel=$1
+  shift
+  (cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 \
+    --stats-interval-ms 300 "$@") \
+    >"$WORK/$mslabel.out" 2>"$WORK/$mslabel.err" &
+  SERVER_PID=$!
+  MA_PORT=$(wait_for_port "$WORK/$mslabel.out") || {
+    cat "$WORK/$mslabel.err" >&2
+    fail "two accounts: the $mslabel server did not report readiness"
+  }
+}
+
+ma_stop() {
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+# ma_quartet <first seq> <did>: the four events an account's creation emits.
+ma_quartet() {
+  printf 'event %s #identity %s\nevent %s #account %s\nevent %s #commit %s\nevent %s #sync %s\n' \
+    "$1" "$2" "$(($1 + 1))" "$2" "$(($1 + 2))" "$2" "$(($1 + 3))" "$2"
+}
+
+# ma_events <label> <cursor> <count> [quiet]: the next <count> events of a
+# subscription on the running server, as `event <seq> <kind> <did>` lines.
+ma_events() {
+  melabel=$1
+  merc=0
+  subclient events "$MA_PORT" "$2" "$3" ${4:+"$4"} \
+    >"$WORK/$melabel.out" 2>"$WORK/$melabel.err" || merc=$?
+  [ "$merc" -eq 0 ] \
+    || fail "two accounts: reading $3 events ($melabel) failed: $(cat "$WORK/$melabel.out" "$WORK/$melabel.err")"
+  grep '^event ' "$WORK/$melabel.out" > "$WORK/$melabel.events" || true
+}
+
+# ma_write <token> <did> <rkey> <want>: one createRecord and its status.
+ma_write() {
+  client write "$MA_PORT" "$1" "$2" "$COLLECTION" "$3" "$4" >/dev/null \
+    || fail "two accounts: createRecord $3 into $2 was not answered $4"
+}
+
+# ma_live <label> <token> <did> <rkey>: a live subscription opened BEFORE the
+# write, which must deliver that write's #commit as its one event.
+ma_live() {
+  mllabel=$1
+  subclient events "$MA_PORT" "" 1 >"$WORK/$mllabel.out" 2>"$WORK/$mllabel.err" &
+  mlpid=$!
+  mli=0
+  until grep -Fq 'subscriber ready' "$WORK/$mllabel.out" 2>/dev/null; do
+    mli=$((mli + 1))
+    [ "$mli" -lt 100 ] || fail "two accounts: the $mllabel subscription never opened"
+    sleep 0.1
+  done
+  ma_write "$2" "$3" "$4" 200
+  mlrc=0
+  wait "$mlpid" || mlrc=$?
+  [ "$mlrc" -eq 0 ] \
+    || fail "two accounts: $mllabel saw no event after the write: $(cat "$WORK/$mllabel.out")"
+  grep '^event ' "$WORK/$mllabel.out" > "$WORK/$mllabel.events" || true
+}
+
+# Create. Account A is the first thing in a data/ that holds nothing, so
+#    the verb writes `layout` itself; B joins the layout-2 directory A made.
+ma_keygen "$MA" "$MA_DID_A" "$MA_HOST_A" --token-secret
+ma_password "$MA" "$MA_DID_A" "$MA_PW_A"
+[ -z "$(ls -A "$MA/data")" ] || fail 'two accounts: data/ was not fresh'
+ma_add "$MA" ma_add_a "$MA_DID_A" "$MA_HOST_A"
+ma_added ma_add_a "$MA_DID_A" "$MA_HOST_A" "$MA_HOST_A"
+[ "$(cat "$MA/data/layout")" = 2 ] \
+  || fail 'two accounts: adding to a fresh directory did not write layout 2'
+ma_keygen "$MA" "$MA_DID_B" "$MA_HOST_B"
+ma_password "$MA" "$MA_DID_B" "$MA_PW_B"
+ma_add "$MA" ma_add_b "$MA_DID_B" "$MA_HOST_B"
+ma_added ma_add_b "$MA_DID_B" "$MA_HOST_B" "$MA_HOST_B"
+for MA_DID in "$MA_DID_A" "$MA_DID_B"; do
+  [ "$(cat "$MA/data/accounts/$MA_DID/genesis")" = unplanned ] \
+    || fail "two accounts: $MA_DID is not awaiting its genesis events"
+  require_owner_only "$MA/data/accounts/$MA_DID/credential" "two accounts: $MA_DID credential"
+done
+if grep -F -e "$MA_PW_A" -e "$MA_PW_B" -e "$(tr -d '\n' < "$MA/secrets/accounts/$MA_DID_A/key.hex")" \
+  "$WORK"/ma_add_a.out "$WORK"/ma_add_b.out >/dev/null 2>&1
+then
+  fail 'two accounts: account add printed a secret'
+fi
+ma_pass "created: A on a fresh directory (layout 2 written) and B on layout 2, each unplanned with a 0600 credential, both passwords removed, no secret printed"
+
+# Refusals, with the server stopped. Each names its own reason alone: the
+#    account is fully provisioned (key and password) except for the one fault,
+#    so a build that stopped refusing it would add the account instead.
+ma_refused ma_ref_hosted 'is already hosted' "$MA_DID_A" "$MA_HOST_A"
+MA_DID_CASE='did:web:A.two.test'
+ma_keygen "$MA" "$MA_DID_CASE" "$MA_HOST_A"
+ma_password "$MA" "$MA_DID_CASE" "$MA_PW_A"
+ma_refused ma_ref_did_case 'did:web:A.two.test is a did:web identity this server can never serve' "$MA_DID_CASE" a2.two.test
+MA_DID_R1='did:web:r1.two.test'
+ma_keygen "$MA" "$MA_DID_R1" r1.two.test
+ma_password "$MA" "$MA_DID_R1" "$MA_PW_A"
+ma_refused ma_ref_handle_case 'handles compare ignoring case' "$MA_DID_R1" 'A.Two.Test'
+MA_DID_R2='did:web:r2.two.test'
+ma_keygen "$MA" "$MA_DID_R2" r2.two.test
+ma_refused ma_ref_no_password "secrets/accounts/$MA_DID_R2/password" "$MA_DID_R2" r2.two.test
+MA_DID_R3='did:web:r3.two.test'
+ma_keygen "$MA" "$MA_DID_R3" r3.two.test
+ma_password "$MA" "$MA_DID_R3" "$MA_PW_A"
+chmod 644 "$MA/secrets/accounts/$MA_DID_R3/key.hex"
+ma_refused ma_ref_key_mode 'is mode 0644' "$MA_DID_R3" r3.two.test
+ma_pass "refused, with data/ and secrets/ byte-identical each time: a hosted DID, a did:web DID with an upper-case host, a handle in another case (A.Two.Test for a.two.test), a missing password file, a key at mode 0644"
+rm -rf "$MA/secrets/accounts/$MA_DID_CASE" "$MA/secrets/accounts/$MA_DID_R1" \
+  "$MA/secrets/accounts/$MA_DID_R2" "$MA/secrets/accounts/$MA_DID_R3"
+
+# First start: each account's genesis quartet, A's then B's, in one log.
+ma_start ma_serve1
+require_empty "$WORK/ma_serve1.err" 'two accounts: first start'
+grep -Fq 'serve: config accounts=2 ' "$WORK/ma_serve1.out" \
+  || fail "two accounts: the start did not host two accounts: $(cat "$WORK/ma_serve1.out")"
+ma_events ma_first 0 8 quiet
+{ ma_quartet 1 "$MA_DID_A"; ma_quartet 5 "$MA_DID_B"; } > "$WORK/ma_first.want"
+cmp -s "$WORK/ma_first.events" "$WORK/ma_first.want" \
+  || fail "two accounts: the firehose from cursor 0 is not A's quartet then B's: $(cat "$WORK/ma_first.events")"
+ma_pass "first start: the firehose from cursor 0 holds eight events, seq 1..8 contiguous and nothing after, A's quartet at 1..4 and B's at 5..8, each naming its own DID"
+
+# Refusal, with the server running: the data lock refuses `account add`.
+MA_DID_R4='did:web:r4.two.test'
+ma_keygen "$MA" "$MA_DID_R4" r4.two.test
+ma_password "$MA" "$MA_DID_R4" "$MA_PW_A"
+ma_refused ma_ref_lock 'is already locked by another process' "$MA_DID_R4" r4.two.test
+[ ! -e "$MA/data/accounts/$MA_DID_R4" ] || fail 'two accounts: the add under a live lock created the account'
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'two accounts: the refused add stopped the running server'
+rm -rf "$MA/secrets/accounts/$MA_DID_R4"
+ma_pass "refused while the server runs: the data lock names the holder, the server is still up, data/ and secrets/ unchanged"
+
+# Logins, by handle and by DID. Each token must name its own account.
+TOKEN_A=''
+TOKEN_B=''
+for MA_ID in "$MA_HOST_A" "$MA_DID_A"; do
+  MA_LOGIN=$(client login "$MA_PORT" "$MA_ID" "$MA_PW_A") \
+    || fail "two accounts: login as $MA_ID"
+  client get-session "$MA_PORT" "${MA_LOGIN%% *}" "$MA_DID_A" >/dev/null \
+    || fail "two accounts: the token for $MA_ID does not name $MA_DID_A"
+  TOKEN_A=${MA_LOGIN%% *}
+done
+for MA_ID in "$MA_HOST_B" "$MA_DID_B"; do
+  MA_LOGIN=$(client login "$MA_PORT" "$MA_ID" "$MA_PW_B") \
+    || fail "two accounts: login as $MA_ID"
+  client get-session "$MA_PORT" "${MA_LOGIN%% *}" "$MA_DID_B" >/dev/null \
+    || fail "two accounts: the token for $MA_ID does not name $MA_DID_B"
+  TOKEN_B=${MA_LOGIN%% *}
+done
+client login-refused "$MA_PORT" "$MA_HOST_A" "$MA_PW_B" >/dev/null \
+  || fail "two accounts: B's password logged in as A"
+ma_pass "logins: createSession by handle and by DID for each account, each token's getSession naming its own DID, B's password refused for A"
+
+# Writes: each account's createRecord is its own #commit on a live
+#    subscription, and one account's token does nothing in the other's repo.
+MA_B_DIGEST=$(tree_digest "$MA/data/accounts/$MA_DID_B")
+ma_live ma_live_a "$TOKEN_A" "$MA_DID_A" e2ea1
+[ "$(cat "$WORK/ma_live_a.events")" = "event 9 #commit $MA_DID_A" ] \
+  || fail "two accounts: A's write was not A's #commit at seq 9: $(cat "$WORK/ma_live_a.events")"
+ma_write "$TOKEN_A" "$MA_DID_B" e2eintruder 401
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_B")" = "$MA_B_DIGEST" ] \
+  || fail "two accounts: A's write, or A's token in B's repo, changed accounts/$MA_DID_B/"
+MA_A_DIGEST=$(tree_digest "$MA/data/accounts/$MA_DID_A")
+ma_live ma_live_b "$TOKEN_B" "$MA_DID_B" e2eb1
+[ "$(cat "$WORK/ma_live_b.events")" = "event 10 #commit $MA_DID_B" ] \
+  || fail "two accounts: B's write was not B's #commit at seq 10: $(cat "$WORK/ma_live_b.events")"
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_A")" = "$MA_A_DIGEST" ] \
+  || fail "two accounts: B's write changed accounts/$MA_DID_A/"
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_B")" != "$MA_B_DIGEST" ] \
+  || fail "two accounts: B's own write left accounts/$MA_DID_B/ unchanged"
+ma_pass "writes: A's createRecord arrived as #commit seq 9 for A and B's as seq 10 for B on live subscriptions; A's token into B's repo was 401, and accounts/$MA_DID_B/ stayed byte-identical through A's writes (and A's through B's)"
+
+# Well-knowns, by the Host the request carries.
+ma_get() {
+  client get "$MA_PORT" "$1" "$2" > "$WORK/ma_get.out" \
+    || fail "two accounts: GET $2 at Host $1"
+}
+for MA_PAIR in "$MA_HOST_A $MA_DID_A" "$MA_HOST_B $MA_DID_B"; do
+  set -- $MA_PAIR
+  ma_get "$1" /.well-known/did.json
+  [ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] \
+    || fail "two accounts: did.json at $1: $(cat "$WORK/ma_get.out")"
+  grep -Fq "\"id\":\"$2\"" "$WORK/ma_get.out" \
+    || fail "two accounts: did.json at Host $1 is not $2's: $(cat "$WORK/ma_get.out")"
+  ma_get "$1" /.well-known/atproto-did
+  [ "$(cat "$WORK/ma_get.out")" = "status=200
+$2" ] || fail "two accounts: atproto-did at Host $1 is not $2: $(cat "$WORK/ma_get.out")"
+done
+ma_get "$MA_HOST_A" /.well-known/did.json
+if grep -Fq "$MA_DID_B" "$WORK/ma_get.out"; then
+  fail "two accounts: A's did.json names B"
+fi
+ma_get "$HOSTNAME" /.well-known/did.json
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] \
+  || fail "two accounts: the server's own did.json: $(cat "$WORK/ma_get.out")"
+grep -Fq "\"id\":\"did:web:$HOSTNAME\"" "$WORK/ma_get.out" \
+  || fail "two accounts: did.json at the server's hostname is not the server's: $(cat "$WORK/ma_get.out")"
+ma_get "$HOSTNAME" /.well-known/atproto-did
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=404 ] \
+  || fail "two accounts: atproto-did at the server's own hostname named an account: $(cat "$WORK/ma_get.out")"
+ma_pass "well-knowns by Host: did.json and atproto-did at $MA_HOST_A and $MA_HOST_B each answer their own DID (200), did.json at $HOSTNAME is the server's own document, and atproto-did there is 404"
+
+# Paging, by the handler's own cursor.
+ma_get "$HOSTNAME" '/xrpc/com.atproto.sync.listRepos?limit=1'
+MA_PAGE1=$(sed -n 2p "$WORK/ma_get.out")
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] || fail "two accounts: listRepos page 1: $(cat "$WORK/ma_get.out")"
+grep -Fq "\"did\":\"$MA_DID_A\"" "$WORK/ma_get.out" \
+  || fail "two accounts: listRepos page 1 is not A: $MA_PAGE1"
+if grep -Fq "$MA_DID_B" "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos?limit=1 returned B beside A: $MA_PAGE1"
+fi
+MA_CURSOR=$(printf '%s' "$MA_PAGE1" | sed -n 's/.*"cursor":"\([^"]*\)".*/\1/p')
+[ -n "$MA_CURSOR" ] || fail "two accounts: listRepos page 1 carries no cursor: $MA_PAGE1"
+ma_get "$HOSTNAME" "/xrpc/com.atproto.sync.listRepos?limit=1&cursor=$MA_CURSOR"
+MA_PAGE2=$(sed -n 2p "$WORK/ma_get.out")
+grep -Fq "\"did\":\"$MA_DID_B\"" "$WORK/ma_get.out" \
+  || fail "two accounts: listRepos page 2 is not B: $MA_PAGE2"
+if grep -Fq "\"did\":\"$MA_DID_A\"" "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos page 2 repeats A: $MA_PAGE2"
+fi
+if grep -Fq '"cursor"' "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos page 2 carries a further cursor: $MA_PAGE2"
+fi
+ma_pass "paging: listRepos?limit=1 gives $MA_DID_A with cursor $MA_CURSOR, and that cursor gives $MA_DID_B alone with no further cursor"
+
+# Stats (read before the crash, while this server's lines are fresh): one
+#    `serve: stats account` line per account in each report.
+MA_I=0
+until [ "$(grep -c '^serve: stats active=' "$WORK/ma_serve1.out")" -ge 2 ]; do
+  MA_I=$((MA_I + 1))
+  [ "$MA_I" -lt 100 ] || fail 'two accounts: no second stats report within 10s'
+  sleep 0.1
+done
+awk '/^serve: stats active=/ { n += 1 } n == 1 && /^serve: stats account / { print }' \
+  "$WORK/ma_serve1.out" > "$WORK/ma_stats.lines"
+[ "$(wc -l < "$WORK/ma_stats.lines" | tr -d ' ')" -eq 2 ] \
+  || fail "two accounts: the first stats report does not carry one line per account: $(cat "$WORK/ma_stats.lines")"
+grep -Eq "^serve: stats account did=$MA_DID_A rev=[^ ]+ blocks=[0-9]+ blobs=[0-9]+\$" "$WORK/ma_stats.lines" \
+  || fail "two accounts: no stats line for A: $(cat "$WORK/ma_stats.lines")"
+grep -Eq "^serve: stats account did=$MA_DID_B rev=[^ ]+ blocks=[0-9]+ blobs=[0-9]+\$" "$WORK/ma_stats.lines" \
+  || fail "two accounts: no stats line for B: $(cat "$WORK/ma_stats.lines")"
+grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=2$' "$WORK/ma_serve1.out" \
+  || fail 'two accounts: the server stats line does not say accounts=2'
+ma_pass "stats: the first report carries the server line (accounts=2) and exactly one 'serve: stats account' line each for $MA_DID_A and $MA_DID_B"
+
+# Crash and restart: SIGKILL after writes from both accounts.
+ma_write "$TOKEN_A" "$MA_DID_A" e2ea2 200
+ma_write "$TOKEN_B" "$MA_DID_B" e2eb2 200
+kill -9 "$SERVER_PID" 2>/dev/null || true
+wait "$SERVER_PID" 2>/dev/null || true
+SERVER_PID=""
+ma_start ma_serve2
+grep -Eq '^serve: event log recovery: ' "$WORK/ma_serve2.out" \
+  || fail "two accounts: the restart did not report its event-log recovery: $(cat "$WORK/ma_serve2.out")"
+MA_RECOVERY=$(grep -E '^serve: event log recovery: ' "$WORK/ma_serve2.out")
+ma_events ma_replay 0 12 quiet
+{
+  ma_quartet 1 "$MA_DID_A"
+  ma_quartet 5 "$MA_DID_B"
+  printf 'event 9 #commit %s\nevent 10 #commit %s\nevent 11 #commit %s\nevent 12 #commit %s\n' \
+    "$MA_DID_A" "$MA_DID_B" "$MA_DID_A" "$MA_DID_B"
+} > "$WORK/ma_replay.want"
+cmp -s "$WORK/ma_replay.events" "$WORK/ma_replay.want" \
+  || fail "two accounts: the log after SIGKILL is not both quartets and four commits: $(cat "$WORK/ma_replay.events")"
+[ "$(grep -c '#identity' "$WORK/ma_replay.events")" -eq 2 ] \
+  || fail 'two accounts: the restart emitted a second quartet'
+ma_pass "crash: after SIGKILL the restart reports '${MA_RECOVERY#serve: }', and the log from 0 is exactly 12 events (two quartets at 1..8, four commits at 9..12), no second #identity and nothing after"
+
+# A third account, added while the server is stopped, follows once.
+ma_stop
+ma_keygen "$MA" "$MA_DID_C" "$MA_HOST_C"
+ma_password "$MA" "$MA_DID_C" "$MA_PW_C"
+ma_add "$MA" ma_add_c "$MA_DID_C" "$MA_HOST_C"
+ma_added ma_add_c "$MA_DID_C" "$MA_HOST_C" "$MA_HOST_C"
+grep -Fq 'account add: data directory lock: reclaimed after 3s with no heartbeat from the previous holder' "$WORK/ma_add_c.out" \
+  || fail "two accounts: the add after a stopped server did not reclaim its stale lock (A13): $(cat "$WORK/ma_add_c.out")"
+ma_start ma_serve3
+grep -Fq 'serve: config accounts=3 ' "$WORK/ma_serve3.out" \
+  || fail "two accounts: the start did not host three accounts: $(cat "$WORK/ma_serve3.out")"
+ma_events ma_third 0 16 quiet
+{ cat "$WORK/ma_replay.want"; ma_quartet 13 "$MA_DID_C"; } > "$WORK/ma_third.want"
+cmp -s "$WORK/ma_third.events" "$WORK/ma_third.want" \
+  || fail "two accounts: C's quartet does not follow the log at 13..16: $(cat "$WORK/ma_third.events")"
+ma_stop
+ma_start ma_serve4
+ma_events ma_fourth 0 16 quiet
+cmp -s "$WORK/ma_fourth.events" "$WORK/ma_third.want" \
+  || fail "two accounts: a further restart changed the log: $(cat "$WORK/ma_fourth.events")"
+ma_stop
+ma_pass "third account: C added while stopped, the next start appended its quartet at seq 13..16 behind the twelve, and a second restart added nothing (16 events, one #identity for C)"
+
+# A third account added while another holds an OPEN genesis plan resolves
+#    the open plan first, though the new DID sorts before it. The open plan is
+#    composed by hand (a start cut between a step's plan and its emission
+#    cannot be timed from outside); every other file is the binary's.
+MA_SAVED="$MA"
+MA="$WORK/multi-open"
+mkdir -p "$MA/data"
+MA_DID_OA='did:web:a.open.test'
+MA_DID_OB='did:web:z.open.test'
+MA_DID_OC='did:web:m.open.test'
+ma_keygen "$MA" "$MA_DID_OA" a.open.test --token-secret
+ma_password "$MA" "$MA_DID_OA" "$MA_PW_A"
+ma_add "$MA" ma_open_add_a "$MA_DID_OA" a.open.test
+ma_added ma_open_add_a "$MA_DID_OA" a.open.test a.open.test
+ma_start ma_open1
+ma_events ma_open_first 0 4 quiet
+ma_quartet 1 "$MA_DID_OA" > "$WORK/ma_open_first.want"
+cmp -s "$WORK/ma_open_first.events" "$WORK/ma_open_first.want" \
+  || fail "two accounts: the open-plan directory's first quartet: $(cat "$WORK/ma_open_first.events")"
+ma_stop
+ma_keygen "$MA" "$MA_DID_OB" z.open.test
+ma_password "$MA" "$MA_DID_OB" "$MA_PW_B"
+ma_add "$MA" ma_open_add_b "$MA_DID_OB" z.open.test
+ma_added ma_open_add_b "$MA_DID_OB" z.open.test z.open.test
+printf 'planned 1 5\n' > "$MA/data/accounts/$MA_DID_OB/genesis"
+ma_keygen "$MA" "$MA_DID_OC" m.open.test
+ma_password "$MA" "$MA_DID_OC" "$MA_PW_C"
+ma_add "$MA" ma_open_add_c "$MA_DID_OC" m.open.test
+ma_added ma_open_add_c "$MA_DID_OC" m.open.test m.open.test
+[ "$(cat "$MA/data/accounts/$MA_DID_OA/genesis")" = complete ] \
+  && [ "$(cat "$MA/data/accounts/$MA_DID_OB/genesis")" = 'planned 1 5' ] \
+  && [ "$(cat "$MA/data/accounts/$MA_DID_OC/genesis")" = unplanned ] \
+  || fail 'two accounts: the open-plan directory is not complete / planned 1 5 / unplanned'
+ma_start ma_open2
+ma_events ma_open_second 0 12 quiet
+{
+  ma_quartet 1 "$MA_DID_OA"
+  ma_quartet 5 "$MA_DID_OB"
+  ma_quartet 9 "$MA_DID_OC"
+} > "$WORK/ma_open_second.want"
+cmp -s "$WORK/ma_open_second.events" "$WORK/ma_open_second.want" \
+  || fail "two accounts: the open plan did not resolve before the added account's quartet: $(cat "$WORK/ma_open_second.events")"
+ma_stop
+for MA_DID in "$MA_DID_OA" "$MA_DID_OB" "$MA_DID_OC"; do
+  [ "$(cat "$MA/data/accounts/$MA_DID/genesis")" = complete ] \
+    || fail "two accounts: $MA_DID is not complete after the start"
+done
+MA="$MA_SAVED"
+ma_pass "open plan: with $MA_DID_OB holding 'planned 1 5' and $MA_DID_OC (sorting before it) added, one start emitted $MA_DID_OB at seq 5..8 first and $MA_DID_OC at 9..12, all three complete"
+
+# A12: `account add --force-lock` over a LIVE server takes the lock from under
+#    it. The add succeeds; the server finds the directory held by a later
+#    generation at its next beat and ends its run with a refusal naming both
+#    generations; a restart hosts the added account's quartet once.
+MA_SAVED="$MA"
+MA="$WORK/multi-force"
+mkdir -p "$MA/data"
+MA_DID_FA='did:web:a.force.test'
+MA_DID_FB='did:web:b.force.test'
+ma_keygen "$MA" "$MA_DID_FA" a.force.test --token-secret
+ma_password "$MA" "$MA_DID_FA" "$MA_PW_A"
+ma_add "$MA" ma_force_add_a "$MA_DID_FA" a.force.test
+ma_added ma_force_add_a "$MA_DID_FA" a.force.test a.force.test
+ma_start ma_force1
+ma_events ma_force_first 0 4 quiet
+ma_quartet 1 "$MA_DID_FA" > "$WORK/ma_force_first.want"
+cmp -s "$WORK/ma_force_first.events" "$WORK/ma_force_first.want" \
+  || fail "two accounts: the force-lock directory's first quartet: $(cat "$WORK/ma_force_first.events")"
+ma_keygen "$MA" "$MA_DID_FB" b.force.test
+ma_password "$MA" "$MA_DID_FB" "$MA_PW_B"
+RC=0
+(cd "$MA" && exec "$WORK/pdsd" account add --did "$MA_DID_FB" \
+  --handle b.force.test --hostname "$HOSTNAME" --force-lock) \
+  >"$WORK/ma_force_add_b.out" 2>"$WORK/ma_force_add_b.err" || RC=$?
+ma_added ma_force_add_b "$MA_DID_FB" b.force.test b.force.test
+grep -Fq 'account add: data directory lock: taken with --force-lock' "$WORK/ma_force_add_b.out" \
+  || fail "two accounts: the forced add did not say it took the lock: $(cat "$WORK/ma_force_add_b.out")"
+MA_FORCE_START=$(date +%s)
+MA_FORCE_I=0
+while kill -0 "$SERVER_PID" 2>/dev/null && [ "$MA_FORCE_I" -lt 100 ]; do
+  sleep 0.1
+  MA_FORCE_I=$((MA_FORCE_I + 1))
+done
+if kill -0 "$SERVER_PID" 2>/dev/null; then
+  fail 'two accounts: the server still ran ten seconds after its lock was taken'
+fi
+MA_FORCE_SECONDS=$(($(date +%s) - MA_FORCE_START))
+MA_FORCE_RC=0
+wait "$SERVER_PID" || MA_FORCE_RC=$?
+SERVER_PID=""
+[ "$MA_FORCE_RC" -ne 0 ] \
+  || fail 'two accounts: the server whose lock was taken exited 0'
+grep -Fq 'this process held data/.lock/gen.1, and data/.lock/gen.2 now holds the directory' "$WORK/ma_force1.err" \
+  || fail "two accounts: the server's refusal did not name both generations: $(cat "$WORK/ma_force1.err")"
+ma_start ma_force2
+grep -Fq 'serve: config accounts=2 ' "$WORK/ma_force2.out" \
+  || fail "two accounts: the restart did not host two accounts: $(cat "$WORK/ma_force2.out")"
+ma_events ma_force_second 0 8 quiet
+{ ma_quartet 1 "$MA_DID_FA"; ma_quartet 5 "$MA_DID_FB"; } > "$WORK/ma_force_second.want"
+cmp -s "$WORK/ma_force_second.events" "$WORK/ma_force_second.want" \
+  || fail "two accounts: the restart did not emit B's quartet once, after A's: $(cat "$WORK/ma_force_second.events")"
+ma_stop
+MA="$MA_SAVED"
+ma_pass "force-lock over a live server: the add succeeded ('taken with --force-lock'), the server exited $MA_FORCE_RC within ${MA_FORCE_SECONDS}s naming gen.1 and gen.2, and the restart emitted B's quartet once at seq 5..8 behind A's"
+
+# Usage. `account` takes six sub-verbs: another, or none, is a usage error
+#    that writes nothing.
+mubefore=$(ma_state)
+for MA_ARGS in 'bogus' ''; do
+  MA_RC=0
+  (cd "$MA" && exec "$WORK/pdsd" account $MA_ARGS) \
+    >"$WORK/ma_usage.out" 2>"$WORK/ma_usage.err" || MA_RC=$?
+  [ "$MA_RC" -eq 1 ] || fail "two accounts: 'account $MA_ARGS' exited $MA_RC, not 1"
+  grep -Fq 'the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]`, `account export --did <did> [--force-lock]` and `account import --did <did> --hostname <host> [--force-lock]`' "$WORK/ma_usage.err" \
+    || fail "two accounts: 'account $MA_ARGS' did not name the six sub-verbs: $(cat "$WORK/ma_usage.err")"
+  [ ! -s "$WORK/ma_usage.out" ] || fail "two accounts: 'account $MA_ARGS' printed to stdout"
+done
+[ "$(ma_state)" = "$mubefore" ] || fail 'two accounts: an unknown account sub-verb changed the tree'
+ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate, delete, export and import, print nothing on stdout and change nothing"
+
+# ── an account stops being hosted, driven through the built binary ──────────
+#
+# Three accounts made by `pdsd account add`, then the three operator verbs run
+# with the server stopped, each followed by the start that emits its event.
+# Every case that grades what a start emitted also grades the serving path
+# through the same binary for the same account, because the event log and the
+# routes read the status from different places. The firehose is read with the
+# `events-detail` mode, which states the hosting status an `#account` event
+# carries; each case prints one PASS line carrying the values it graded.
+
+SA_T0=$(date +%s)
+MA="$WORK/multi-stop"
+SA_PW_A='alpha stop-account password'
+SA_PW_B='bravo stop-account password'
+SA_PW_C='charlie stop-account password'
+SA_PW_C2='charlie again stop-account password'
+SA_DID_A='did:web:a.stop.test'
+SA_DID_B='did:web:b.stop.test'
+SA_DID_C='did:web:c.stop.test'
+SA_TOMB_C="data/accounts/.deleted/$SA_DID_C"
+mkdir -p "$MA/data"
+
+sa_pass() {
+  printf 'PASS: an account stops being hosted, %s\n' "$1"
+}
+
+# sa_verb <label> <verb> <did> [flags...]: one `pdsd account <verb> --did <did>`
+# over $MA; its status in RC and its streams in $WORK/<label>.{out,err}.
+sa_verb() {
+  savlabel=$1
+  savverb=$2
+  savdid=$3
+  shift 3
+  RC=0
+  (cd "$MA" && exec "$WORK/pdsd" account "$savverb" --did "$savdid" "$@") \
+    >"$WORK/$savlabel.out" 2>"$WORK/$savlabel.err" || RC=$?
+}
+
+# sa_done <label> <verb> <did> <what>: the verb succeeded, said <what> on its
+# one line, wrote nothing to stderr and printed no secret.
+sa_done() {
+  [ "$RC" -eq 0 ] || fail "account status: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account $2: $3 $4" "$WORK/$1.out" \
+    || fail "account status: $1 did not say '$3 $4': $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "account status: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  if grep -Fq -e key.hex -e "$SA_PW_A" -e "$SA_PW_B" -e "$SA_PW_C" "$WORK/$1.out"; then
+    fail "account status: $1 printed a secret: $(cat "$WORK/$1.out")"
+  fi
+}
+
+# sa_whole: every byte of data/ and secrets/, the lock included.
+sa_whole() {
+  tree_digest "$MA/data"
+  tree_digest "$MA/secrets"
+}
+
+# sa_refused <label> <needle> <verb> <did> [flags...]: the verb is refused,
+# names <needle>, prints no success line, and leaves data/ and secrets/ as
+# found. The lock's heartbeat is left out (a running server rewrites it), then
+# which generations exist.
+sa_refused() {
+  srlabel=$1
+  srneedle=$2
+  shift 2
+  srbefore=$(ma_state)
+  sa_verb "$srlabel" "$@"
+  [ "$RC" -ne 0 ] || fail "account status: $srlabel was accepted: $(cat "$WORK/$srlabel.out")"
+  grep -Fq -e "$srneedle" "$WORK/$srlabel.err" \
+    || fail "account status: $srlabel does not say '$srneedle': $(cat "$WORK/$srlabel.err")"
+  [ ! -s "$WORK/$srlabel.out" ] || fail "account status: refused $srlabel printed to stdout: $(cat "$WORK/$srlabel.out")"
+  [ "$(ma_state)" = "$srbefore" ] \
+    || fail "account status: the refused $srlabel changed data/ or secrets/"
+}
+
+# sa_noop <label> <verb> <did> <state>: "already in that state" is exit 0, said
+# so, and not one byte of data/ or secrets/ (the lock included) differs.
+sa_noop() {
+  snbefore=$(sa_whole)
+  sa_verb "$1" "$2" "$3"
+  [ "$RC" -eq 0 ] || fail "account status: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account $2: $3 is already $4; nothing was written" "$WORK/$1.out" \
+    || fail "account status: $1 did not say '$3 is already $4': $(cat "$WORK/$1.out")"
+  [ "$(sa_whole)" = "$snbefore" ] || fail "account status: the no-op $1 changed the tree"
+}
+
+# sa_quartet <first seq> <did>: an account's creation events as the detailed
+# subscription prints them.
+sa_quartet() {
+  printf 'event %s #identity %s\nevent %s #account %s active=true\nevent %s #commit %s\nevent %s #sync %s\n' \
+    "$1" "$2" "$(($1 + 1))" "$2" "$(($1 + 2))" "$2" "$(($1 + 3))" "$2"
+}
+
+# sa_events <label> <cursor> <count> [quiet]: the next <count> events, as
+# `event <seq> <kind> <did>` plus an `#account` event's `active` and `status`.
+sa_events() {
+  saelabel=$1
+  saerc=0
+  subclient events-detail "$MA_PORT" "$2" "$3" ${4:+"$4"} \
+    >"$WORK/$saelabel.out" 2>"$WORK/$saelabel.err" || saerc=$?
+  [ "$saerc" -eq 0 ] \
+    || fail "account status: reading $3 events ($saelabel) failed: $(cat "$WORK/$saelabel.out" "$WORK/$saelabel.err")"
+  grep '^event ' "$WORK/$saelabel.out" > "$WORK/$saelabel.events" || true
+}
+
+# sa_log <label> <want file>: the whole log from cursor 0 is <want file>, and
+# nothing follows it.
+sa_log() {
+  sa_events "$1" 0 "$(wc -l < "$2" | tr -d ' ')" quiet
+  cmp -s "$WORK/$1.events" "$2" \
+    || fail "account status: the log ($1) is not the expected one: $(cat "$WORK/$1.events") (wanted $(cat "$2"))"
+}
+
+# sa_get <label> <path>: a GET at the server's own host; the `status=<n>` line
+# and the body are in $WORK/<label>.got.
+sa_get() {
+  client get "$MA_PORT" "$HOSTNAME" "$2" > "$WORK/$1.got" \
+    || fail "account status: GET $2 ($1)"
+}
+
+# sa_graded <label> <status> <needle> [absent]: <label>'s answer has that
+# status and its body names <needle>, and does not name [absent].
+sa_graded() {
+  [ "$(sed -n 1p "$WORK/$1.got")" = "status=$2" ] \
+    || fail "account status: $1 is not status $2: $(cat "$WORK/$1.got")"
+  grep -Fq -e "$3" "$WORK/$1.got" \
+    || fail "account status: $1 does not say '$3': $(cat "$WORK/$1.got")"
+  if [ -n "${4:-}" ] && grep -Fq -e "$4" "$WORK/$1.got"; then
+    fail "account status: $1 says '$4': $(cat "$WORK/$1.got")"
+  fi
+}
+
+# sa_login <label> <identifier> <password>: createSession; the status line and
+# body are in $WORK/<label>.got.
+sa_login() {
+  printf '{"identifier":"%s","password":"%s"}' "$2" "$3" > "$WORK/sa_login.json"
+  client post-body "$MA_PORT" '' /xrpc/com.atproto.server.createSession "$WORK/sa_login.json" \
+    > "$WORK/$1.got" || fail "account status: createSession ($1)"
+}
+
+# sa_token <label>: the access token a 200 login put in <label>.got.
+sa_token() {
+  sed -n 's/.*"accessJwt":"\([^"]*\)".*/\1/p' "$WORK/$1.got" | head -1
+}
+
+# sa_create <label> <did> <host> <password> [--token-secret]: key, password,
+# then `account add`, the way an operator does it.
+sa_create() {
+  ma_keygen "$MA" "$2" "$3" ${5:+"$5"}
+  ma_password "$MA" "$2" "$4"
+  ma_add "$MA" "$1" "$2" "$3"
+  ma_added "$1" "$2" "$3" "$3"
+}
+
+# sa_stats <label>: the first stats report of the server whose output is
+# $WORK/<label>.out; the DIDs of its `serve: stats account` lines go to
+# $WORK/<label>.stats.
+sa_stats() {
+  sai=0
+  until [ "$(grep -c '^serve: stats active=' "$WORK/$1.out")" -ge 1 ]; do
+    sai=$((sai + 1))
+    [ "$sai" -lt 100 ] || fail "account status: no stats report from $1 within 10s"
+    sleep 0.1
+  done
+  sleep 0.4
+  awk '/^serve: stats active=/ { n += 1 } n == 1 && /^serve: stats account / { print $4 }' \
+    "$WORK/$1.out" > "$WORK/$1.stats"
+}
+
+# ── create three accounts and start ─────────────────────────────────────────
+sa_create sa_add_a "$SA_DID_A" a.stop.test "$SA_PW_A" --token-secret
+sa_create sa_add_b "$SA_DID_B" b.stop.test "$SA_PW_B"
+sa_create sa_add_c "$SA_DID_C" c.stop.test "$SA_PW_C"
+ma_start sa_serve1
+require_empty "$WORK/sa_serve1.err" 'account status: first start'
+{ sa_quartet 1 "$SA_DID_A"; sa_quartet 5 "$SA_DID_B"; sa_quartet 9 "$SA_DID_C"; } > "$WORK/sa_want"
+sa_log sa_first "$WORK/sa_want"
+sa_get sa_b_before "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_b_before 200 '"active":true'
+grep -Fq '"rev":"' "$WORK/sa_b_before.got" \
+  || fail "account status: an active account's getRepoStatus carries no rev: $(cat "$WORK/sa_b_before.got")"
+ma_stop
+sa_pass "created by account add: A, B and C each emitted one quartet on the first start, seq 1..12 contiguous and nothing after, every #account active=true, and B's getRepoStatus said active with a rev"
+
+# ── 1. deactivate B, then the start ─────────────────────────────────────────
+sa_verb sa_deact_b deactivate "$SA_DID_B"
+sa_done sa_deact_b deactivate "$SA_DID_B" 'is deactivated; the next start emits #account active=false status=deactivated'
+grep -Fq 'account deactivate: data directory lock: ' "$WORK/sa_deact_b.out" \
+  || fail "account status: deactivate did not say what it did with the lock: $(cat "$WORK/sa_deact_b.out")"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: B's status file is not 'deactivated unplanned': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+[ ! -e "$MA/data/accounts/$SA_DID_A/status" ] && [ ! -e "$MA/data/accounts/$SA_DID_C/status" ] \
+  || fail 'account status: deactivating B wrote a status file for another account'
+ma_start sa_serve2
+require_empty "$WORK/sa_serve2.err" 'account status: the start after deactivate'
+printf 'event 13 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_deact_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated complete' ] \
+  || fail "account status: B's status file after the start is not 'deactivated complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+# The same account through the serving path of the same binary.
+sa_get sa_b_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+[ "$(sed -n 2p "$WORK/sa_b_status.got")" = "{\"did\":\"$SA_DID_B\",\"active\":false,\"status\":\"deactivated\"}" ] \
+  || fail "account status: getRepoStatus for the deactivated B: $(cat "$WORK/sa_b_status.got")"
+sa_graded sa_b_status 200 '"status":"deactivated"' '"rev"'
+for SA_PATH in "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_B" "/xrpc/com.atproto.sync.getLatestCommit?did=$SA_DID_B" \
+  "/xrpc/com.atproto.repo.getRecord?repo=$SA_DID_B&collection=$COLLECTION&rkey=anything" \
+  "/xrpc/com.atproto.repo.describeRepo?repo=$SA_DID_B"; do
+  sa_get sa_b_content "$SA_PATH"
+  sa_graded sa_b_content 400 '"error":"RepoDeactivated"'
+done
+sa_get sa_listed '/xrpc/com.atproto.sync.listRepos'
+sa_graded sa_listed 200 "{\"did\":\"$SA_DID_B\""
+grep -o "{\"did\":\"$SA_DID_B\"[^}]*}" "$WORK/sa_listed.got" | grep -Fq '"active":false,"status":"deactivated"' \
+  || fail "account status: B's listRepos row does not say deactivated: $(cat "$WORK/sa_listed.got")"
+grep -o "{\"did\":\"$SA_DID_A\"[^}]*}" "$WORK/sa_listed.got" | grep -Fq '"active":true' \
+  || fail "account status: A's listRepos row does not say active: $(cat "$WORK/sa_listed.got")"
+sa_login sa_b_login "$SA_DID_B" "$SA_PW_B"
+sa_graded sa_b_login 200 '"active":false'
+grep -Fq '"status":"deactivated"' "$WORK/sa_b_login.got" \
+  || fail 'account status: the deactivated B'"'"'s login does not carry status deactivated'
+SA_TOKEN_B=$(sa_token sa_b_login)
+client get-auth "$MA_PORT" "$SA_TOKEN_B" /xrpc/com.atproto.server.getSession > "$WORK/sa_b_session.got" \
+  || fail 'account status: getSession for the deactivated B'
+sa_graded sa_b_session 200 '"active":false'
+SA_B_DIGEST=$(tree_digest "$MA/data/accounts/$SA_DID_B")
+printf '{"repo":"%s","collection":"%s","rkey":"e2estopb","record":{"$type":"app.bsky.feed.post","text":"refused","createdAt":"2026-09-02T00:00:00.000Z"},"validate":false}' \
+  "$SA_DID_B" "$COLLECTION" > "$WORK/sa_write_b.json"
+client post-body "$MA_PORT" "$SA_TOKEN_B" /xrpc/com.atproto.repo.createRecord "$WORK/sa_write_b.json" > "$WORK/sa_b_write.got" \
+  || fail 'account status: createRecord for the deactivated B'
+sa_graded sa_b_write 401 '"error":"AccountDeactivated"'
+sa_login sa_a_login "$SA_DID_A" "$SA_PW_A"
+sa_graded sa_a_login 200 '"accessJwt"' '"active":false'
+SA_TOKEN_A=$(sa_token sa_a_login)
+ma_live sa_live_a "$SA_TOKEN_A" "$SA_DID_A" e2estopa1
+[ "$(cat "$WORK/sa_live_a.events")" = "event 14 #commit $SA_DID_A" ] \
+  || fail "account status: A's write was not A's #commit at seq 14: $(cat "$WORK/sa_live_a.events")"
+[ "$(tree_digest "$MA/data/accounts/$SA_DID_B")" = "$SA_B_DIGEST" ] \
+  || fail "account status: B's refused write, or A's write, changed accounts/$SA_DID_B/"
+printf 'event 14 #commit %s\n' "$SA_DID_A" >> "$WORK/sa_want"
+sa_stats sa_serve2
+ma_stop
+mv "$WORK/sa_serve2.stats" "$WORK/sa_stats_deactivated"
+ma_start sa_serve3
+sa_log sa_deact_again "$WORK/sa_want"
+ma_stop
+sa_pass "deactivate B: the next start emitted '#account active=false status=deactivated' for B once at seq 13 behind the three quartets (B's status file went deactivated unplanned -> deactivated complete) and a further start added nothing; through the same binary getRepoStatus said active:false/deactivated with no rev, getRepo, getLatestCommit, getRecord and describeRepo were RepoDeactivated 400, listRepos kept B's row as active:false/deactivated beside A's active:true, B's login and getSession said active:false, B's createRecord was 401 AccountDeactivated, A's write landed as #commit seq 14, and accounts/B/ stayed byte-identical through both"
+
+# ── 2. activate B, then the start ───────────────────────────────────────────
+sa_verb sa_act_b activate "$SA_DID_B"
+sa_done sa_act_b activate "$SA_DID_B" 'is active'
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active unplanned' ] \
+  || fail "account status: B's status file is not 'active unplanned': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+ma_start sa_serve4
+require_empty "$WORK/sa_serve4.err" 'account status: the start after activate'
+printf 'event 15 #account %s active=true\nevent 16 #identity %s\nevent 17 #sync %s\n' "$SA_DID_B" "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_act_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
+  || fail "account status: B's status file after the start is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_b_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_b_status2 200 '"active":true' '"status"'
+grep -Fq '"rev":"' "$WORK/sa_b_status2.got" \
+  || fail "account status: the reactivated B's getRepoStatus has no rev: $(cat "$WORK/sa_b_status2.got")"
+sa_get sa_b_commit "/xrpc/com.atproto.sync.getLatestCommit?did=$SA_DID_B"
+sa_graded sa_b_commit 200 '"cid"' 'RepoDeactivated'
+sa_login sa_b_login2 "$SA_DID_B" "$SA_PW_B"
+sa_graded sa_b_login2 200 '"accessJwt"' '"active":false'
+SA_TOKEN_B=$(sa_token sa_b_login2)
+ma_live sa_live_b "$SA_TOKEN_B" "$SA_DID_B" e2estopb1
+[ "$(cat "$WORK/sa_live_b.events")" = "event 18 #commit $SA_DID_B" ] \
+  || fail "account status: B's write after activation was not B's #commit at seq 18: $(cat "$WORK/sa_live_b.events")"
+printf 'event 18 #commit %s\n' "$SA_DID_B" >> "$WORK/sa_want"
+ma_stop
+sa_pass "activate B: the next start emitted '#account active=true', '#identity' and '#sync' for B at seq 15, 16 and 17 (status file active unplanned -> active complete); getRepoStatus said active:true with a rev, getLatestCommit was served, B's login no longer said active:false, and B's createRecord landed as #commit seq 18"
+
+# ── 3. delete C, then the start ─────────────────────────────────────────────
+SA_C_KEY_OLD=$(cat "$MA/secrets/accounts/$SA_DID_C/key.hex")
+sa_verb sa_del_c delete "$SA_DID_C"
+sa_done sa_del_c delete "$SA_DID_C" "is deleted: its content, key and password are removed, and $SA_TOMB_C/ is its tombstone; the next start emits #account active=false status=deleted"
+[ ! -e "$MA/secrets/accounts/$SA_DID_C" ] || fail 'account status: delete left secrets/accounts/C behind'
+[ ! -e "$MA/data/accounts/$SA_DID_C" ] || fail 'account status: delete left data/accounts/C in the hosted listing'
+[ "$(ls -A "$MA/$SA_TOMB_C")" = status ] \
+  || fail "account status: the tombstone holds more than its status file: $(ls -A "$MA/$SA_TOMB_C")"
+[ "$(cat "$MA/$SA_TOMB_C/status")" = 'deleted unplanned' ] \
+  || fail "account status: the tombstone's status is not 'deleted unplanned': $(cat "$MA/$SA_TOMB_C/status")"
+# Run again: already deleted is exit 0 and nothing written; a status verb over
+# a deleted DID is refused.
+sa_noop sa_del_c_again delete "$SA_DID_C" deleted
+sa_refused sa_deact_c 'was deleted' deactivate "$SA_DID_C"
+ma_start sa_serve5
+require_empty "$WORK/sa_serve5.err" 'account status: the start after delete'
+grep -Fq 'serve: config accounts=2 ' "$WORK/sa_serve5.out" \
+  || fail "account status: the start after delete did not host two accounts: $(cat "$WORK/sa_serve5.out")"
+printf 'event 19 #account %s active=false status=deleted\n' "$SA_DID_C" >> "$WORK/sa_want"
+sa_log sa_del_log "$WORK/sa_want"
+[ "$(cat "$MA/$SA_TOMB_C/status")" = 'deleted complete' ] \
+  || fail "account status: the tombstone's status after the start is not 'deleted complete': $(cat "$MA/$SA_TOMB_C/status")"
+for SA_PATH in "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_C" "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_C" \
+  "/xrpc/com.atproto.repo.getRecord?repo=$SA_DID_C&collection=$COLLECTION&rkey=anything"; do
+  sa_get sa_c_content "$SA_PATH"
+  sa_graded sa_c_content 400 '"error":"RepoNotFound"' 'Deactivated'
+done
+for SA_PATH in /.well-known/did.json /.well-known/atproto-did; do
+  client get "$MA_PORT" c.stop.test "$SA_PATH" > "$WORK/sa_c_wk.got" || fail "account status: GET $SA_PATH at C's host"
+  [ "$(sed -n 1p "$WORK/sa_c_wk.got")" = status=404 ] \
+    || fail "account status: $SA_PATH at C's host is not 404: $(cat "$WORK/sa_c_wk.got")"
+done
+for SA_ID in c.stop.test "$SA_DID_C"; do
+  sa_login sa_c_login "$SA_ID" "$SA_PW_C"
+  sa_graded sa_c_login 401 '"error":"AuthenticationRequired"'
+  sa_login sa_nobody_login "$(printf '%s' "$SA_ID" | sed 's/c\.stop\.test/nobody.stop.test/')" "$SA_PW_C"
+  cmp -s "$WORK/sa_c_login.got" "$WORK/sa_nobody_login.got" \
+    || fail "account status: C's login by $SA_ID is not byte-identical to an unknown identifier's: $(cat "$WORK/sa_c_login.got") / $(cat "$WORK/sa_nobody_login.got")"
+done
+sa_get sa_listed2 '/xrpc/com.atproto.sync.listRepos'
+sa_graded sa_listed2 200 "{\"did\":\"$SA_DID_B\"" "$SA_DID_C"
+grep -Fq "\"did\":\"$SA_DID_A\"" "$WORK/sa_listed2.got" \
+  || fail "account status: listRepos lost A: $(cat "$WORK/sa_listed2.got")"
+sa_stats sa_serve5
+mv "$WORK/sa_serve5.stats" "$WORK/sa_stats_deleted"
+ma_stop
+ma_start sa_serve6
+sa_log sa_del_again "$WORK/sa_want"
+ma_stop
+sa_pass "delete C: the verb removed secrets/accounts/C and left a tombstone holding only its status (deleted unplanned), running it again was 'already deleted' with a byte-identical tree, and deactivate over the tombstone was refused; the next start emitted '#account active=false status=deleted' for C once at seq 19 (tombstone status deleted complete) and a further start added nothing; through the binary getRepoStatus, getRepo and getRecord for C were RepoNotFound 400, did.json and atproto-did at C's host were 404, C's login by handle and by DID was byte-identical to an unknown identifier's, and listRepos omitted C"
+
+# ── 4. re-add C ─────────────────────────────────────────────────────────────
+ma_keygen "$MA" "$SA_DID_C" c.stop.test
+ma_password "$MA" "$SA_DID_C" "$SA_PW_C2"
+[ "$(cat "$MA/secrets/accounts/$SA_DID_C/key.hex")" != "$SA_C_KEY_OLD" ] \
+  || fail 'account status: keygen after the delete wrote the deleted account'"'"'s key again'
+ma_refused sa_readd_refused "was deleted from this server, and $SA_TOMB_C/ is its tombstone" "$SA_DID_C" c.stop.test
+rm -rf "$MA/data/accounts/.deleted/$SA_DID_C"
+ma_add "$MA" sa_readd "$SA_DID_C" c.stop.test
+ma_added sa_readd "$SA_DID_C" c.stop.test c.stop.test
+ma_start sa_serve7
+require_empty "$WORK/sa_serve7.err" 'account status: the start after the re-add'
+grep -Fq 'serve: config accounts=3 ' "$WORK/sa_serve7.out" \
+  || fail "account status: the start after the re-add did not host three accounts: $(cat "$WORK/sa_serve7.out")"
+sa_quartet 20 "$SA_DID_C" >> "$WORK/sa_want"
+sa_log sa_readd_log "$WORK/sa_want"
+sa_login sa_c_login2 "$SA_DID_C" "$SA_PW_C2"
+sa_graded sa_c_login2 200 '"accessJwt"' '"active":false'
+sa_get sa_c_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_C"
+sa_graded sa_c_status2 200 '"active":true'
+ma_stop
+sa_pass "re-add C: account add was refused naming $SA_TOMB_C/ with data/ and secrets/ byte-identical; once that tombstone was removed by hand, and a new key made by keygen, the add succeeded and the next start emitted C's new quartet at seq 20..23 behind the deleted event; C logged in with the new password and getRepoStatus said active:true"
+
+# ── 5. the refusals ─────────────────────────────────────────────────────────
+# Each leaves data/ and secrets/ byte-identical. (The verbs against a running
+# server are graded in case 6, whose restart leaves B deactivated: a verb that
+# is already done exits 0 before it asks for the lock.)
+# A staged event-log entry refuses delete: recovery must run before a
+# directory is removed.
+SA_LAST=$(ls -1 "$MA/data/events/entries" | tail -1)
+cp "$MA/data/events/entries/$SA_LAST" "$MA/data/events/.staged"
+SA_STAGED_BEFORE=$(sa_whole)
+sa_refused sa_staged 'data/events/.staged holds an event-log entry the last start did not finish promoting' delete "$SA_DID_B"
+[ "$(sa_whole)" = "$SA_STAGED_BEFORE" ] || fail 'account status: the delete refused over a staged entry changed the tree'
+rm -f "$MA/data/events/.staged"
+# An account's own open plan: a genesis plan refuses delete, and a status plan
+# refuses all three verbs. Hand-composed, since a start cut between a plan and
+# its emission cannot be timed from outside.
+cp -p "$MA/data/accounts/$SA_DID_B/genesis" "$WORK/sa_genesis.saved"
+cp -p "$MA/data/accounts/$SA_DID_B/status" "$WORK/sa_status.saved"
+printf 'planned 1 23\n' > "$MA/data/accounts/$SA_DID_B/genesis"
+sa_refused sa_open_genesis "$SA_DID_B's genesis file holds a planned event the last start did not finish announcing" delete "$SA_DID_B"
+cp -p "$WORK/sa_genesis.saved" "$MA/data/accounts/$SA_DID_B/genesis"
+printf 'deactivated planned 1 23\n' > "$MA/data/accounts/$SA_DID_B/status"
+for SA_VERB in deactivate activate delete; do
+  sa_refused "sa_open_status_$SA_VERB" "$SA_DID_B's status file holds a planned event the last start did not finish announcing" "$SA_VERB" "$SA_DID_B"
+done
+cp -p "$WORK/sa_status.saved" "$MA/data/accounts/$SA_DID_B/status"
+# A DID this server never hosted.
+for SA_VERB in deactivate activate delete; do
+  sa_refused "sa_unknown_$SA_VERB" 'did:web:nobody.stop.test is not hosted here' "$SA_VERB" did:web:nobody.stop.test
+done
+# Already in that state: exit 0 and not one byte differs. B's deactivation
+# changes the tree once; a second run follows, then each verb over a status
+# no start has announced, which is refused.
+sa_noop sa_act_a_again activate "$SA_DID_A" active
+sa_verb sa_deact_b2 deactivate "$SA_DID_B"
+sa_done sa_deact_b2 deactivate "$SA_DID_B" 'is deactivated'
+sa_noop sa_deact_b_again deactivate "$SA_DID_B" deactivated
+sa_refused sa_unannounced_activate "$SA_DID_B's status file holds deactivated, which no start has announced yet" activate "$SA_DID_B"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: the refused activate left '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'deactivated unplanned'"
+cp -p "$MA/data/accounts/$SA_DID_B/status" "$WORK/sa_status.unplanned"
+printf 'active unplanned\n' > "$MA/data/accounts/$SA_DID_B/status"
+sa_refused sa_unannounced_deactivate "$SA_DID_B's status file holds active, which no start has announced yet" deactivate "$SA_DID_B"
+cp -p "$WORK/sa_status.unplanned" "$MA/data/accounts/$SA_DID_B/status"
+sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A and a second deactivate of B; and, over a status no start has announced, activate over B's deactivated unplanned and deactivate over an active unplanned, each refused as unannounced"
+
+# ── 6. SIGKILL during the start that emits a status event ───────────────────
+# sa_kill_start <label> <status before>: start pdsd over $MA and SIGKILL it as
+# soon as B's status file stops reading <status before> (the start has written
+# its plan and is emitting), or after 6s; B's status file and the number of
+# promoted entries the kill left are in SA_KILLED.
+sa_kill_start() {
+  (cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 \
+    --stats-interval-ms 300) \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" &
+  SERVER_PID=$!
+  ski=0
+  while [ "$(cat "$MA/data/accounts/$SA_DID_B/status" 2>/dev/null)" = "$2" ] && [ "$ski" -lt 600 ]; do
+    ski=$((ski + 1))
+    sleep 0.01
+  done
+  kill -9 "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+  SA_KILLED="'$(cat "$MA/data/accounts/$SA_DID_B/status")' with $(ls -1 "$MA/data/events/entries" | wc -l | tr -d ' ') entries"
+}
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: B's status file is not the unannounced deactivation section 5 left: $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_kill_start sa_kill1 'deactivated unplanned'
+SA_KILLS="[$SA_KILLED]"
+ma_start sa_kill1b
+printf 'event 24 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_kill1_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated complete' ] \
+  || fail "account status: after the kill and restart B's status is not 'deactivated complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_kill_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_kill_status 200 '"active":false,"status":"deactivated"' '"rev"'
+sa_get sa_kill_repo "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_B"
+sa_graded sa_kill_repo 400 '"error":"RepoDeactivated"'
+# The verbs against this running server: its lock refuses each one that has
+# something to write (B is deactivated, so activate and delete do; A is active,
+# so deactivate does).
+sa_refused sa_lock_activate 'is already locked by another process' activate "$SA_DID_B"
+sa_refused sa_lock_delete 'is already locked by another process' delete "$SA_DID_B"
+sa_refused sa_lock_deactivate 'is already locked by another process' deactivate "$SA_DID_A"
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'account status: a refused verb stopped the running server'
+sa_pass "refused against a running server: activate and delete over the deactivated B and deactivate over the active A each said 'is already locked by another process', the server stayed up, and data/ and secrets/ were byte-identical (lock heartbeat aside) each time"
+ma_stop
+sa_verb sa_kill_act activate "$SA_DID_B"
+sa_done sa_kill_act activate "$SA_DID_B" 'is active'
+sa_kill_start sa_kill2 'active unplanned'
+SA_KILLS="$SA_KILLS [$SA_KILLED]"
+ma_start sa_kill2b
+printf 'event 25 #account %s active=true\nevent 26 #identity %s\nevent 27 #sync %s\n' "$SA_DID_B" "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_kill2_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
+  || fail "account status: after the kill and restart B's status is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_kill_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_kill_status2 200 '"active":true' '"status"'
+ma_stop
+sa_pass "SIGKILL during the start that emits a status event: killed with B's status file and the promoted entries at $SA_KILLS, a restart converged each time and the log from 0 holds '#account active=false status=deactivated' for B once (seq 24), then '#account active=true', '#identity' and '#sync' once each (seq 25, 26, 27), nothing after; each status file ended complete, and the restarted server served B as deactivated, then as active"
+
+# ── 7. stats ────────────────────────────────────────────────────────────────
+# Read from the first report of the start with B deactivated (a hosted account
+# keeps its line) and of the start after C's delete (a tombstone has none).
+[ "$(sort "$WORK/sa_stats_deactivated" | tr '\n' ' ')" = "did=$SA_DID_A did=$SA_DID_B did=$SA_DID_C " ] \
+  || fail "account status: the stats report with B deactivated is not one line per hosted account: $(cat "$WORK/sa_stats_deactivated")"
+[ "$(sort "$WORK/sa_stats_deleted" | tr '\n' ' ')" = "did=$SA_DID_A did=$SA_DID_B " ] \
+  || fail "account status: the stats report after C's delete is not one line for A and one for B: $(cat "$WORK/sa_stats_deleted")"
+grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=2$' "$WORK/sa_serve5.out" \
+  || fail 'account status: the stats line after the delete does not say accounts=2'
+sa_pass "stats: the first report with B deactivated carries one 'serve: stats account' line for each of A, B and C (a deactivated account is still hosted), and the first report after C's delete carries one each for A and B, none for the tombstone, and says accounts=2"
+
+# ── 8. an open plan resolves first, across kinds ────────────────────────────
+# B holds an open status plan (composed by hand: a start cut between a plan and
+# its emission cannot be timed from outside) while A, which sorts before it,
+# owes a one-step status event. B's plan keeps the next sequence number: were A
+# to take it, B would read the following number as already emitted and its
+# event would be lost without a refusal.
+MA_SAVED="$MA"
+MA="$WORK/multi-stop-open"
+mkdir -p "$MA/data"
+SA_DID_XA='did:web:a.xo.test'
+SA_DID_XB='did:web:b.xo.test'
+SA_DID_XC='did:web:c.xo.test'
+sa_create sa_xo_add_a "$SA_DID_XA" a.xo.test "$SA_PW_A" --token-secret
+sa_create sa_xo_add_b "$SA_DID_XB" b.xo.test "$SA_PW_B"
+sa_create sa_xo_add_c "$SA_DID_XC" c.xo.test "$SA_PW_C"
+ma_start sa_xo1
+{ sa_quartet 1 "$SA_DID_XA"; sa_quartet 5 "$SA_DID_XB"; sa_quartet 9 "$SA_DID_XC"; } > "$WORK/sa_xo_want"
+sa_log sa_xo_first "$WORK/sa_xo_want"
+ma_stop
+sa_verb sa_xo_deact_a deactivate "$SA_DID_XA"
+sa_done sa_xo_deact_a deactivate "$SA_DID_XA" 'is deactivated'
+printf 'deactivated planned 1 13\n' > "$MA/data/accounts/$SA_DID_XB/status"
+ma_start sa_xo2
+require_empty "$WORK/sa_xo2.err" 'account status: the open-plan start'
+printf 'event 13 #account %s active=false status=deactivated\nevent 14 #account %s active=false status=deactivated\n' \
+  "$SA_DID_XB" "$SA_DID_XA" >> "$WORK/sa_xo_want"
+sa_log sa_xo_second "$WORK/sa_xo_want"
+for SA_DID in "$SA_DID_XA" "$SA_DID_XB"; do
+  [ "$(cat "$MA/data/accounts/$SA_DID/status")" = 'deactivated complete' ] \
+    || fail "account status: $SA_DID is not 'deactivated complete' after the start"
+  sa_get sa_xo_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID"
+  sa_graded sa_xo_status 200 '"active":false,"status":"deactivated"'
+done
+ma_stop
+MA="$MA_SAVED"
+sa_pass "open plan first across kinds: with B holding 'deactivated planned 1 13' and A, which sorts before it, deactivated by the verb, one start emitted B's '#account active=false status=deactivated' at seq 13 and A's at seq 14, both status files complete and both served as deactivated, nothing lost"
+echo "serve_e2e: the account-status section took $(($(date +%s) - SA_T0))s"
+
+# ── one account is backed up and restored, driven through the built binary ──
+#
+# Three accounts made by `pdsd account add`, each scenario run with the server
+# stopped between its verbs, as an operator runs them. Every scenario that
+# grades what a start emitted also grades the serving path through the same
+# binary for the same account, because the event log and the routes read the
+# account's state from different places. The firehose is read with the
+# `events-revs` mode, which states an `#account` event's hosting status and the
+# revision a `#commit` or `#sync` event carries; each scenario prints one PASS
+# line carrying the values it graded.
+
+BK_T0=$(date +%s)
+BK="$WORK/backup-one"
+BK2="$WORK/backup-two"
+BK_DID_A='did:web:a.bk.test'
+BK_DID_B='did:web:b.bk.test'
+BK_DID_C='did:web:c.bk.test'
+BK_PW_A='alpha backup password'
+BK_PW_B='bravo backup password'
+BK_PW_C='charlie backup password'
+mkdir -p "$BK/data"
+MA="$BK"
+
+bk_pass() {
+  printf 'PASS: one account is backed up and restored, %s\n' "$1"
+}
+
+# bk_state: what a refused verb must leave as found: data/ (the lock aside, a
+# running server rewrites its heartbeat), secrets/ and exports/.
+bk_state() {
+  ma_state
+  if [ -d "$MA/exports" ]; then
+    tree_digest "$MA/exports/"
+  else
+    echo 'no exports/'
+  fi
+}
+
+# bk_content: data/ without its lock, secrets/ and exports/: what a verb that
+# only reads the account leaves as found, the lock generation it takes aside.
+bk_content() {
+  tree_digest_but_lock "$MA/data"
+  tree_digest "$MA/secrets"
+  if [ -d "$MA/exports" ]; then
+    tree_digest "$MA/exports/"
+  else
+    echo 'no exports/'
+  fi
+}
+
+# bk_refused <label> <needle> <verb> <did> [flags...]: the verb is refused,
+# names <needle>, prints nothing on stdout, and leaves data/, secrets/ and
+# exports/ as found.
+bk_refused() {
+  brlabel=$1
+  brneedle=$2
+  shift 2
+  brbefore=$(bk_state)
+  sa_verb "$brlabel" "$@"
+  [ "$RC" -ne 0 ] || fail "backup: $brlabel was accepted: $(cat "$WORK/$brlabel.out")"
+  grep -Fq -e "$brneedle" "$WORK/$brlabel.err" \
+    || fail "backup: $brlabel does not say '$brneedle': $(cat "$WORK/$brlabel.err")"
+  [ ! -s "$WORK/$brlabel.out" ] || fail "backup: refused $brlabel printed to stdout: $(cat "$WORK/$brlabel.out")"
+  [ "$(bk_state)" = "$brbefore" ] \
+    || fail "backup: the refused $brlabel changed data/, secrets/ or exports/"
+}
+
+# bk_done <label> <what>: the verb succeeded, said how it took the data lock
+# and <what> on its stdout, wrote nothing to stderr and printed no secret.
+bk_done() {
+  [ "$RC" -eq 0 ] || fail "backup: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq -e "$2" "$WORK/$1.out" \
+    || fail "backup: $1 did not say '$2': $(cat "$WORK/$1.out")"
+  grep -Eq '^account (export|import): data directory lock: [a-z]' "$WORK/$1.out" \
+    || fail "backup: $1 did not say how it took the data lock: $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "backup: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  if grep -Fq -e key.hex -e "$BK_PW_A" -e "$BK_PW_B" -e "$BK_PW_C" "$WORK/$1.out"; then
+    fail "backup: $1 printed a secret: $(cat "$WORK/$1.out")"
+  fi
+}
+
+# bk_log <label> <want file>: the whole log from cursor 0 is <want file> once
+# each line's rev= and since= are set aside, and nothing follows it. The
+# revisions are in $WORK/<label>.full, for bk_field.
+bk_log() {
+  blcount=$(wc -l < "$2" | tr -d ' ')
+  blrc=0
+  subclient events-revs "$MA_PORT" 0 "$blcount" quiet \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" || blrc=$?
+  [ "$blrc" -eq 0 ] \
+    || fail "backup: reading $blcount events ($1) failed: $(cat "$WORK/$1.out" "$WORK/$1.err")"
+  grep '^event ' "$WORK/$1.out" > "$WORK/$1.full" || true
+  sed -e 's/ rev=[^ ]*//' -e 's/ since=[^ ]*//' "$WORK/$1.full" > "$WORK/$1.events"
+  cmp -s "$WORK/$1.events" "$2" \
+    || fail "backup: the log ($1) is not the expected one: $(cat "$WORK/$1.events") (wanted $(cat "$2"))"
+}
+
+# bk_field <label> <seq> <field>: the value of <field> (rev or since) on event
+# <seq> of the log bk_log read as <label>.
+bk_field() {
+  awk -v s="$2" -v f="$3=" '$2 == s { for (i = 1; i <= NF; i++) if (index($i, f) == 1) print substr($i, length(f) + 1) }' \
+    "$WORK/$1.full"
+}
+
+# bk_status_rev <label>: the rev a getRepoStatus answer (sa_get) carries.
+bk_status_rev() {
+  sed -n 's/.*"rev":"\([^"]*\)".*/\1/p' "$WORK/$1.got" | head -1
+}
+
+# bk_serves <label> <did> <host or -> <password> <getRepo digest>: the serving
+# path answers for an ACTIVE account the way its record says: getRepo's digest
+# is <digest>, getRepoStatus is active with a rev (in $WORK/<label>.rev),
+# did.json and atproto-did answer at <host> (a did:web account's), and the
+# password logs in by DID, the access and refresh tokens it returns in
+# BK_ACCESS and BK_REFRESH.
+bk_serves() {
+  bsrepo=$(client repo-digest "$MA_PORT" "$2") \
+    || fail "backup: $1: getRepo for $2 failed"
+  [ "$bsrepo" = "$5" ] \
+    || fail "backup: $1: getRepo for $2 is '$bsrepo', not the '$5' it was before"
+  sa_get "$1_status" "/xrpc/com.atproto.sync.getRepoStatus?did=$2"
+  sa_graded "$1_status" 200 '"active":true' '"status"'
+  bk_status_rev "$1_status" > "$WORK/$1.rev"
+  [ -s "$WORK/$1.rev" ] || fail "backup: $1: getRepoStatus for $2 carries no rev: $(cat "$WORK/$1_status.got")"
+  if [ "$3" != - ]; then
+    client get "$MA_PORT" "$3" /.well-known/did.json > "$WORK/$1.didjson" \
+      || fail "backup: $1: GET did.json at $3"
+    [ "$(sed -n 1p "$WORK/$1.didjson")" = status=200 ] && grep -Fq "\"id\":\"$2\"" "$WORK/$1.didjson" \
+      || fail "backup: $1: did.json at $3 is not $2's: $(cat "$WORK/$1.didjson")"
+    client get "$MA_PORT" "$3" /.well-known/atproto-did > "$WORK/$1.atdid" \
+      || fail "backup: $1: GET atproto-did at $3"
+    [ "$(sed -n 1p "$WORK/$1.atdid")" = status=200 ] && grep -Fq "$2" "$WORK/$1.atdid" \
+      || fail "backup: $1: atproto-did at $3 is not $2: $(cat "$WORK/$1.atdid")"
+  fi
+  bspair=$(client login "$MA_PORT" "$2" "$4") \
+    || fail "backup: $1: the password does not log in to $2"
+  BK_ACCESS=${bspair%% *}
+  BK_REFRESH=${bspair#* }
+}
+
+# bk_refresh <token>: refreshSession presented with <token>; the status line
+# and the body are in $WORK/bk_refresh.got.
+bk_refresh() {
+  : > "$WORK/bk_empty.json"
+  client post-body "$MA_PORT" "$1" /xrpc/com.atproto.server.refreshSession "$WORK/bk_empty.json" \
+    > "$WORK/bk_refresh.got" || fail 'backup: refreshSession could not be sent'
+}
+
+# bk_ls <dir>: the names in <dir>, dot names included, in byte order, on one
+# line.
+bk_ls() {
+  LC_ALL=C ls -A "$1" | tr '\n' ' '
+}
+
+# ── set up: three accounts, records, a blob and preferences ─────────────────
+sa_create bk_add_a "$BK_DID_A" a.bk.test "$BK_PW_A" --token-secret
+sa_create bk_add_b "$BK_DID_B" b.bk.test "$BK_PW_B"
+sa_create bk_add_c "$BK_DID_C" c.bk.test "$BK_PW_C"
+ma_start bk_serve1
+require_empty "$WORK/bk_serve1.err" 'backup: first start'
+{ sa_quartet 1 "$BK_DID_A"; sa_quartet 5 "$BK_DID_B"; sa_quartet 9 "$BK_DID_C"; } > "$WORK/bk_want"
+bk_log bk_first "$WORK/bk_want"
+BK_B_PAIR=$(client login "$MA_PORT" "$BK_DID_B" "$BK_PW_B") || fail 'backup: B did not log in'
+BK_B_ACCESS=${BK_B_PAIR%% *}
+BK_B_REFRESH=${BK_B_PAIR#* }
+BK_C_PAIR=$(client login "$MA_PORT" "$BK_DID_C" "$BK_PW_C") || fail 'backup: C did not log in'
+BK_C_ACCESS=${BK_C_PAIR%% *}
+BK_C_REFRESH=${BK_C_PAIR#* }
+BK_A_PAIR=$(client login "$MA_PORT" "$BK_DID_A" "$BK_PW_A") || fail 'backup: A did not log in'
+BK_A_ACCESS=${BK_A_PAIR%% *}
+ma_write "$BK_A_ACCESS" "$BK_DID_A" bka1 200
+ma_write "$BK_B_ACCESS" "$BK_DID_B" bkb1 200
+ma_write "$BK_B_ACCESS" "$BK_DID_B" bkb2 200
+ma_write "$BK_C_ACCESS" "$BK_DID_C" bkc1 200
+BK_B_BLOB='backup blob of B, under a declared type'
+BK_C_BLOB='backup blob of C'
+BK_B_CID=$(client upload-blob "$MA_PORT" "$BK_B_ACCESS" text/plain "$BK_B_BLOB") \
+  || fail 'backup: B blob upload'
+BK_C_CID=$(client upload-blob "$MA_PORT" "$BK_C_ACCESS" application/x-bk-c "$BK_C_BLOB") \
+  || fail 'backup: C blob upload'
+client put-preferences "$MA_PORT" "$BK_B_ACCESS" 200 || fail 'backup: B preferences'
+client get-blob "$MA_PORT" "$BK_DID_B" "$BK_B_CID" text/plain "$BK_B_BLOB" || fail 'backup: B blob before'
+printf 'event 13 #commit %s\nevent 14 #commit %s\nevent 15 #commit %s\nevent 16 #commit %s\n' \
+  "$BK_DID_A" "$BK_DID_B" "$BK_DID_B" "$BK_DID_C" >> "$WORK/bk_want"
+BK_A_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_A") || fail 'backup: A getRepo before'
+BK_B_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_B") || fail 'backup: B getRepo before'
+BK_C_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_C") || fail 'backup: C getRepo before'
+sa_get bk_b_status0 "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_B"
+BK_B_REV0=$(bk_status_rev bk_b_status0)
+client get "$MA_PORT" b.bk.test /.well-known/did.json > "$WORK/bk_b_didjson0" || fail 'backup: B did.json before'
+client get "$MA_PORT" b.bk.test /.well-known/atproto-did > "$WORK/bk_b_atdid0" || fail 'backup: B atproto-did before'
+client get "$MA_PORT" c.bk.test /.well-known/did.json > "$WORK/bk_c_didjson0" || fail 'backup: C did.json before'
+bk_log bk_written "$WORK/bk_want"
+[ "$(bk_field bk_written 15 rev)" = "$BK_B_REV0" ] \
+  || fail "backup: B's getRepoStatus rev $BK_B_REV0 is not its last #commit's rev $(bk_field bk_written 15 rev)"
+ma_stop
+BK_A_BEFORE=$({ tree_digest "$BK/data/accounts/$BK_DID_A"; tree_digest "$BK/secrets/accounts/$BK_DID_A"; })
+BK_C_BEFORE=$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })
+bk_pass "set up: A, B and C made by account add and started (seq 1..12), then one record for A, two for B and one for C (seq 13..16), a blob and preferences for B, a blob for C; B's getRepoStatus rev $BK_B_REV0 is the rev of its last #commit"
+
+# ── 1. export B ─────────────────────────────────────────────────────────────
+# exports/ is made by the operator at 0700: no verb creates it.
+install -d -m 0700 "$BK/exports"
+BK_CONTENT_BEFORE=$(tree_digest_but_lock "$BK/data"; tree_digest "$BK/secrets")
+sa_verb bk_export_b export "$BK_DID_B"
+bk_done bk_export_b "account export: exported $BK_DID_B to exports/$BK_DID_B/; it holds the account's signing key: move it off this machine and delete it here"
+[ "$(tree_digest_but_lock "$BK/data"; tree_digest "$BK/secrets")" = "$BK_CONTENT_BEFORE" ] \
+  || fail 'backup: the export changed data/ or secrets/ beyond the lock'
+BK_BUNDLE="$BK/exports/$BK_DID_B"
+BK_B_NAMES=$(bk_ls "$BK_BUNDLE/data/accounts/$BK_DID_B")
+[ "$BK_B_NAMES" = 'blobs blocks credential genesis handle head preferences ' ] \
+  || fail "backup: the bundle's account directory holds '$BK_B_NAMES'"
+[ -s "$BK/data/accounts/$BK_DID_B/sessions" ] \
+  || fail 'backup: B has no open sessions in the source, so the bundle proves nothing about them'
+[ "$(bk_ls "$BK_BUNDLE")" = 'data secrets ' ] || fail "backup: the bundle holds more than data and secrets: $(bk_ls "$BK_BUNDLE")"
+[ "$(bk_ls "$BK_BUNDLE/secrets/accounts/$BK_DID_B")" = 'key.hex ' ] \
+  || fail "backup: the bundle's secrets hold more than the key: $(bk_ls "$BK_BUNDLE/secrets/accounts/$BK_DID_B")"
+[ "$(file_mode "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex")" = 600 ] \
+  || fail "backup: the bundle's key is mode $(file_mode "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex")"
+# Blocks and blobs are public content and are written at the mode the store
+# gives them (0644); every other file the bundle holds is owner-only.
+[ -z "$(find "$BK_BUNDLE" -type f ! -perm 600 ! -path '*/blocks/*' ! -path '*/blobs/*')" ] \
+  || fail "backup: a bundle file is not 0600: $(find "$BK_BUNDLE" -type f ! -perm 600 ! -path '*/blocks/*' ! -path '*/blobs/*')"
+cmp -s "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex" "$BK/secrets/accounts/$BK_DID_B/key.hex" \
+  || fail "backup: the bundle's key is not B's key"
+[ "$(file_mode "$BK/exports")" = 700 ] || fail "backup: exports/ is mode $(file_mode "$BK/exports")"
+[ -z "$(bk_ls "$BK/exports/.staging")" ] || fail "backup: exports/.staging is not empty: $(bk_ls "$BK/exports/.staging")"
+[ "$(bk_ls "$BK/exports")" = ".staging $BK_DID_B " ] \
+  || fail "backup: exports/ holds '$(bk_ls "$BK/exports")'"
+bk_pass "export B: the verb printed its one line and no secret, the bundle holds data/accounts/B ($BK_B_NAMES) and secrets/accounts/B/key.hex alone, B's open sessions and no password were left behind, every file but the public blocks and blobs is 0600 under an exports/ at 0700 with an empty .staging, the key is B's own, and data/ and secrets/ are byte-identical apart from the lock"
+
+# ── 2. restore B over itself: delete, start, remove the tombstone, import ───
+# A bundle cut out of a whole backup carries the account's sessions file; B's
+# is copied in so that the import is graded on leaving it behind.
+cp -p "$BK/data/accounts/$BK_DID_B/sessions" "$BK_BUNDLE/data/accounts/$BK_DID_B/sessions"
+BK_EXPORTS_BEFORE=$(tree_digest "$BK/exports/")
+sa_verb bk_del_b delete "$BK_DID_B"
+sa_done bk_del_b delete "$BK_DID_B" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_B/ is its tombstone; the next start emits #account active=false status=deleted"
+ma_start bk_serve2
+require_empty "$WORK/bk_serve2.err" 'backup: the start after the delete'
+printf 'event 17 #account %s active=false status=deleted\n' "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_deleted_log "$WORK/bk_want"
+sa_get bk_b_gone "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_B"
+sa_graded bk_b_gone 400 '"error":"RepoNotFound"'
+ma_stop
+[ "$(cat "$BK/data/accounts/.deleted/$BK_DID_B/status")" = 'deleted complete' ] \
+  || fail "backup: B's tombstone is not 'deleted complete' after the start: $(cat "$BK/data/accounts/.deleted/$BK_DID_B/status")"
+rm -r "$BK/data/accounts/.deleted/$BK_DID_B"
+sa_verb bk_import_b import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_done bk_import_b "account import: imported $BK_DID_B with handle b.bk.test; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+[ "$(tree_digest "$BK/exports/")" = "$BK_EXPORTS_BEFORE" ] || fail 'backup: the import changed exports/'
+BK_B_NAMES=$(bk_ls "$BK/data/accounts/$BK_DID_B")
+[ "$BK_B_NAMES" = 'blobs blocks credential genesis handle head preferences status ' ] \
+  || fail "backup: the imported account directory holds '$BK_B_NAMES' (the planted sessions file must not be carried)"
+[ "$(cat "$BK/data/accounts/$BK_DID_B/genesis")" = complete ] \
+  || fail "backup: the imported genesis file is not 'complete': $(cat "$BK/data/accounts/$BK_DID_B/genesis")"
+[ "$(cat "$BK/data/accounts/$BK_DID_B/status")" = 'active unplanned' ] \
+  || fail "backup: the imported status file is not 'active unplanned': $(cat "$BK/data/accounts/$BK_DID_B/status")"
+[ "$(file_mode "$BK/secrets/accounts/$BK_DID_B/key.hex")" = 600 ] \
+  || fail "backup: the imported key is mode $(file_mode "$BK/secrets/accounts/$BK_DID_B/key.hex")"
+cmp -s "$BK/secrets/accounts/$BK_DID_B/key.hex" "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex" \
+  || fail "backup: the imported key is not the bundle's"
+ma_start bk_serve3
+require_empty "$WORK/bk_serve3.err" 'backup: the start after the import'
+printf 'event 18 #account %s active=true\nevent 19 #identity %s\nevent 20 #sync %s\n' \
+  "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_import_log "$WORK/bk_want"
+BK_SYNC_REV=$(bk_field bk_import_log 20 rev)
+[ "$BK_SYNC_REV" = "$BK_B_REV0" ] \
+  || fail "backup: the #sync's rev '$BK_SYNC_REV' is not the head's rev '$BK_B_REV0' it had before the export"
+bk_serves bk_b_restored "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+[ "$(cat "$WORK/bk_b_restored.rev")" = "$BK_SYNC_REV" ] \
+  || fail "backup: getRepoStatus rev $(cat "$WORK/bk_b_restored.rev") is not the #sync's rev $BK_SYNC_REV"
+cmp -s "$WORK/bk_b_didjson0" "$WORK/bk_b_restored.didjson" || fail "backup: B's did.json is not what it was before the export"
+cmp -s "$WORK/bk_b_atdid0" "$WORK/bk_b_restored.atdid" || fail "backup: B's atproto-did is not what it was before the export"
+client get-blob "$MA_PORT" "$BK_DID_B" "$BK_B_CID" text/plain "$BK_B_BLOB" || fail 'backup: the restored B lost its blob or its media type'
+client get-preferences "$MA_PORT" "$BK_ACCESS" fixture || fail "backup: the restored B lost its preferences"
+bk_refresh "$BK_B_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=401 ] \
+  || fail "backup: B's refresh token from before the export was not refused: $(cat "$WORK/bk_refresh.got")"
+ma_write "$BK_ACCESS" "$BK_DID_B" bkb3 200
+printf 'event 21 #commit %s\n' "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_after_write "$WORK/bk_want"
+[ "$(bk_field bk_after_write 21 since)" = "$BK_SYNC_REV" ] \
+  || fail "backup: B's first write after the restore has since '$(bk_field bk_after_write 21 since)', not the imported head's rev $BK_SYNC_REV"
+[ "$(bk_field bk_after_write 21 rev)" != "$BK_SYNC_REV" ] || fail "backup: B's write did not move its rev"
+bk_refresh "$BK_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=200 ] \
+  || fail "backup: the refresh token of a new login was not accepted: $(cat "$WORK/bk_refresh.got")"
+ma_stop
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_A"; tree_digest "$BK/secrets/accounts/$BK_DID_A"; })" = "$BK_A_BEFORE" ] \
+  || fail 'backup: restoring B changed A'
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })" = "$BK_C_BEFORE" ] \
+  || fail 'backup: restoring B changed C'
+bk_pass "restore B over itself: delete, a start that emitted '#account active=false status=deleted' once (seq 17) and left a 'deleted complete' tombstone, the tombstone removed by hand, then import and a start that emitted '#account active=true', '#identity' and '#sync' for B once each (seq 18, 19, 20) and no #commit, with a sessions file planted in the bundle not carried (genesis complete, status 'active unplanned', key 0600); through the binary getRepo is byte-identical to its digest before the export, getRepoStatus is active with the #sync's rev $BK_SYNC_REV, did.json and atproto-did are byte-identical to before, the blob is back under text/plain, the preferences are back, B's password logs in, its pre-export refresh token is refused 401 and a new one is accepted, B's next write is #commit seq 21 whose since is $BK_SYNC_REV, and A and C are byte-identical throughout"
+
+# ── 3. migrate C to a second server: its own data directory, log and secret ─
+sa_verb bk_export_c export "$BK_DID_C"
+bk_done bk_export_c "account export: exported $BK_DID_C to exports/$BK_DID_C/; it holds the account's signing key: move it off this machine and delete it here"
+# The second server's directory is prepared as an operator prepares one: its
+# own session-token secret, secrets/accounts/ (an import places the key there
+# and never makes the directory), exports/ at 0700, and the bundle moved in.
+mkdir -p "$BK2/data"
+(cd "$BK2" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen2.out" 2>"$WORK/bk_keygen2.err" \
+  || fail "backup: the second server's keygen --token-secret failed: $(cat "$WORK/bk_keygen2.err")"
+mkdir -p "$BK2/secrets/accounts"
+install -d -m 0700 "$BK2/exports"
+cp -Rp "$BK/exports/$BK_DID_C" "$BK2/exports/"
+if cmp -s "$BK/secrets/token.hex" "$BK2/secrets/token.hex"; then
+  fail 'backup: the two servers share a session-token secret'
+fi
+MA="$BK2"
+sa_verb bk_import_c import "$BK_DID_C" --hostname "$HOSTNAME"
+bk_done bk_import_c "account import: imported $BK_DID_C with handle c.bk.test; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+[ ! -e "$BK2/data/accounts/$BK_DID_C/sessions" ] || fail 'backup: the migrated account carries a sessions file'
+ma_start bk_serve_second
+require_empty "$WORK/bk_serve_second.err" 'backup: the second server start'
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+  "$BK_DID_C" "$BK_DID_C" "$BK_DID_C" > "$WORK/bk_want2"
+bk_log bk_second_log "$WORK/bk_want2"
+bk_serves bk_c_migrated "$BK_DID_C" c.bk.test "$BK_PW_C" "$BK_C_REPO"
+[ "$(cat "$WORK/bk_c_migrated.rev")" = "$(bk_field bk_second_log 3 rev)" ] \
+  || fail "backup: the second server's getRepoStatus rev is not its #sync's rev"
+[ "$(bk_field bk_second_log 3 rev)" = "$(bk_field bk_written 16 rev)" ] \
+  || fail "backup: the #sync of the migrated C is not at the rev of its last #commit on the first server"
+cmp -s "$WORK/bk_c_didjson0" "$WORK/bk_c_migrated.didjson" || fail "backup: C's did.json is not what the first server answered"
+client get-blob "$MA_PORT" "$BK_DID_C" "$BK_C_CID" application/x-bk-c "$BK_C_BLOB" || fail 'backup: the migrated C lost its blob'
+client get-auth "$MA_PORT" "$BK_C_ACCESS" /xrpc/com.atproto.server.getSession > "$WORK/bk_foreign.got" \
+  || fail "backup: getSession with the first server's access token could not be sent"
+[ "$(sed -n 1p "$WORK/bk_foreign.got")" = status=401 ] \
+  || fail "backup: the second server admitted an access token the first one minted: $(cat "$WORK/bk_foreign.got")"
+bk_refresh "$BK_C_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=401 ] \
+  || fail "backup: the second server admitted a refresh token the first one minted: $(cat "$WORK/bk_refresh.got")"
+client get-auth "$MA_PORT" "$BK_ACCESS" /xrpc/com.atproto.server.getSession > "$WORK/bk_own.got" \
+  || fail "backup: getSession with the second server's own token"
+[ "$(sed -n 1p "$WORK/bk_own.got")" = status=200 ] \
+  || fail "backup: the second server refused its own token: $(cat "$WORK/bk_own.got")"
+sa_get bk_a_elsewhere "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_A"
+sa_graded bk_a_elsewhere 400 '"error":"RepoNotFound"'
+ma_stop
+MA="$BK"
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })" = "$BK_C_BEFORE" ] \
+  || fail 'backup: migrating C changed C on the first server'
+bk_pass "migrate C: exported from the first server and imported into a second data directory with its own session-token secret and no history, whose first start emitted '#account active=true', '#identity' and '#sync' for C alone (seq 1, 2, 3, no #commit); through the second server getRepo is byte-identical to the first server's, getRepoStatus carries the #sync's rev, which is the rev of C's last #commit on the first server, did.json is byte-identical, the blob is back under application/x-bk-c, C's password logs in, an access token and a refresh token minted by the first server are each refused 401 while the second server's own is admitted, A is not hosted there, and C on the first server is byte-identical"
+
+# ── 4. a deactivated bundle, restored over itself ───────────────────────────
+sa_verb bk_deact_a deactivate "$BK_DID_A"
+sa_done bk_deact_a deactivate "$BK_DID_A" 'is deactivated; the next start emits #account active=false status=deactivated'
+ma_start bk_serve4
+printf 'event 22 #account %s active=false status=deactivated\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_deact_log "$WORK/bk_want"
+ma_stop
+sa_verb bk_export_a export "$BK_DID_A"
+bk_done bk_export_a "account export: exported $BK_DID_A to exports/$BK_DID_A/; it holds the account's signing key: move it off this machine and delete it here"
+[ "$(cat "$BK/exports/$BK_DID_A/data/accounts/$BK_DID_A/status")" = 'deactivated complete' ] \
+  || fail "backup: the bundle's status is not 'deactivated complete': $(cat "$BK/exports/$BK_DID_A/data/accounts/$BK_DID_A/status")"
+sa_verb bk_del_a delete "$BK_DID_A"
+sa_done bk_del_a delete "$BK_DID_A" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_A/ is its tombstone; the next start emits #account active=false status=deleted"
+ma_start bk_serve5
+printf 'event 23 #account %s active=false status=deleted\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_del_a_log "$WORK/bk_want"
+ma_stop
+rm -r "$BK/data/accounts/.deleted/$BK_DID_A"
+sa_verb bk_import_a import "$BK_DID_A" --hostname "$HOSTNAME"
+bk_done bk_import_a "account import: imported $BK_DID_A with handle a.bk.test; the next start announces it with #account active=false status=deactivated, and no #commit"
+[ "$(cat "$BK/data/accounts/$BK_DID_A/status")" = 'deactivated unplanned' ] \
+  || fail "backup: the imported status is not 'deactivated unplanned': $(cat "$BK/data/accounts/$BK_DID_A/status")"
+ma_start bk_serve6
+require_empty "$WORK/bk_serve6.err" 'backup: the start after the deactivated import'
+printf 'event 24 #account %s active=false status=deactivated\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_deact_import_log "$WORK/bk_want"
+sa_get bk_a_status "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_A"
+sa_graded bk_a_status 200 '"active":false,"status":"deactivated"' '"rev"'
+sa_get bk_a_repo "/xrpc/com.atproto.sync.getRepo?did=$BK_DID_A"
+sa_graded bk_a_repo 400 '"error":"RepoDeactivated"'
+sa_login bk_a_login "$BK_DID_A" "$BK_PW_A"
+sa_graded bk_a_login 200 '"accessJwt"'
+BK_A_TOKEN=$(sa_token bk_a_login)
+client write "$MA_PORT" "$BK_A_TOKEN" "$BK_DID_A" "$COLLECTION" bka2 401 >/dev/null \
+  || fail "backup: a write to the restored deactivated A was not refused 401"
+ma_stop
+ma_start bk_serve7
+bk_log bk_deact_import_again "$WORK/bk_want"
+ma_stop
+[ "$(cat "$BK/data/accounts/$BK_DID_A/status")" = 'deactivated complete' ] \
+  || fail "backup: A's status after the start is not 'deactivated complete': $(cat "$BK/data/accounts/$BK_DID_A/status")"
+bk_pass "a deactivated bundle: A deactivated (seq 22), exported with status 'deactivated complete', deleted (seq 23) and imported over itself, whose start emitted one '#account active=false status=deactivated' (seq 24) and no #identity or #sync, and a further start added nothing; through the binary getRepoStatus said active:false/deactivated with no rev, getRepo was RepoDeactivated 400, A's password logged in and a write was refused 401"
+
+# ── 5. the refusals, through the binary ─────────────────────────────────────
+# Each leaves data/, secrets/ and exports/ byte-identical. D is a did:plc
+# account, added here to be deleted: its tombstone is what the import's
+# tombstone refusals are graded over, in the DID's own case and in another.
+BK_DID_D='did:plc:abcdefghijklmnopqrstuvwx'
+BK_DID_D_UPPER='did:plc:ABCDEFGHIJKLMNOPQRSTUVWX'
+BK_PW_D='delta backup password'
+
+# bk_says <label> <needle>: the refusal <label> also says <needle>.
+bk_says() {
+  grep -Fq -e "$2" "$WORK/$1.err" || fail "backup: $1 does not also say '$2': $(cat "$WORK/$1.err")"
+}
+
+bk_refused bk_ref_export_exists "exports/$BK_DID_B already exists, and an export never overwrites a bundle" export "$BK_DID_B"
+bk_refused bk_ref_export_unknown 'did:web:nobody.bk.test is not hosted by this data directory' export did:web:nobody.bk.test
+bk_refused bk_ref_import_hosted "$BK_DID_B is already hosted (data/accounts/$BK_DID_B/ exists), and an import never replaces a hosted account" import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_says bk_ref_import_hosted 'To restore it from this bundle, delete it, start the server once and stop it, remove its tombstone, then import'
+chmod 755 "$BK/exports"
+bk_refused bk_ref_export_wide 'exports/ is mode 0755, readable by accounts other than its owner' export "$BK_DID_C"
+bk_refused bk_ref_import_wide 'exports/ is mode 0755, readable by accounts other than its owner' import "$BK_DID_D" --hostname "$HOSTNAME"
+chmod 700 "$BK/exports"
+mv "$BK/exports" "$BK/exports.aside"
+bk_refused bk_ref_export_no_exports 'exports/ is not a directory this run can examine' export "$BK_DID_C"
+bk_says bk_ref_export_no_exports 'install -d -m 0700 -o pds -g pds /opt/pds/exports'
+bk_refused bk_ref_import_no_exports 'exports/ is not a directory this run can examine' import "$BK_DID_D" --hostname "$HOSTNAME"
+mv "$BK/exports.aside" "$BK/exports"
+
+ma_keygen "$MA" "$BK_DID_D" d.bk.test
+ma_password "$MA" "$BK_DID_D" "$BK_PW_D"
+ma_add "$MA" bk_add_d "$BK_DID_D" d.bk.test
+[ "$RC" -eq 0 ] || fail "backup: account add of D refused: $(cat "$WORK/bk_add_d.err")"
+ma_start bk_serve8
+require_empty "$WORK/bk_serve8.err" 'backup: the start that announces D'
+{ sa_quartet 25 "$BK_DID_D"; } > "$WORK/bk_want_d"
+cat "$WORK/bk_want_d" >> "$WORK/bk_want"
+bk_log bk_d_log "$WORK/bk_want"
+BK_D_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_D") || fail 'backup: D getRepo before'
+ma_stop
+sa_verb bk_export_d export "$BK_DID_D"
+bk_done bk_export_d "account export: exported $BK_DID_D to exports/$BK_DID_D/; it holds the account's signing key: move it off this machine and delete it here"
+sa_verb bk_del_d delete "$BK_DID_D"
+sa_done bk_del_d delete "$BK_DID_D" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_D/ is its tombstone; the next start emits #account active=false status=deleted"
+# The tombstone's deletion has not been announced yet: the remedy is a start.
+bk_refused bk_ref_tomb_unannounced "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone" import "$BK_DID_D" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_unannounced 'Its deletion has not been announced yet: start the server once and stop it, so it is, then remove that tombstone by hand and import again.'
+bk_refused bk_ref_tomb_case_unannounced "$BK_DID_D_UPPER differs only by case from the deleted account whose tombstone is data/accounts/.deleted/$BK_DID_D/" import "$BK_DID_D_UPPER" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_case_unannounced 'Its deletion has not been announced yet: start the server once and stop it'
+ma_start bk_serve9
+require_empty "$WORK/bk_serve9.err" 'backup: the start that announces the delete of D'
+printf 'event 29 #account %s active=false status=deleted\n' "$BK_DID_D" >> "$WORK/bk_want"
+bk_log bk_d_deleted_log "$WORK/bk_want"
+ma_stop
+[ "$(cat "$BK/data/accounts/.deleted/$BK_DID_D/status")" = 'deleted complete' ] \
+  || fail "backup: D's tombstone is not 'deleted complete': $(cat "$BK/data/accounts/.deleted/$BK_DID_D/status")"
+bk_refused bk_ref_tomb_announced "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone" import "$BK_DID_D" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_announced 'Its deletion has been announced: to host the DID again, remove that tombstone by hand, then import again.'
+bk_refused bk_ref_tomb_case_announced "$BK_DID_D_UPPER differs only by case from the deleted account whose tombstone is data/accounts/.deleted/$BK_DID_D/" import "$BK_DID_D_UPPER" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_case_announced 'Its deletion has been announced: to host the DID again, remove that tombstone by hand, then import again.'
+bk_refused bk_ref_export_tombstoned "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone; a deleted account has no content left to export" export "$BK_DID_D"
+rm -r "$BK/data/accounts/.deleted/$BK_DID_D"
+# A staged event-log entry: recovery decides it by the heads hosted when it
+# runs, which an import would change.
+BK_LAST=$(ls -1 "$BK/data/events/entries" | tail -1)
+cp "$BK/data/events/entries/$BK_LAST" "$BK/data/events/.staged"
+bk_refused bk_ref_staged 'data/events/.staged holds an event-log entry the last start did not finish promoting' import "$BK_DID_D" --hostname "$HOSTNAME"
+rm -f "$BK/data/events/.staged"
+# A bundle whose key does not verify its repository: B's key in D's bundle.
+BK_D_KEY="$BK/exports/$BK_DID_D/secrets/accounts/$BK_DID_D/key.hex"
+cp -p "$BK_D_KEY" "$WORK/bk_key_d.saved"
+cp "$BK/secrets/accounts/$BK_DID_B/key.hex" "$BK_D_KEY"
+bk_refused bk_ref_wrong_key "the bundle's repository does not load under the bundle's signing key the way a start loads it" import "$BK_DID_D" --hostname "$HOSTNAME"
+cp "$WORK/bk_key_d.saved" "$BK_D_KEY"
+# A bundle with a link that leaves exports/*.
+BK_D_HANDLE="$BK/exports/$BK_DID_D/data/accounts/$BK_DID_D/handle"
+mv "$BK_D_HANDLE" "$WORK/bk_handle_d.saved"
+cp -p "$WORK/bk_handle_d.saved" "$WORK/bk_outside_handle"
+ln -s "$WORK/bk_outside_handle" "$BK_D_HANDLE"
+bk_refused bk_ref_link_out 'is outside the granted authority' import "$BK_DID_D" --hostname "$HOSTNAME"
+rm "$BK_D_HANDLE"
+mv "$WORK/bk_handle_d.saved" "$BK_D_HANDLE"
+# Each verb against a running server: the lock refuses both, which reach it
+# because the DIDs are ones the plan accepts (C has no bundle, D is neither
+# hosted nor tombstoned).
+rm -r "$BK/exports/$BK_DID_C"
+ma_start bk_serve10
+bk_refused bk_ref_export_running 'is already locked by another process' export "$BK_DID_C"
+bk_refused bk_ref_import_running 'is already locked by another process' import "$BK_DID_D" --hostname "$HOSTNAME"
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'backup: a refused verb stopped the running server'
+ma_stop
+bk_pass "the refusals, each leaving data/, secrets/ and exports/ byte-identical: export over an existing bundle, of an unknown DID and of a tombstoned one, import of a hosted DID (naming the delete-first procedure), exports/ at 0755 for each verb and exports/ absent for each (naming the install command), import over a tombstone in the DID's own case and in another, each with the remedy for a deletion not yet announced (start once) and for one announced (remove it by hand), import over a staged event-log entry, over a bundle whose key does not verify its repository, and over a bundle holding a link out of exports/*, and each verb against a running server, which said 'is already locked by another process' while the server stayed up"
+
+# ── 6. SIGKILL at each durable step of the import, and during the start ─────
+# B's bundle is imported into fresh data directories, each killed the moment
+# the next durable step shows on disk: the layout, the key, the staged
+# account, the published account. The import is then run again, as the
+# operator is told to, and the server started: it hosts B, announces it once,
+# and serves it. A verb cannot be cut at a chosen instruction from outside, so
+# what each kill left is recorded and the steps' order is graded by the
+# directory listings.
+
+# bk_fresh <dir>: an operator's fresh data directory: its own session-token
+# secret, secrets/accounts/, exports/ at 0700 holding B's bundle.
+bk_fresh() {
+  mkdir -p "$1/data"
+  (cd "$1" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen.out" 2>"$WORK/bk_keygen.err" \
+    || fail "backup: keygen --token-secret failed: $(cat "$WORK/bk_keygen.err")"
+  mkdir -p "$1/secrets/accounts"
+  install -d -m 0700 "$1/exports"
+  cp -Rp "$BK/exports/$BK_DID_B" "$1/exports/"
+}
+
+# bk_kill_import <label> <path under $MA>: run the import of B and SIGKILL it
+# as soon as <path> exists; BK_KILLED says what it left.
+bk_kill_import() {
+  (cd "$MA" && exec "$WORK/pdsd" account import --did "$BK_DID_B" --hostname "$HOSTNAME") \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" &
+  bkkpid=$!
+  bkki=0
+  while [ ! -e "$MA/$2" ] && kill -0 "$bkkpid" 2>/dev/null && [ "$bkki" -lt 1000000 ]; do
+    bkki=$((bkki + 1))
+  done
+  kill -9 "$bkkpid" 2>/dev/null || true
+  wait "$bkkpid" 2>/dev/null || true
+  BK_KILLED="layout=$([ -e "$MA/data/layout" ] && echo yes || echo no) key=$([ -e "$MA/secrets/accounts/$BK_DID_B/key.hex" ] && echo yes || echo no) staged=$([ -e "$MA/data/accounts/.staging/$BK_DID_B" ] && echo yes || echo no) hosted=$([ -e "$MA/data/accounts/$BK_DID_B" ] && echo yes || echo no)"
+}
+
+# bk_converge <label>: the import run again and then a start, over a
+# directory a kill left: B is hosted, announced once, and served.
+bk_converge() {
+  sa_verb "$1_rerun" import "$BK_DID_B" --hostname "$HOSTNAME"
+  if [ "$RC" -eq 0 ]; then
+    BK_RERUN='the re-run imported it'
+  else
+    grep -Fq "$BK_DID_B is already hosted" "$WORK/$1_rerun.err" \
+      || fail "backup: the re-run after the kill ($1) neither imported nor said 'already hosted': $(cat "$WORK/$1_rerun.err")"
+    BK_RERUN='the re-run said it was already hosted'
+  fi
+  ma_start "$1_start"
+  require_empty "$WORK/$1_start.err" "backup: the start after the kill ($1)"
+  printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+    "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" > "$WORK/$1_want"
+  bk_log "$1_log" "$WORK/$1_want"
+  bk_serves "$1_serves" "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+  [ "$(cat "$WORK/$1_serves.rev")" = "$(bk_field "$1_log" 3 rev)" ] \
+    || fail "backup: after the kill ($1) getRepoStatus rev is not the #sync's rev"
+  cmp -s "$WORK/bk_b_didjson0" "$WORK/$1_serves.didjson" || fail "backup: after the kill ($1) B's did.json differs from before the export"
+  ma_stop
+  [ "$(cat "$MA/data/accounts/$BK_DID_B/status")" = 'active complete' ] \
+    || fail "backup: after the kill ($1) B's status is not 'active complete': $(cat "$MA/data/accounts/$BK_DID_B/status")"
+}
+
+BK_KILLS=''
+BK_UNHOSTED=0
+for BK_POINT in data/layout "secrets/accounts/$BK_DID_B/key.hex" "data/accounts/.staging/$BK_DID_B" "data/accounts/$BK_DID_B"; do
+  BK3="$WORK/backup-kill-$(printf '%s' "$BK_POINT" | tr '/:' '--')"
+  bk_fresh "$BK3"
+  MA="$BK3"
+  bk_kill_import bk_kill_import "$BK_POINT"
+  BK_KILLS="$BK_KILLS [at $BK_POINT: $BK_KILLED"
+  case "$BK_KILLED" in *hosted=no) BK_UNHOSTED=$((BK_UNHOSTED + 1)) ;; esac
+  bk_converge bk_kill_import
+  BK_KILLS="$BK_KILLS; $BK_RERUN]"
+  echo "backup: killed at $BK_POINT: $BK_KILLED; $BK_RERUN"
+done
+MA="$BK"
+[ "$BK_UNHOSTED" -ge 1 ] || fail "backup: every kill landed after the import published the account, so none of them cut it short:$BK_KILLS"
+
+# During the start that emits the announcement: the import is complete, the
+# start is killed as soon as B's status file stops reading 'active unplanned'.
+BK4="$WORK/backup-kill-start"
+bk_fresh "$BK4"
+MA="$BK4"
+sa_verb bk_kill_start_import import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_done bk_kill_start_import "account import: imported $BK_DID_B"
+(cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 --stats-interval-ms 300) \
+  >"$WORK/bk_kill_start.out" 2>"$WORK/bk_kill_start.err" &
+SERVER_PID=$!
+BK_I=0
+while [ "$(cat "$MA/data/accounts/$BK_DID_B/status" 2>/dev/null)" = 'active unplanned' ] && [ "$BK_I" -lt 600 ]; do
+  BK_I=$((BK_I + 1))
+  sleep 0.01
+done
+kill -9 "$SERVER_PID" 2>/dev/null || true
+wait "$SERVER_PID" 2>/dev/null || true
+SERVER_PID=""
+BK_START_KILLED="status '$(cat "$MA/data/accounts/$BK_DID_B/status")' with $(ls -1 "$MA/data/events/entries" 2>/dev/null | wc -l | tr -d ' ') entries"
+ma_start bk_kill_start2
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+  "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" > "$WORK/bk_kill_start_want"
+bk_log bk_kill_start_log "$WORK/bk_kill_start_want"
+bk_serves bk_kill_start_serves "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+ma_stop
+[ "$(cat "$MA/data/accounts/$BK_DID_B/status")" = 'active complete' ] \
+  || fail "backup: after the kill during the start B's status is not 'active complete': $(cat "$MA/data/accounts/$BK_DID_B/status")"
+MA="$BK"
+bk_pass "SIGKILL: the import of B into a fresh data directory killed as each durable step showed, then run again and started, converged every time to one '#account active=true', '#identity' and '#sync' for B (seq 1..3, no #commit), served through the binary with getRepo byte-identical, a rev equal to the #sync's and B's did.json as before:$BK_KILLS; and a start killed with B's status file at $BK_START_KILLED restarted to the same three events once and 'active complete'"
+
+# ── 7. a bundle cut from a whole-directory backup ───────────────────────────
+# Case 33's backup (a stopped server's data/ and the account's key) is made an
+# archive laid out as the deployment documents, `data` and `secrets` side by
+# side, and the account's bundle is cut out of it with `tar -xpf`, into an
+# exports/ that is a symbolic link to a directory elsewhere: the grant's root
+# is that directory. The data directory it is imported into has never seen
+# the account.
+BK_WHOLE="$WORK/backup-whole"
+mkdir -p "$BK_WHOLE/root/secrets/accounts/$DID"
+cp -Rp "$BACKUP/data" "$BK_WHOLE/root/data"
+cp -p "$BACKUP/key.hex" "$BK_WHOLE/root/secrets/accounts/$DID/key.hex"
+cp -p "$BACKUP/token.hex" "$BK_WHOLE/root/secrets/token.hex"
+tar -cpf "$BK_WHOLE/whole.tar" -C "$BK_WHOLE/root" data secrets
+BK_SESSIONS_IN_BACKUP=$(tar -tf "$BK_WHOLE/whole.tar" | grep -c "accounts/$DID/sessions\$" || true)
+BK5="$WORK/backup-from-whole"
+BK_ELSEWHERE="$WORK/backup-exports-elsewhere"
+mkdir -p "$BK5/data"
+(cd "$BK5" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen5.out" 2>"$WORK/bk_keygen5.err" \
+  || fail "backup: keygen --token-secret failed: $(cat "$WORK/bk_keygen5.err")"
+mkdir -p "$BK5/secrets/accounts"
+install -d -m 0700 "$BK_ELSEWHERE"
+ln -s "$BK_ELSEWHERE" "$BK5/exports"
+mkdir "$BK5/exports/$DID"
+tar -xpf "$BK_WHOLE/whole.tar" -C "$BK5/exports/$DID" "data/accounts/$DID" "secrets/accounts/$DID/key.hex"
+MA="$BK5"
+sa_verb bk_import_whole import "$DID" --hostname "$HOSTNAME"
+bk_done bk_import_whole "account import: imported $DID with handle $HANDLE; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+BK_W_NAMES=$(bk_ls "$BK5/data/accounts/$DID")
+[ "$BK_W_NAMES" = 'blobs blocks credential genesis handle head preferences status ' ] \
+  || [ "$BK_W_NAMES" = 'blobs blocks credential genesis handle head status ' ] \
+  || fail "backup: the account imported from the backup holds '$BK_W_NAMES' (a sessions file must not be carried)"
+[ -L "$BK5/exports" ] || fail 'backup: exports/ is no longer a symbolic link'
+ma_start bk_serve_whole
+require_empty "$WORK/bk_serve_whole.err" 'backup: the start over the account cut from a backup'
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' "$DID" "$DID" "$DID" > "$WORK/bk_want_whole"
+bk_log bk_whole_log "$WORK/bk_want_whole"
+bk_serves bk_whole_serves "$DID" - "$PASSWORD" "$ORIGINAL_REPO"
+[ "$(cat "$WORK/bk_whole_serves.rev")" = "$(bk_field bk_whole_log 3 rev)" ] \
+  || fail "backup: the getRepoStatus rev of the account cut from a backup is not its #sync's rev"
+client login "$MA_PORT" "$HANDLE" "$PASSWORD" >/dev/null || fail "backup: the handle $HANDLE does not log in to the account cut from a backup"
+client get-blob "$MA_PORT" "$DID" "$BLOB_CID" "$BLOB_MIME" "$BLOB_TEXT" || fail 'backup: the first blob did not survive the cut'
+client get-blob "$MA_PORT" "$DID" "$BLOB2_CID" "$BLOB2_MIME" "$BLOB2_TEXT" || fail 'backup: the second blob did not survive the cut'
+ma_stop
+MA="$BK"
+bk_pass "a bundle cut from a whole-directory backup: tar -xpf of data/accounts/<did> and its key into an exports/ that is a symbolic link to a directory elsewhere, the backup's sessions file ($BK_SESSIONS_IN_BACKUP in the archive) not carried, imported into a data directory that had never seen the account; its start emitted '#account active=true', '#identity' and '#sync' once (seq 1..3), and through the binary getRepo is byte-identical to the case 33 original's ($ORIGINAL_REPO), getRepoStatus carries the #sync's rev, the password logs in by DID and by handle, and both blobs are back under their declared types"
+
+# ── 8. an export follows a symbolic exports/ ────────────────────────────────
+# The second server (hosting C, imported in section 3) exports C again, into an
+# exports/ that is a link to a directory elsewhere; the bundle it writes holds
+# what the first server's export of C held, but for the status file the second
+# server's start wrote.
+MA="$BK2"
+BK_ELSEWHERE2="$WORK/backup-exports-elsewhere2"
+mv "$BK2/exports/$BK_DID_C" "$WORK/bk_c_bundle_first"
+rm -r "$BK2/exports"
+install -d -m 0700 "$BK_ELSEWHERE2"
+ln -s "$BK_ELSEWHERE2" "$BK2/exports"
+sa_verb bk_export_link export "$BK_DID_C"
+bk_done bk_export_link "account export: exported $BK_DID_C to exports/$BK_DID_C/; it holds the account's signing key: move it off this machine and delete it here"
+[ -d "$BK_ELSEWHERE2/$BK_DID_C" ] || fail 'backup: the export did not write through the symbolic exports/'
+[ -L "$BK2/exports" ] || fail 'backup: exports/ is no longer a symbolic link'
+diff -r -x status "$WORK/bk_c_bundle_first" "$BK_ELSEWHERE2/$BK_DID_C" > "$WORK/bk_bundle_diff.out" \
+  || fail "backup: the migrated account's bundle differs from the first server's: $(cat "$WORK/bk_bundle_diff.out")"
+MA="$BK"
+bk_pass "an export follows a symbolic exports/: the second server's export of C wrote its bundle into the directory exports/ links to, and that bundle is identical to the one the first server wrote for C but for its status file"
+echo "serve_e2e: the backup-and-restore section took $(($(date +%s) - BK_T0))s"
+# ── end: one account is backed up and restored
+
+echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it, and then stopped hosting accounts through the operator verbs: a deactivation emitting one #account active=false status=deactivated once while getRepoStatus, getRepo, listRepos and the session routes agreed with it and the account'"'"'s directory stayed untouched, an activation emitting #account, #identity and #sync, a delete leaving a tombstone, no secret and an answer indistinguishable from an unknown DID'"'"'s, a re-add refused until that tombstone was removed, every refusal leaving both trees byte-identical, a SIGKILL during the start that emits a status event converging with the event once, and an open plan resolved first across kinds, and then one account backed up and restored: an export holding the account'"'"'s repository, blobs, preferences and key and no session, a restore over itself by delete, start, tombstone removal, import and start announcing it with #account, #identity and #sync and no #commit while the account was served as before and its old refresh token refused, a migration to a second server with its own log and secret, a deactivated account restored deactivated, every refusal leaving data/, secrets/ and exports/ byte-identical, an import killed at each durable step and a start killed mid-announcement each converging with the announcement once, and a bundle cut from a whole-directory backup served byte-identically'

@@ -1,0 +1,326 @@
+{- | Which hosted account a routed call names.
+
+   The seam asks this once per request, after routing and credential
+   resolution and before any handler runs. The answer is the account and its
+   `Store`, the server alone, or a refusal for an address that names nobody. A
+   handler is handed one account's `Store` and nothing else, so no handler can
+   read or change another account.
+
+   The route's `Addressing` (`lib.xrpc`) says where the name comes from:
+
+   - `BySubject`, every gated route: the verified credential's subject and
+     nothing else. A body `repo` that names a DIFFERENT hosted account is
+     refused here and does not choose the `Store`, so a caller cannot aim a
+     write at another account by naming it (the reference answers that call
+     with `AuthRequiredError`, 401).
+   - `ByRepoParam`, `ByDidParam`: the `repo` (handle or DID) or `did` (DID
+     only) query parameter.
+   - `ByLogin`: the body's `identifier`, a handle or a DID.
+   - `ByHost`: the request's `Host`, compared without its port and trailing
+     dot and case-insensitively.
+   - `ServerWide`: nobody.
+
+   A refusal for an address that names nobody carries the bytes the seam's
+   callers pin in `pds/test/addressing_test.mdk`.
+
+   An account that is hosted but not active is decided here too, once, from
+   the route's own declaration (`InactiveAnswer`): a route that answers for
+   it gets the account, and every other route is refused before any handler
+   runs. `inactiveRefusal` is that decision, and it is the only place one is
+   taken. -}
+
+import http.{QueryParam, Response}
+import json.{Json(..), get}
+import string.{
+  contains,
+  endsWith,
+  split,
+  stripPrefix,
+  stripSuffix,
+  toInt,
+  toLowerAscii,
+}
+import lib.atsyntax.{validateAtIdentifier, validateDid}
+import lib.hosting.{
+  Account,
+  AccountStatus(..),
+  Hosting,
+  accountDid,
+  hostingByDid,
+  hostingByHandle,
+  hostingByIdentifier,
+  hostingServerSecret,
+  hostingStatus,
+}
+import lib.request_fields.{
+  invalidAtIdentifier,
+  repositoryNotHosted,
+  requireObject,
+  requiredParam,
+  requiredString,
+}
+import lib.store.{Store}
+import lib.xrpc.{
+  Addressing(..),
+  InactiveAnswer(..),
+  WellKnown(..),
+  XrpcCall(..),
+  accountDeactivatedResponse,
+  authenticationRequiredResponse,
+  invalidRequestResponse,
+  noSessionSecretResponse,
+  notServedHereResponse,
+  repoDeactivatedResponse,
+}
+
+{- | What the seam does next with a routed call: hand an account handler the
+   addressed account and its `Store`, hand the server handler the whole
+   `Hosting` read-only, or answer with a refusal and run no handler. -}
+public export data Addressed =
+  | ToAccount Account Store
+  | ToServer
+  | Unaddressed Response
+
+{- | The account a call names, or why it names none.
+
+   `subject` is the verified credential's subject, if the request carried a
+   credential that verified. `host` is the request's single `Host` value, if
+   it carried exactly one. `pdsHost` is this server's own hostname. -}
+export
+address : Addressing ->
+  InactiveAnswer ->
+  Option String ->
+  Option String ->
+  String ->
+  Hosting ->
+  XrpcCall ->
+  Addressed
+address addressing inactive subject host pdsHost hosting call =
+  match addressNamed addressing subject host pdsHost hosting call
+    ToAccount account store =>
+      let status = hostingStatus account hosting
+      match inactiveRefusal addressing inactive status account
+        Some response => Unaddressed response
+        None => ToAccount account store
+    other => other
+
+addressNamed : Addressing ->
+  Option String ->
+  Option String ->
+  String ->
+  Hosting ->
+  XrpcCall ->
+  Addressed
+addressNamed BySubject subject _ _ hosting call =
+  addressSubject subject hosting call
+addressNamed ByRepoParam _ _ _ hosting call =
+  fromResult (addressRepoParam hosting call)
+addressNamed ByDidParam _ _ _ hosting call =
+  fromResult (addressDidParam hosting call)
+addressNamed ByLogin _ _ _ hosting call = fromResult (addressLogin hosting call)
+addressNamed ByHost _ host pdsHost hosting call =
+  addressHost host pdsHost hosting call
+addressNamed ServerWide _ _ _ _ _ = ToServer
+
+{- | The refusal a route owes a request that names `account`, or `None` when
+   the route answers for it.
+
+   An `Active` account is never refused, and a route declared to answer for an
+   inactive account (`AnswersWhenInactive`) is not refused for one. Every
+   other route is, and what it is refused with depends on how the route names
+   its account: a gated route, where the credential is the caller's own, is
+   `AccountDeactivated` (401); a public read of someone's repository is
+   `RepoDeactivated` (400). A route that names no account (`ServerWide`) or is
+   addressed by `Host` is not refused: nothing it answers is hosting. -}
+export
+inactiveRefusal : Addressing ->
+  InactiveAnswer ->
+  AccountStatus ->
+  Account ->
+  Option Response
+inactiveRefusal _ _ Active _ = None
+inactiveRefusal _ AnswersWhenInactive Deactivated _ = None
+inactiveRefusal BySubject RefusesWhenInactive Deactivated _ =
+  Some accountDeactivatedResponse
+inactiveRefusal ByLogin RefusesWhenInactive Deactivated _ =
+  Some accountDeactivatedResponse
+inactiveRefusal ByRepoParam RefusesWhenInactive Deactivated account =
+  Some (repoDeactivatedResponse (accountDid account))
+inactiveRefusal ByDidParam RefusesWhenInactive Deactivated account =
+  Some (repoDeactivatedResponse (accountDid account))
+inactiveRefusal ByHost RefusesWhenInactive Deactivated _ = None
+inactiveRefusal ServerWide RefusesWhenInactive Deactivated _ = None
+
+fromResult : Result Response (Account, Store) -> Addressed
+fromResult (Ok (account, store)) = ToAccount account store
+fromResult (Err response) = Unaddressed response
+
+-- ── by subject ──────────────────────────────────────────────────────────────
+
+refusedCredential : Addressed
+refusedCredential =
+  Unaddressed (authenticationRequiredResponse "Authentication Required")
+
+addressSubject : Option String -> Hosting -> XrpcCall -> Addressed
+addressSubject None _ _ = refusedCredential
+addressSubject (Some did) hosting call = match hostingByDid did hosting
+  None => refusedCredential
+  Some (account, store) => match foreignRepo did hosting call
+    Some _ => refusedCredential
+    None => ToAccount account store
+
+-- The `repo` a JSON body names, as text.
+bodyRepo : XrpcCall -> Option String
+bodyRepo (ProcedureJsonCall _ _ body) = match get "repo" body
+  Some (JString target) => Some target
+  _ => None
+bodyRepo _ = None
+
+-- The other hosted account a JSON body's `repo` names, if it names one.
+foreignRepo : String -> Hosting -> XrpcCall -> Option Account
+foreignRepo did hosting call = do
+  target <- bodyRepo call
+  (account, _) <- hostingByIdentifier target hosting
+  if accountDid account == did then None else Some account
+
+-- ── by query parameter ──────────────────────────────────────────────────────
+
+queryParamsOf : XrpcCall -> List QueryParam
+queryParamsOf (QueryCall _ params) = params
+queryParamsOf (ProcedureNoInputCall _ params) = params
+queryParamsOf (ProcedureJsonCall _ params _) = params
+queryParamsOf (ProcedureTextCall _ params _ _) = params
+queryParamsOf (ProcedureRawCall _ params _ _) = params
+queryParamsOf (WellKnownCall _) = []
+queryParamsOf HealthCall = []
+
+addressRepoParam : Hosting -> XrpcCall -> Result Response (Account, Store)
+addressRepoParam hosting call = do
+  target <- requiredParam "repo" (queryParamsOf call)
+  () <- match validateAtIdentifier target
+    Err message => Err (invalidAtIdentifier "repo" message)
+    Ok () => Ok ()
+  toResult (repositoryNotHosted target) (hostingByIdentifier target hosting)
+
+addressDidParam : Hosting -> XrpcCall -> Result Response (Account, Store)
+addressDidParam hosting call = do
+  target <- requiredParam "did" (queryParamsOf call)
+  () <- match validateDid target
+    Err message =>
+      Err
+        (invalidRequestResponse
+          "Query parameter 'did' must be a DID: \{message}")
+    Ok () => Ok ()
+  toResult (repositoryNotHosted target) (hostingByDid target hosting)
+
+-- ── by login ────────────────────────────────────────────────────────────────
+
+-- The checks the login handler makes before it reads the credential, in its
+-- order, so a login naming nobody is refused for a malformed body, or for a
+-- server with no session secret, exactly as one naming somebody is.
+addressLogin : Hosting -> XrpcCall -> Result Response (Account, Store)
+addressLogin hosting (ProcedureJsonCall _ _ body) = do
+  () <- requireObject body
+  identifier <- requiredString "identifier" body
+  _ <- requiredString "password" body
+  _ <- toResult noSessionSecretResponse (hostingServerSecret hosting)
+  toResult
+    (authenticationRequiredResponse "Invalid identifier or password")
+    (hostingByIdentifier identifier hosting)
+addressLogin _ _ =
+  Err (invalidRequestResponse "Request body must be a JSON object")
+
+-- ── by host ─────────────────────────────────────────────────────────────────
+
+{- | The host a `Host` value names: its port and one trailing dot removed and
+   its case folded, or `None` when it names no host a hostname can be (an IPv6
+   literal, an empty value, a port that is not a number). -}
+hostKey : String -> Option String
+hostKey text = match split ":" text
+  [name] => cleanName name
+  [name, port] => do
+    _ <- toInt port
+    cleanName name
+  _ => None
+
+cleanName : String -> Option String
+cleanName name =
+  let bare = optionOr name (stripSuffix "." name)
+  if bare == "" then None else Some (toLowerAscii bare)
+
+{- | `/.well-known/did.json` answers the document of the account whose DID is
+   `did:web:<host>`; failing that the server's own document when `<host>` is
+   this server's hostname; failing that, nothing. `/.well-known/atproto-did`
+   answers the DID of the account whose handle is `<host>`. -}
+addressHost : Option String -> String -> Hosting -> XrpcCall -> Addressed
+addressHost None _ _ _ = Unaddressed notServedHereResponse
+addressHost (Some text) pdsHost hosting call = match hostKey text
+  None => Unaddressed notServedHereResponse
+  Some name => match call
+    WellKnownCall WellKnownDidDocument =>
+      match hostingByDid "did:web:\{name}" hosting
+        Some (account, store) => ToAccount account store
+        None =>
+          if name == toLowerAscii pdsHost then
+            ToServer
+          else
+            Unaddressed notServedHereResponse
+    WellKnownCall WellKnownAtprotoDid => match hostingByHandle name hosting
+      Some (account, store) => ToAccount account store
+      None => Unaddressed notServedHereResponse
+    _ => Unaddressed notServedHereResponse
+
+{- | Why `addressHost` can never answer a `did:web` DID's document. It looks
+   an account up as `did:web:<host>`, the host lower-cased and without its
+   port, and answers no path below `/.well-known/`. -}
+public export data UnservedDidWeb =
+  -- A percent-encoded character in the host, which is how a port is written
+  -- (`%3A`); no request's host carries one.
+  | DidWebEncoded
+  -- A `:` after the host, naming a path on it.
+  | DidWebPath
+  -- A dot after the host. `hostKey` drops one from a request's host before it
+  -- looks the account up, so no request reaches `did:web:<host>.`.
+  | DidWebTrailingDot
+  -- An upper-case letter in the host. The relay lower-cases a `did:web` host,
+  -- so the identity it resolves is not this one.
+  | DidWebUpperCase
+  deriving (Eq, Debug)
+
+{- | Why the document of the account `did` can never be served, or `None` when
+   a request to its host reaches it. A DID that is not a `did:web` names no
+   host, and is `None`. -}
+export
+unservedDidWeb : String -> Option UnservedDidWeb
+unservedDidWeb did = do
+  id <- stripPrefix "did:web:" did
+  if contains ":" id then
+    Some DidWebPath
+  else if contains "%" id then
+    Some DidWebEncoded
+  else if endsWith "." id then
+    Some DidWebTrailingDot
+  else if toLowerAscii id /= id then
+    Some DidWebUpperCase
+  else
+    None
+
+{- | The refusal of an operator verb that would host `did`, whose document is
+   never served for `reason`: the verbs that create an account (`account add`,
+   `account import`) refuse such a DID rather than name a route that cannot
+   work. The verb appends what it wrote. -}
+export
+unservedDidWebMessage : String -> UnservedDidWeb -> String
+unservedDidWebMessage did reason =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc"
+
+-- Why the DID's document is never served, in the refusal.
+unservedReason : UnservedDidWeb -> String
+unservedReason DidWebEncoded =
+  "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
+unservedReason DidWebPath =
+  "it names a path after its host, and no did.json is served below /.well-known/"
+unservedReason DidWebTrailingDot =
+  "its host ends in a dot, which the server drops from a request's host before it looks the account up"
+unservedReason DidWebUpperCase =
+  "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"

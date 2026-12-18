@@ -97,7 +97,6 @@ public export data JwtError =
   | JwtBadClaims String
   | JwtNotYetValid
   | JwtExpired
-  | JwtWrongSubject
   | JwtWrongAudience
   deriving (Eq, Debug)
 
@@ -250,24 +249,18 @@ checkWindow now c =
   else
     Ok c
 
-checkAudience : String -> String -> Claims -> Result JwtError Claims
-checkAudience expectedSub expectedAud c =
-  if c.sub /= expectedSub then
-    Err JwtWrongSubject
-  else if c.aud /= expectedAud then
-    Err JwtWrongAudience
-  else
-    Ok c
+checkAudience : String -> Claims -> Result JwtError Claims
+checkAudience expectedAud c =
+  if c.aud /= expectedAud then Err JwtWrongAudience else Ok c
 
 verifySegments : SessionKey ->
-  String ->
   String ->
   Int ->
   String ->
   String ->
   String ->
   Result JwtError Claims
-verifySegments (SessionKey secret) expectedSub expectedAud now headerSeg claimsSeg sigSeg =
+verifySegments (SessionKey secret) expectedAud now headerSeg claimsSeg sigSeg =
   let expected = hs256Signature secret "\{headerSeg}.\{claimsSeg}"
   if not (ctEq (encodeUtf8 expected) (encodeUtf8 sigSeg)) then
     Err JwtBadSignature
@@ -276,27 +269,26 @@ verifySegments (SessionKey secret) expectedSub expectedAud now headerSeg claimsS
     payload <- payloadJson claimsSeg
     claims <- readClaims payload
     inWindow <- checkWindow now claims
-    checkAudience expectedSub expectedAud inWindow
+    checkAudience expectedAud inWindow
 
 {- | The claims of `token`, or why it was refused.
 
      `now` is seconds since the Unix epoch, supplied by the caller — this
      module reads no clock. The signature is checked before anything in the
      token is parsed as JSON, and HS256 is pinned by this verifier rather
-     than read from the token's own header. -}
+     than read from the token's own header.
+
+     The subject is an OUTPUT: `sub` of the returned claims names whichever
+     account the token was minted for, and only a caller that has verified the
+     token may act on it. A verifier that took the expected subject as an
+     input could only serve one account. -}
 export
-verifyToken : SessionKey ->
-  String ->
-  String ->
-  Int ->
-  String ->
-  Result JwtError Claims
-verifyToken secret expectedSub expectedAud now token =
+verifyToken : SessionKey -> String -> Int -> String -> Result JwtError Claims
+verifyToken secret expectedAud now token =
   match compactSegments token
     Some (headerSeg, claimsSeg, sigSeg) =>
       verifySegments
         secret
-        expectedSub
         expectedAud
         now
         headerSeg
