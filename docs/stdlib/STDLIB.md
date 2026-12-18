@@ -1051,13 +1051,13 @@ rather than mysterious (compiler/tools/test_cmd.mdk's `runTestLoop`).
 
 ---
 
-## Module 11 — `byteparser` ✅ implemented
+## Module 11 — `byte_parser` ✅ implemented
 
-`stdlib/byteparser.mdk` — a generic **binary parser-combinator** library.  A
+`stdlib/byte_parser.mdk` — a generic **binary parser-combinator** library.  A
 `ByteParser a` wraps `(Array Int -> Int -> BResult a)` with explicit position
 threading; `Mappable`/`Applicative`/`Thenable` instances let `do`-notation
 sequence parsers, and a left-biased, full-backtracking `Alternative`
-(`orElse`).  Not auto-prelude — `import byteparser` by bare name.
+(`orElse`).  Not auto-prelude — `import byte_parser` by bare name.
 
 **Exports:** types `ByteParser`/`BResult` (`BOk`/`BErr`) + `onOk`/`runFrom`;
 primitives `satisfy`, `anyByte`, `byte`, `eof`, `peek`, `failWith`; combinators
@@ -1070,14 +1070,14 @@ names were dropped on promotion.)
 
 ---
 
-## Module 12 — `bytebuilder` ✅ implemented
+## Module 12 — `byte_builder` ✅ implemented
 
-`stdlib/bytebuilder.mdk` — the symmetric **byte-output builder**, inverse of
-`byteparser`.  A `Builder` backed by a growable `Vector Int` accumulates bytes
+`stdlib/byte_builder.mdk` — the symmetric **byte-output builder**, inverse of
+`byte_parser`.  A `Builder` backed by a growable `Vector Int` accumulates bytes
 in amortised-O(1) `push`; `buildArray` freezes the emission-order range into a
 fixed `Array Int` (no reverse pass).  Each `emit*` writes in the byte order its
-matching `byteparser` decoder expects, so `encode → decode` round-trips exactly.
-Not auto-prelude — `import bytebuilder`.
+matching `byte_parser` decoder expects, so `encode → decode` round-trips exactly.
+Not auto-prelude — `import byte_builder`.
 
 **Exports:** type `Builder`; `new`; `emitU8`, `emitU16BE`, `emitU24BE`,
 `emitU32BE`, `emitBytes`, `emitBeSint` + **little-endian mirrors `emitU16LE`,
@@ -1259,9 +1259,9 @@ which is what makes `impl Bimappable (,)` possible.
 - ✅ `resultToValidation : Result e a -> Validation e a` — lift a `Result` into
   the accumulating `Validation`
 
-## Module 21 — `nonempty` ✅ implemented (P1, 2026-07-02)
+## Module 21 — `non_empty` ✅ implemented (P1, 2026-07-02)
 
-`stdlib/nonempty.mdk` — a guaranteed-non-empty list. `import nonempty`.
+`stdlib/non_empty.mdk` — a guaranteed-non-empty list. `import non_empty`.
 
 - ✅ `NonEmpty a = NonEmpty a (List a)` — a head element plus a (possibly empty)
   tail; never empty by construction

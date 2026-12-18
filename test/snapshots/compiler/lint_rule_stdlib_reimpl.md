@@ -492,7 +492,7 @@ genericModules = [
   "map",
   "math",
   "mut_bytes",
-  "nonempty",
+  "non_empty",
   "seq",
   "set",
   "string",
@@ -736,7 +736,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "nonempty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))
@@ -892,7 +892,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "nonempty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))

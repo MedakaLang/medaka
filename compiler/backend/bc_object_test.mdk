@@ -1,7 +1,7 @@
 import backend.bc_object.*
 import bytes as B
-import bytebuilder as BB
-import byteparser as BP
+import byte_builder as BB
+import byte_parser as BP
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectTrue,
   fail

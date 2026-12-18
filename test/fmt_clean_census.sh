@@ -4,7 +4,7 @@
 # always exits 0.
 #
 # WHY THIS EXISTS (#1794): AGENTS.md used to hand-maintain a two-line claim —
-# "Tree is NOT fmt-clean: sqlite/lib/varint.mdk, stdlib/byteparser.mdk" — as
+# "Tree is NOT fmt-clean: sqlite/lib/varint.mdk, stdlib/byte_parser.mdk" — as
 # the complete list of `.mdk` files that fail `medaka fmt --check`. It rotted
 # silently: `gzip/lib/inflate.mdk` landed on `main` unformatted with no entry
 # anywhere, and by the time this script was written the original two files

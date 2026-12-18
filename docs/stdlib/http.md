@@ -550,7 +550,7 @@ A resumed scan costs time proportional to the bytes that arrived since the
 state was produced.
 
 `input` is a buffer still being written, such as the block
-`bytebuilder.partsUnsafe` hands out, and it is read in place: nothing the
+`byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
 scan keeps refers to it.
 
 ### `scanRequestBoundaryFrom`
@@ -702,7 +702,7 @@ when another message follows the response. An `avail` outside the buffer
 answers `None`.
 
 `input` is a buffer still being written, such as the block
-`bytebuilder.partsUnsafe` hands out, and it is read in place, so a
+`byte_builder.partsUnsafe` hands out, and it is read in place, so a
 response whose header declares its length costs the header, not the body.
 
 ```medaka

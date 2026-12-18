@@ -1,6 +1,6 @@
 -- | gzip.lib.bitio — a bit-granular cursor over `Bytes`.
 --
--- `stdlib/byteparser.mdk` cannot serve DEFLATE: its state is a byte index,
+-- `stdlib/byte_parser.mdk` cannot serve DEFLATE: its state is a byte index,
 -- and DEFLATE needs a bit index. This module is that bit index, both ways
 -- (read: `BitReader`, write: `BitWriter`).
 --

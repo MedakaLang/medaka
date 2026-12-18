@@ -77,16 +77,16 @@
 -- ## Byte emission via the shared SQLite varint codec
 --
 -- The varint codec is shared with `recordenc` via the sibling module
--- `sqlite.lib.varint` (`sqVarintBytes`).  Since `byteparser`/`bytebuilder` are
+-- `sqlite.lib.varint` (`sqVarintBytes`).  Since `byte_parser`/`byte_builder` are
 -- now stdlib modules (imported by the single bare-name spelling `import
--- byteparser`), there is just one module identity for them and the shared
+-- byte_parser`), there is just one module identity for them and the shared
 -- import resolves cleanly.  Sequential byte encoders (`buildFileHeader`,
--- `encodeLeafCell`) use the `bytebuilder` Builder for append-only emission;
+-- `encodeLeafCell`) use the `byte_builder` Builder for append-only emission;
 -- random-access page layout stays on `Array` (`page[i] := v`/blitInPlace) because
 -- Builder cannot express positional writes.
 
 import array.{blitInPlace, sliceClamped}
-import bytebuilder.{
+import byte_builder.{
   new,
   emitU8,
   emitU16BE,
@@ -489,7 +489,7 @@ assignOverflowBatches (b :: rest) next acc =
 -- ---------------------------------------------------------------------------
 
 -- | Build the 100-byte file header (page count = total pages) as an Array Int.
---   Emitted field by field via `bytebuilder` in offset order.
+--   Emitted field by field via `byte_builder` in offset order.
 buildFileHeader : Int -> Array Int
 buildFileHeader pageCount =
   let buf = new ()

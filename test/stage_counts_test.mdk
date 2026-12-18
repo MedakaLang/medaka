@@ -395,7 +395,7 @@ driveProbes dir = [
   probeRows "test_doc_native" ["test", fixture "doc.mdk"],
   -- Native property planning reuses the checked stdlib graph; native doctests
   -- compile their own probe without an injected elaboration in the parent.
-  probeRows "test_bytebuilder" ["test", underRoot "stdlib/bytebuilder.mdk"],
+  probeRows "test_bytebuilder" ["test", underRoot "stdlib/byte_builder.mdk"],
 ]
 
 -- Project-index shards live under the project root, independently of XDG.

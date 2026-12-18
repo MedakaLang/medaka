@@ -18,7 +18,7 @@
    fit `Int`, which only an eight-byte value can do. `beU16`, `beU32`,
    `beU64`, `leU16`, `leU32` and `leU64` read a fixed-width unsigned value as
    its own type, `U64` included, and `uvarint` reads a variable-width one.
-   `bytebuilder`'s emit functions write the same
+   `byte_builder`'s emit functions write the same
    encodings. -}
 
 import array.{reverse as arrayReverse}
@@ -492,7 +492,7 @@ leFloat64 = defer
 -- # Fixed-width unsigned readers
 
 {- | A `U16` from two bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU16BE`.
+   `byte_builder.emitU16BE`.
 
    > run beU16 (fromU8Array [|1, 2|])
    Ok 258 -}
@@ -503,7 +503,7 @@ beU16 = defer
   deferPure (U16.truncate n)
 
 {- | A `U32` from four bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU32BE`.
+   `byte_builder.emitU32BE`.
 
    > run beU32 (fromU8Array [|255, 255, 255, 255|])
    Ok 4294967295 -}
@@ -514,7 +514,7 @@ beU32 = defer
   deferPure (U32.truncate n)
 
 {- | A `U64` from eight bytes, most significant byte first. The inverse of
-   `bytebuilder.emitU64BE`. Every eight-byte value fits, so this never
+   `byte_builder.emitU64BE`. Every eight-byte value fits, so this never
    fails for want of range.
 
    > run beU64 (fromU8Array [|255, 255, 255, 255, 255, 255, 255, 255|])
@@ -533,7 +533,7 @@ beU64Go n0 acc0 input pos0 end = go n0 acc0 pos0
 
 {- | A `U64` written as an unsigned LEB128 varint: seven bits per byte, least
    significant group first, with the high bit set on every byte but the last.
-   The inverse of `bytebuilder.emitUvarint`.
+   The inverse of `byte_builder.emitUvarint`.
 
    Only the shortest encoding of a value in `0` to `2^64 - 1` is accepted, so
    a value has one reading. Three refusals, each with its own message:
@@ -578,7 +578,7 @@ uvarintStep input pos0 end = go 0 0 pos0
           if b < 128 then BOk acc2 (pos + 1) else go (n + 1) acc2 (pos + 1)
 
 {- | A `U16` from two bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU16LE`.
+   `byte_builder.emitU16LE`.
 
    > run leU16 (fromU8Array [|2, 1|])
    Ok 258 -}
@@ -589,7 +589,7 @@ leU16 = defer
   deferPure (U16.truncate n)
 
 {- | A `U32` from four bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU32LE`.
+   `byte_builder.emitU32LE`.
 
    > run leU32 (fromU8Array [|4, 3, 2, 1|])
    Ok 16909060 -}
@@ -600,7 +600,7 @@ leU32 = defer
   deferPure (U32.truncate n)
 
 {- | A `U64` from eight bytes, least significant byte first. The inverse of
-   `bytebuilder.emitU64LE`.
+   `byte_builder.emitU64LE`.
 
    > run leU64 (fromU8Array [|21, 124, 74, 127, 185, 121, 55, 158|])
    Ok 11400714819323198485 -}

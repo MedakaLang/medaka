@@ -6,10 +6,10 @@
    The accumulation buffer's only other exercise is a live 5 MiB upload in
    `pds/test/serve_e2e.sh` (case 4d), which needs a socket, a server process
    and several seconds, and reports one bit. The arithmetic itself is pure:
-   `readBufferAppend` is `bytebuilder.emitBytes`, and `readBufferBacking` is
-   `bytebuilder.partsUnsafe`'s first half — this file asserts the
+   `readBufferAppend` is `byte_builder.emitBytes`, and `readBufferBacking` is
+   `byte_builder.partsUnsafe`'s first half — this file asserts the
    growth-boundary and zero-copy properties directly against `Vector`, whose
-   doubling `bytebuilder` mirrors, then again through `ReadBuffer`'s
+   doubling `byte_builder` mirrors, then again through `ReadBuffer`'s
    end-to-end wrapping, so a regression in either the stdlib API or the fold
    onto it shows up here. -}
 

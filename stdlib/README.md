@@ -168,7 +168,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
 (issue #2306, leg 9). The sentences below are the durable record.
 
 1. **A total peer of a partial prelude name is licensed exactly when the
-   type makes it total.** `nonempty.head : NonEmpty a -> a` beside
+   type makes it total.** `non_empty.head : NonEmpty a -> a` beside
    `list.head : List a -> Option a` is correct — a non-empty type discharges
    the partiality the `Option` exists to signal, so this is not "varying a
    return shape" in the sense rule 5 forbids.
@@ -179,7 +179,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    convenience alias.
 3. **Data-last is the default, with a stated exception for resource handles
    and run/parse subjects.** A resource handle (`net`'s `Connection`), the
-   subject of a `run`/`parse` verb (`byteparser.runFrom`, `args.parse`),
+   subject of a `run`/`parse` verb (`byte_parser.runFrom`, `args.parse`),
    or a `memmove`-shaped bulk copy (`array.blitInPlace`) takes its principal
    argument first — the pipeline idiom data-last serves does not fit any of
    the three.

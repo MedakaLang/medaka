@@ -19,7 +19,7 @@ stages=DESUGAR,MARK
    a matching `check*` predicate, so a caller can test a limit without
    building a request that reaches it. -}
 
-import bytebuilder.{Builder, emitBytes, buildBytes, new}
+import byte_builder.{Builder, emitBytes, buildBytes, new}
 import bytes as B
 import bytes.{
   Bytes,
@@ -1444,7 +1444,7 @@ scanVerdict avail start _ (ScanSuspend _ phase) = (
    state was produced.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.partsUnsafe` hands out, and it is read in place: nothing the
+   `byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
    scan keeps refers to it. -}
 export
 scanRequestBoundaryWithin : MutBytes -> Int -> Int -> Scan -> (Frame, Scan)
@@ -1974,7 +1974,7 @@ responseScanEnd input avail = do
    answers `None`.
 
    `input` is a buffer still being written, such as the block
-   `bytebuilder.partsUnsafe` hands out, and it is read in place, so a
+   `byte_builder.partsUnsafe` hands out, and it is read in place, so a
    response whose header declares its length costs the header, not the body.
 
    > responseBoundaryWithin (MB.thaw (encodeUtf8 "HTTP/1.1 204 No Content\r\n\r\nX")) 27
@@ -2453,7 +2453,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
       Ok (RawBody mediaType packed)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "decodeUtf8" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "parse" false))))
@@ -2885,7 +2885,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "decodeRequestBody" ((PCon "Request" PWild PWild (PVar "headers") PWild (PVar "packed") PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contentType") (EVar "headers"))) (ELam ((PVar "mediaType")) (ELet false (PVar "size") (EApp (EVar "B.length") (EVar "packed")) (EMatch (EVar "mediaType") (arm (PCon "MediaType" (PLit (LString "application")) (PLit (LString "json"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkJsonBodyBytes") (EVar "size"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validUtf8From") (EVar "packed")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: JSON body is not valid UTF-8"))) (EMatch (EApp (EVar "parse") (EApp (EVar "verbatimString") (EVar "packed"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "http: invalid JSON body: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "value")) () (EApp (EVar "Ok") (EApp (EApp (EVar "JsonBody") (EVar "mediaType")) (EVar "value"))))))))))) (arm (PCon "MediaType" (PLit (LString "text")) PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkTextBodyBytes") (EVar "size"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EIf (EApp (EVar "not") (EApp (EApp (EVar "validUtf8From") (EVar "packed")) (ELit (LInt 0)))) (EApp (EVar "Err") (ELit (LString "http: text body is not valid UTF-8"))) (EApp (EVar "Ok") (EApp (EApp (EVar "TextBody") (EVar "mediaType")) (EApp (EVar "verbatimString") (EVar "packed")))))))))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkRawBodyBytes") (EVar "size"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EApp (EVar "RawBody") (EVar "mediaType")) (EVar "packed")))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "emitBytes" false) (mem "buildBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "decodeUtf8" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "parse" false))))
