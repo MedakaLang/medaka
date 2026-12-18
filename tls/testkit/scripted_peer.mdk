@@ -1,0 +1,994 @@
+{- | A scripted server for the tests of the engine: the server stream of a
+   recorded session as messages, rebuilt after a mutation.
+
+   `peerOf` opens a recording's server stream with the keys the client's
+   recorded entropy derives (the X25519 private key and the ServerHello's
+   share give the handshake secret) and keeps the ClientHello the client
+   sent, the ServerHello and the handshake messages the server sealed after
+   it, up to its Finished. A `Peer` is that and nothing more, so a mutation
+   is a function over it: `replaceAt`, `dropAt`, `swapAt`, `truncateAt` and
+   `insertMessage` act on the messages of the flight, `withHello` on the
+   ServerHello. An index outside the flight, or outside the bytes `flippedAt`
+   acts on, fails the test at the call with the name of the mutation, the
+   index and the size: a mutation that changed nothing would let a row that
+   expects acceptance pass for the wrong reason.
+
+   `refinish` recomputes the Finished over the transcript the peer now
+   holds, with the server's handshake traffic secret, so a mutation of an
+   earlier message is still covered; a row that leaves it out leaves the
+   Finished as recorded. The CertificateVerify cannot be signed again: the
+   peer holds no key of the server's, so a mutation before it is refused at
+   the mutated message or not at all.
+
+   `render` turns a list of `Piece`s into the bytes the server would send:
+   one record each, in the clear or sealed under the server's keys of an
+   epoch. The handshake keys are derived from the ServerHello the peer now
+   holds, the application keys from the transcript through the peer's
+   Finished, and a later generation from the one before it, so a changed
+   ServerHello changes every key after it, as it does for the engine.
+   `recordedPieces` is the layout of the recording: the ServerHello and a
+   change_cipher_spec in the clear, then one sealed record per message. A
+   test cuts or adds to that list with the helpers below: `inRecords` cuts
+   a message into records of a given size, and `Tampered` flips the last
+   byte of one record. `renderClear` renders pieces that are all in the
+   clear, which needs no peer. `serverSecretOf` gives the secret the peer
+   seals under and `clientSecretOf` the one the engine seals its own records
+   under, to open an alert it sent.
+
+   Records are sealed here with the AEAD of `xcrypto`, not with
+   `lib.record_protection`, so a record the engine opens was not made by the
+   code that opens it, and a padding the engine refuses can be written. The
+   AEAD of a peer is the one its ServerHello's suite names in
+   `lib.client_hello.suiteTable`, so a recording of an AES-128-GCM suite is
+   served as it is and a ServerHello changed to another suite changes the
+   keys with it. Rendering the recorded layout of an unchanged peer gives the
+   bytes of the recording: a test holds that.
+
+   # Groups and a retry
+
+   `sessionSecretsOf` derives the traffic secrets of a recorded TLS 1.3
+   session from the client's entropy and the bytes of both sides, a
+   HelloRetryRequest that asks for another group included: the second
+   ClientHello's share is the key the server agreed with, and the
+   transcript starts with the first ClientHello's message_hash (RFC 8446
+   § 4.4.1). A test grades them against the server's key log.
+
+   `p256Share` is a P-256 share a server may send, the public share of a
+   fixed key, and `p256Deviations` the shares RFC 8446 § 4.2.8.2 refuses:
+   compressed, off the curve, of 64 and 66 bytes, and with X = p. Both are
+   made with `xcrypto.lib.key_share`, the code the client agrees with, so
+   they are not an independent oracle: the recorded `openssl s_server`
+   session of P-256 and the live rows carry the claim that a P-256 exchange
+   is right, and these carry only what the engine does with a share. -}
+import bytes.{Bytes}
+import bytes as B
+import u8 as U8
+import crypto.sha256.{sha256}
+import hex.{decode, encode}
+import list.{
+  drop,
+  findIndex,
+  findMap,
+  get,
+  insertAt,
+  last,
+  removeAt,
+  reverse,
+  take,
+  takeWhile,
+  takeWhileEnd,
+  updateAt,
+}
+import string.{lines, split, trim}
+import xcrypto.lib.aead.{Aead(..), TrafficKey, seal}
+import xcrypto.lib.derive.{Iv, mac, recordNonce}
+import xcrypto.lib.hkdf.{Prk}
+import xcrypto.lib.prf.{KeyBlock(..), MasterSecret, keyBlock}
+import xcrypto.lib.prf as Prf
+import xcrypto.lib.key_share.{
+  Group(..),
+  agree,
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+}
+import lib.alert.{Alert}
+import lib.client_hello.{
+  HandshakeEntropy,
+  Suite(..),
+  entropyShare,
+  groupOf,
+  handshakeEntropy,
+  tls12SuiteOf,
+}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  Joiner,
+  emptyJoiner,
+  popFrame,
+  pushFragment,
+}
+import lib.handshake_rules.{
+  Retry,
+  Selected(..),
+  hashLength,
+  offerOf,
+  retryRule,
+  serverHelloRule,
+}
+import lib.key_schedule.{
+  clientApplicationTrafficLabel,
+  clientHandshakeTrafficLabel,
+  deriveSecret,
+  exporterMasterLabel,
+  finishedKey,
+  handshakeSecret,
+  masterSecret,
+  nextTrafficSecret,
+  serverApplicationTrafficLabel,
+  serverHandshakeTrafficLabel,
+  writeIv,
+  writeKey,
+  zeros,
+}
+import lib.messages.{HandshakeMessage(..), ServerHello, messageOf}
+import lib.messages12.{KeyExchange12(..), Message12(..), messageOf12}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  changeCipherSpecPayload,
+  contentTypeCode,
+  legacyRecordVersion,
+  nextRecord,
+  readAlert,
+  recordBytes,
+}
+import lib.record_protection.{Protection, protectionOf, unprotect}
+import lib.record_protection12.{
+  Protection12,
+  protect12,
+  protection12At,
+  unprotect12,
+}
+import lib.transcript.{
+  Transcript,
+  addMessage,
+  emptyTranscript,
+  retryTranscript,
+  transcriptHash,
+}
+import lib.wire.{readerOf}
+import testkit.build.{handshakeOf, uint16, uint8}
+import testkit.engine_session.{
+  Slice(..),
+  frameOf,
+  generation,
+  recordsIn,
+  slicesOf,
+  withRecordedTail,
+}
+import xcrypto.testkit.wycheproof.{filled}
+
+-- # The peer
+
+{- | What a recording's server said: the client's entropy, the ClientHello it
+   sent, the ServerHello (a framed message), and the handshake messages the
+   server sealed after it, each framed, in order, through its Finished. -}
+public export data Peer = Peer {
+  entropy : HandshakeEntropy,
+  clientHello : Bytes,
+  hello : Bytes,
+  flight : List Bytes,
+}
+
+-- | Every whole record of a stream, in order.
+recordsOf : Bytes -> Result String (List Record)
+recordsOf stream = map (map (s => s.record)) (recordsIn stream)
+
+-- | The framed message a first record of the clear carries.
+helloOf : String -> List Record -> Result String Bytes
+helloOf what (record :: _) =
+  if record.contentType == Handshake then
+    Ok record.fragment
+  else
+    Err "the first record of \{what} is not a handshake record"
+helloOf what [] = Err "\{what} holds no record"
+
+-- | The framed handshake messages of the joiner, after those gathered
+-- (newest first), and the joiner after them.
+framesOf : Joiner -> List Bytes -> Result String (Joiner, List Bytes)
+framesOf joiner acc = match popFrame joiner
+  Err why => Err "a message is refused: \{debug why}"
+  Ok None => Ok (joiner, acc)
+  Ok (Some (frame, rest)) => framesOf rest (frame.encoding :: acc)
+
+{- | The messages the sealed records carry, in order, through the first
+   Finished; the records of the change_cipher_spec type are skipped. -}
+openFlight : Protection ->
+  Joiner ->
+  List Bytes ->
+  List Record ->
+  Result String (List Bytes)
+openFlight _ _ _ [] = Err "the stream ends before the server's Finished"
+openFlight keys joiner acc (record :: rest) =
+  if record.contentType == ChangeCipherSpec then
+    openFlight keys joiner acc rest
+  else do
+    (kind, content, next) <- mapErr
+      (why => "a sealed record does not open: \{debug why}")
+      (unprotect keys record)
+    if kind /= Handshake then
+      Err "a record before the server's Finished is not a handshake record"
+    else do
+      pushed <- mapErr
+        (why => "a fragment is refused: \{debug why}")
+        (pushFragment content joiner)
+      (after, gathered) <- framesOf pushed acc
+      if any isFinished gathered then
+        Ok (reverse gathered)
+      else
+        openFlight next after gathered rest
+
+-- | The type byte of a Finished.
+finishedType : Int
+finishedType = 20
+
+-- | Whether a framed message is a Finished.
+isFinished : Bytes -> Bool
+isFinished message = map U8.toInt (B.get 0 message) == Some finishedType
+
+-- | The framed ServerHello as a message the rules read.
+serverHelloOf : Bytes -> Result String ServerHello
+serverHelloOf hello = do
+  frame <- frameOf hello
+  message <- mapErr
+    (why => "the ServerHello is refused: \{debug why}")
+    (messageOf hashLength frame)
+  match message
+    ServerHelloMessage sh => Ok sh
+    _ => Err "the first record of the server is not a ServerHello"
+
+{- | The handshake secret of the client's key and the share of the ServerHello
+   `hello`, which answers `clientHello`, and the AEAD of its suite. -}
+handshakeOfHello : HandshakeEntropy ->
+  Bytes ->
+  Bytes ->
+  Result String (Prk, Aead)
+handshakeOfHello entropy clientHello hello = do
+  offer <- mapErr
+    (why => "the ClientHello is refused: \{debug why}")
+    (offerOf clientHello)
+  sh <- serverHelloOf hello
+  selected <- mapErr
+    (why => "the ServerHello is refused: \{debug why}")
+    (serverHelloRule offer None sh)
+  agreed <- mapErr
+    (why => "the shared secret is refused: \{debug why}")
+    (agree (entropyShare entropy selected.group) selected.share)
+  Ok (handshakeSecret agreed, selected.aead)
+
+{- | The peer of a recording: the entropy of the client, the stream the client
+   sent and the stream the server sent. -}
+export
+peerOf : HandshakeEntropy -> Bytes -> Bytes -> Result String Peer
+peerOf entropy client server = do
+  clientRecords <- recordsOf client
+  serverRecords <- recordsOf server
+  clientHello <- helloOf "the client" clientRecords
+  hello <- helloOf "the server" serverRecords
+  let peer = Peer {
+    entropy = entropy,
+    clientHello = clientHello,
+    hello = hello,
+    flight = [],
+  }
+  (secret, aead) <- serverKeysOf peer UnderHandshakeKeys
+  flight <- openFlight
+    (protectionOf aead secret)
+    emptyJoiner
+    []
+    (drop 1 serverRecords)
+  Ok ({ peer | flight = flight })
+
+-- # Mutations of the messages
+
+-- | The peer with message `i` of the flight replaced by `message`.
+export
+replaceAt : Int -> Bytes -> Peer -> Peer
+replaceAt i message peer = { peer | flight = updateAt i message peer.flight }
+
+-- | The peer without message `i` of the flight.
+export
+dropAt : Int -> Peer -> Peer
+dropAt i peer = { peer | flight = removeAt i peer.flight }
+
+-- | The failure text of a mutation whose index `i` is outside the `size`
+-- elements it acts on.
+outOf : String -> Int -> Int -> String
+outOf name i size = "\{name}: index \{i} is outside the \{size} elements"
+
+-- | The peer with messages `i` and `j` of the flight exchanged.
+export
+swapAt : Int -> Int -> Peer -> Peer
+swapAt i j peer = match (get i peer.flight, get j peer.flight)
+  (Some a, Some b) =>
+    { peer | flight = updateAt j a (updateAt i b peer.flight) }
+  _ => panic (outOf "swapAt" (max i j) (length peer.flight))
+
+-- | The peer with message `i` of the flight cut to its first `n` bytes.
+export
+truncateAt : Int -> Int -> Peer -> Peer
+truncateAt i n peer = match get i peer.flight
+  Some message => replaceAt i (B.take n message) peer
+  None => panic (outOf "truncateAt" i (length peer.flight))
+
+-- | The peer with `message`, a framed message, before message `i` of the
+-- flight.
+export
+insertMessage : Int -> Bytes -> Peer -> Peer
+insertMessage i message peer =
+  { peer | flight = insertAt i message peer.flight }
+
+-- | The peer with the ServerHello `hello`, a framed message.
+export
+withHello : Bytes -> Peer -> Peer
+withHello hello peer = { peer | hello = hello }
+
+-- | `bytes` with the lowest bit of the byte at `i` changed.
+export
+flippedAt : Int -> Bytes -> Bytes
+flippedAt i bytes = match B.get i bytes
+  None => panic (outOf "flippedAt" i (B.length bytes))
+  Some byte => B.concat [
+    B.take i bytes,
+    B.fromArrayAssumeByteDomain [|bitXor 1 (U8.toInt byte)|],
+    B.drop (i + 1) bytes,
+  ]
+
+{- | The peer with its first Finished recomputed over the transcript through
+   the message before it, under the server's handshake traffic secret. -}
+export
+refinish : Peer -> Result String Peer
+refinish peer = do
+  serverSecret <- serverSecretOf peer UnderHandshakeKeys
+  i <- toResult
+    "the flight holds no Finished"
+    (findIndex isFinished peer.flight)
+  let hash =
+    transcriptHash
+      (fold
+        addMessage
+        emptyTranscript
+        ([peer.clientHello, peer.hello] ++ take i peer.flight))
+  Ok
+    (replaceAt
+      i
+      (handshakeOf finishedType (mac (finishedKey serverSecret) hash))
+      peer)
+
+-- # Pieces
+
+{- | The keys a record is sealed under: none, the server's handshake traffic
+   keys, or the application traffic keys of a generation (0 is the first;
+   each KeyUpdate the server sends turns to the next). -}
+public export data Epoch =
+  | InClear
+  | UnderHandshakeKeys
+  | UnderApplicationKeys Int
+  deriving (Eq, Debug)
+
+{- | One record of the server's stream: `Plain` with its content type, its
+   legacy_record_version and its fragment; `Sealed` under the keys of an
+   epoch with its content type, content and the number of zero bytes of
+   padding after the content type; `Raw` as given, for a header the codec
+   would not write; `Tampered` for the last byte of the record of another
+   piece changed, which is the tag of a sealed one. -}
+public export data Piece =
+  | Plain ContentType Int Bytes
+  | Sealed Epoch ContentType Bytes Int
+  | Tampered Piece
+  | Raw Bytes
+
+-- | The sealed record of `content` of type `ct` in the epoch, no padding.
+export
+sealed : Epoch -> ContentType -> Bytes -> Piece
+sealed epoch ct content = Sealed epoch ct content 0
+
+{- | The layout of the recording: the ServerHello and a change_cipher_spec in
+   the clear, then each message of the flight in a sealed record of its own. -}
+export
+recordedPieces : Peer -> List Piece
+recordedPieces peer =
+  [
+      Plain Handshake legacyRecordVersion peer.hello,
+      Plain ChangeCipherSpec legacyRecordVersion changeCipherSpecPayload,
+    ]
+    ++ map (sealed UnderHandshakeKeys Handshake) peer.flight
+
+{- | The pieces of `content` in records of at most `size` bytes (one at
+   least), each of the shape `make` gives a fragment. -}
+export
+inRecords : Int -> (Bytes -> Piece) -> Bytes -> List Piece
+inRecords size make content =
+  let width = max 1 size
+  map
+    (from => make (B.sliceClamped from (from + width) content))
+    (starts width (B.length content))
+
+-- | The offsets 0, `width`, ... below `total`; one offset for no bytes.
+starts : Int -> Int -> List Int
+starts width total = map (* width) [0..max 1 ((total + width - 1) / width)]
+
+-- # Rendering
+
+{- | A traffic secret of the peer's ServerHello and Finished in an epoch, and
+   the AEAD of the suite its ServerHello names: the handshake traffic secret
+   of the transcript through the ServerHello under `handshakeLabel`, or
+   generation `n` of the application traffic secret of the transcript
+   through the Finished under `applicationLabel`. -}
+secretOf : Peer -> String -> String -> Epoch -> Result String (Prk, Aead)
+secretOf _ _ _ InClear = Err "nothing is sealed in the clear"
+secretOf peer handshakeLabel _ UnderHandshakeKeys = do
+  (secret, aead) <- handshakeOfHello peer.entropy peer.clientHello peer.hello
+  Ok (
+    deriveSecret
+      secret
+      handshakeLabel
+      (transcriptHash
+        (addMessage (addMessage emptyTranscript peer.clientHello) peer.hello)),
+    aead,
+  )
+secretOf peer _ applicationLabel (UnderApplicationKeys n) = do
+  (secret, aead) <- handshakeOfHello peer.entropy peer.clientHello peer.hello
+  i <- toResult
+    "the flight holds no Finished"
+    (findIndex isFinished peer.flight)
+  let hash =
+    transcriptHash
+      (fold
+        addMessage
+        emptyTranscript
+        ([peer.clientHello, peer.hello] ++ take (i + 1) peer.flight))
+  Ok (
+    generation n (deriveSecret (masterSecret secret) applicationLabel hash),
+    aead,
+  )
+
+-- | The server's write direction in an epoch: its traffic secret and AEAD.
+serverKeysOf : Peer -> Epoch -> Result String (Prk, Aead)
+serverKeysOf peer =
+  secretOf peer serverHandshakeTrafficLabel serverApplicationTrafficLabel
+
+{- | The traffic secret of the server's write direction in an epoch of the
+   peer's ServerHello and Finished, which opens the records the peer seals. -}
+export
+serverSecretOf : Peer -> Epoch -> Result String Prk
+serverSecretOf peer epoch = map fst (serverKeysOf peer epoch)
+
+{- | The traffic secret of the client's write direction in an epoch of the
+   peer's ServerHello and Finished, which opens the records the engine
+   sends. -}
+export
+clientSecretOf : Peer -> Epoch -> Result String Prk
+clientSecretOf peer epoch =
+  map
+    fst
+    (secretOf
+      peer
+      clientHandshakeTrafficLabel
+      clientApplicationTrafficLabel
+      epoch)
+
+{- | The AEAD of the peer's ServerHello's suite, which seals the records of
+   both directions. -}
+export
+peerAead : Peer -> Result String Aead
+peerAead peer = map snd (serverKeysOf peer UnderHandshakeKeys)
+
+-- | The sequence of the next record of an epoch, and the keys it is sealed
+-- under.
+data Counter = Counter { epoch : Epoch, key : TrafficKey, iv : Iv, next : Int }
+
+-- | The counter of an epoch: the one in use, or a new one at sequence 0.
+counterFor : (Epoch -> Result String (Prk, Aead)) ->
+  Epoch ->
+  List Counter ->
+  Result String Counter
+counterFor secrets epoch counters = match find (c => c.epoch == epoch) counters
+  Some counter => Ok counter
+  None => do
+    (secret, aead) <- secrets epoch
+    Ok Counter {
+      epoch = epoch,
+      key = writeKey aead secret,
+      iv = writeIv secret,
+      next = 0,
+    }
+
+-- | The counters with the one of `counter`'s epoch replaced by `counter`.
+withCounter : Counter -> List Counter -> List Counter
+withCounter counter counters =
+  counter :: filter (c => c.epoch /= counter.epoch) counters
+
+{- | The record of `content` of type `ct` and `padding` zero bytes after its
+   type byte, sealed under the counter's key at its sequence number. -}
+sealRecord : Counter -> ContentType -> Bytes -> Int -> Result String Bytes
+sealRecord counter ct content padding =
+  let inner = B.concat [
+    content,
+    B.fromArrayAssumeByteDomain [|contentTypeCode ct|],
+    zeros padding,
+  ]
+  let header = B.concat [
+    uint8 (contentTypeCode ApplicationData),
+    uint16 legacyRecordVersion,
+    uint16 (B.length inner + 16),
+  ]
+  do
+    nonce <- mapErr
+      (why => "no nonce: \{debug why}")
+      (recordNonce counter.iv counter.next)
+    body <- mapErr
+      (why => "the record is not sealed: \{debug why}")
+      (seal counter.key nonce header inner)
+    Ok (B.concat [header, body])
+
+-- | The bytes of a piece that is not tampered with, and the counters after
+-- it.
+renderUntampered : (Epoch -> Result String (Prk, Aead)) ->
+  Piece ->
+  List Counter ->
+  Result String (Bytes, List Counter)
+renderUntampered _ (Raw bytes) counters = Ok (bytes, counters)
+renderUntampered _ (Plain ct version content) counters = do
+  record <- mapErr
+    (why => "a record is refused: \{debug why}")
+    (recordBytes ct version content)
+  Ok (record, counters)
+renderUntampered secrets (Sealed epoch ct content padding) counters = do
+  counter <- counterFor secrets epoch counters
+  record <- sealRecord counter ct content padding
+  Ok (record, withCounter { counter | next = counter.next + 1 } counters)
+renderUntampered _ (Tampered _) _ = Err "a record is tampered with once"
+
+-- | The bytes of one piece, and the counters after it.
+renderOne : (Epoch -> Result String (Prk, Aead)) ->
+  Piece ->
+  List Counter ->
+  Result String (Bytes, List Counter)
+renderOne secrets (Tampered piece) counters = do
+  (record, after) <- renderUntampered secrets piece counters
+  Ok (flippedAt (B.length record - 1) record, after)
+renderOne secrets piece counters = renderUntampered secrets piece counters
+
+-- | The bytes of the pieces from here on, after those rendered (newest
+-- first).
+renderFrom : (Epoch -> Result String (Prk, Aead)) ->
+  List Piece ->
+  List Counter ->
+  List Bytes ->
+  Result String (List Bytes)
+renderFrom _ [] _ acc = Ok (reverse acc)
+renderFrom secrets (piece :: rest) counters acc = do
+  (record, after) <- renderOne secrets piece counters
+  renderFrom secrets rest after (record :: acc)
+
+{- | The stream of `pieces`: each one record, in the clear or sealed under
+   the keys of its epoch, which are those of `peer`. -}
+export
+render : Peer -> List Piece -> Result String Bytes
+render peer pieces = map B.concat (renderFrom (serverKeysOf peer) pieces [] [])
+
+{- | The stream of pieces that are all in the clear or `Raw`, which needs no
+   peer: a piece sealed under keys is refused. -}
+export
+renderClear : List Piece -> Result String Bytes
+renderClear pieces =
+  map B.concat (renderFrom (_ => Err "the stream is in the clear") pieces [] [])
+
+-- # A TLS 1.2 session
+
+{- | What the bytes of a TLS 1.2 session derive, from the client's entropy:
+   the master secret of the private key of the group the ServerKeyExchange
+   names (X25519 or P-256) and the ServerKeyExchange's point over the hash of
+   the ClientHello, the server's
+   flight and the client's messages after the ClientHello (RFC 7627 § 3), the
+   key block of it and the two randoms, and the server's messages before its
+   change_cipher_spec, framed. The server's flight is a ServerHello, a
+   Certificate, a ServerKeyExchange and a ServerHelloDone for an RSA or an
+   ECDSA key exchange. -}
+public export data Derived = Derived {
+  derivedMaster : MasterSecret,
+  derivedBlock : KeyBlock,
+  serverFlight : List Bytes,
+}
+
+-- | Every message of the handshake records of `slices` before the first
+-- change_cipher_spec, joined in order.
+handshakeBefore : List Slice -> Bytes
+handshakeBefore slices =
+  slices
+    |> takeWhile (s => s.record.contentType /= ChangeCipherSpec)
+    |> filter (s => s.record.contentType == Handshake)
+    |> map (s => s.record.fragment)
+    |> B.concat
+
+-- | The frames a joiner of every wire type cuts from `bytes`, in order.
+framesIn : Bytes -> Result String (List Frame)
+framesIn bytes = do
+  joiner <- mapErr
+    (why => "the messages are refused: \{debug why}")
+    (pushFragment bytes emptyJoiner)
+  (_, gathered) <- framesOf joiner []
+  traverse frameOf (reverse gathered)
+
+-- | The ServerKeyExchange among `frames`.
+keyExchangeIn : List Frame -> Result String KeyExchange12
+keyExchangeIn frames =
+  toResult
+    "the flight holds no ServerKeyExchange"
+    (findMap
+      (frame => match messageOf12 frame
+        Ok (ServerKeyExchange12 kx) => Some kx
+        _ => None)
+      frames)
+
+-- | The ServerHello among `frames`.
+serverHelloIn : List Frame -> Result String ServerHello
+serverHelloIn frames =
+  toResult
+    "the flight holds no ServerHello"
+    (findMap
+      (frame => match messageOf 32 frame
+        Ok (ServerHelloMessage hello) => Some hello
+        _ => None)
+      frames)
+
+-- | The AEAD of a TLS 1.2 ServerHello's suite.
+helloAead12 : ServerHello -> Result String Aead
+helloAead12 hello =
+  map
+    (s => s.suiteAead)
+    (toResult
+      "the ServerHello names no suite of TLS 1.2 the table holds"
+      (tls12SuiteOf hello.cipherSuite))
+
+-- | The encodings of `frames`, in order.
+encodings : List Frame -> List Bytes
+encodings frames = map (f => (f : Frame).encoding) frames
+
+{- | The secrets of the session whose client, started with the entropy
+   `entropy` (a recording's 96 bytes with the recorded tail), sent `client`
+   and whose server sent `server`. -}
+export
+derivedOf : Bytes -> Bytes -> Bytes -> Result String Derived
+derivedOf entropy client server = do
+  seed <- mapErr debug (handshakeEntropy (withRecordedTail entropy))
+  clientFrames <- framesIn (handshakeBefore (slicesOf client))
+  serverFrames <- framesIn (handshakeBefore (slicesOf server))
+  kx <- keyExchangeIn serverFrames
+  serverHello <- serverHelloIn serverFrames
+  aead <- helloAead12 serverHello
+  group <- toResult
+    "the ServerKeyExchange names a group the table lacks"
+    (groupOf kx.ecdheGroup)
+  share <- mapErr debug (peerShareOf group kx.ecdhePoint)
+  let hash =
+    sha256
+      (B.concat
+        (encodings (take 1 clientFrames)
+          ++ encodings serverFrames
+          ++ encodings (drop 1 clientFrames)))
+  agreed <- mapErr debug (agree (entropyShare seed group) share)
+  let master = Prf.masterSecret agreed hash
+  Ok Derived {
+    derivedMaster = master,
+    derivedBlock =
+      keyBlock aead master serverHello.random (B.take randomLength entropy),
+    serverFlight = encodings serverFrames,
+  }
+
+-- | The bytes of a client random: the first of the entropy a session starts
+-- with, as the test kit reads it without the code under test.
+randomLength : Int
+randomLength = 32
+
+-- | The master secret of the key log's `CLIENT_RANDOM` line whose client
+-- random is the first 32 bytes of `entropy`, as bytes.
+export
+keyLogMaster : Bytes -> String -> Result String Bytes
+keyLogMaster entropy log =
+  let random = encode (B.take randomLength entropy)
+  let found = findMap (masterOfLine random) (lines log)
+  match found
+    Some secret => decode secret
+    None => Err "the key log has no CLIENT_RANDOM line of this session"
+
+-- | The secret of a `CLIENT_RANDOM` line whose client random is `random`.
+masterOfLine : String -> String -> Option String
+masterOfLine random line = match split " " (trim line)
+  ["CLIENT_RANDOM", r, secret] => if r == random then Some secret else None
+  _ => None
+
+-- | `contents`, each of its type, as records sealed under the server's keys
+-- of `block` from sequence number `n` on.
+export
+serverSealed : KeyBlock ->
+  Int ->
+  List (ContentType, Bytes) ->
+  Result String Bytes
+serverSealed block n contents = do
+  first <- mapErr
+    debug
+    (protection12At block.serverWriteKey block.serverWriteIv n)
+  sealedFrom first contents []
+
+-- | The records of `contents` under `keys`, after `acc`, newest first.
+sealedFrom : Protection12 ->
+  List (ContentType, Bytes) ->
+  List Bytes ->
+  Result String Bytes
+sealedFrom _ [] acc = Ok (B.concat (reverse acc))
+sealedFrom keys ((ct, content) :: rest) acc = do
+  (record, next) <- mapErr debug (protect12 keys ct content)
+  sealedFrom next rest (record :: acc)
+
+-- | The content of the one record `bytes`, opened under the client's keys
+-- of `block` at sequence number `n`, or in the clear when `n` is `None`.
+export
+clientOpened : KeyBlock ->
+  Option Int ->
+  Bytes ->
+  Result String (ContentType, Bytes)
+clientOpened block n bytes = match nextRecord (readerOf bytes)
+  Ok (Some (record, _)) => match n
+    None => Ok (record.contentType, record.fragment)
+    Some seq => do
+      keys <- mapErr
+        debug
+        (protection12At block.clientWriteKey block.clientWriteIv seq)
+      (ct, plain, _) <- mapErr debug (unprotect12 keys record)
+      Ok (ct, plain)
+  _ => Err "the bytes hold no whole record"
+
+-- | The alert of the one record `bytes`, opened as `clientOpened` opens it.
+export
+clientAlert : KeyBlock -> Option Int -> Bytes -> Result String Alert
+clientAlert block n bytes = do
+  (ct, plain) <- clientOpened block n bytes
+  if ct == AlertContent then
+    mapErr debug (readAlert plain)
+  else
+    Err "the record is not an alert"
+
+{- | The server's flight of a TLS 1.2 session in the clear, message by message:
+   the framed ServerHello, Certificate, ServerKeyExchange and ServerHelloDone,
+   and the ServerKeyExchange as the codec reads it. A mutation of one message
+   is a new record of this type; the signature of the ServerKeyExchange covers
+   both randoms, so a mutation of the ServerHello or of the parameters is
+   refused before the signature or at it, never accepted. -}
+public export data ServerFlight12 = ServerFlight12 {
+  openingHello : Bytes,
+  openingCertificate : Bytes,
+  openingExchange : Bytes,
+  openingDone : Bytes,
+  openingParams : KeyExchange12,
+}
+
+-- | The flight of `derived`, or why it is not the four messages of an RSA or
+-- an ECDSA key exchange.
+export
+flight12Of : Derived -> Result String ServerFlight12
+flight12Of derived = match derived.serverFlight
+  [hello, certificate, exchange, done] => do
+    frame <- frameOf exchange
+    params <- match messageOf12 frame
+      Ok (ServerKeyExchange12 kx) => Ok kx
+      _ => Err "the third message of the flight is not a ServerKeyExchange"
+    Ok ServerFlight12 {
+      openingHello = hello,
+      openingCertificate = certificate,
+      openingExchange = exchange,
+      openingDone = done,
+      openingParams = params,
+    }
+  _ =>
+    Err
+      "the flight is not a ServerHello, a Certificate, a ServerKeyExchange and a ServerHelloDone"
+
+-- | The server's bytes through the record after its change_cipher_spec, its
+-- Finished: the whole stream when it holds no change_cipher_spec.
+export
+throughServerFinished : Bytes -> Bytes
+throughServerFinished server =
+  let slices = slicesOf server
+  let cut = do
+    i <- findIndex (s => s.record.contentType == ChangeCipherSpec) slices
+    finished <- last (take (i + 2) slices)
+    Some finished.to
+  B.take (optionOrElse (_ => B.length server) cut) server
+
+-- # A session of TLS 1.3, a retry included
+
+-- | The fragments of the records of `records` that carry handshake messages
+-- in the clear, in order.
+clearHandshakes : List Record -> List Bytes
+clearHandshakes records =
+  map (r => r.fragment) (filter (r => r.contentType == Handshake) records)
+
+-- | The HelloRetryRequest the framed message `message` is, or `None` for a
+-- ServerHello.
+retryIn : Bytes -> Result String (Option ServerHello)
+retryIn message = do
+  frame <- frameOf message
+  parsed <- mapErr
+    (why => "the server's first message is refused: \{debug why}")
+    (messageOf hashLength frame)
+  match parsed
+    HelloRetryRequestMessage hrr => Ok (Some hrr)
+    ServerHelloMessage _ => Ok None
+    _ => Err "the server's first message is not a ServerHello"
+
+{- | What opens a recorded session: the transcript through the ClientHello
+   its ServerHello answers, that ClientHello, what the HelloRetryRequest
+   before it asked for (if there was one), and the ServerHello. -}
+data Opening = Opening {
+  transcript : Transcript,
+  answered : Bytes,
+  retry : Option Retry,
+  hello : Bytes,
+}
+
+{- | The opening of a recorded session from the clear handshake messages of the
+   client and of the server. After a retry the first ClientHello is replaced
+   by its message_hash (RFC 8446 § 4.4.1). -}
+openingOf : List Bytes -> List Bytes -> Result String Opening
+openingOf (firstHello :: secondHellos) (opening :: answers) = do
+  asked <- retryIn opening
+  match (asked, secondHellos, answers)
+    (None, _, _) => Ok Opening {
+      transcript = addMessage emptyTranscript firstHello,
+      answered = firstHello,
+      retry = None,
+      hello = opening,
+    }
+    (Some hrr, secondHello :: _, hello :: _) => do
+      firstOffer <- mapErr
+        (why => "the first ClientHello is refused: \{debug why}")
+        (offerOf firstHello)
+      retry <- mapErr
+        (why => "the HelloRetryRequest is refused: \{debug why}")
+        (retryRule firstOffer hrr)
+      replaced <- mapErr
+        (why => "the first ClientHello is not replaced: \{debug why}")
+        (retryTranscript (addMessage emptyTranscript firstHello))
+      Ok Opening {
+        transcript = addMessage (addMessage replaced opening) secondHello,
+        answered = secondHello,
+        retry = Some retry,
+        hello = hello,
+      }
+    _ =>
+      Err
+        "the recording holds a HelloRetryRequest and no second ClientHello or ServerHello after it"
+openingOf _ _ = Err "the recording holds no ClientHello or no ServerHello"
+
+{- | The traffic secrets of the recorded TLS 1.3 session whose client,
+   started with `entropy`, sent `client` and whose server sent `server`,
+   under the labels of the NSS key log: the handshake secrets, the exporter
+   secret, the first application secrets and the generation after each. The
+   key is the client's of the group the ServerHello selected, after a
+   HelloRetryRequest the one of the group it asked for. -}
+export
+sessionSecretsOf : Bytes -> Bytes -> Bytes -> Result String (List (String, Prk))
+sessionSecretsOf entropy client server = do
+  seed <- mapErr debug (handshakeEntropy (withRecordedTail entropy))
+  clientRecords <- recordsOf client
+  serverRecords <- recordsOf server
+  opening <- openingOf
+    (clearHandshakes clientRecords)
+    (clearHandshakes serverRecords)
+  offer <- mapErr
+    (why => "the ClientHello is refused: \{debug why}")
+    (offerOf opening.answered)
+  sh <- serverHelloOf opening.hello
+  selected <- mapErr
+    (why => "the ServerHello is refused: \{debug why}")
+    (serverHelloRule offer opening.retry sh)
+  agreed <- mapErr
+    (why => "the shared secret is refused: \{debug why}")
+    (agree (entropyShare seed selected.group) selected.share)
+  let secret = handshakeSecret agreed
+  let throughHello = addMessage opening.transcript opening.hello
+  let helloHash = transcriptHash throughHello
+  let clientHs = deriveSecret secret clientHandshakeTrafficLabel helloHash
+  let serverHs = deriveSecret secret serverHandshakeTrafficLabel helloHash
+  flight <- openFlight
+    (protectionOf selected.aead serverHs)
+    emptyJoiner
+    []
+    (takeWhileEnd (r => r.contentType /= Handshake) serverRecords)
+  let finishedHash = transcriptHash (fold addMessage throughHello flight)
+  let master = masterSecret secret
+  let clientAp = deriveSecret master clientApplicationTrafficLabel finishedHash
+  let serverAp = deriveSecret master serverApplicationTrafficLabel finishedHash
+  Ok [
+    ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", clientHs),
+    ("SERVER_HANDSHAKE_TRAFFIC_SECRET", serverHs),
+    ("EXPORTER_SECRET", deriveSecret master exporterMasterLabel finishedHash),
+    ("CLIENT_TRAFFIC_SECRET_0", clientAp),
+    ("SERVER_TRAFFIC_SECRET_0", serverAp),
+    ("CLIENT_TRAFFIC_SECRET_N", nextTrafficSecret clientAp),
+    ("SERVER_TRAFFIC_SECRET_N", nextTrafficSecret serverAp),
+  ]
+
+-- # P-256 shares
+
+-- | The two candidates of the fixed key behind `p256Share`.
+p256ServerCandidates : Bytes
+p256ServerCandidates =
+  B.concat
+    (map (n => sha256 (B.encodeUtf8 "scripted peer P-256 key \{n}")) ["1", "2"])
+
+-- | A P-256 share a server may send: `04 || X || Y`, the public share of a
+-- fixed key.
+export
+p256Share : Bytes
+p256Share = match keyShareOf Secp256r1 p256ServerCandidates
+  Ok key => publicShare key
+  Err why => panic "the scripted peer's P-256 key is refused: \{debug why}"
+
+-- | The bytes of the P-256 prime p, big-endian.
+export
+p256Prime : Bytes
+p256Prime = B.concat [
+  filled 4 0xff,
+  B.fromArrayAssumeByteDomain [|0, 0, 0, 1|],
+  zeros 12,
+  filled 12 0xff,
+]
+
+-- | The prefix of the compressed form of a point whose Y is `y`: 02 for an
+-- even Y, 03 for an odd one (SEC 1 § 2.3.3, cited from memory).
+compressedPrefix : Bytes -> Int
+compressedPrefix y = match B.get (B.length y - 1) y
+  Some last => 2 + bitAnd 1 (U8.toInt last)
+  None => panic "the scripted peer's P-256 point has no Y"
+
+{- | The P-256 shares RFC 8446 § 4.2.8.2 refuses, each with its name, made
+   from `p256Share`: compressed, off the curve, of 64 and of 66 bytes, and
+   with X = p. -}
+export
+p256Deviations : List (String, Bytes)
+p256Deviations =
+  let x = B.sliceClamped 1 33 p256Share
+  let y = B.drop 33 p256Share
+  [
+    (
+      "compressed: 02 or 03 and X, 33 bytes",
+      B.concat [uint8 (compressedPrefix y), x],
+    ),
+    ("off the curve: the last byte of Y changed", flippedAt 64 p256Share),
+    ("of 64 bytes: X and Y without the 04", B.drop 1 p256Share),
+    ("of 66 bytes: a zero byte after Y", B.concat [p256Share, uint8 0]),
+    ("with X = p", B.concat [uint8 4, p256Prime, y]),
+  ]
+
+{- | The P-256 points a TLS 1.2 ServerKeyExchange may name that this client
+   refuses, each with its name: those of `p256Deviations`, a hybrid point
+   (06 or 07, X and Y; SEC 1 § 2.3.3, cited from memory) and the single byte
+   00. RFC 8422 § 5.4 lets a TLS 1.2 server send the compressed and the hybrid
+   form, and OpenSSL's client takes both. -}
+export
+p256PointDeviations : List (String, Bytes)
+p256PointDeviations =
+  let y = B.drop 33 p256Share
+  p256Deviations
+    ++ [
+      (
+        "hybrid: 06 or 07, X and Y, 65 bytes",
+        B.concat [uint8 (compressedPrefix y + 4), B.drop 1 p256Share],
+      ),
+      ("the single byte 00", uint8 0),
+    ]

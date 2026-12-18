@@ -1,0 +1,43 @@
+{- | The session of the loopback fixture `tls/test/recorded/openssl_session.json`
+   that the tests of `lib.engine` replay: the recording and the values an
+   engine starts from, read out of it by `testkit.engine_session.givenFrom`.
+
+   It reads the fixture, so a test over it runs natively only.
+
+   The module imports no `tls/lib` module. -}
+import test.{Expectation}
+import testkit.engine_session.{Start, startFrom, withLoaded}
+import testkit.loopback.{Recording(..), recordingOf}
+import testkit.record_loopback.{fixturePath}
+
+-- # The session
+
+-- | What a replay starts from: the recording and the values read from it.
+public export data Session = Session { recording : Recording, given : Start }
+
+-- | The recording of the fixture, or why it cannot be read.
+export
+recordingLoaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Recording
+recordingLoaded () = do
+  text <- mapErr
+    (why => "could not read the fixture: \{why}")
+    (readFile (fixturePath ()))
+  recordingOf text
+
+-- | The session of the fixture, or why it cannot be read.
+export
+loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Session
+loaded () = do
+  recording <- recordingLoaded ()
+  at <- startFrom
+    recording.anchors
+    recording.time
+    recording.host
+    recording.entropy
+  Ok Session { recording = recording, given = at }
+
+-- | `check` of the fixture's session, or the failure to read it.
+export
+withSession : (Session -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withSession check = withLoaded (loaded ()) check

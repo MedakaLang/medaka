@@ -1,0 +1,572 @@
+{- | The Wycheproof loader over the vendored suites, and over synthetic ones.
+
+   The real-tree arm loads every suite under `xcrypto/test/vectors/wycheproof`
+   and checks, per suite, that the cases found equal `numberOfTests` and that
+   no `tcId` repeats. The controls run the same two checks over synthetic
+   suites so each is shown able to fire, and show that an unknown `result`
+   string is an `Err`. The last section holds the helpers the vector tests
+   share, each over a synthetic suite. -}
+import bytes.{toArray}
+import fs.{walkFiles}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{group, replicate, sort, take}
+import string.{endsWith}
+import test.{
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectFindings,
+  expectNoFindings,
+  expectNotEqual,
+  expectationMessage,
+  expectationTag,
+  fail,
+  pass,
+}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Suite(..),
+  SuiteRow(..),
+  Verdict(..),
+  aeadSuite,
+  asBytes,
+  caseAt,
+  countFlag,
+  countOf,
+  countsOf,
+  ecdsaP256Row,
+  ecdsaP384Row,
+  ecKeyParts,
+  entriesOf,
+  expectRows,
+  expectSuitesTogether,
+  flaggedCount,
+  gradeRows,
+  gradeWith96BitNonce,
+  groupSha,
+  hexField,
+  inClass,
+  lenField,
+  loadCases,
+  loadSuite,
+  nonceBits,
+  parseSuite,
+  patternBits,
+  pattern,
+  rsaKeyParts,
+  seqOf,
+  sigOf,
+  strided,
+  sumCounts,
+  suiteCases,
+  suiteDir,
+  suitePath,
+  vendoredSuites,
+  validCases,
+  zeros,
+}
+
+-- # The checks
+
+-- | The values that occur more than once in `xs`, each once.
+repeated : List Int -> List Int
+repeated xs = flatMap (take 1) (filter (g => length g > 1) (group (sort xs)))
+
+-- | One finding per `tcId` that occurs twice or more in the suite.
+duplicateIds : Suite -> List String
+duplicateIds suite =
+  map
+    (n => "tcId \{intToString n} occurs more than once")
+    (repeated (map (pair => (snd pair).tcId) (suiteCases suite)))
+
+-- | A finding when the cases read are not the cases the suite declares.
+countFindings : Suite -> List String
+countFindings suite =
+  let found = length (suiteCases suite)
+  if found == suite.declaredCount then
+    []
+  else
+    [
+      "declared \{intToString suite.declaredCount} cases, read \{intToString found}",
+    ]
+
+-- # Synthetic suites
+
+caseJson : (Int, String) -> Json
+caseJson (n, result) = jObject [
+  ("tcId", JInt n),
+  ("comment", JString "a comment"),
+  ("flags", jArray [JString "Flag"]),
+  ("result", JString result),
+  ("extra", JString "ab"),
+]
+
+-- | A suite of one group declaring `declared` cases, holding `cases`.
+suiteText : Int -> List (Int, String) -> String
+suiteText declared cases = suiteOf declared (map caseJson cases)
+
+-- | A suite of one group declaring `declared` cases, holding the case objects `cases`.
+suiteOf : Int -> List Json -> String
+suiteOf declared cases = suiteOfGroups declared [
+  jObject [
+    ("type", JString "TestGroup"),
+    ("key", JString "gk"),
+    ("tests", jArray cases),
+  ],
+]
+
+-- | A suite declaring `declared` cases, holding the group objects `groups`.
+suiteOfGroups : Int -> List Json -> String
+suiteOfGroups declared groups =
+  stringify
+    (jObject [
+      ("algorithm", JString "TEST"),
+      ("schema", JString "test_schema_v1.json"),
+      ("numberOfTests", JInt declared),
+      ("testGroups", jArray groups),
+    ])
+
+verdictsOf : Result String Suite -> Result String (List (Int, Verdict))
+verdictsOf = map (suite =>
+  map (pair => ((snd pair).tcId, (snd pair).verdict)) (suiteCases suite))
+
+-- # The controls
+
+test "a synthetic suite parses to its cases, verdicts and fields" =
+  let r =
+    parseSuite (suiteText 3 [(1, "valid"), (2, "invalid"), (3, "acceptable")])
+  expectAll [
+    expectEqual (Ok [(1, Valid), (2, Invalid), (3, Acceptable)]) (verdictsOf r),
+    expectEqual
+      (Ok [("TEST", "test_schema_v1.json", 3)])
+      (map (s => [(s.algorithm, s.schema, s.declaredCount)]) r),
+    expectEqual
+      (Ok [jObject [("type", JString "TestGroup"), ("key", JString "gk")]])
+      (map (s => map (g => g.params) s.groups) r),
+    expectEqual
+      (Ok [jObject [("extra", JString "ab")]])
+      (map (s => map (pair => (snd pair).fields) (take 1 (suiteCases s))) r),
+    expectEqual
+      (Ok [(["Flag"], "a comment")])
+      (map
+        (s =>
+          map
+            (pair => ((snd pair).flags, (snd pair).comment))
+            (take 1 (suiteCases s)))
+        r),
+  ]
+
+test "control: an unknown result string is an Err naming the suite and the tcId" =
+  let r = parseSuite (suiteText 2 [(1, "valid"), (2, "maybe")])
+  expectAll [
+    expectErrContains "TEST (test_schema_v1.json)" r,
+    expectErrContains "tcId 2" r,
+    expectErrContains "\"maybe\"" r,
+  ]
+
+test "control: a result of the wrong case is an Err, not a verdict" =
+  expectErrContains
+    "tcId 1: unknown result \"Valid\""
+    (parseSuite (suiteText 1 [(1, "Valid")]))
+
+test "control: a duplicate tcId set is found by the uniqueness check" =
+  let dup =
+    parseSuite (suiteText 3 [(1, "valid"), (2, "valid"), (1, "invalid")])
+  expectAll [
+    expectFindings "a repeated tcId" (map duplicateIds dup),
+    expectNoFindings
+      "distinct tcIds"
+      (map
+        duplicateIds
+        (parseSuite (suiteText 3 [(1, "valid"), (2, "valid"), (3, "invalid")]))),
+  ]
+
+test "control: a count that disagrees with numberOfTests is found" = expectAll [
+  expectFindings
+    "declared 3, two cases"
+    (map countFindings (parseSuite (suiteText 3 [(1, "valid"), (2, "valid")]))),
+  expectNoFindings
+    "declared 2, two cases"
+    (map countFindings (parseSuite (suiteText 2 [(1, "valid"), (2, "valid")]))),
+]
+
+test "control: a flag that is not a string is an Err naming the case" =
+  expectErrContains
+    "tcId 1: a flag is not a string"
+    (parseSuite
+      (suiteOf 1 [
+        jObject [
+          ("tcId", JInt 1),
+          ("comment", JString "a comment"),
+          ("flags", jArray [JString "Flag", JInt 7]),
+          ("result", JString "valid"),
+        ],
+      ]))
+
+test "control: a document that is not a suite is an Err" = expectAll [
+  expectErrContains "not JSON" (parseSuite "not json"),
+  expectErrContains "suite: no key \"algorithm\"" (parseSuite "{}"),
+]
+
+-- # hexField
+
+hexOf : String -> Json
+hexOf s = jObject [("k", JString s)]
+
+test "hexField: valid hex is Ok, odd length and non-hex are Err" = expectAll [
+  expectEqual (Ok [|255, 0, 16|]) (map toArray (hexField "k" (hexOf "ff0010"))),
+  expectEqual (Ok [||]) (map toArray (hexField "k" (hexOf ""))),
+  expectErrContains "odd-length input" (hexField "k" (hexOf "ff001")),
+  expectErrContains "invalid hex digit" (hexField "k" (hexOf "zz")),
+  expectErrContains "no key \"missing\"" (hexField "missing" (hexOf "ff")),
+  expectErrContains
+    "key \"k\" has the wrong type"
+    (hexField "k" (jObject [("k", JInt 1)])),
+]
+
+-- # The vendored suites
+
+suitePaths : String -> <FileRead> Result String (List String)
+suitePaths dir = map (filter (endsWith ".json")) (walkFiles dir)
+
+-- | Every suite under `dir`, with its path.
+loadAll : String -> <FileRead> Result String (List (String, Suite))
+loadAll dir = do
+  paths <- suitePaths dir
+  traverse (p => map (s => (p, s)) (loadSuite p)) paths
+
+-- | The findings of `check` over every suite, each prefixed with its path.
+findingsOver : (Suite -> List String) -> List (String, Suite) -> List String
+findingsOver check suites =
+  flatMap (pair => map (f => "\{fst pair}: \{f}") (check (snd pair))) suites
+
+-- | How many `.json` suites the vendored directory holds.
+vendoredJson : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Int
+vendoredJson () = map (count (endsWith ".json")) (vendoredSuites "")
+
+test "real tree: a suite loads for every .json file" = expectAll [
+  expectEqual (vendoredJson ()) (map length (loadAll (suiteDir ()))),
+  expectNotEqual (Ok 0) (vendoredJson ()),
+]
+
+test "real tree: every suite holds numberOfTests cases" =
+  expectNoFindings
+    "case counts"
+    (map (findingsOver countFindings) (loadAll (suiteDir ())))
+
+test "real tree: tcIds are unique within every suite" =
+  expectNoFindings
+    "tcIds"
+    (map (findingsOver duplicateIds) (loadAll (suiteDir ())))
+
+-- # What the vector tests share
+
+-- | A case holding the hex `msg`, with the given `result` and `flags`.
+hexCaseJson : Int -> String -> List String -> String -> Json
+hexCaseJson n result flags msg = jObject [
+  ("tcId", JInt n),
+  ("comment", JString "a comment"),
+  ("flags", jArray (map JString flags)),
+  ("result", JString result),
+  ("msg", JString msg),
+]
+
+-- | A group whose nonce is `bits` wide, holding the case objects `cases`.
+ivGroupJson : Int -> List Json -> Json
+ivGroupJson bits cases = jObject [
+  ("type", JString "TestGroup"),
+  ("ivSize", JInt bits),
+  ("tests", jArray cases),
+]
+
+{- | Five cases in two groups: tcIds 1, 2 and 5 in a 96-bit group (valid,
+   invalid, valid) and 3 and 4 in a 64-bit one (valid, acceptable). The
+   messages of the valid cases are 0, 2 and 2 bytes long, and `Ktv` is on
+   the valid cases 1 and 3. -}
+nonceSuite : Result String Suite
+nonceSuite =
+  parseSuite
+    (suiteOfGroups 5 [
+      ivGroupJson 96 [
+        hexCaseJson 1 "valid" ["Ktv"] "",
+        hexCaseJson 2 "invalid" ["ModifiedTag"] "00",
+        hexCaseJson 5 "valid" ["Pseudorandom"] "00ff",
+      ],
+      ivGroupJson 64 [
+        hexCaseJson 3 "valid" ["Ktv"] "0011",
+        hexCaseJson 4 "acceptable" [] "00",
+      ],
+    ])
+
+nonceRows : Result String (List (Group, Case))
+nonceRows = map suiteCases nonceSuite
+
+test "nonceBits: the ivSize of a group, an Err naming it when the group has none" = expectAll
+  [
+    expectEqual
+      (Ok [96, 64])
+      (andThen nonceSuite (s => traverse nonceBits s.groups)),
+    expectErrContains
+      "ivSize"
+      (andThen (parseSuite (suiteText 1 [(1, "valid")])) (s =>
+        traverse nonceBits s.groups)),
+  ]
+
+test "gradeWith96BitNonce: grades a valid case in a 96-bit group, finds a valid case with another nonce, skips the rest" =
+  let grade c = Ok ["graded \{intToString c.tcId}"]
+  expectEqual
+    (Ok [
+      "graded 1",
+      "graded 5",
+      "tcId 3: a valid case with a 64-bit nonce",
+    ])
+    (andThen nonceRows (gradeRows (gradeWith96BitNonce grade)))
+
+test "caseAt names a case by its tcId" =
+  expectEqual
+    (Ok ["tcId 1", "tcId 5", "tcId 3"])
+    (map (rs => map caseAt (validCases rs)) nonceRows)
+
+test "gradeRows: the findings of every row in order, the first Err otherwise" = expectAll
+  [
+    expectEqual
+      (Ok ["1", "2", "3"])
+      (gradeRows (n => Ok [intToString n]) [1, 2, 3]),
+    expectErrContains
+      "bad two"
+      (gradeRows (n => if n == 2 then Err "bad two" else Ok []) [1, 2, 3]),
+  ]
+
+test "countsOf, countOf, countFlag and validCases count the rows by verdict and flag" = expectAll
+  [
+    expectEqual
+      (Ok Counts { total = 5, valid = 3, acceptable = 1, invalid = 1 })
+      (map countsOf nonceRows),
+    expectEqual (Ok 1) (map (countOf Acceptable) nonceRows),
+    expectEqual (Ok 2) (map (countFlag "Ktv") nonceRows),
+    expectEqual
+      (Ok [1, 5, 3])
+      (map (rs => map (c => c.tcId) (validCases rs)) nonceRows),
+  ]
+
+test "entriesOf, inClass and flaggedCount classify the valid cases by the length of a hex field" =
+  let entries = andThen nonceRows (entriesOf "msg")
+  expectAll [
+    expectEqual
+      (Ok [1, 2])
+      (map (es => [inClass 0 0 es, inClass 1 5 es]) entries),
+    expectEqual
+      (Ok [2, 0, 1])
+      (map
+        (es => [
+          flaggedCount "Ktv" es,
+          flaggedCount "ModifiedTag" es,
+          flaggedCount "Pseudorandom" es,
+        ])
+        entries),
+    expectErrContains "no key \"nokey\"" (andThen nonceRows (entriesOf "nokey")),
+  ]
+
+test "loadCases reads every case the vendored suite declares, and an Err naming a missing file" = expectAll
+  [
+    expectEqual
+      (map (s => s.declaredCount) (loadSuite (suitePath aeadSuite)))
+      (map length (loadCases aeadSuite)),
+    expectErrContains "no_such_suite.json" (loadCases "no_such_suite.json"),
+  ]
+
+test "pattern, strided and zeros give the public byte patterns" = expectAll [
+  expectEqual [|1, 8, 15|] (toArray (pattern 1 3)),
+  expectEqual [|250, 1, 8|] (toArray (pattern 250 3)),
+  expectEqual [|5, 8, 11, 14|] (toArray (strided 5 3 4)),
+  expectEqual [|0, 0, 0|] (toArray (zeros 3)),
+  expectEqual [||] (toArray (zeros 0)),
+]
+
+-- # The RSA group reader
+
+-- | An RSA group with the hash `sha` and a `publicKey` holding `keyFields`.
+rsaGroupJson : String -> List (String, Json) -> Json
+rsaGroupJson sha keyFields = jObject [
+  ("type", JString "RsassaPkcs1Verify"),
+  ("sha", JString sha),
+  ("publicKey", jObject keyFields),
+  ("tests", jArray []),
+]
+
+rsaGroups : List Json -> Result String (List Group)
+rsaGroups gs = map (s => s.groups) (parseSuite (suiteOfGroups 0 gs))
+
+-- | The two byte strings of a group's key, as lists of bytes.
+keyBytes : Group -> Result String (List Int, List Int)
+keyBytes g =
+  map
+    (kp => (fst kp |> toArray |> toList, snd kp |> toArray |> toList))
+    (rsaKeyParts g)
+
+test "rsaKeyParts and groupSha read the nested publicKey and the sha of a group" =
+  let groups = rsaGroups [
+    rsaGroupJson "SHA-384" [
+      ("modulus", JString "00c0ffee"),
+      ("publicExponent", JString "03"),
+    ],
+  ]
+  expectAll [
+    expectEqual
+      (Ok [([0, 192, 255, 238], [3])])
+      (andThen groups (traverse keyBytes)),
+    expectEqual (Ok ["SHA-384"]) (andThen groups (traverse groupSha)),
+  ]
+
+test "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err naming them; groupSha without a sha is an Err" =
+  let withKey fields = rsaGroups [rsaGroupJson "SHA-256" fields]
+  let bare = rsaGroups [jObject [("tests", jArray [])]]
+  expectAll [
+    expectErrContains
+      "no key \"publicKey\""
+      (andThen bare (traverse rsaKeyParts)),
+    expectErrContains
+      "no key \"publicExponent\""
+      (andThen (withKey [("modulus", JString "00ff")]) (traverse rsaKeyParts)),
+    expectErrContains
+      "invalid hex digit"
+      (andThen
+        (withKey [("modulus", JString "zz"), ("publicExponent", JString "03")])
+        (traverse rsaKeyParts)),
+    expectErrContains "no key \"sha\"" (andThen bare (traverse groupSha)),
+  ]
+
+-- # The EC group reader
+
+-- | An EC group on `curve` with a `publicKey` holding `keyFields`.
+ecGroupJson : String -> List (String, Json) -> Json
+ecGroupJson curve keyFields = jObject [
+  ("type", JString "EcdsaVerify"),
+  ("publicKey", jObject (("curve", JString curve) :: keyFields)),
+  ("tests", jArray []),
+]
+
+test "ecKeyParts reads the curve and the uncompressed point, not wx and wy" =
+  let groups = rsaGroups [
+    ecGroupJson "secp256r1" [
+      ("uncompressed", JString "04aabb"),
+      ("wx", JString "00ff"),
+      ("wy", JString "00ee"),
+    ],
+  ]
+  expectEqual
+    (Ok [("secp256r1", [4, 170, 187])])
+    (andThen
+      groups
+      (traverse (g =>
+        map (cp => (fst cp, toList (toArray (snd cp)))) (ecKeyParts g))))
+
+test "ecKeyParts: a missing key, curve or point and a malformed hex are an Err naming them" =
+  let withKey fields = rsaGroups [ecGroupJson "secp256r1" fields]
+  let bare = rsaGroups [jObject [("tests", jArray [])]]
+  let noCurve = rsaGroups [
+    jObject [
+      ("publicKey", jObject [("uncompressed", JString "04")]),
+      ("tests", jArray []),
+    ],
+  ]
+  expectAll [
+    expectErrContains
+      "no key \"publicKey\""
+      (andThen bare (traverse ecKeyParts)),
+    expectErrContains
+      "no key \"curve\""
+      (andThen noCurve (traverse ecKeyParts)),
+    expectErrContains
+      "no key \"uncompressed\""
+      (andThen (withKey [("wx", JString "00ff")]) (traverse ecKeyParts)),
+    expectErrContains
+      "invalid hex digit"
+      (andThen (withKey [("uncompressed", JString "zz")]) (traverse ecKeyParts)),
+  ]
+
+test "expectRows passes rows that pass, and fails on a failing row or on none" =
+  expectEqual
+    ["Pass", "Fail", "Fail"]
+    (map expectationTag [
+      expectRows [("one", pass), ("two", pass)],
+      expectRows [("one", pass), ("two", expectEqual 1 2)],
+      expectRows [],
+    ])
+
+test "expectRows: three bad rows of five report all three labels and their messages, and no passing row's" =
+  expectEqual
+    "3 of 5 rows failed:\nb: not b\nd: expected 1 but got 2\ne: not e"
+    (expectationMessage
+      (expectRows [
+        ("a", pass),
+        ("b", fail "not b"),
+        ("c", pass),
+        ("d", expectEqual 1 2),
+        ("e", fail "not e"),
+      ]))
+
+test "expectRows: an empty table fails and says why" =
+  expectEqual
+    "expected at least one row but got none"
+    (expectationMessage (expectRows []))
+
+test "the DER builder: minimal length fields, a SEQUENCE of two INTEGERs, bytes" = expectAll
+  [
+    expectEqual [0x30, 6, 2, 1, 5, 2, 1, 7] (sigOf [5] [7]),
+    expectEqual [127] (lenField 127),
+    expectEqual [0x81, 128] (lenField 128),
+    expectEqual [0x82, 1, 0] (lenField 256),
+    expectEqual [0x30, 0x81, 128] (take 3 (seqOf (replicate 128 0))),
+    expectEqual [|0x30, 6|] (toArray (asBytes [0x30, 6])),
+  ]
+
+test "sumCounts adds each verdict's count over the suites" = expectAll [
+  expectEqual
+    Counts { total = 7, valid = 4, acceptable = 1, invalid = 2 }
+    (sumCounts [
+      Counts { total = 5, valid = 3, acceptable = 1, invalid = 1 },
+      Counts { total = 2, valid = 1, acceptable = 0, invalid = 1 },
+    ]),
+  expectEqual
+    Counts { total = 0, valid = 0, acceptable = 0, invalid = 0 }
+    (sumCounts []),
+]
+
+test "vendoredSuites: the vendored files whose name starts with a prefix" = expectAll
+  [
+    expectEqual (Ok ["x25519_test.json"]) (vendoredSuites "x25519"),
+    expectEqual (Ok []) (vendoredSuites "no_such_suite"),
+  ]
+
+test "expectSuitesTogether passes the rows of every vendored suite, and fails on a missing row, no rows or a wrong count" =
+  let wrongCount = { ecdsaP384Row |
+    counts = Counts { total = 504, valid = 193, acceptable = 1, invalid = 310 },
+  }
+  expectEqual
+    ["Pass", "Fail", "Fail", "Fail"]
+    (map expectationTag [
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row, ecdsaP384Row],
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row],
+      expectSuitesTogether "ecdsa_" [],
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row, wrongCount],
+    ])
+
+test "patternBits: a number of exactly that many bits, the first byte keeping seed's low bits, the rest the stride" = expectRows
+  [
+    (
+      "24 bits, seed 0x91, stride 29",
+      expectEqual [0x91, 0xae, 0xcb] (toList (toArray (patternBits 0x91 29 24))),
+    ),
+    (
+      "23 bits, seed 0x91, stride 13",
+      expectEqual [0x51, 0x9e, 0xab] (toList (toArray (patternBits 0x91 13 23))),
+    ),
+    (
+      "1 bit",
+      expectEqual [1] (toList (toArray (patternBits 0x91 13 1))),
+    ),
+    ("0 bits", expectEqual [] (toList (toArray (patternBits 0x91 13 0)))),
+  ]

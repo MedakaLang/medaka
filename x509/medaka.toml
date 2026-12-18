@@ -1,0 +1,7 @@
+[package]
+name = "x509"
+version = "0.1.0"
+
+[dependencies]
+xcrypto = "../xcrypto"
+gzip = "../gzip"

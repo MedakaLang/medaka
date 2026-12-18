@@ -1,0 +1,53 @@
+{- | The constant-time probe for `lib.words`, run by `xcrypto/test/constant_time_test.mdk`
+   under `testkit.ct_audit`.
+
+   A public pattern of 16 bytes is tainted byte by byte with `ctTaint`, loaded
+   into four words with `loadLE` at offsets 0, 4, 8 and 12, each word is
+   changed by `U32` arithmetic (one is added to it, so the stores are not the
+   loads inverted), and the words are written back with `storeLE`, in both
+   the loaded order and the reverse. A single word is also stored alone. For
+   each output it prints `taint <label> <vbits>` for the first and the last
+   byte, then `out <label> <hex>` of a declassified copy, and at the end
+   `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.words.{loadLE, storeLE}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern.
+pattern : Int -> Int
+pattern i = (i * 41 + 19) % 256
+
+-- | The public pattern of `n` bytes with the low byte of every element marked undefined.
+secretBytes : Int -> <FFI "c"> Bytes
+secretBytes n =
+  B.map
+    (b => U8.truncate (ctTaint (U8.toInt b)))
+    (B.fromArrayAssumeByteDomain (arrayMakeWith n pattern))
+
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  let copy = B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) out
+  println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println "out \{label} \{encode copy}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let input = secretBytes 16
+  let w0 = loadLE input 0 + 1
+  let w1 = loadLE input 4 + 1
+  let w2 = loadLE input 8 + 1
+  let w3 = loadLE input 12 + 1
+  report "forward" (storeLE [w0, w1, w2, w3])
+  report "reverse" (storeLE [w3, w2, w1, w0])
+  report "single" (storeLE [w2])
+  println "gc \{ctGcCount 0 - gc0}"

@@ -1,0 +1,37 @@
+# The generated files of x509/test/recorded/, each held to its row by
+# x509/test/vector_provenance_test.mdk through the reader of vectors. `upstream`
+# names the generator, `commit` the command and the tools it ran under.
+
+[source]
+repo = "x509/testkit/gen/"
+commit = "python3 -I <generator> from the repository root; Python 3.13.5, cryptography 43.0.0"
+licence = "Apache-2.0"
+
+# roots.json: varies = nothing. The generator reads only the vendored bundle
+# and no entropy or clock, so a re-run writes the same bytes.
+[[file]]
+path = "roots.json"
+upstream = "roots_expected.py"
+sha256 = "88e7f100df601b86e4a62580e77fa8ccabdf3e85b7f2da4df97b36a9ef606137"
+bytes = 106146
+
+# names.json: varies = nothing. The keys are fixed and PKCS #1 v1.5 signatures
+# are deterministic, so a re-run writes the same bytes; it also runs the
+# openssl binary, 3.5.7, whose verdicts and messages the file records.
+[[file]]
+path = "names.json"
+upstream = "names_vectors.py"
+sha256 = "69934265367ec59face284606197f18cc227e6d25598b867619989127e39279a"
+bytes = 262653
+
+# signatures.json: varies = nothing. The keys are fixed; PKCS #1 v1.5 and
+# Ed25519 signatures are deterministic, ECDSA signatures use the nonce of
+# RFC 6979, RSASSA-PSS signatures a salt taken from a hash of the signed bytes,
+# and the SHA-1 signatures are made by the openssl binary, 3.5.7, over
+# PKCS #1 v1.5. The file records that binary's verdicts and messages beside
+# Python's.
+[[file]]
+path = "signatures.json"
+upstream = "signature_vectors.py"
+sha256 = "89d74561dcce3c32fbadeeb8c61347248e261a7b0c8518d18d0681d332a0adf2"
+bytes = 43006
