@@ -1,5 +1,5 @@
 # META
-source_lines=273
+source_lines=288
 stages=DESUGAR,MARK
 # SOURCE
 {- | The error a file or network operation fails with.
@@ -158,6 +158,21 @@ fromHostTextAt subject text =
 -- > (fromHostTextAt "a.txt" "ENOTCAPABLE: a.txt is outside the granted authority []").message
 -- "a.txt is outside the granted authority []"
 
+{- | The error as the text a `runtime` extern's `Err` carries: the code,
+   then what `display` gives.
+
+   `fromHostText` reads the text back as the same error. An error with no
+   code, one whose `code` is `"EUNKNOWN"`, is its `display` alone.
+
+   > toHostText (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory")
+   "ENOENT: a.txt: No such file or directory"
+   > toHostText (fromHostText "boom")
+   "boom" -}
+export
+toHostText : IoError -> String
+toHostText e =
+  if e.code == "EUNKNOWN" then display e else "\{e.code}: \{display e}"
+
 {- | The category of a host token.
 
    A token with no category of its own is `Other`.
@@ -293,6 +308,8 @@ withoutSubject subject message = match stripPrefix "\{subject}: " message
 (DFunDef false "fromHostText" ((PVar "text")) (EMatch (EApp (EVar "splitToken") (EVar "text")) (arm (PTuple (PVar "code") (PVar "message")) () (ERecordCreate "IoError" ((fa "kind" (EApp (EVar "kindOf") (EVar "code"))) (fa "code" (EVar "code")) (fa "subject" (EVar "None")) (fa "message" (EVar "message")))))))
 (DTypeSig true "fromHostTextAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
 (DFunDef false "fromHostTextAt" ((PVar "subject") (PVar "text")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "fromHostText") (EVar "text"))) (DoExpr (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EVar "subject"))) (fa "message" (EApp (EApp (EVar "withoutSubject") (EVar "subject")) (EFieldAccess (EVar "e") "message"))))))))
+(DTypeSig true "toHostText" (TyFun (TyCon "IoError") (TyCon "String")))
+(DFunDef false "toHostText" ((PVar "e")) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "code") (ELit (LString "EUNKNOWN"))) (EApp (EVar "display") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))))
 (DTypeSig true "kindOf" (TyFun (TyCon "String") (TyCon "Kind")))
 (DFunDef false "kindOf" ((PLit (LString "ENOENT"))) (EVar "NotFound"))
 (DFunDef false "kindOf" ((PLit (LString "EACCES"))) (EVar "PermissionDenied"))
@@ -394,6 +411,8 @@ withoutSubject subject message = match stripPrefix "\{subject}: " message
 (DFunDef false "fromHostText" ((PVar "text")) (EMatch (EApp (EVar "splitToken") (EVar "text")) (arm (PTuple (PVar "code") (PVar "message")) () (ERecordCreate "IoError" ((fa "kind" (EApp (EVar "kindOf") (EVar "code"))) (fa "code" (EVar "code")) (fa "subject" (EVar "None")) (fa "message" (EVar "message")))))))
 (DTypeSig true "fromHostTextAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
 (DFunDef false "fromHostTextAt" ((PVar "subject") (PVar "text")) (EBlock (DoLet false false (PVar "e") (EApp (EVar "fromHostText") (EVar "text"))) (DoExpr (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EVar "subject"))) (fa "message" (EApp (EApp (EVar "withoutSubject") (EVar "subject")) (EFieldAccess (EVar "e") "message"))))))))
+(DTypeSig true "toHostText" (TyFun (TyCon "IoError") (TyCon "String")))
+(DFunDef false "toHostText" ((PVar "e")) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "code") (ELit (LString "EUNKNOWN"))) (EApp (EMethodRef "display") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))))
 (DTypeSig true "kindOf" (TyFun (TyCon "String") (TyCon "Kind")))
 (DFunDef false "kindOf" ((PLit (LString "ENOENT"))) (EVar "NotFound"))
 (DFunDef false "kindOf" ((PLit (LString "EACCES"))) (EVar "PermissionDenied"))

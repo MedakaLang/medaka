@@ -17,7 +17,22 @@ NEWLINE
 IMPORT
 IDENT "io_error"
 DOT_LBRACE
+UPPER "IoError"
+COMMA
+UPPER "Kind"
+LPAREN
+DOTDOT
+RPAREN
+COMMA
 IDENT "fromHostText"
+COMMA
+IDENT "fromHostTextAt"
+COMMA
+IDENT "new"
+COMMA
+IDENT "newAt"
+COMMA
+IDENT "toHostText"
 RBRACE
 NEWLINE
 IMPORT
@@ -114,7 +129,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "FileStat"
 NEWLINE
 IDENT "stat"
@@ -155,7 +170,7 @@ RPAREN
 LPAREN
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "p"
 RPAREN
 LPAREN
@@ -181,7 +196,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Bool"
 NEWLINE
 IDENT "isDir"
@@ -215,7 +230,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Bool"
 NEWLINE
 IDENT "isFile"
@@ -249,7 +264,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 NEWLINE
 IDENT "fileSize"
@@ -310,7 +325,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "FileKind"
 NEWLINE
 IDENT "entryKind"
@@ -322,7 +337,7 @@ IDENT "link"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -686,7 +701,7 @@ UPPER "FileWrite"
 IDENT "dst"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -695,9 +710,78 @@ IDENT "copyFile"
 IDENT "src"
 IDENT "dst"
 EQUAL
+IDENT "mapErr"
+LPAREN
+IDENT "copyError"
+IDENT "src"
+IDENT "dst"
+RPAREN
+LPAREN
 IDENT "copyFileRaw"
 IDENT "src"
 IDENT "dst"
+RPAREN
+NEWLINE
+IDENT "copyError"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "IoError"
+NEWLINE
+IDENT "copyError"
+IDENT "src"
+IDENT "dst"
+IDENT "e"
+EQUAL
+INDENT
+LET
+IDENT "read"
+EQUAL
+IDENT "fromHostText"
+IDENT "e"
+NEWLINE
+IF
+IDENT "startsWith"
+INTERP_OPEN ""
+IDENT "src"
+INTERP_END ": "
+IDENT "read"
+DOT
+IDENT "message"
+THEN
+INDENT
+IDENT "fromHostTextAt"
+IDENT "src"
+IDENT "e"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "startsWith"
+INTERP_OPEN ""
+IDENT "dst"
+INTERP_END ": "
+IDENT "read"
+DOT
+IDENT "message"
+THEN
+INDENT
+IDENT "fromHostTextAt"
+IDENT "dst"
+IDENT "e"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "read"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -726,7 +810,7 @@ UPPER "FileWrite"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -735,62 +819,56 @@ IDENT "editFile"
 IDENT "path"
 IDENT "f"
 EQUAL
-MATCH
+DO
+INDENT
+IDENT "text"
+LARROW
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+IDENT "path"
+RPAREN
+LPAREN
 IDENT "readFile"
 IDENT "path"
-INDENT
-UPPER "Err"
-IDENT "e"
-FAT_ARROW
-UPPER "Err"
-LPAREN
-IDENT "namePath"
-IDENT "path"
-IDENT "e"
 RPAREN
 NEWLINE
-UPPER "Ok"
-IDENT "text"
-FAT_ARROW
-MATCH
+IDENT "edited"
+LARROW
+IDENT "mapErr"
+LPAREN
+IDENT "newAt"
+IDENT "path"
+UPPER "InvalidData"
+RPAREN
+LPAREN
 IDENT "f"
 IDENT "text"
-INDENT
-UPPER "Err"
-IDENT "e"
-FAT_ARROW
-UPPER "Err"
-LPAREN
-IDENT "namePath0"
-IDENT "path"
-IDENT "e"
 RPAREN
 NEWLINE
-UPPER "Ok"
-IDENT "t"
-FAT_ARROW
-INDENT
 IF
-IDENT "t"
+IDENT "edited"
 EQ_EQ
 IDENT "text"
 THEN
+INDENT
 UPPER "Ok"
 LPAREN
 RPAREN
+NEWLINE
+DEDENT
 ELSE
+INDENT
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
 IDENT "writeFile"
 IDENT "path"
-IDENT "t"
+IDENT "edited"
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -810,7 +888,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "copyTree"
@@ -829,7 +907,11 @@ STRING ""
 THEN
 INDENT
 UPPER "Err"
-STRING "ENOENT: copyTree: empty path"
+LPAREN
+IDENT "new"
+UPPER "NotFound"
+STRING "copyTree: empty path"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
@@ -842,30 +924,22 @@ IDENT "dst"
 THEN
 INDENT
 UPPER "Err"
-INTERP_OPEN "EEXIST: "
+LPAREN
+IDENT "newAt"
 IDENT "dst"
-INTERP_END ": already exists"
+UPPER "AlreadyExists"
+STRING "already exists"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
-MATCH
+DO
+INDENT
+IDENT "st"
+LARROW
 IDENT "stat"
 IDENT "src"
-INDENT
-UPPER "Err"
-IDENT "e"
-FAT_ARROW
-UPPER "Err"
-LPAREN
-IDENT "namePath"
-IDENT "src"
-IDENT "e"
-RPAREN
 NEWLINE
-UPPER "Ok"
-IDENT "st"
-FAT_ARROW
-INDENT
 IF
 IDENT "not"
 IDENT "st"
@@ -874,9 +948,12 @@ IDENT "isDir"
 THEN
 INDENT
 UPPER "Err"
-INTERP_OPEN "ENOTDIR: "
+LPAREN
+IDENT "newAt"
 IDENT "src"
-INTERP_END ": not a directory"
+UPPER "NotADirectory"
+STRING "not a directory"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
@@ -905,15 +982,8 @@ NEWLINE
 LPAREN
 RPAREN
 LARROW
-IDENT "mapErr"
-LPAREN
-IDENT "namePath"
-IDENT "dst"
-RPAREN
-LPAREN
 IDENT "mkdirAll"
 IDENT "dst"
-RPAREN
 NEWLINE
 IDENT "copyEntries"
 INTERP_OPEN ""
@@ -931,8 +1001,6 @@ IDENT "dirs"
 PLUSPLUS
 IDENT "files"
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -1028,7 +1096,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -1111,7 +1179,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "copyEntry"
@@ -1138,7 +1206,7 @@ RPAREN
 NEWLINE
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "dir"
 RPAREN
 LPAREN
@@ -1168,33 +1236,6 @@ NEWLINE
 IDENT "errCode"
 IDENT "e"
 EQUAL
-MATCH
-IDENT "splitCode"
-IDENT "e"
-INDENT
-LPAREN
-IDENT "code"
-COMMA
-UNDERSCORE
-RPAREN
-FAT_ARROW
-IDENT "code"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "splitCode"
-COLON
-UPPER "String"
-ARROW
-LPAREN
-UPPER "String"
-COMMA
-UPPER "String"
-RPAREN
-NEWLINE
-IDENT "splitCode"
-IDENT "e"
-EQUAL
 INDENT
 LET
 IDENT "read"
@@ -1209,75 +1250,43 @@ IDENT "message"
 EQ_EQ
 IDENT "e"
 THEN
-LPAREN
 STRING ""
-COMMA
-IDENT "e"
-RPAREN
 ELSE
-LPAREN
 IDENT "read"
 DOT
 IDENT "code"
-COMMA
-IDENT "read"
-DOT
-IDENT "message"
-RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "namePath"
+IDENT "entryError"
 COLON
 UPPER "String"
 ARROW
 UPPER "String"
 ARROW
-UPPER "String"
+UPPER "IoError"
 NEWLINE
-IDENT "namePath"
-IDENT "path"
+IDENT "entryError"
+IDENT "full"
 IDENT "e"
 EQUAL
-MATCH
-IDENT "splitCode"
-IDENT "e"
-INDENT
+IDENT "unspeakable"
+IDENT "full"
 LPAREN
-STRING ""
-COMMA
-UNDERSCORE
-RPAREN
-FAT_ARROW
-IDENT "namePath0"
-IDENT "path"
+IDENT "fromHostTextAt"
+IDENT "full"
 IDENT "e"
-NEWLINE
-LPAREN
-IDENT "code"
-COMMA
-IDENT "rest"
 RPAREN
-FAT_ARROW
-INTERP_OPEN ""
-IDENT "code"
-INTERP_MID ": "
-IDENT "namePath0"
-IDENT "path"
-IDENT "rest"
-INTERP_END ""
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "entryError"
+IDENT "unspeakable"
 COLON
 UPPER "String"
 ARROW
-UPPER "String"
+UPPER "IoError"
 ARROW
-UPPER "String"
+UPPER "IoError"
 NEWLINE
-IDENT "entryError"
+IDENT "unspeakable"
 IDENT "full"
 IDENT "e"
 EQUAL
@@ -1287,64 +1296,22 @@ IDENT "contains"
 STRING "�"
 IDENT "full"
 AND
-IDENT "errCode"
 IDENT "e"
+DOT
+IDENT "kind"
 EQ_EQ
-STRING "ENOENT"
+UPPER "NotFound"
 THEN
 INDENT
-INTERP_OPEN "EILSEQ: "
+IDENT "newAt"
 IDENT "full"
-INTERP_END ": the name of this entry is not UTF-8, so no path names it"
+UPPER "InvalidData"
+STRING "the name of this entry is not UTF-8, so no path names it"
 NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "namePath"
-IDENT "full"
 IDENT "e"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "namePath0"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "namePath0"
-IDENT "path"
-IDENT "e"
-EQUAL
-INDENT
-IF
-IDENT "startsWith"
-INTERP_OPEN ""
-IDENT "path"
-INTERP_END ": "
-IDENT "e"
-OR
-IDENT "startsWith"
-INTERP_OPEN ""
-IDENT "path"
-INTERP_END " "
-IDENT "e"
-THEN
-INDENT
-IDENT "e"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-INTERP_OPEN ""
-IDENT "path"
-INTERP_MID ": "
-IDENT "e"
-INTERP_END ""
 NEWLINE
 DEDENT
 NEWLINE
@@ -1368,7 +1335,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -1385,7 +1352,7 @@ RPAREN
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "staged"
 RPAREN
 LPAREN
@@ -1423,7 +1390,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -1440,7 +1407,7 @@ RPAREN
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "staged"
 RPAREN
 LPAREN
@@ -1458,7 +1425,7 @@ RPAREN
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "staged"
 RPAREN
 LPAREN
@@ -1485,7 +1452,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "commitStaged"
@@ -1499,7 +1466,7 @@ RPAREN
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "staged"
 RPAREN
 LPAREN
@@ -1530,7 +1497,7 @@ IDENT "target"
 NEWLINE
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "dir"
 RPAREN
 LPAREN
@@ -1548,62 +1515,55 @@ UPPER "String"
 ARROW
 UPPER "String"
 ARROW
-UPPER "String"
+UPPER "IoError"
 NEWLINE
 IDENT "renameError"
 IDENT "staged"
 IDENT "target"
 IDENT "e"
 EQUAL
-IDENT "namePath"
+IDENT "about"
 INTERP_OPEN ""
 IDENT "staged"
 INTERP_MID " -> "
 IDENT "target"
 INTERP_END ""
-LPAREN
-IDENT "unnamed"
 IDENT "e"
-RPAREN
 NEWLINE
-IDENT "unnamed"
+IDENT "about"
 COLON
 UPPER "String"
 ARROW
 UPPER "String"
+ARROW
+UPPER "IoError"
 NEWLINE
-IDENT "unnamed"
+IDENT "about"
+IDENT "subject"
 IDENT "e"
 EQUAL
 INDENT
 LET
-LPAREN
-IDENT "code"
-COMMA
-IDENT "rest"
-RPAREN
+IDENT "read"
 EQUAL
-IDENT "splitCode"
+IDENT "fromHostText"
 IDENT "e"
 NEWLINE
-LET
-IDENT "text"
+LBRACE
+IDENT "read"
+PIPE
+IDENT "subject"
+EQUAL
+UPPER "Some"
+IDENT "subject"
+COMMA
+IDENT "message"
 EQUAL
 IDENT "textAfterLastColon"
-IDENT "rest"
-NEWLINE
-IF
-IDENT "code"
-EQ_EQ
-STRING ""
-THEN
-IDENT "text"
-ELSE
-INTERP_OPEN ""
-IDENT "code"
-INTERP_MID ": "
-IDENT "text"
-INTERP_END ""
+IDENT "read"
+DOT
+IDENT "message"
+RBRACE
 NEWLINE
 DEDENT
 NEWLINE
@@ -1680,7 +1640,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "mkdirAll"
@@ -1688,14 +1648,8 @@ IDENT "path"
 EQUAL
 IDENT "mapErr"
 LPAREN
-IDENT "e"
-FAT_ARROW
-IDENT "namePath"
+IDENT "about"
 IDENT "path"
-LPAREN
-IDENT "unnamed"
-IDENT "e"
-RPAREN
 RPAREN
 LPAREN
 IDENT "makeDirs"
@@ -1882,7 +1836,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "mkdirAllDurably"
@@ -1924,10 +1878,10 @@ DATA
 UPPER "DurableErr"
 EQUAL
 UPPER "Unmade"
-UPPER "String"
+UPPER "IoError"
 PIPE
 UPPER "Unflushed"
-UPPER "String"
+UPPER "IoError"
 NEWLINE
 IDENT "durableWalk"
 COLON
@@ -2014,7 +1968,7 @@ UPPER "Err"
 LPAREN
 UPPER "Unflushed"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 LPAREN
 IDENT "dirname"
 IDENT "path"
@@ -2092,7 +2046,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2107,7 +2061,7 @@ IDENT "entries"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "root"
 RPAREN
 LPAREN
@@ -2132,7 +2086,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2171,11 +2125,7 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
-LPAREN
-IDENT "namePath"
-IDENT "full"
 IDENT "e"
-RPAREN
 NEWLINE
 UPPER "Ok"
 IDENT "st"
@@ -2195,7 +2145,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -2271,7 +2221,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2305,7 +2255,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2370,7 +2320,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2393,7 +2343,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "root"
 IDENT "e"
 RPAREN
@@ -2446,7 +2396,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "WalkEntry"
@@ -2498,7 +2448,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "entryError"
+IDENT "unspeakable"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -2623,7 +2573,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2710,7 +2660,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -2788,7 +2738,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -2915,7 +2865,7 @@ UPPER "List"
 UPPER "String"
 COMMA
 UPPER "List"
-UPPER "String"
+UPPER "IoError"
 RPAREN
 NEWLINE
 IDENT "walkFilesLenient"
@@ -2950,7 +2900,7 @@ UPPER "List"
 UPPER "String"
 COMMA
 UPPER "List"
-UPPER "String"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -2971,7 +2921,7 @@ LBRACKET
 RBRACKET
 COMMA
 LBRACKET
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "root"
 IDENT "e"
 RBRACKET
@@ -2995,7 +2945,7 @@ PIPE
 UPPER "LenientDir"
 PIPE
 UPPER "LenientBad"
-UPPER "String"
+UPPER "IoError"
 PIPE
 UPPER "LenientSkip"
 NEWLINE
@@ -3048,7 +2998,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "LenientBad"
 LPAREN
-IDENT "entryError"
+IDENT "unspeakable"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -3230,7 +3180,7 @@ UPPER "List"
 UPPER "String"
 COMMA
 UPPER "List"
-UPPER "String"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -3286,7 +3236,7 @@ UPPER "List"
 UPPER "String"
 COMMA
 UPPER "List"
-UPPER "String"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -3374,7 +3324,7 @@ FAT_ARROW
 LPAREN
 IDENT "files"
 COMMA
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "full"
 IDENT "e"
 CONS
@@ -3415,33 +3365,6 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-PUBLIC
-EXPORT
-DATA
-UPPER "WalkProblem"
-EQUAL
-UPPER "WalkProblem"
-LBRACE
-IDENT "path"
-COLON
-UPPER "String"
-COMMA
-IDENT "code"
-COLON
-UPPER "String"
-COMMA
-IDENT "detail"
-COLON
-UPPER "String"
-COMMA
-RBRACE
-DERIVING
-LPAREN
-UPPER "Eq"
-COMMA
-UPPER "Debug"
-RPAREN
-NEWLINE
 EXPORT
 NEWLINE
 IDENT "walkTree"
@@ -3467,7 +3390,7 @@ UPPER "FileKind"
 RPAREN
 COMMA
 UPPER "List"
-UPPER "WalkProblem"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -3488,7 +3411,7 @@ LBRACKET
 RBRACKET
 COMMA
 LBRACKET
-IDENT "walkProblem"
+IDENT "entryError"
 IDENT "root"
 IDENT "e"
 RBRACKET
@@ -3504,126 +3427,6 @@ IDENT "names"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "walkProblem"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "WalkProblem"
-NEWLINE
-IDENT "walkProblem"
-IDENT "full"
-IDENT "e"
-EQUAL
-INDENT
-LET
-IDENT "msg"
-EQUAL
-IDENT "entryError"
-IDENT "full"
-IDENT "e"
-NEWLINE
-MATCH
-IDENT "stripAfterPath"
-IDENT "full"
-IDENT "msg"
-INDENT
-UPPER "Some"
-IDENT "detail"
-FAT_ARROW
-UPPER "WalkProblem"
-LBRACE
-IDENT "path"
-EQUAL
-IDENT "full"
-COMMA
-IDENT "code"
-EQUAL
-STRING ""
-COMMA
-IDENT "detail"
-EQUAL
-IDENT "detail"
-RBRACE
-NEWLINE
-UPPER "None"
-FAT_ARROW
-INDENT
-LET
-LPAREN
-IDENT "code"
-COMMA
-IDENT "rest"
-RPAREN
-EQUAL
-IDENT "splitCode"
-IDENT "msg"
-NEWLINE
-UPPER "WalkProblem"
-LBRACE
-IDENT "path"
-EQUAL
-IDENT "full"
-COMMA
-IDENT "code"
-EQUAL
-IDENT "code"
-COMMA
-IDENT "detail"
-EQUAL
-IDENT "optionOr"
-IDENT "rest"
-LPAREN
-IDENT "stripAfterPath"
-IDENT "full"
-IDENT "rest"
-RPAREN
-COMMA
-RBRACE
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "stripAfterPath"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "Option"
-UPPER "String"
-NEWLINE
-IDENT "stripAfterPath"
-IDENT "full"
-IDENT "msg"
-EQUAL
-MATCH
-IDENT "stripPrefix"
-INTERP_OPEN ""
-IDENT "full"
-INTERP_END ": "
-IDENT "msg"
-INDENT
-UPPER "Some"
-IDENT "rest"
-FAT_ARROW
-UPPER "Some"
-IDENT "rest"
-NEWLINE
-UPPER "None"
-FAT_ARROW
-IDENT "stripPrefix"
-INTERP_OPEN ""
-IDENT "full"
-INTERP_END " "
-IDENT "msg"
-NEWLINE
-DEDENT
-NEWLINE
 TYPE
 UPPER "TreeEntry"
 EQUAL
@@ -3633,7 +3436,7 @@ COMMA
 UPPER "String"
 COMMA
 UPPER "Result"
-UPPER "WalkProblem"
+UPPER "IoError"
 UPPER "FileKind"
 RPAREN
 NEWLINE
@@ -3719,7 +3522,7 @@ IDENT "full"
 COMMA
 UPPER "Err"
 LPAREN
-IDENT "walkProblem"
+IDENT "unspeakable"
 IDENT "full"
 IDENT "e"
 RPAREN
@@ -3795,7 +3598,7 @@ UPPER "FileKind"
 RPAREN
 COMMA
 UPPER "List"
-UPPER "WalkProblem"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -3855,7 +3658,7 @@ UPPER "FileKind"
 RPAREN
 COMMA
 UPPER "List"
-UPPER "WalkProblem"
+UPPER "IoError"
 RPAREN
 NEWLINE
 DEDENT
@@ -3932,7 +3735,7 @@ RPAREN
 CONS
 IDENT "entries"
 COMMA
-IDENT "walkProblem"
+IDENT "entryError"
 IDENT "full"
 IDENT "e"
 CONS
@@ -4007,7 +3810,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "removeTree"
@@ -4021,9 +3824,13 @@ UPPER "Some"
 IDENT "why"
 FAT_ARROW
 UPPER "Err"
-INTERP_OPEN "EINVAL: removeTree: "
+LPAREN
+IDENT "new"
+UPPER "InvalidInput"
+INTERP_OPEN "removeTree: "
 IDENT "why"
 INTERP_END ""
+RPAREN
 NEWLINE
 UPPER "None"
 FAT_ARROW
@@ -4126,7 +3933,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "removeEntry"
@@ -4151,7 +3958,7 @@ RPAREN
 ELSE
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 IDENT "e"
 RPAREN
@@ -4161,7 +3968,7 @@ UPPER "True"
 FAT_ARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -4180,21 +3987,18 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 IF
-IDENT "errCode"
 IDENT "e"
+DOT
+IDENT "kind"
 EQ_EQ
-STRING "ENOENT"
+UPPER "NotFound"
 THEN
 UPPER "Ok"
 LPAREN
 RPAREN
 ELSE
 UPPER "Err"
-LPAREN
-IDENT "namePath"
-IDENT "path"
 IDENT "e"
-RPAREN
 NEWLINE
 UPPER "Ok"
 IDENT "st"
@@ -4214,7 +4018,7 @@ ELSE
 INDENT
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -4240,7 +4044,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "removeDirTree"
@@ -4258,7 +4062,7 @@ IDENT "names"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -4295,7 +4099,7 @@ UPPER "String"
 ARROW
 UPPER "String"
 ARROW
-UPPER "String"
+UPPER "IoError"
 NEWLINE
 IDENT "leftBehind"
 IDENT "path"
@@ -4327,16 +4131,19 @@ EQ_EQ
 STRING "EEXIST"
 THEN
 INDENT
-INTERP_OPEN "EILSEQ: "
+IDENT "newAt"
+LPAREN
 IDENT "join"
 IDENT "path"
 IDENT "name"
-INTERP_END ": the name of this entry is not UTF-8, so no path names it and it is left in place"
+RPAREN
+UPPER "InvalidData"
+STRING "the name of this entry is not UTF-8, so no path names it and it is left in place"
 NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 IDENT "e"
 NEWLINE
@@ -4347,7 +4154,7 @@ NEWLINE
 LBRACKET
 RBRACKET
 FAT_ARROW
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 IDENT "e"
 NEWLINE
@@ -4367,7 +4174,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -4417,7 +4224,7 @@ COMMA
 UPPER "FileWrite"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "grantOwner"
@@ -4429,7 +4236,7 @@ IDENT "mode"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -4454,7 +4261,7 @@ ELSE
 INDENT
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "fromHostTextAt"
 IDENT "path"
 RPAREN
 LPAREN
@@ -4495,7 +4302,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 IDENT "a"
 NEWLINE
 DEDENT
@@ -4508,8 +4315,12 @@ DO
 INDENT
 IDENT "dir"
 LARROW
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "makeTempDir"
 IDENT "prefix"
+RPAREN
 NEWLINE
 LET
 IDENT "value"
@@ -4538,7 +4349,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -5097,7 +4908,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -5126,11 +4937,7 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
-LPAREN
-IDENT "namePath"
-IDENT "p"
 IDENT "e"
-RPAREN
 NEWLINE
 UPPER "Ok"
 UPPER "True"
@@ -5177,8 +4984,12 @@ DO
 INDENT
 IDENT "paths"
 LARROW
+IDENT "mapErr"
+IDENT "toHostText"
+LPAREN
 IDENT "walkDir"
 IDENT "root"
+RPAREN
 NEWLINE
 IDENT "nonEmptyFiles"
 IDENT "root"
@@ -5215,7 +5026,10 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "toHostText"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 LBRACKET
@@ -5259,8 +5073,14 @@ IDENT "names"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "e"
+FAT_ARROW
+IDENT "toHostText"
+LPAREN
+IDENT "fromHostTextAt"
 IDENT "root"
+IDENT "e"
+RPAREN
 RPAREN
 LPAREN
 IDENT "listDir"
@@ -5292,7 +5112,7 @@ LT
 UPPER "FileRead"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -5370,8 +5190,14 @@ IDENT "names"
 LARROW
 IDENT "mapErr"
 LPAREN
-IDENT "namePath"
+IDENT "e"
+FAT_ARROW
+IDENT "toHostText"
+LPAREN
+IDENT "fromHostTextAt"
 IDENT "root"
+IDENT "e"
+RPAREN
 RPAREN
 LPAREN
 IDENT "listDir"
@@ -5393,7 +5219,10 @@ UPPER "Err"
 IDENT "e"
 FAT_ARROW
 UPPER "Err"
+LPAREN
+IDENT "toHostText"
 IDENT "e"
+RPAREN
 NEWLINE
 UPPER "Ok"
 LBRACKET

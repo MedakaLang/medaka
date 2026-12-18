@@ -652,7 +652,7 @@ shadowListLines () = [
 
 makeAll : List String -> <FileWrite, IO> Result String Unit
 makeAll [] = Ok ()
-makeAll (d :: rest) = match mkdirAll d
+makeAll (d :: rest) = match mapErr display (mkdirAll d)
   Err e => Err e
   Ok _ => makeAll rest
 

@@ -1,5 +1,7 @@
 {- | Owner-only file permissions and private file writes. -}
 
+import io_error.{IoError, fromHostTextAt}
+
 {- | The permission bits of a file only its owner may read or write:
    `rw-------`, `0600` as the chmod command spells it.
 
@@ -33,5 +35,6 @@ isPrivateMode mode = bitAnd mode 63 == 0
 export
 writeFilePrivate : (path : String) ->
   String ->
-  <FileWrite path> Result String Unit
-writeFilePrivate path content = writeFileMode path ownerOnlyMode content
+  <FileWrite path> Result IoError Unit
+writeFilePrivate path content =
+  mapErr (fromHostTextAt path) (writeFileMode path ownerOnlyMode content)

@@ -15,7 +15,7 @@ of the entropy source panics. Filesystem errors are returned in `Err`.
 ## `createFileIn`
 
 ```
-createFileIn : String -> <Rand, FileWrite> Result String String
+createFileIn : String -> <Rand, FileWrite> Result IoError String
 createFileIn directory
 ```
 
@@ -25,14 +25,14 @@ If a candidate name already exists, another name is tried without
 modifying the existing entry. The caller is responsible for removal.
 
 ```medaka
-> andThen (createFileIn ".") removeFile
-Ok ()
+> map removeFile (createFileIn ".")
+Ok (Ok ())
 ```
 
 ## `createDirIn`
 
 ```
-createDirIn : String -> <Rand, FileWrite> Result String String
+createDirIn : String -> <Rand, FileWrite> Result IoError String
 createDirIn directory
 ```
 
@@ -41,14 +41,14 @@ The new directory grants at most owner read, write, and search permissions
 (`0700`). The caller removes its contents and then the directory.
 
 ```medaka
-> andThen (createDirIn ".") removeDir
-Ok ()
+> map removeDir (createDirIn ".")
+Ok (Ok ())
 ```
 
 ## `withFileIn`
 
 ```
-withFileIn : String -> (String -> <e> Result String a) -> <Rand, FileWrite | e> Result String a
+withFileIn : String -> (String -> <e> Result IoError a) -> <Rand, FileWrite | e> Result IoError a
 withFileIn directory body
 ```
 
@@ -58,7 +58,7 @@ A callback error takes precedence over a removal error. If the callback
 succeeds and removal fails, the result is the removal error.
 
 ```medaka
-> withFileIn "." (path => readFile path)
-Ok ""
+> withFileIn "." (path => Ok (fileExists path))
+Ok True
 ```
 

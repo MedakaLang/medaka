@@ -474,8 +474,8 @@ stripSlash s =
 
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  () <- mapErr hostText (mkdirAll root)
-  mapErr hostText (createDirIn root)
+  () <- mapErr display (mkdirAll root)
+  mapErr display (createDirIn root)
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
 -- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the
@@ -4037,7 +4037,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "stripSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripSlash" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "/")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig false "makeGateScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "mkdirAll") (EVar "root")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "createDirIn") (EVar "root"))))))))
+(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "mkdirAll") (EVar "root")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "createDirIn") (EVar "root"))))))))
 (DTypeSig false "cleanupScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupScratch" ((PVar "dir")) (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the gate's scratch tree after the run; a leftover temp tree is harmless"))) (EApp (EApp (EVar "runCommand") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))))
 (DTypeSig false "hasSourceExt" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -4822,7 +4822,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "stripSlash" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripSlash" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "/")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig false "makeGateScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "mkdirAll") (EVar "root")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "createDirIn") (EVar "root"))))))))
+(DFunDef false "makeGateScratch" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "mkdirAll") (EVar "root")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "createDirIn") (EVar "root"))))))))
 (DTypeSig false "cleanupScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupScratch" ((PVar "dir")) (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the gate's scratch tree after the run; a leftover temp tree is harmless"))) (EApp (EApp (EVar "runCommand") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))))
 (DTypeSig false "hasSourceExt" (TyFun (TyCon "String") (TyCon "Bool")))

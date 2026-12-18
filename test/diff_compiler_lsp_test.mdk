@@ -1,7 +1,7 @@
 -- Formatting a byte-pinned file answers a JSON-RPC error instead of edits; a
 -- document that needs no edit, and an unlisted file, are answered as before.
 test "formatting a byte-pinned file answers an error, not edits" = withScratchDir
-  (dir => match mkdirAll (dir ++ "/test")
+  (dir => match mapErr display (mkdirAll (dir ++ "/test"))
     Err e => fail e
     Ok _ => match (
       writeFile (dir ++ "/test/pinned_paths.txt") "pinned.mdk\nclean.mdk\n",
@@ -1582,7 +1582,7 @@ coordLocation uri line start end = jObject [
 ]
 
 test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
-  (dir => match mkdirAll (dir ++ "/medaka.toml")
+  (dir => match mapErr display (mkdirAll (dir ++ "/medaka.toml"))
     Err e => fail e
     Ok _ =>
       let uri = "file://" ++ dir ++ "/main.mdk"
@@ -2109,7 +2109,7 @@ test "an import fault in another module of the entry's own package is published 
 
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
-packageFaultProject dir = match mkdirAll (dir ++ "/app")
+packageFaultProject dir = match mapErr display (mkdirAll (dir ++ "/app"))
   Err e => Err e
   Ok _ => layOut dir [
     (
@@ -2477,7 +2477,7 @@ test "a fault in the root manifest and one in a dependency's are each published 
     ])
 
 test "a manifest that cannot be read is published at the start of the manifest" = withScratchDir
-  (dir => match mkdirAll (dir ++ "/app/medaka.toml")
+  (dir => match mapErr display (mkdirAll (dir ++ "/app/medaka.toml"))
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
@@ -2512,7 +2512,7 @@ test "a [target] fault and an unreadable manifest are each published once per fi
     (
       "unreadable manifest",
       faultLinesRow
-        (d => mkdirAll "\{d}/app/medaka.toml")
+        (d => mapErr display (mkdirAll "\{d}/app/medaka.toml"))
         soloMain
         [("app/medaka.toml", [1])]
         "\{dir}/unread",
@@ -4875,7 +4875,7 @@ zz = 3
     ("y.mdk", crossLinkedFault),
     ("z.mdk", crossLinkedUse),
   ]
-  _ <- mkdirAll "\{dir}/a/src"
+  _ <- mapErr display (mkdirAll "\{dir}/a/src")
   _ <- makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
   makeSymlink "../../b/lib/z.mdk" "\{dir}/a/src/lz.mdk"
 

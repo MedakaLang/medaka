@@ -153,6 +153,26 @@ Where the host repeated the subject in its text, the message drops it.
 "No such file or directory"
 ```
 
+### `toHostText`
+
+```
+toHostText : IoError -> String
+toHostText e
+```
+
+The error as the text a `runtime` extern's `Err` carries: the code,
+then what `display` gives.
+
+`fromHostText` reads the text back as the same error. An error with no
+code, one whose `code` is `"EUNKNOWN"`, is its `display` alone.
+
+```medaka
+> toHostText (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory")
+"ENOENT: a.txt: No such file or directory"
+> toHostText (fromHostText "boom")
+"boom"
+```
+
 ### `kindOf`
 
 ```

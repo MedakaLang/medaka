@@ -510,38 +510,37 @@ Owner-only file permissions and private file writes.
 
 - [`ownerOnlyMode`](file_mode.md#owneronlymode): `Int`
 - [`isPrivateMode`](file_mode.md#isprivatemode): `Int -> Bool`
-- [`writeFilePrivate`](file_mode.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`writeFilePrivate`](file_mode.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 
 ## [`fs`](fs.md)
 
 Filesystem helpers built on the host file primitives.
 
 - [`FileStat`](fs.md#filestat): `data FileStat`
-- [`stat`](fs.md#stat): `(path : String) -> <FileRead path> Result String FileStat`
-- [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result String Bool`
-- [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
-- [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
+- [`stat`](fs.md#stat): `(path : String) -> <FileRead path> Result IoError FileStat`
+- [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result IoError Bool`
+- [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result IoError Bool`
+- [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result IoError Int`
 - [`FileKind`](fs.md#filekind): `data FileKind`
-- [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result String FileKind`
+- [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result IoError FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
-- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
-- [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
-- [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
+- [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit`
+- [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result IoError Unit`
+- [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result IoError Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
-- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result String Unit`
-- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit`
-- [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result String Unit`
-- [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result String Unit`
-- [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result String (List String)`
-- [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result String (List String)`
-- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result String (List String)`
-- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List String)`
-- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> Bool) -> String -> <FileRead> (List String, List String)`
-- [`WalkProblem`](fs.md#walkproblem): `data WalkProblem`
-- [`walkTree`](fs.md#walktree): `(String -> Bool) -> String -> <FileRead> (List (String, FileKind), List WalkProblem)`
-- [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result String Unit`
-- [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a`
-- [`glob`](fs.md#glob): `String -> <FileRead> Result String (List String)`
+- [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result IoError Unit`
+- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result IoError Unit`
+- [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result IoError Unit`
+- [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
+- [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result IoError (List String)`
+- [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result IoError (List String)`
+- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result IoError (List String)`
+- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List IoError)`
+- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> Bool) -> String -> <FileRead> (List String, List IoError)`
+- [`walkTree`](fs.md#walktree): `(String -> Bool) -> String -> <FileRead> (List (String, FileKind), List IoError)`
+- [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result IoError Unit`
+- [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result IoError a`
+- [`glob`](fs.md#glob): `String -> <FileRead> Result IoError (List String)`
 - [`fixtureFiles`](fs.md#fixturefiles): `String -> <FileRead> Result String (List String)`
 - [`fixtureFilesIn`](fs.md#fixturefilesin): `String -> <FileRead> Result String (List String)`
 - [`fixtureDirs`](fs.md#fixturedirs): `String -> <FileRead> Result String (List String)`
@@ -769,11 +768,11 @@ Output to standard error, debug printing, and helpers for files and the environm
 
 - [`ownerOnlyMode`](io.md#owneronlymode): `Int`
 - [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
-- [`writeFilePrivate`](io.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result String Unit`
+- [`writeFilePrivate`](io.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 - [`eprint`](io.md#eprint): `Display a => a -> <Stderr> Unit`
 - [`eprintln`](io.md#eprintln): `Display a => a -> <Stderr> Unit`
 - [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
-- [`readLines`](io.md#readlines): `(path : String) -> <FileRead path> Result String (List String)`
+- [`readLines`](io.md#readlines): `(path : String) -> <FileRead path> Result IoError (List String)`
 - [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
 - [`getEnvOr`](io.md#getenvor): `(name : String) -> String -> <Env name> String`
@@ -788,6 +787,7 @@ The error a file or network operation fails with.
 - [`newAt`](io_error.md#newat): `String -> Kind -> String -> IoError`
 - [`fromHostText`](io_error.md#fromhosttext): `String -> IoError`
 - [`fromHostTextAt`](io_error.md#fromhosttextat): `String -> String -> IoError`
+- [`toHostText`](io_error.md#tohosttext): `IoError -> String`
 - [`kindOf`](io_error.md#kindof): `String -> Kind`
 
 ## [`json`](json.md)
@@ -1562,9 +1562,9 @@ Operations on `String` and `Char`.
 
 Private temporary files and directories in a caller-selected directory.
 
-- [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result String String`
-- [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result String String`
-- [`withFileIn`](temp.md#withfilein): `String -> (String -> <e> Result String a) -> <Rand, FileWrite | e> Result String a`
+- [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result IoError String`
+- [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result IoError String`
+- [`withFileIn`](temp.md#withfilein): `String -> (String -> <e> Result IoError a) -> <Rand, FileWrite | e> Result IoError a`
 
 ## [`test`](test.md)
 

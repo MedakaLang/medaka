@@ -1,8 +1,10 @@
 # META
-source_lines=37
+source_lines=40
 stages=DESUGAR,MARK
 # SOURCE
 {- | Owner-only file permissions and private file writes. -}
+
+import io_error.{IoError, fromHostTextAt}
 
 {- | The permission bits of a file only its owner may read or write:
    `rw-------`, `0600` as the chmod command spells it.
@@ -37,19 +39,22 @@ isPrivateMode mode = bitAnd mode 63 == 0
 export
 writeFilePrivate : (path : String) ->
   String ->
-  <FileWrite path> Result String Unit
-writeFilePrivate path content = writeFileMode path ownerOnlyMode content
+  <FileWrite path> Result IoError Unit
+writeFilePrivate path content =
+  mapErr (fromHostTextAt path) (writeFileMode path ownerOnlyMode content)
 # DESUGAR
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostTextAt" false))))
 (DTypeSig true "ownerOnlyMode" (TyCon "Int"))
 (DFunDef false "ownerOnlyMode" () (ELit (LInt 384)))
 (DTypeSig true "isPrivateMode" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isPrivateMode" ((PVar "mode")) (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 63))) (ELit (LInt 0))))
-(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content")))
+(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content"))))
 # MARK
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostTextAt" false))))
 (DTypeSig true "ownerOnlyMode" (TyCon "Int"))
 (DFunDef false "ownerOnlyMode" () (ELit (LInt 384)))
 (DTypeSig true "isPrivateMode" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isPrivateMode" ((PVar "mode")) (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 63))) (ELit (LInt 0))))
-(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content")))
+(DTypeSig true "writeFilePrivate" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "writeFilePrivate" ((PVar "path") (PVar "content")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "path")) (EVar "ownerOnlyMode")) (EVar "content"))))

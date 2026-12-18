@@ -18,8 +18,8 @@ writeTool () = "\{medakaRoot ()}/test/snapshot_bless.sh"
 -- snap/ is --out. `w` is the caller's own directory (see inWorkspace).
 seedWorkspace : String -> <Exec, IO, FileRead, FileWrite> Result String String
 seedWorkspace w = do
-  _ <- mkdirAll "\{w}/fx"
-  _ <- mkdirAll "\{w}/snap"
+  _ <- mapErr display (mkdirAll "\{w}/fx")
+  _ <- mapErr display (mkdirAll "\{w}/snap")
   _ <- writeFile "\{w}/fx/ok.mdk" "f x = x + 1\n"
   _ <- writeFile "\{w}/fx/bad.mdk" "f x = = 1\n"
   Ok w

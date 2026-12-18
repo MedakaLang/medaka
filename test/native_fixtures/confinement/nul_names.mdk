@@ -9,6 +9,7 @@
 -- source is: absent, outside the grant, or fine.
 import fs.{copyFile, errCode}
 import string.{contains}
+import io_error.{toHostText}
 
 said : Result String a -> String
 said (Ok _) = "Ok"
@@ -32,7 +33,7 @@ codeOf (Ok _) = "Ok"
 codeOf (Err e) = errCode e
 
 copyCfg : String -> String -> <FileRead "cfg/*", FileWrite "cfg/*"> Result String Unit
-copyCfg src dst = copyFile ("cfg/" ++ src) ("cfg/" ++ dst)
+copyCfg src dst = mapErr toHostText (copyFile ("cfg/" ++ src) ("cfg/" ++ dst))
 
 renameCfg : String -> String -> <FileWrite "cfg/*"> Result String Unit
 renameCfg src dst = rename ("cfg/" ++ src) ("cfg/" ++ dst)

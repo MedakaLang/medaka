@@ -6,14 +6,12 @@
 -- `stdlib/fs_test.mdk`.
 
 import fs.{
-  FileKind(..), entryKind, errCode, isDir, mkdirAll, removeTree, walkFiles,
+  FileKind(..), entryKind, isDir, mkdirAll, removeTree, walkFiles,
   walkFilesLenient, walkFilesLenientSkipping, withTempDir
 }
+import io_error.{Kind(..)}
 import path.{join}
-import string.{startsWith}
-import test.{
-  expectAll, expectEqual, expectErr, expectFalse, expectTrue, fail, pass
-}
+import test.{expectAll, expectEqual, expectFalse, fail, pass}
 import test_process.{makeSymlink, withScratchDir}
 
 -- `a.txt` and `nested/b.txt`, and links:
@@ -21,7 +19,7 @@ import test_process.{makeSymlink, withScratchDir}
 -- `nested/up` to the root again, as `..`.
 buildLinkTree : String -> <FileRead, FileWrite> Result String Unit
 buildLinkTree root = do
-  () <- mkdirAll (join root "nested")
+  () <- mapErr display (mkdirAll (join root "nested"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "nested/b.txt") "b"
   () <- makeSymlink "nowhere" (join root "dangling")
@@ -33,7 +31,7 @@ test "walkFilesLenient lists a link to a file, reports a dangling link and does 
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ => match walkFilesLenient dir
-      (files, [message]) => expectAll
+      (files, [problem]) => expectAll
         [
           expectEqual
             [
@@ -42,20 +40,24 @@ test "walkFilesLenient lists a link to a file, reports a dangling link and does 
               join dir "tofile",
             ]
             files,
-          -- The text after the code and the path is the host's own.
-          expectTrue (startsWith "ENOENT: \{join dir "dangling"}: " message),
+          -- The message is the host's own, so it is not compared.
+          expectEqual
+            (NotFound, Some (join dir "dangling"))
+            (problem.kind, problem.subject),
         ]
-      other => fail "expected one message, got \{debug other}")
+      other => fail "expected one error, got \{debug other}")
 
 test "walkFilesLenientSkipping leaves out a skipped directory and still reports a dangling link" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ => match walkFilesLenientSkipping (== join dir "nested") dir
-      (files, [message]) => expectAll [
+      (files, [problem]) => expectAll [
         expectEqual [join dir "a.txt", join dir "tofile"] files,
-        expectTrue (startsWith "ENOENT: \{join dir "dangling"}: " message),
+        expectEqual
+          (NotFound, Some (join dir "dangling"))
+          (problem.kind, problem.subject),
       ]
-      other => fail "expected one message, got \{debug other}")
+      other => fail "expected one error, got \{debug other}")
 
 test "walkFiles gives up on the tree that walkFilesLenient walks" = withScratchDir
   (dir => match buildLinkTree dir
@@ -168,15 +170,18 @@ test "entryKind of a dangling link is SymbolicLink" = withScratchDir
     Err e => fail "setup failed: \{e}"
     Ok _ => expectEqual (Ok SymbolicLink) (entryKind (join dir "dangling")))
 
-test "entryKind of a missing path is the ENOENT Err of the primitives" = withScratchDir
+test "entryKind of a missing path is a NotFound Err with the primitives' code" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ =>
       expectEqual
-        (Err "ENOENT")
-        (mapErr errCode (entryKind (join dir "absent"))))
+        (Err (NotFound, "ENOENT"))
+        (mapErr (e => (e.kind, e.code)) (entryKind (join dir "absent"))))
 
 test "entryKind of a path below a regular file is an Err" = withScratchDir
   (dir => match buildLinkTree dir
     Err e => fail "setup failed: \{e}"
-    Ok _ => expectErr (entryKind (join dir "a.txt/below")))
+    Ok _ =>
+      expectEqual
+        (Err NotADirectory)
+        (mapErr (e => e.kind) (entryKind (join dir "a.txt/below"))))

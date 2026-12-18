@@ -2013,8 +2013,8 @@ test "two fixtures planned onto one binary path are refused, and neither spawns"
 sameBasenameOutputs : String ->
   <Exec, FileRead, FileWrite, IO> Result String (List (Result String (String, String, String, Bool)))
 sameBasenameOutputs dir = do
-  _ <- mkdirAll "\{dir}/x"
-  _ <- mkdirAll "\{dir}/y"
+  _ <- mapErr display (mkdirAll "\{dir}/x")
+  _ <- mapErr display (mkdirAll "\{dir}/y")
   _ <- writeFile "\{dir}/x/main.mdk" "main = putStr \"x\"\n"
   _ <- writeFile "\{dir}/y/main.mdk" "main = putStr \"y\"\n"
   let pairs =

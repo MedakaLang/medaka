@@ -95,8 +95,8 @@ empty directory. In a real script you would read files that already exist.
 
 Most scripts are text edits: read a file, change a literal, replace a block, write
 it back. `editFile path f` reads the file, applies `f` to its text and writes the
-result. If `f` returns an `Err`, nothing is written and the error comes back with
-the path in front of it.
+result. If `f` returns an `Err`, nothing is written and the error comes back as
+an `IoError` about the path; `display` renders it with the path in front.
 
 `replaceOnce old new text` is the asserted edit. It is an `Err` unless `old` occurs
 exactly once, so a pattern that has drifted fails loudly instead of editing the
@@ -150,8 +150,11 @@ main =
     (editFile "app.toml" (replaceOnce "port = 8080" "port = 9090"))
   resultOrPanic "splice" (editFile "app.toml" splice)
   print (resultOrPanic "read" (readFile "app.toml"))
-  println (debug (editFile "app.toml" (replaceOnce "no such text" "x")))
-  println (debug (editFile "app.toml" (replaceOnce "line" "LINE")))
+  println
+    (debug
+      (mapErr display (editFile "app.toml" (replaceOnce "no such text" "x"))))
+  println
+    (debug (mapErr display (editFile "app.toml" (replaceOnce "line" "LINE"))))
 ```
 
 It prints the edited file, then what a failed edit looks like:
@@ -810,8 +813,8 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "ENOENT: no-such-file: No such file or directory"
-Err "ENOENT: no-such-dir: No such file or directory"
+Err (IoError { kind = NotFound, code = "ENOENT", subject = Some "no-such-file", message = "No such file or directory" })
+Err (IoError { kind = NotFound, code = "ENOENT", subject = Some "no-such-dir", message = "No such file or directory" })
 ```
 
 ### Floats and integers

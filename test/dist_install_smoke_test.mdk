@@ -28,10 +28,10 @@ requiredNames = [
 
 -- Stat helper: a path counts as present if it is a file or a directory.
 present : String -> <FileRead> Result String Bool
-present p = match isFile p
+present p = match mapErr display (isFile p)
   Err e => Err "could not stat \{p}: \{e}"
   Ok True => Ok True
-  Ok False => isDir p
+  Ok False => mapErr display (isDir p)
 
 existingFile : String -> <FileRead> Result String String
 existingFile p = match isFile p
@@ -61,7 +61,7 @@ resolveTarball distDir = match getEnvOr "DIST_TARBALL" ""
 dirEntries : String -> List String -> <FileRead> Result String (List String)
 dirEntries _ [] = Ok []
 dirEntries root (e :: rest) = do
-  d <- isDir "\{root}/\{e}"
+  d <- mapErr display (isDir "\{root}/\{e}")
   ds <- dirEntries root rest
   Ok (if d then e :: ds else ds)
 
@@ -116,10 +116,10 @@ expectOut want got =
 pipeline : String ->
   <Exec, IO, FileRead, FileWrite, Env "DIST_TARBALL"> Result String Unit
 pipeline scratch = do
-  _ <- mkdirAll (scratch ++ "/dist")
-  _ <- mkdirAll (scratch ++ "/install")
+  _ <- mapErr display (mkdirAll (scratch ++ "/dist"))
+  _ <- mapErr display (mkdirAll (scratch ++ "/install"))
   probe <- Ok (scratch ++ "/probe")
-  _ <- mkdirAll probe
+  _ <- mapErr display (mkdirAll probe)
   tarball <- resolveTarball (scratch ++ "/dist")
   (tarCode, _, _) <- boundedVerb "tar" [
     "-C",

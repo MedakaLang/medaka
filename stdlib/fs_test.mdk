@@ -4,11 +4,12 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), WalkProblem(..), copyFile, copyTree, editFile, entryKind,
-  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, mkdirAll,
-  mkdirAllDurably, namePath, replaceDurably, replaceDurablyBytes, stat, walkDir,
-  walkFiles, walkFilesLenient, walkFilesSkipping, walkTree
+  FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
+  fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably,
+  replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
+  walkFilesLenient, walkFilesSkipping, walkTree
 }
+import io_error.{IoError(..), Kind(..), fromHostTextAt, toHostText}
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, join, matchGlob}
@@ -53,7 +54,7 @@ test "readLines drops one final newline and the carriage return of each line" = 
     let linesOf text = do
       let path = join dir "lines.txt"
       () <- writeFile path text
-      readLines path
+      mapErr display (readLines path)
     expectAll [
       expectEqual (Ok []) (linesOf ""),
       expectEqual (Ok [""]) (linesOf "\n"),
@@ -69,6 +70,24 @@ codeOf : Result String a -> String
 codeOf (Ok _) = "Ok"
 codeOf (Err e) = errCode e
 
+-- The code of an `fs` function's error, `"Ok"` for a success.
+ioCode : Result IoError a -> String
+ioCode (Ok _) = "Ok"
+ioCode (Err e) = e.code
+
+-- An `fs` result with its error as the host spells one, so a row pins the
+-- code, the subject and the message together.
+text : Result IoError a -> Result String a
+text result = mapErr toHostText result
+
+-- A lenient walk's answer with each error as the host spells one.
+lenientText : (List String, List IoError) -> (List String, List String)
+lenientText (files, errors) = (files, map toHostText errors)
+
+-- The host's text `e`, read as an error about `path` and spelled back.
+namePath : String -> String -> String
+namePath path e = toHostText (fromHostTextAt path e)
+
 -- A read the granted authority confines to `cfg/*`: a name that climbs out of
 -- `cfg/` is refused, whether or not it exists.
 readUnderCfg : String -> <FileRead "cfg/*"> Result String String
@@ -79,7 +98,7 @@ buildErrorFixtures : String -> <FileRead, FileWrite> Result String Unit
 buildErrorFixtures root = do
   () <- writeFile (join root "f.txt") "x"
   () <- writeFileBytes (join root "bad.bin") [|0x61, 0xc0, 0xae|]
-  () <- mkdirAll (join root "full/inner")
+  () <- mapErr display (mkdirAll (join root "full/inner"))
   Ok ()
 
 -- Each host failure opens with its errno name.
@@ -105,7 +124,7 @@ buildMkdirFixtures : String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 buildMkdirFixtures root = do
   () <- writeFile (join root "file.txt") "x"
-  () <- mkdirAll (join root "adir")
+  () <- mapErr display (mkdirAll (join root "adir"))
   _ <- runVerb "ln" ["-s", "nowhere", join root "dangling"]
   _ <- runVerb "ln" ["-s", join root "file.txt", join root "tofile"]
   _ <- runVerb "ln" ["-s", join root "adir", join root "todir"]
@@ -124,13 +143,13 @@ withMkdirFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
 withMkdirFixtures check = withBuilt buildMkdirFixtures check
 
 test "mkdirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (codeOf (mkdirAll (join dir "file.txt"))))
+  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "file.txt"))))
 
 test "mkdirAll of a dangling link is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (codeOf (mkdirAll (join dir "dangling"))))
+  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "dangling"))))
 
 test "mkdirAll of a link to a file is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (codeOf (mkdirAll (join dir "tofile"))))
+  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "tofile"))))
 
 test "mkdirAll of a link to a directory is Ok" =
   withMkdirFixtures (dir => expectEqual (Ok ()) (mkdirAll (join dir "todir")))
@@ -147,43 +166,43 @@ test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixt
   (dir =>
     expectEqual
       (Err "ENOTDIR: \{join dir "file.txt/sub"}: Not a directory")
-      (mkdirAll (join dir "file.txt/sub")))
+      (text (mkdirAll (join dir "file.txt/sub"))))
 
 test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (codeOf (mkdirAll (join dir "dangling/x"))),
-    expectEqual "ENOENT" (codeOf (mkdirAll (join dir "dangling/x/y"))),
+    expectEqual "ENOENT" (ioCode (mkdirAll (join dir "dangling/x"))),
+    expectEqual "ENOENT" (ioCode (mkdirAll (join dir "dangling/x/y"))),
   ])
 
 -- `mkdirAllDurably` answers a path that is not an existing directory as
 -- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
 -- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
 test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (codeOf (mkdirAllDurably (join dir "dangling"))))
+  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "dangling"))))
 
 test "mkdirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (codeOf (mkdirAllDurably (join dir "file.txt"))))
+  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "file.txt"))))
 
 test "mkdirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (codeOf (mkdirAllDurably (join dir "tofile"))))
+  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "tofile"))))
 
 test "mkdirAllDurably of /dev/null is an EEXIST Err" =
-  expectEqual "EEXIST" (codeOf (mkdirAllDurably "/dev/null"))
+  expectEqual "EEXIST" (ioCode (mkdirAllDurably "/dev/null"))
 
 test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (codeOf (mkdirAllDurably (join dir "dangling/x"))),
+    expectEqual "ENOENT" (ioCode (mkdirAllDurably (join dir "dangling/x"))),
     expectEqual
       (Err "ENOENT: \{join dir "dangling/x"}: No such file or directory")
-      (mkdirAllDurably (join dir "dangling/x")),
+      (text (mkdirAllDurably (join dir "dangling/x"))),
   ])
 
 test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (codeOf (mkdirAllDurably (join dir "dangling/x/y"))),
+    expectEqual "ENOENT" (ioCode (mkdirAllDurably (join dir "dangling/x/y"))),
     expectEqual
       (Err "ENOENT: \{join dir "dangling/x/y"}: No such file or directory")
-      (mkdirAllDurably (join dir "dangling/x/y")),
+      (text (mkdirAllDurably (join dir "dangling/x/y"))),
   ])
 
 test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
@@ -201,18 +220,18 @@ test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = wit
   (dir => expectAll [
     expectEqual
       (Err "ENOTDIR: \{join dir "file.txt/sub"}: Not a directory")
-      (mkdirAllDurably (join dir "file.txt/sub")),
+      (text (mkdirAllDurably (join dir "file.txt/sub"))),
     expectEqual
       (Err "ENOTDIR: \{join dir "tofile/x/y"}: Not a directory")
-      (mkdirAllDurably (join dir "tofile/x/y")),
+      (text (mkdirAllDurably (join dir "tofile/x/y"))),
   ])
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
 buildTree : String -> <FileRead, FileWrite> Result String Unit
 buildTree root = do
-  () <- mkdirAll (join root "sub/deep")
-  () <- mkdirAll (join root "zed")
+  () <- mapErr display (mkdirAll (join root "sub/deep"))
+  () <- mapErr display (mkdirAll (join root "zed"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "sub/b.txt") "b"
   () <- writeFile (join root "sub/c.txt") "c"
@@ -236,7 +255,7 @@ expectedEntries : String ->
 expectedEntries _ [] = Ok []
 expectedEntries dir (name :: rest) =
   let full = join dir name
-  match isDir full
+  match mapErr display (isDir full)
     Err e => Err e
     Ok False => map (full :: _) (expectedEntries dir rest)
     Ok True => do
@@ -273,7 +292,7 @@ buildWide root dirs0 files = go dirs0
       | dirs == 0 = Ok ()
       | otherwise =
         let dir = join root "d\{intToString dirs}"
-        match mkdirAll dir
+        match mapErr display (mkdirAll dir)
           Err e => Err e
           Ok _ => match writeEmptyFiles dir files
             Err e => Err e
@@ -281,7 +300,7 @@ buildWide root dirs0 files = go dirs0
 
 -- `walk` over a fresh tree of 30 directories of 1000 files: `count` results.
 wideCheck : Int ->
-  (String -> <FileRead> Result String (List String)) ->
+  (String -> <FileRead> Result IoError (List String)) ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 wideCheck count walk dir = match buildWide dir 30 1000
@@ -300,7 +319,7 @@ test "walkDir returns every entry of a tree of 30030 entries" =
 fileState : String -> <FileRead> Result String (String, Float)
 fileState path = do
   text <- readFile path
-  st <- stat path
+  st <- mapErr display (stat path)
   Ok (text, st.mtime)
 
 -- Writes `before` to a fresh file, waits long enough for a rewrite to move the
@@ -309,7 +328,7 @@ fileState path = do
 editOutcome : String ->
   String ->
   (String -> Result String String) ->
-  <Exec, IO, FileRead, FileWrite> Result String ((String, Float), (String, Float), Result String Unit)
+  <Exec, IO, FileRead, FileWrite> Result String ((String, Float), (String, Float), Result IoError Unit)
 editOutcome dir before edit = do
   let path = join dir "target.txt"
   () <- writeFile path before
@@ -319,11 +338,17 @@ editOutcome dir before edit = do
   s1 <- fileState path
   Ok (s0, s1, r)
 
-test "editFile on an Err from the function writes nothing and prefixes the path" = withScratchDir
+test "editFile on an Err from the function writes nothing and is InvalidData about the path" = withScratchDir
   (dir => match editOutcome dir "abc" (_ => Err "nope")
     Err e => fail "setup failed: \{e}"
     Ok (s0, s1, r) =>
-      expectEqual (s0, Err "\{join dir "target.txt"}: nope") (s1, r))
+      let path = join dir "target.txt"
+      expectAll [
+        expectEqual (s0, Err "\{path}: nope") (s1, mapErr display r),
+        expectEqual
+          (Err (InvalidData, Some path, "nope"))
+          (mapErr (e => (e.kind, e.subject, e.message)) r),
+      ])
 
 test "editFile names the path in front of the function's own text, whatever it begins with" = withScratchDir
   (dir => match editOutcome dir "abc" (_ => Err "ERROR: parse failed")
@@ -331,7 +356,7 @@ test "editFile names the path in front of the function's own text, whatever it b
     Ok (s0, s1, r) =>
       expectEqual
         (s0, Err "\{join dir "target.txt"}: ERROR: parse failed")
-        (s1, r))
+        (s1, mapErr display r))
 
 test "editFile with an Ok that changes nothing leaves text and mtime alone" = withScratchDir
   (dir => match editOutcome dir "abc" Ok
@@ -349,7 +374,8 @@ test "editFile of a file that is not UTF-8 names the path once" = withScratchDir
     let path = join dir "not-utf8.bin"
     match writeFileBytes path [|0x61, 0xc0, 0xae|]
       Err e => fail "setup failed: \{e}"
-      Ok _ => expectEqual (map (_ => ()) (readFile path)) (editFile path Ok))
+      Ok _ =>
+        expectEqual (map (_ => ()) (readFile path)) (text (editFile path Ok)))
 
 -- A read-only file refuses the write open, except for root, which ignores
 -- the mode, so the test passes without asserting when it runs as root.
@@ -364,14 +390,14 @@ test "editFile on a write failure names the path" = withScratchDir (dir =>
       if uid == "0\n" then
         pass
       else
-        expectErrContains "\{path}: " (editFile path (_ => Ok "x"))
+        expectErrContains "\{path}: " (text (editFile path (_ => Ok "x")))
     _ => fail "setup failed")
 
 test "editFile on a missing file is an Err naming the path" = withScratchDir
   (dir =>
     expectErrContains
       (join dir "absent.txt")
-      (editFile (join dir "absent.txt") Ok))
+      (text (editFile (join dir "absent.txt") Ok)))
 
 -- # walkFiles, walkFilesSkipping, glob
 
@@ -379,9 +405,9 @@ test "editFile on a missing file is an Err naming the path" = withScratchDir
 -- `zed/e.txt`, and an `empty/inner` directory holding no file.
 buildGlobTree : String -> <FileRead, FileWrite> Result String Unit
 buildGlobTree root = do
-  () <- mkdirAll (join root "sub/deep")
-  () <- mkdirAll (join root "zed")
-  () <- mkdirAll (join root "empty/inner")
+  () <- mapErr display (mkdirAll (join root "sub/deep"))
+  () <- mapErr display (mkdirAll (join root "zed"))
+  () <- mapErr display (mkdirAll (join root "empty/inner"))
   () <- writeFile (join root "zed/e.txt") "e"
   () <- writeFile (join root "sub/deep/d.mdk") "d"
   () <- writeFile (join root "sub/x.mdk") "x"
@@ -435,8 +461,11 @@ test "a walk names an entry whose name is not UTF-8 as such, and the lenient wal
     let said =
       "EILSEQ: \{join dir "\u{fffd}"}: the name of this entry is not UTF-8, so no path names it"
     expectAll [
-      expectEqual (Err said) (walkFiles dir),
-      expectEqual ([join dir "ok.txt"], [said]) (walkFilesLenient dir),
+      expectEqual (Err said) (text (walkFiles dir)),
+      expectEqual
+        ([join dir "ok.txt"], [said])
+        (lenientText (walkFilesLenient dir)),
+      expectEqual (Err InvalidData) (mapErr (e => e.kind) (walkFiles dir)),
     ])
 
 test "walkFilesSkipping of a missing root is an Err naming the root" = withGlobTree
@@ -481,7 +510,7 @@ test "glob under a missing prefix directory is an Err naming it" = withGlobTree
 -- `dang/top.txt`, and `dang/deep/broken`, a link to a file that does not exist.
 buildDangling : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 buildDangling root = do
-  () <- mkdirAll (join root "dang/deep")
+  () <- mapErr display (mkdirAll (join root "dang/deep"))
   () <- writeFile (join root "dang/top.txt") "t"
   _ <- runVerb "ln" ["-s", "nowhere", join root "dang/deep/broken"]
   Ok ()
@@ -519,7 +548,7 @@ test "glob of two segments reaches exactly two levels" = withGlobTree (dir =>
 -- The files of `dir` by name, sorted: the answer `glob "*"` must read as.
 topFiles : List String -> <FileRead> Result String (List String)
 topFiles [] = Ok []
-topFiles (n :: rest) = match isFile n
+topFiles (n :: rest) = match mapErr display (isFile n)
   Err e => Err e
   Ok True => map (n :: _) (topFiles rest)
   Ok False => topFiles rest
@@ -527,7 +556,8 @@ topFiles (n :: rest) = match isFile n
 test "glob with an empty prefix reads as the pattern does, without ./" =
   match listDir "."
     Err e => fail "listDir failed: \{e}"
-    Ok names => expectEqual (map sort (topFiles names)) (glob "*")
+    Ok names =>
+      expectEqual (map sort (topFiles names)) (mapErr display (glob "*"))
 
 test "walkFiles returns every file of a tree of 30030 entries" =
   withScratchDir (wideCheck 30000 walkFiles)
@@ -544,7 +574,7 @@ test "walkFiles orders by whole path when a name sorts before the slash" = withS
 
 buildTricky : String -> <FileRead, FileWrite> Result String Unit
 buildTricky dir = do
-  () <- mkdirAll (join dir "a")
+  () <- mapErr display (mkdirAll (join dir "a"))
   () <- writeFile (join dir "a/x") ""
   () <- writeFile (join dir "a b") ""
   () <- writeFile (join dir "a-d") ""
@@ -558,12 +588,12 @@ buildTricky dir = do
 -- `sub/.dot/d.mdk`, and the directory `empty/nested`, which holds no file.
 buildDotTree : String -> <FileRead, FileWrite> Result String Unit
 buildDotTree root = do
-  () <- mkdirAll (join root ".git/objects")
-  () <- mkdirAll (join root ".git/.hidden")
-  () <- mkdirAll (join root ".venv/lib")
-  () <- mkdirAll (join root "sub/inner")
-  () <- mkdirAll (join root "sub/.dot")
-  () <- mkdirAll (join root "empty/nested")
+  () <- mapErr display (mkdirAll (join root ".git/objects"))
+  () <- mapErr display (mkdirAll (join root ".git/.hidden"))
+  () <- mapErr display (mkdirAll (join root ".venv/lib"))
+  () <- mapErr display (mkdirAll (join root "sub/inner"))
+  () <- mapErr display (mkdirAll (join root "sub/.dot"))
+  () <- mapErr display (mkdirAll (join root "empty/nested"))
   () <- writeFile (join root ".env") "e"
   () <- writeFile (join root "a.mdk") "a"
   () <- writeFile (join root ".git/config") "c"
@@ -584,13 +614,13 @@ withDotTree check = withBuilt buildDotTree check
 -- slash, `root` itself included), as the unpruned walk of `walkDir`.
 everyCandidate : String -> <FileRead> Result String (List String)
 everyCandidate root = do
-  paths <- walkDir root
+  paths <- mapErr display (walkDir root)
   map ("\{root}/" :: _) (slashDirs paths)
 
 slashDirs : List String -> <FileRead> Result String (List String)
 slashDirs [] = Ok []
 slashDirs (p :: rest) = do
-  d <- isDir p
+  d <- mapErr display (isDir p)
   let marked = if d then "\{p}/" else p
   map (marked :: _) (slashDirs rest)
 
@@ -609,7 +639,7 @@ oracle dir pattern =
 globAgrees : String -> String -> <FileRead> (String, Expectation)
 globAgrees dir pattern =
   let full = join dir pattern
-  (pattern, expectEqual (oracle dir full) (glob full))
+  (pattern, expectEqual (oracle dir full) (mapErr display (glob full)))
 
 test "glob equals the unpruned matchGlob filter on every pattern" = withDotTree
   (dir =>
@@ -754,18 +784,18 @@ copyBinaryAndAliases dir =
   let payload = A.makeWith 140000 (i => i % 256)
   let outcome = do
     () <- writeFileBytes src payload
-    () <- copyFile src dst
-    () <- copyFile src src
+    () <- mapErr display (copyFile src dst)
+    () <- mapErr display (copyFile src src)
     (code, _, err) <- runVerb "ln" [src, link]
     if code /= 0 then
       Err err
     else do
-      () <- copyFile src link
+      () <- mapErr display (copyFile src link)
       (symlinkCode, _, symlinkErr) <- runVerb "ln" ["-s", src, symlink]
       if symlinkCode /= 0 then
         Err symlinkErr
       else do
-        () <- copyFile src symlink
+        () <- mapErr display (copyFile src symlink)
         source <- readFileBytes src
         destination <- readFileBytes dst
         linked <- readFileBytes link
@@ -823,11 +853,12 @@ test "errCode is empty when no token opens the message" = expectAll [
 prop "errCode of a string with no colon-space is empty" (s : String) =
   contains ": " s || errCode s == ""
 
-test "namePath keeps a token first and names the path once" = expectAll [
-  expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: x"),
-  expectEqual "p: boom" (namePath "p" "boom"),
-  expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: p: x"),
-]
+test "an error read about a path keeps its token first and names the path once" = expectAll
+  [
+    expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: x"),
+    expectEqual "p: boom" (namePath "p" "boom"),
+    expectEqual "ENOENT: p: x" (namePath "p" "ENOENT: p: x"),
+  ]
 
 -- `fixtureFilesIn` reads one level; `withGlobTree` has files at two levels
 -- and a directory (`empty`) holding only a subdirectory.
@@ -852,7 +883,11 @@ test "examining a missing path names it" = withGlobTree (dir =>
   let named = "ENOENT: \{absent}: No such file or directory"
   expectEqual
     [Err named, Err named, Err named]
-    [isDir absent, isFile absent, map (_ => False) (stat absent)])
+    [
+      text (isDir absent),
+      text (isFile absent),
+      map (_ => False) (text (stat absent)),
+    ])
 
 test "a failed primitive names the path it failed on" = withScratchDir (dir =>
   let absent = join dir "absent"
@@ -921,7 +956,7 @@ relativeTo root p = drop (stringLength root + 1) p
 -- Every file under `root` with its bytes, named relative to `root`.
 contents : String -> <FileRead> Result String (List (String, Array Int))
 contents root = do
-  files <- walkFiles root
+  files <- text (walkFiles root)
   readEach root files
 
 readEach : String ->
@@ -936,7 +971,10 @@ readEach root (p :: rest) = do
 -- Every path under `root`, directories included, in plain string order and
 -- relative to `root`.
 entries : String -> <FileRead> Result String (List String)
-entries root = map (paths => sort (map (relativeTo root) paths)) (walkDir root)
+entries root =
+  map
+    (paths => sort (map (relativeTo root) paths))
+    (mapErr display (walkDir root))
 
 treeEntries : List String
 treeEntries = [
@@ -947,7 +985,7 @@ treeEntries = [
 test "copyTree copies a nested tree, an empty directory included, byte for byte" = withSourceTree
   (src dst =>
     let outcome = do
-      () <- copyTree src dst
+      () <- mapErr display (copyTree src dst)
       before <- contents src
       after <- contents dst
       srcEntries <- entries src
@@ -966,7 +1004,9 @@ test "copyTree refuses an existing file as dst and writes nothing" = withSourceT
   (src dst => match writeFile dst "keep"
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Err "EEXIST: \{dst}: already exists") (copyTree src dst),
+      expectEqual
+        (Err "EEXIST: \{dst}: already exists")
+        (text (copyTree src dst)),
       expectEqual (Ok "keep") (readFile dst),
     ])
 
@@ -974,21 +1014,23 @@ test "copyTree refuses an existing directory as dst and writes nothing" = withSo
   (src dst => match mkdirAll dst
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
-      expectEqual (Err "EEXIST: \{dst}: already exists") (copyTree src dst),
-      expectEqual (Ok []) (walkDir dst),
+      expectEqual
+        (Err "EEXIST: \{dst}: already exists")
+        (text (copyTree src dst)),
+      expectEqual (Ok []) (text (walkDir dst)),
     ])
 
 test "copyTree refuses an empty dst and writes nothing" = withSourceTree
   (src _ =>
     let before = listDir "."
     expectAll [
-      expectEqual (Err "ENOENT: copyTree: empty path") (copyTree src ""),
+      expectEqual (Err "ENOENT: copyTree: empty path") (text (copyTree src "")),
       expectEqual before (listDir "."),
     ])
 
 test "copyTree refuses an empty src and creates no dst" = withSourceTree
   (_ dst => expectAll [
-    expectEqual (Err "ENOENT: copyTree: empty path") (copyTree "" dst),
+    expectEqual (Err "ENOENT: copyTree: empty path") (text (copyTree "" dst)),
     expectFalse (fileExists dst),
   ])
 
@@ -1004,19 +1046,19 @@ test "copyTree refuses a dangling symbolic link as dst, however many slashes fol
           expectAll [
             expectEqual
               (Err "EEXIST: \{dst}: already exists")
-              (copyTree src dst),
+              (text (copyTree src dst)),
             expectEqual
               (Err "EEXIST: \{dst}/: already exists")
-              (copyTree src "\{dst}/"),
+              (text (copyTree src "\{dst}/")),
             expectEqual
               (Err "EEXIST: \{dst}//: already exists")
-              (copyTree src "\{dst}//"),
+              (text (copyTree src "\{dst}//")),
             expectFalse (fileExists target),
           ])
 
 test "copyTree accepts a dst with a trailing slash" = withSourceTree (src dst =>
   let outcome = do
-    () <- copyTree src "\{dst}/"
+    () <- mapErr display (copyTree src "\{dst}/")
     entries dst
   expectEqual (Ok treeEntries) outcome)
 
@@ -1026,7 +1068,7 @@ test "copyTree of a missing src is an Err naming it and creates no dst" = withSo
     expectAll [
       expectEqual
         (Err "ENOENT: \{missing}: No such file or directory")
-        (copyTree missing dst),
+        (text (copyTree missing dst)),
       expectFalse (fileExists dst),
     ])
 
@@ -1034,14 +1076,16 @@ test "copyTree of a file src is not a directory and creates no dst" = withSource
   (src dst =>
     let file = join src "a.txt"
     expectAll [
-      expectEqual (Err "ENOTDIR: \{file}: not a directory") (copyTree file dst),
+      expectEqual
+        (Err "ENOTDIR: \{file}: not a directory")
+        (text (copyTree file dst)),
       expectFalse (fileExists dst),
     ])
 
 test "copyTree creates the missing parents of dst" = withSourceTree (src dst =>
   let nested = join dst "p/q/copy"
   let outcome = do
-    () <- copyTree src nested
+    () <- mapErr display (copyTree src nested)
     entries nested
   expectEqual (Ok treeEntries) outcome)
 
@@ -1050,7 +1094,7 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
     let inside = join src "copy"
     let outcome = do
       before <- contents src
-      () <- copyTree src inside
+      () <- mapErr display (copyTree src inside)
       after <- contents inside
       Ok (before, after)
     expectOkThen ((before, after) => expectEqual before after) outcome)
@@ -1191,8 +1235,8 @@ test "openWriter refuses a path holding a NUL" = nulFixture (dir => expectAll [
 
 test "copyFile refuses a path holding a NUL, as source or as destination" = nulFixture
   (dir => expectAll [
-    expectEqual "EINVAL" (codeOf (copyFile (nulPath dir "a") (join dir "c"))),
-    expectEqual "EINVAL" (codeOf (copyFile (join dir "a") (nulPath dir "w"))),
+    expectEqual "EINVAL" (ioCode (copyFile (nulPath dir "a") (join dir "c"))),
+    expectEqual "EINVAL" (ioCode (copyFile (join dir "a") (nulPath dir "w"))),
     nulUntouched dir,
   ])
 
@@ -1255,7 +1299,7 @@ test "entryKind of a character device is SpecialFile" =
 test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
   let pipe = join dir "pipe"
   match runVerb "mkfifo" [pipe]
-    Ok (0, _, _) => expectEqual (Ok SpecialFile) (entryKind pipe)
+    Ok (0, _, _) => expectEqual (Ok SpecialFile) (text (entryKind pipe))
     other => fail "mkfifo failed: \{debug other}")
 
 -- A pipe reports no size, so a read sized by one would come back empty.
@@ -1367,7 +1411,7 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 -- and `dir/up` (a link to its own parent).
 buildTreeKinds : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 buildTreeKinds root = do
-  () <- mkdirAll (join root "tree/dir")
+  () <- mapErr display (mkdirAll (join root "tree/dir"))
   () <- writeFile (join root "tree/file.txt") "x"
   () <- writeFile (join root "tree/dir/inner.txt") "i"
   _ <- runVerb "ln" ["-s", "file.txt", join root "tree/lnfile"]
@@ -1455,9 +1499,10 @@ test "walkTree of a missing root is no entries and one problem naming the root" 
     let root = join dir "absent"
     match walkTree (_ => True) root
       ([], [problem]) => expectAll [
-        expectEqual root problem.path,
+        expectEqual (Some root) problem.subject,
+        expectEqual NotFound problem.kind,
         expectEqual "ENOENT" problem.code,
-        expectEqual "No such file or directory" problem.detail,
+        expectEqual "No such file or directory" problem.message,
       ]
       other => fail "unexpected: \{debug other}")
 
@@ -1493,7 +1538,8 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
           else match walkTree (_ => True) dir
             ([(path, Directory)], [problem]) => expectAll [
               expectEqual sub path,
-              expectEqual sub problem.path,
+              expectEqual (Some sub) problem.subject,
+              expectEqual PermissionDenied problem.kind,
               expectEqual "EACCES" problem.code,
             ]
             other => fail "unexpected: \{debug other}"
@@ -1502,17 +1548,18 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
           Err e => fail "cleanup failed: \{e}"
       _ => fail "setup failed")
 
-test "walkTree names an entry whose name is not UTF-8 as EILSEQ and goes on" = withByteNamedFile
+test "walkTree names an entry whose name is not UTF-8 as InvalidData and goes on" = withByteNamedFile
   (dir =>
     let bad = join dir "\u{fffd}"
     expectEqual
       (
         [(join dir "ok.txt", RegularFile)],
         [
-          WalkProblem {
-            path = bad,
+          IoError {
+            kind = InvalidData,
             code = "EILSEQ",
-            detail = "the name of this entry is not UTF-8, so no path names it",
+            subject = Some bad,
+            message = "the name of this entry is not UTF-8, so no path names it",
           },
         ],
       )

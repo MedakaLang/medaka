@@ -52,7 +52,7 @@ precompile : List String -> String -> String -> <Exec, IO, FileRead> List String
 precompile envs medaka dir =
   let obj = "\{dir}/medaka_rt.o"
   match runCommand "env" (envs ++ [medaka, "build", "--emit-rt-obj", obj])
-    Ok (0, _, _) => rtOverride obj (isFile obj)
+    Ok (0, _, _) => rtOverride obj (mapErr display (isFile obj))
     _ => []
 
 buildArgv : List String -> String -> String -> String -> List String

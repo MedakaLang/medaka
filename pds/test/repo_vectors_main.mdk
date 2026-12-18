@@ -454,13 +454,13 @@ main = runMain (args ())
 
 runMain : List String -> <Env, FileRead, IO, Sign "commit"> Unit
 runMain ["--final-review"] = runFinalReview ()
-runMain [corpusPath] = runRead (readLines corpusPath)
+runMain [corpusPath] = runRead (mapErr display (readLines corpusPath))
 runMain [corpusPath, "--representative"] =
-  runRepresentativeRead (readLines corpusPath)
+  runRepresentativeRead (mapErr display (readLines corpusPath))
 -- The flag may also lead, which is where `test.vector_runner` puts an arm's
 -- own arguments.
 runMain ["--representative", corpusPath] =
-  runRepresentativeRead (readLines corpusPath)
+  runRepresentativeRead (mapErr display (readLines corpusPath))
 runMain _ =
   panic
     "usage: repo_vectors_main <ledger-owned-corpus> [--representative]; the flag may also come first"

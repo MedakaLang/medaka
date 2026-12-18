@@ -510,7 +510,7 @@ replaceText file seen text = mapErr hostText (stageReplace file seen text)
 stageReplace : String -> String -> String -> <IO> Result String Unit
 stageReplace file seen text = do
   mode <- fileMode file
-  staged <- createFileIn (dirOf file)
+  staged <- mapErr display (createFileIn (dirOf file))
   tidy staged (staging file seen text mode staged)
 
 -- [result] of staging in [staged], and when it failed that file removed.
@@ -668,7 +668,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "replaceText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "stageReplace") (EVar "file")) (EVar "seen")) (EVar "text"))))
 (DTypeSig false "stageReplace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file")))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
+(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
 (DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))
@@ -800,7 +800,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "replaceText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "stageReplace") (EVar "file")) (EVar "seen")) (EVar "text"))))
 (DTypeSig false "stageReplace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file")))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
+(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
 (DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))

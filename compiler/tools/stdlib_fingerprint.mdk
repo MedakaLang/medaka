@@ -13,7 +13,7 @@ import string.{byteLength, join, endsWith, stripPrefix, stripSuffix, replaceAll}
 export
 packageModules : String -> <FileRead> Result String (List String)
 packageModules root = do
-  paths <- mapErr hostText (walkFiles root)
+  paths <- mapErr display (walkFiles root)
   Ok
     (sort
       (flatMap

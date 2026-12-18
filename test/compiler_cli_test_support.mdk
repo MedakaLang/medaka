@@ -87,7 +87,7 @@ writeTree : String ->
   List (String, String) ->
   <Exec, FileRead, FileWrite> Result String Unit
 writeTree _ [] = Ok ()
-writeTree dir ((rel, text) :: rest) = match mkdirAll (dirname "\{dir}/\{rel}")
+writeTree dir ((rel, text) :: rest) = match mapErr display (mkdirAll (dirname "\{dir}/\{rel}"))
   Err e => Err e
   Ok () => match writeFile "\{dir}/\{rel}" text
     Err e => Err "\{dir}/\{rel}: \{e}"

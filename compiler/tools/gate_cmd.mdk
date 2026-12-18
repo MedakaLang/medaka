@@ -470,8 +470,8 @@ stripSlash s =
 
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  () <- mapErr hostText (mkdirAll root)
-  mapErr hostText (createDirIn root)
+  () <- mapErr display (mkdirAll root)
+  mapErr display (createDirIn root)
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
 -- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the

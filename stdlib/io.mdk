@@ -12,6 +12,7 @@
    works directly. -}
 
 import core.{Debug, Display, Result, optionOr}
+import io_error.{IoError, fromHostTextAt}
 import string.{lines}
 
 -- # File permissions
@@ -70,14 +71,13 @@ splitLines s =
   else
     lines s
 
-{- | The lines of a file, or `Err` with the host's message when the file
-   cannot be read.
+{- | The lines of a file, or `Err` when the file cannot be read.
 
    Lines are split on `\n`, with a `\r` before it removed. A trailing
    newline does not produce a final empty line. -}
 export
-readLines : (path : String) -> <FileRead path> Result String (List String)
-readLines path = map splitLines (readFile path)
+readLines : (path : String) -> <FileRead path> Result IoError (List String)
+readLines path = map splitLines (mapErr (fromHostTextAt path) (readFile path))
 
 -- # Commands
 

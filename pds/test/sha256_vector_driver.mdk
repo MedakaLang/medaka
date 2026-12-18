@@ -234,11 +234,11 @@ checkRecords path maxBytes records0 = go records0
 runFile : String -> Int -> <IO, FileRead> Result String (Int, Int, Int)
 runFile path maxBytes =
   if isMonteFile path then
-    map (checkMonte path maxBytes) (readLines path)
+    map (checkMonte path maxBytes) (mapErr display (readLines path))
   else
     map
       (lines => checkRecords path maxBytes (parseRecords lines))
-      (readLines path)
+      (mapErr display (readLines path))
 
 printFileSummary : String -> Int -> Int -> Int -> <IO> Unit
 printFileSummary path checked failed skipped =

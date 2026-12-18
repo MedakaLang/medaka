@@ -154,6 +154,21 @@ fromHostTextAt subject text =
 -- > (fromHostTextAt "a.txt" "ENOTCAPABLE: a.txt is outside the granted authority []").message
 -- "a.txt is outside the granted authority []"
 
+{- | The error as the text a `runtime` extern's `Err` carries: the code,
+   then what `display` gives.
+
+   `fromHostText` reads the text back as the same error. An error with no
+   code, one whose `code` is `"EUNKNOWN"`, is its `display` alone.
+
+   > toHostText (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory")
+   "ENOENT: a.txt: No such file or directory"
+   > toHostText (fromHostText "boom")
+   "boom" -}
+export
+toHostText : IoError -> String
+toHostText e =
+  if e.code == "EUNKNOWN" then display e else "\{e.code}: \{display e}"
+
 {- | The category of a host token.
 
    A token with no category of its own is `Other`.

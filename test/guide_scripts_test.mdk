@@ -746,7 +746,7 @@ test "the page covers each first-round-trip topic" = match pageText ()
 
 -- Every file under test/guide_scripts is named above, and every name exists.
 test "test/guide_scripts holds exactly the programs this test names" =
-  match walkFiles "\{medakaRoot ()}/\{dirRel}"
+  match mapErr display (walkFiles "\{medakaRoot ()}/\{dirRel}")
     Err e => fail e
     Ok files =>
       let prefix = "\{medakaRoot ()}/\{dirRel}/"

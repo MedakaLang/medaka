@@ -34,7 +34,7 @@ See [file modes and private writes](file_mode.md).
 ### `writeFilePrivate`
 
 ```
-writeFilePrivate : (path : String) -> String -> <FileWrite path> Result String Unit
+writeFilePrivate : (path : String) -> String -> <FileWrite path> Result IoError Unit
 ```
 
 See [file modes and private writes](file_mode.md).
@@ -85,12 +85,11 @@ values without writing a `Display` instance.
 ### `readLines`
 
 ```
-readLines : (path : String) -> <FileRead path> Result String (List String)
+readLines : (path : String) -> <FileRead path> Result IoError (List String)
 readLines path
 ```
 
-The lines of a file, or `Err` with the host's message when the file
-cannot be read.
+The lines of a file, or `Err` when the file cannot be read.
 
 Lines are split on `\n`, with a `\r` before it removed. A trailing
 newline does not produce a final empty line.

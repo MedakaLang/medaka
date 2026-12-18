@@ -138,7 +138,7 @@ export
 writeCachedRun : String -> String -> CachedRun -> <IO> Unit
 writeCachedRun dir key run =
   let written = do
-    _ <- mkdirAll dir
+    _ <- mapErr display (mkdirAll dir)
     _ <- stagedBytes (objectPath dir key) (B.toArray run.object)
     staged (headerPath dir key) (renderHeader run)
   match written

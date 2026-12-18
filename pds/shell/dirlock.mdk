@@ -131,7 +131,7 @@ writeBeat dir n =
     (ownerPath dir n)
     "\{intToString (nowEpochMillis ())}\n")
     Ok () => Ok ()
-    Err message => Err (beatFailedMessage dir n message)
+    Err e => Err (beatFailedMessage dir n (display e))
 
 {- | The generation numbers the lock directory records, lowest first.
 

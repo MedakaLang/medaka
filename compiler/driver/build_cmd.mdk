@@ -24,7 +24,7 @@
 -- unemittable construct → `panic: … gap …`) or empty IR aborts the build with
 -- the emitter's own diagnostic surfaced.
 
-import support.path.{hostText, hostTextAt}
+import support.path.{hostTextAt}
 import fs.{mkdirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr}
@@ -476,7 +476,7 @@ writeProbeShim : ScratchProbe -> <IO> Result String String
 writeProbeShim probe =
   let dir = joinPath probe.spTmpDir probe.spRuntimeDep
   match mkdirAll dir
-    Err e => Err "native probe scratch manifest: could not create \{hostText e}"
+    Err e => Err "native probe scratch manifest: could not create \{display e}"
     Ok _ => match firstWriteError [
       (
         joinPath dir "medaka.toml",

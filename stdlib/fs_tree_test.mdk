@@ -8,17 +8,16 @@
 import fs.{
   errCode, isDir, mkdirAll, removeTree, walkFiles, walkFilesLenient, withTempDir
 }
+import io_error.{IoError, Kind(..), toHostText}
 import path.{basename, join}
 import string.{startsWith}
 import test.{
-  Expectation,
   expectAll,
   expectEqual,
   expectFalse,
   expectNotEqual,
   expectTrue,
   fail,
-  pass,
 }
 import test_process.{withScratchDir}
 
@@ -27,24 +26,38 @@ codeOf : Result String a -> String
 codeOf (Ok _) = "Ok"
 codeOf (Err e) = errCode e
 
+-- The code of an `fs` function's error, `"Ok"` for a success.
+ioCode : Result IoError a -> String
+ioCode (Ok _) = "Ok"
+ioCode (Err e) = e.code
+
+-- An `fs` result with its error as the host spells one, so a row pins the
+-- code, the subject and the message together.
+text : Result IoError a -> Result String a
+text result = mapErr toHostText result
+
+-- What each error is and which path it is about. The message is the host's
+-- own, so it is not compared.
+aboutEach : List IoError -> List (Kind, Option String)
+aboutEach errors = map (e => (e.kind, e.subject)) errors
+
 -- `a.txt`, `sub/b.txt` and `locked/c.txt`, with `locked` at mode 0.
 buildMessyTree : String -> <FileRead, FileWrite> Result String Unit
 buildMessyTree root = do
-  () <- mkdirAll (join root "sub")
-  () <- mkdirAll (join root "locked")
+  () <- mapErr display (mkdirAll (join root "sub"))
+  () <- mapErr display (mkdirAll (join root "locked"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "sub/b.txt") "b"
   () <- writeFile (join root "locked/c.txt") "c"
   setFileMode (join root "locked") 0
 
--- How each message about `buildMessyTree`'s `locked` opens: a run that may
--- search a directory at mode 0 (root) gets no message, any other run the
--- denial. The text after the code and the path is the host's own.
-lockedNotes : String -> <FileRead> List String
+-- The errors about `buildMessyTree`'s `locked`: a run that may search a
+-- directory at mode 0 (root) gets none, any other run the denial.
+lockedNotes : String -> <FileRead> List (Kind, Option String)
 lockedNotes root =
   let locked = join root "locked"
   match listDir locked
-    Err _ => ["EACCES: \{locked}: "]
+    Err _ => [(PermissionDenied, Some locked)]
     Ok _ => []
 
 -- The files below `locked` that the same run finds.
@@ -57,25 +70,13 @@ test "walkFilesLenient lists files in walkFiles order and reports a directory it
   (dir => match buildMessyTree dir
     Err e => fail "setup failed: \{e}"
     Ok _ =>
-      let (files, messages) = walkFilesLenient dir
+      let (files, errors) = walkFilesLenient dir
       expectAll [
         expectEqual
           ([join dir "a.txt"] ++ lockedFiles dir ++ [join dir "sub/b.txt"])
           files,
-        eachOpensWith (lockedNotes dir) messages,
+        expectEqual (lockedNotes dir) (aboutEach errors),
       ])
-
--- One message for each opening, in order, each opening with its own.
-eachOpensWith : List String -> List String -> Expectation
-eachOpensWith [] [] = pass
-eachOpensWith (opening :: openings) (message :: messages) =
-  if startsWith opening message then
-    eachOpensWith openings messages
-  else
-    fail "the message \{debug message} does not open with \{debug opening}"
-eachOpensWith openings messages =
-  fail
-    "the messages \{debug messages} are not one for each of \{debug openings}"
 
 test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" = withScratchDir
   (dir => match mkdirAll (join dir "sub/deep")
@@ -89,26 +90,23 @@ test "walkFilesLenient finds what walkFiles finds in a tree with nothing wrong" 
             (map (files => (files, [])) (walkFiles dir))
             (Ok (walkFilesLenient dir)))
 
-test "walkFilesLenient of a root it cannot read gives no files and one message" = withScratchDir
+test "walkFilesLenient of a root it cannot read gives no files and one error" = withScratchDir
   (dir =>
     let missing = join dir "absent"
     let plain = join dir "plain"
     match writeFile plain "x"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        oneMessage "ENOENT: \{missing}: " (walkFilesLenient missing),
-        oneMessage "ENOTDIR: \{plain}: " (walkFilesLenient plain),
+        expectEqual
+          ([], [(NotFound, Some missing)])
+          (mapSnd aboutEach (walkFilesLenient missing)),
+        expectEqual
+          ([], [(NotADirectory, Some plain)])
+          (mapSnd aboutEach (walkFilesLenient plain)),
       ])
 
--- No file and one message that opens with `opening`. The text after the code
--- and the path is the host's own, so it is not compared.
-oneMessage : String -> (List String, List String) -> Expectation
-oneMessage opening ([], [message]) =
-  if startsWith opening message then
-    pass
-  else
-    fail "the message \{debug message} does not open with \{debug opening}"
-oneMessage _ other = fail "expected no file and one message, got \{debug other}"
+mapSnd : (b -> c) -> (a, b) -> (a, c)
+mapSnd f (x, y) = (x, f y)
 
 test "walkFilesLenient of an empty directory finds nothing" =
   withScratchDir (dir => expectEqual ([], []) (walkFilesLenient dir))
@@ -149,18 +147,18 @@ test "removeTree refuses an empty, a root, a relative and a dotted path and remo
       Ok _ => expectAll [
         expectEqual
           (Err "EINVAL: removeTree: the path is empty")
-          (removeTree ""),
+          (text (removeTree "")),
         expectEqual
           (Err "EINVAL: removeTree: refusing the root directory")
-          (removeTree "/"),
+          (text (removeTree "/")),
         expectEqual
           (Err "EINVAL: removeTree: refusing the root directory")
-          (removeTree "//"),
+          (text (removeTree "//")),
         expectEqual
           (Err "EINVAL: removeTree: keep.txt is not an absolute path")
-          (removeTree "keep.txt"),
-        expectEqual "EINVAL" (codeOf (removeTree (dir ++ "/x/../keep.txt"))),
-        expectEqual "EINVAL" (codeOf (removeTree (dir ++ "/."))),
+          (text (removeTree "keep.txt")),
+        expectEqual "EINVAL" (ioCode (removeTree (dir ++ "/x/../keep.txt"))),
+        expectEqual "EINVAL" (ioCode (removeTree (dir ++ "/."))),
         expectEqual (Ok "x") (readFile file),
       ])
 
@@ -207,7 +205,7 @@ test "withTempDir with a prefix holding a slash is an Err and runs nothing" =
     ran := True
     1)
   expectAll [
-    expectEqual (Err "EINVAL") (mapErr errCode outcome),
+    expectEqual (Err InvalidInput) (mapErr (e => e.kind) outcome),
     expectFalse !ran,
   ]
 

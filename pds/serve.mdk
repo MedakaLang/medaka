@@ -99,9 +99,10 @@ import array as A
 import async.{Async, liftIO, runMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
-import fs.{errCode, isDir}
+import fs.{isDir}
 import hex.{decode, encode}
 import io.{isPrivateMode, writeFilePrivate}
+import io_error.{Kind(..)}
 import lib.blob.{validMimeShape}
 import lib.credential.{
   CredentialRecord,
@@ -760,11 +761,11 @@ runKeygenChosen parsed = match (
 -- answering `Ok False`; both are the same refusal.
 requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
-  Err message =>
-    if errCode message == "ENOTDIR" then
+  Err e =>
+    if e.kind == NotADirectory then
       Err "data directory \{root} is not a directory"
     else
-      Err "data directory \{root}: \{message}"
+      Err "data directory \{root}: \{display e}"
   Ok False => Err "data directory \{root} is not a directory"
   Ok True => Ok ()
 

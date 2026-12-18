@@ -17,7 +17,8 @@ put : String -> String -> <IO, FileRead, FileWrite, Exec> Unit
 put path text =
   resultOrPanic
     "test setup: \{path}"
-    (andThen (mkdirAll (dirname path)) (_ => writeFile path text))
+    (andThen (mapErr display (mkdirAll (dirname path))) (_ =>
+      writeFile path text))
 
 setup : String -> <IO, FileRead, FileWrite, Exec> Unit
 setup dir =

@@ -520,7 +520,7 @@ runRead (Err message) = panic "batch_handlers: cannot read corpus: \{message}"
 runRead (Ok raw) = runBatch (filter meaningful raw)
 
 runMain : List String -> <Env, FileRead, IO, Mint "access", Sign "commit"> Unit
-runMain [corpusPath] = runRead (readLines corpusPath)
+runMain [corpusPath] = runRead (mapErr display (readLines corpusPath))
 runMain _ = panic "usage: batch_handlers_main <ledger-owned-batch-corpus>"
 
 main : <Env, FileRead, IO, Mint "access", Sign "commit"> Unit
