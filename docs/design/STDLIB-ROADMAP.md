@@ -70,7 +70,7 @@ add when a caller appears.
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
-  module, and `fs`, `temp`, `fs.readLines` and `fs.writeFilePrivate` return it. Each file
+  module, and `fs` and `temp` return it. Each file
   primitive has a typed form of its own name in `fs` (`Fs.readFile`); the primitive keeps
   its `Result String`. `net`, `file` and `process` do not return it yet.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
@@ -457,7 +457,7 @@ Ruled by Val since, each through the surface review:
 |---|---|---|
 | 2026-11-25 | `DateTime` gains a `millisecond` field; the shift function is named `shiftDateTime`; byte streams are two types, one blocking and one async | this effort's first review; the byte-streams note |
 | 2026-11-27 | The `random` module's first version, the `heap` module, and the hash-container parity table, each row as built | `MedakaLang/medaka#5436` |
-| 2026-11-28 | `fs.makeDirAll` gains `FileRead` | `MedakaLang/medaka#5392` |
+| 2026-11-28 | `fs.mkdirAll` (since renamed `makeDirAll`) gains `FileRead` | `MedakaLang/medaka#5392` |
 | 2026-11-28 | `Ord (Vector a)` and `Hashable (Vector a)` are added; `Hashable` on `HashMap` and `HashSet` is declined | `MedakaLang/medaka#425` |
 | 2026-11-28 | No `Foldable` method for `any` and `elem`; the cost is the optimizer's | `MedakaLang/medaka#5451`, `MedakaLang/medaka#4546` |
 | 2026-11-28 | `string.asciiLowerCode`; `core.derivedDebugWrap` | `MedakaLang/medaka#5452`, `MedakaLang/medaka#5434` |
@@ -473,7 +473,7 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
 | 2026-12-18 | `IoError` says what a call was about in one field, `subject`, a path or a `host:port`; `io_error.toHostText` is exported | the same audit |
-| 2026-12-18 | A file primitive's typed form keeps the primitive's name, in `fs`: `Fs.readFile`, `Fs.writeFile`, `Fs.listDir`. The primitive stays, with its `Result String` | the same audit |
+| 2026-12-18 | A file primitive's typed form keeps the primitive's name, in `fs`: `Fs.readFile`, `Fs.writeFile`, `Fs.listDir`. The primitive stays, with its `Result String`. `readLines` and `writeFilePrivate` move from `io` to `fs`, and `mkdirAll` becomes `makeDirAll` | the same audit |
 
 Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
 Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,

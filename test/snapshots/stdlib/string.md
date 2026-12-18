@@ -1198,7 +1198,7 @@ subChars a lo hi =
 {- | The lines of `s`, split on `\n`.
 
    A `\r` before the `\n` is removed, so Windows line endings work too.
-   Unlike `io.readLines`, this keeps the final empty line when `s` ends in
+   Unlike `fs.readLines`, this keeps the final empty line when `s` ends in
    a newline.
 
    > lines "a\nb\nc"
