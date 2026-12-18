@@ -38,7 +38,7 @@ stages=DESUGAR,MARK
    rejects programs that reach them.
    -}
 
-import bytebuilder.{Builder, buildBytes, emitBytes, new}
+import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import list.{reverse}
@@ -548,7 +548,7 @@ readToEnd reader blocks = match read reader 65536
       readToEnd reader (block :: blocks)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -642,7 +642,7 @@ readToEnd reader blocks = match read reader 65536
 (DFunDef false "readToEnd" ((PVar "reader") (PVar "blocks")) (EMatch (EApp (EApp (EVar "read") (EVar "reader")) (ELit (LInt 65536))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "block")) () (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "block")) (ELit (LInt 0))) (EApp (EVar "Ok") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "blocks")))) (EApp (EApp (EVar "readToEnd") (EVar "reader")) (EBinOp "::" (EVar "block") (EVar "blocks")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytebuilder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))

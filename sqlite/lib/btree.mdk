@@ -38,7 +38,7 @@
 -- left-child of cell[n-1], rightmost-child.
 
 import bytes.{Bytes, concat, fromU8Array, length as bytesLength}
-import byteparser.{BResult(..), runFrom}
+import byte_parser.{BResult(..), runFrom}
 import lib.varint.{sqVarint}
 import lib.overflow.{localPayloadSize, localPayloadSizeIndex, overflowCapacity}
 import lib.recordfmt.{Cell(..), parseRecord}
@@ -75,7 +75,7 @@ cellCountOffset = 3
 --   funnels through here so that a truncated / corrupt / hostile `.sqlite`
 --   yields a recoverable `Err` instead of an unchecked `arrayGetUnsafe` off the
 --   heap (memory-unsafe) — mirroring the validate-then-read contract the
---   `byteparser` layer already enforces for cell payloads.
+--   `byte_parser` layer already enforces for cell payloads.
 byteAt : Bytes -> Int -> Result String Int
 byteAt bytes off =
   if off < 0 || off >= bytesLength bytes then

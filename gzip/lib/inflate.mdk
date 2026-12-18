@@ -20,7 +20,7 @@
 -- `inflateFixedHuffman` already used — is reused unchanged, parameterized
 -- over whichever pair of tables (fixed or dynamic) is in play.
 --
--- The packed output accumulator (`out : Builder`, from `stdlib/bytebuilder.mdk`)
+-- The packed output accumulator (`out : Builder`, from `stdlib/byte_builder.mdk`)
 -- *is* the sliding window — see `copyBackPacked` below and
 -- `docs/design/GZIP-DESIGN.md` §"The sliding window and the overlap case".
 -- Each length/distance pair decoded from a Huffman block reads back through
@@ -37,7 +37,7 @@
 
 import array.{get, make, sliceClamped}
 import vector.{Vector, pushInPlace, get as maGet, toArray, fromList}
-import bytebuilder.{Builder, new, emitU8, emitBytes, partsUnsafe, buildBytes}
+import byte_builder.{Builder, new, emitU8, emitBytes, partsUnsafe, buildBytes}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
 import bytes as B

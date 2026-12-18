@@ -8,7 +8,7 @@ IDENT "arrayReverse"
 RBRACE
 NEWLINE
 IMPORT
-IDENT "byteparser"
+IDENT "byte_parser"
 DOT_LBRACE
 IDENT "run"
 COMMA

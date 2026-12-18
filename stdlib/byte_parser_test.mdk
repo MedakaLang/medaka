@@ -1,7 +1,7 @@
--- Tests for `byteparser.uvarint` and `bytebuilder.emitUvarint`.
+-- Tests for `byte_parser.uvarint` and `byte_builder.emitUvarint`.
 --
--- The round trip lives here rather than in `byteparser.mdk` because
--- `bytebuilder` imports `byteparser`. Byte strings compare as arrays, so a
+-- The round trip lives here rather than in `byte_parser.mdk` because
+-- `byte_builder` imports `byte_parser`. Byte strings compare as arrays, so a
 -- test does not depend on how `Bytes` equality is spelled under each engine.
 --
 -- The varint examples are the ones in the multiformats unsigned-varint
@@ -10,7 +10,7 @@
 -- https://raw.githubusercontent.com/multiformats/unsigned-varint/dd184f1ce89c81808503bb719b5fcb13844d08f3/README.md
 -- which also gives `81 00` as the non-minimal encoding of 1.
 
-import byteparser.{
+import byte_parser.{
   anyByte,
   many,
   run,
@@ -19,8 +19,8 @@ import byteparser.{
 }
 -- `orElse` is read qualified: the prelude's `Alternative` method has the same
 -- name, and the unqualified import does not take precedence over it.
-import byteparser as BP
-import bytebuilder.{buildBytes, emitUvarint, new}
+import byte_parser as BP
+import byte_builder.{buildBytes, emitUvarint, new}
 import bytes.{
   Bytes,
   fromArrayAssumeByteDomain,

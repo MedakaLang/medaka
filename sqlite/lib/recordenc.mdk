@@ -51,8 +51,8 @@
 --   - If len(serial_bytes)+1 < 128: header_len = len(serial_bytes)+1 (1-byte varint)
 --   - Else:                         header_len = len(serial_bytes)+2 (2-byte varint)
 
-import byteparser.{run}
-import bytebuilder.{new, emitBeSint, buildArray}
+import byte_parser.{run}
+import byte_builder.{new, emitBeSint, buildArray}
 import bytes.{fromArrayAssumeByteDomain}
 import lib.varint.{sqVarintBytes, sqVarintSize}
 import lib.wideint as W
@@ -70,7 +70,7 @@ import array
 -- ---------------------------------------------------------------------------
 
 -- | Encode an nbytes-wide big-endian two's-complement signed integer as a
---   forward `List Int`, via the canonical stdlib `bytebuilder.emitBeSint`.
+--   forward `List Int`, via the canonical stdlib `byte_builder.emitBeSint`.
 beSintBytes : Int -> Int -> List Int
 beSintBytes nbytes v =
   let buf = new ()

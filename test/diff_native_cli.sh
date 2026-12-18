@@ -643,7 +643,7 @@ else
   fi
 
   # ── build: MutBytes/Builder panic messages (stdlib/mut_bytes.mdk,
-  # stdlib/bytebuilder.mdk) ──────────────────────────────────────────────────
+  # stdlib/byte_builder.mdk) ──────────────────────────────────────────────────
   # Seven `panic` arms that no other vehicle reaches: MutBytes.setInPlace's
   # bounds check, MutBytes.make's negative-length check, and MutBytes.blit's
   # three negative-argument checks and two bounds checks. Pin the runtime abort

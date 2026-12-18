@@ -2,10 +2,10 @@
 source_lines=214
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `byteparser.uvarint` and `bytebuilder.emitUvarint`.
+-- Tests for `byte_parser.uvarint` and `byte_builder.emitUvarint`.
 --
--- The round trip lives here rather than in `byteparser.mdk` because
--- `bytebuilder` imports `byteparser`. Byte strings compare as arrays, so a
+-- The round trip lives here rather than in `byte_parser.mdk` because
+-- `byte_builder` imports `byte_parser`. Byte strings compare as arrays, so a
 -- test does not depend on how `Bytes` equality is spelled under each engine.
 --
 -- The varint examples are the ones in the multiformats unsigned-varint
@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
 -- https://raw.githubusercontent.com/multiformats/unsigned-varint/dd184f1ce89c81808503bb719b5fcb13844d08f3/README.md
 -- which also gives `81 00` as the non-minimal encoding of 1.
 
-import byteparser.{
+import byte_parser.{
   anyByte,
   many,
   run,
@@ -23,8 +23,8 @@ import byteparser.{
 }
 -- `orElse` is read qualified: the prelude's `Alternative` method has the same
 -- name, and the unqualified import does not take precedence over it.
-import byteparser as BP
-import bytebuilder.{buildBytes, emitUvarint, new}
+import byte_parser as BP
+import byte_builder.{buildBytes, emitUvarint, new}
 import bytes.{
   Bytes,
   fromArrayAssumeByteDomain,
@@ -218,9 +218,9 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
     Err _ => True
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("byteparser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
-(DUse false (UseAlias ("byteparser") "BP"))
-(DUse false (UseGroup ("bytebuilder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_parser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
+(DUse false (UseAlias ("byte_parser") "BP"))
+(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
@@ -259,9 +259,9 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DProp false "every byte string either decodes to a prefix of itself or is refused" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "bytes") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs"))) (DoExpr (EMatch (EApp (EApp (EVar "run") (EVar "uvarint")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "bytes")))) (arm (PCon "Ok" (PVar "v")) () (EBlock (DoLet false false (PVar "minimal") (EApp (EVar "toList") (EApp (EVar "encodedArray") (EVar "v")))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "take") (EApp (EVar "length") (EVar "minimal"))) (EVar "bytes")) (EVar "minimal"))))) (arm (PCon "Err" PWild) () (EVar "True"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("byteparser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
-(DUse false (UseAlias ("byteparser") "BP"))
-(DUse false (UseGroup ("bytebuilder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_parser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
+(DUse false (UseAlias ("byte_parser") "BP"))
+(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))

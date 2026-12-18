@@ -36,8 +36,8 @@
 
 import bytes.{Bytes, fromU8Array}
 import bytes as B
-import bytebuilder.{new, emitUvarint, buildBytes}
-import byteparser.{BResult(..), runFrom, uvarint}
+import byte_builder.{new, emitUvarint, buildBytes}
+import byte_parser.{BResult(..), runFrom, uvarint}
 import u64 as U64
 import string.{stripPrefix}
 import lib.base58.{base58btcEncode, base58btcDecode}

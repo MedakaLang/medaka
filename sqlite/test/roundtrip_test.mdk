@@ -20,7 +20,7 @@ import test.{
 }
 import test.dbfix.{q, qd}
 import bytes.{fromArrayAssumeByteDomain}
-import byteparser.{run}
+import byte_parser.{run}
 import lib.varint.{sqVarint, sqVarintBytes}
 import lib.recordenc.{encodeRecord}
 import lib.recordfmt.{Cell(..), parseRecord}

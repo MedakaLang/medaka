@@ -402,7 +402,7 @@ laws bind **all four engines** and every reflective helper (V6).
   dictionary, including a slot implemented by user bytecode. A lifted package
   closure with a registered entry can also transfer an exact tail call to a
   package export with a callback entry. For example, after the first parser
-  fails, the closure returned by `byteparser.orElse` can enter the fallback
+  fails, the closure returned by `byte_parser.orElse` can enter the fallback
   parser in constant stack. A callback
   evaluated as an argument finishes before this transfer. C-only
   callbacks and older native images use their ordinary

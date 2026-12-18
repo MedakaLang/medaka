@@ -491,10 +491,10 @@ export impl Display (Vector a) requires Display a where
 -- when `cap` is 0. `pushInPlace` only ever needs one `* 2` step because it adds one
 -- element at a time; `pushArrayInPlace` can jump several capacity classes in a
 -- single call, so this loops the same way `pushInPlace`'s own doubling would if it
--- had to. `bytebuilder` runs the same arithmetic over a byte block's
+-- had to. `byte_builder` runs the same arithmetic over a byte block's
 -- capacity and keeps its own copy: this one is module-private, and an import
 -- of this module there would put `Vector` and its instances into dispatch
--- scope for every module that imports `bytebuilder`.
+-- scope for every module that imports `byte_builder`.
 growTo : Int -> Int -> Int
 -- lint-disable-next-line rule-duplicate-body
 growTo cap needed =

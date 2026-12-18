@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
    A `Builder` collects bytes in emission order. Create one with
    `new`, append with the emit functions, and take the result with
    `buildArray` or `buildBytes`. Each emit function writes the byte order
-   that `byteparser`'s matching reader expects, so a value written here and
+   that `byte_parser`'s matching reader expects, so a value written here and
    read there comes back unchanged. -}
 
 -- Representation: `Builder backing len` where `!backing` is a packed
@@ -20,7 +20,7 @@ stages=DESUGAR,MARK
 -- exactly `[0, len)`, in emission order, with no reverse pass.
 
 import array.{reverse as arrayReverse}
-import byteparser.{
+import byte_parser.{
   run, beUint, beSint, leUint, leSint, takeBytes, beU16, beU32, beU64, leU16,
   leU32, leU64
 }
@@ -148,7 +148,7 @@ partsUnsafe : Builder -> (MutBytes, Int)
 partsUnsafe (Builder backing len) = (MB.adoptByteBlockUnsafe !backing, !len)
 
 -- | Appends a `U16` as two bytes, most significant byte first. The inverse
--- of `byteparser.beU16`.
+-- of `byte_parser.beU16`.
 export
 emitU16BE : U16 -> Builder -> Unit
 emitU16BE v buf =
@@ -166,7 +166,7 @@ emitU24BE v buf =
   emitLowByte v buf
 
 -- | Appends a `U32` as four bytes, most significant byte first. The inverse
--- of `byteparser.beU32`.
+-- of `byte_parser.beU32`.
 export
 emitU32BE : U32 -> Builder -> Unit
 emitU32BE v buf =
@@ -177,7 +177,7 @@ emitU32BE v buf =
   emitLowByte n buf
 
 -- | Appends a `U64` as eight bytes, most significant byte first. The inverse
--- of `byteparser.beU64`.
+-- of `byte_parser.beU64`.
 export
 emitU64BE : U64 -> Builder -> Unit
 emitU64BE v buf =
@@ -187,7 +187,7 @@ emitU64BE v buf =
 {- | Appends a `U64` as an unsigned LEB128 varint: seven bits per byte, least
    significant group first, with `0x80` set on every byte but the last. The
    encoding is the shortest one, one to ten bytes, and every `U64` has one.
-   The inverse of `byteparser.uvarint`.
+   The inverse of `byte_parser.uvarint`.
 
    > let buf = new () in let _ = emitUvarint 300 buf in debug (buildBytes buf)
    "Bytes \"ac02\""
@@ -202,7 +202,7 @@ emitUvarint v buf
     emitUvarint (U64.shiftRight v 7) buf
 
 -- | Appends a `U16` as two bytes, least significant byte first. The inverse
--- of `byteparser.leU16`.
+-- of `byte_parser.leU16`.
 export
 emitU16LE : U16 -> Builder -> Unit
 emitU16LE v buf =
@@ -220,7 +220,7 @@ emitU24LE v buf =
   emitLowByte (shiftRight v 16) buf
 
 -- | Appends a `U32` as four bytes, least significant byte first. The inverse
--- of `byteparser.leU32`.
+-- of `byte_parser.leU32`.
 export
 emitU32LE : U32 -> Builder -> Unit
 emitU32LE v buf =
@@ -231,7 +231,7 @@ emitU32LE v buf =
   emitLowByte (shiftRight n 24) buf
 
 -- | Appends a `U64` as eight bytes, least significant byte first. The inverse
--- of `byteparser.leU64`.
+-- of `byte_parser.leU64`.
 export
 emitU64LE : U64 -> Builder -> Unit
 emitU64LE v buf =
@@ -548,7 +548,7 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
         Err _ => False
 # DESUGAR
 (DUse false (UseGroup ("array") ((mem "reverse" false "arrayReverse"))))
-(DUse false (UseGroup ("byteparser") ((mem "run" false) (mem "beUint" false) (mem "beSint" false) (mem "leUint" false) (mem "leSint" false) (mem "takeBytes" false) (mem "beU16" false) (mem "beU32" false) (mem "beU64" false) (mem "leU16" false) (mem "leU32" false) (mem "leU64" false))))
+(DUse false (UseGroup ("byte_parser") ((mem "run" false) (mem "beUint" false) (mem "beSint" false) (mem "leUint" false) (mem "leSint" false) (mem "takeBytes" false) (mem "beU16" false) (mem "beU32" false) (mem "beU64" false) (mem "leU16" false) (mem "leU32" false) (mem "leU64" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromByteBlockPrefix" false) (mem "lendByteBlockUnsafe" false) (mem "encodeUtf8" false) (mem "toArray" false))))
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
@@ -613,7 +613,7 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
 (DProp false "emitU16BE reversed bytes, leU16 agrees with beU16" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "w") (EApp (EVar "U16.truncate") (EVar "v"))) (DoExpr (EMatch (EApp (EApp (EVar "run") (EApp (EVar "takeBytes") (ELit (LInt 2)))) (EApp (EVar "build1") (EApp (EVar "emitU16BE") (EVar "w")))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "bytes")) () (EBlock (DoLet false false (PVar "reversed") (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayReverse") (EApp (EVar "toArray") (EVar "bytes"))))) (DoExpr (EMatch (EApp (EApp (EVar "run") (EVar "leU16")) (EVar "reversed")) (arm (PCon "Ok" (PVar "got")) () (EBinOp "==" (EVar "got") (EVar "w"))) (arm (PCon "Err" PWild) () (EVar "False"))))))))))
 # MARK
 (DUse false (UseGroup ("array") ((mem "reverse" false "arrayReverse"))))
-(DUse false (UseGroup ("byteparser") ((mem "run" false) (mem "beUint" false) (mem "beSint" false) (mem "leUint" false) (mem "leSint" false) (mem "takeBytes" false) (mem "beU16" false) (mem "beU32" false) (mem "beU64" false) (mem "leU16" false) (mem "leU32" false) (mem "leU64" false))))
+(DUse false (UseGroup ("byte_parser") ((mem "run" false) (mem "beUint" false) (mem "beSint" false) (mem "leUint" false) (mem "leSint" false) (mem "takeBytes" false) (mem "beU16" false) (mem "beU32" false) (mem "beU64" false) (mem "leU16" false) (mem "leU32" false) (mem "leU64" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromByteBlockPrefix" false) (mem "lendByteBlockUnsafe" false) (mem "encodeUtf8" false) (mem "toArray" false))))
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
