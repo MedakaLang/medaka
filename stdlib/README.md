@@ -268,3 +268,9 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     qualifier, so `Path.join`, `Base32.encode` and `Args.parse` already say
     which module they come from. The prelude's names and a module's own type
     names (`map.Map`, `regex.RegexError`) are outside the rule.
+18. **A function that runs its callback lets the callback have effects.**
+    It writes one row on both arrows:
+    `adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v`. A
+    callback that a structure keeps and runs later stays pure, because the
+    structure's type has no place for the row: `seq`'s producers, `heap`'s
+    comparator, a `byte_parser` predicate.

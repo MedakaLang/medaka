@@ -163,7 +163,7 @@ The map with `v` stored at `k`, replacing any existing value.
 ### `insertWith`
 
 ```
-insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+insertWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 insertWith _f k v _
 ```
 
@@ -180,7 +180,7 @@ is absent, `v` is stored as it is.
 ### `adjust`
 
 ```
-adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
+adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v
 adjust f k m
 ```
 
@@ -502,11 +502,13 @@ earliest map's value wins, so `unions [a, b]` is `union a b`.
 ### `unionWith`
 
 ```
-unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWith : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWith _f a b
 ```
 
 The entries of both maps. On a shared key, the value is `f left right`.
+
+`f` runs once for each shared key, in ascending key order.
 
 ```medaka
 > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
@@ -530,11 +532,13 @@ The entries of the first map whose keys are absent from the second.
 ### `intersectionWith`
 
 ```
-intersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
+intersectionWith : Ord k => (v -> w -> <e> x) -> Map k v -> Map k w -> <e> Map k x
 intersectionWith _f _a _b
 ```
 
 The keys present in both maps, each with the value `f left right`.
+
+`f` runs once for each shared key, in ascending key order.
 
 ```medaka
 > entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
@@ -560,7 +564,7 @@ The keys present in both maps, each with the first map's value.
 ### `countOn`
 
 ```
-countOn : Ord k => (a -> k) -> List a -> Map k Int
+countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
 countOn key xs
 ```
 
@@ -578,7 +582,7 @@ fromList []
 ### `groupOn`
 
 ```
-groupOn : Ord k => (a -> k) -> List a -> Map k (List a)
+groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
 groupOn key xs
 ```
 

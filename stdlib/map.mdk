@@ -311,7 +311,7 @@ insert k v (Bin s k2 v2 l r) = match compare k k2
    > getOr 0 1 (insertWith (n o => n + o) 1 5 (fromList [(1, 10)]))
    15 -}
 export
-insertWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+insertWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
 insertWith _f k v Tip = singleton k v
@@ -327,7 +327,7 @@ insertWith f k v (Bin s k2 v2 l r) = match compare k k2
    > getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
    50 -}
 export
-adjust : Ord k => (v -> v) -> k -> Map k v -> Map k v
+adjust : Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v
 adjust f k m = go m
   where
     go Tip = Tip
@@ -813,10 +813,12 @@ unionsChunk k acc (m :: rest) = unionsChunk (k - 1) (union acc m) rest
 
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
+   `f` runs once for each shared key, in ascending key order.
+
    > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
    3 -}
 export
-unionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWith : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWith _f Tip b = b
 unionWith _f a Tip = a
 unionWith f a b
@@ -827,7 +829,7 @@ unionWith f a b
 
 -- `insertWith` that stores the given key on a collision, so a key of the first
 -- map survives a union even when `Eq`-equal keys are distinguishable.
-setWith : Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v
+setWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
 setWith f k v x0 = go x0
   where
     go Tip = singleton k v
@@ -836,15 +838,19 @@ setWith f k v x0 = go x0
       Gt => balanceR k2 v2 l (go r)
       Eq => Bin s k (f v v2) l r
 
-unionWithSplit : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWithSplit : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWithSplit _f Tip b = b
 unionWithSplit _f a Tip = a
 unionWithSplit f (Bin _ k v l r) b =
   let (bl, found, br) = splitLookup k b
+  -- The `let` chain runs `f` in ascending key order: left subtree, this
+  -- entry, right subtree.
+  let l2 = unionWithSplit f l bl
   let v2 = match found
     None => v
     Some w => f v w
-  link k v2 (unionWithSplit f l bl) (unionWithSplit f r br)
+  let r2 = unionWithSplit f r br
+  link k v2 l2 r2
 
 {- | The entries of the first map whose keys are absent from the second.
 
@@ -861,19 +867,27 @@ difference a (Bin _ k _ l r) =
 
 {- | The keys present in both maps, each with the value `f left right`.
 
+   `f` runs once for each shared key, in ascending key order.
+
    > entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
    [(2, 22)] -}
 export
-intersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
+intersectionWith : Ord k =>
+  (v -> w -> <e> x) ->
+  Map k v ->
+  Map k w ->
+  <e> Map k x
 intersectionWith _f Tip _b = Tip
 intersectionWith _f _a Tip = Tip
 intersectionWith f (Bin _ k v l r) b =
   let (bl, found, br) = splitLookup k b
+  -- `f` runs in ascending key order: left subtree, this entry, right subtree.
   let l2 = intersectionWith f l bl
-  let r2 = intersectionWith f r br
   match found
-    None => link2 l2 r2
-    Some w => link k (f v w) l2 r2
+    None => link2 l2 (intersectionWith f r br)
+    Some w =>
+      let x = f v w
+      link k x l2 (intersectionWith f r br)
 
 {- | The keys present in both maps, each with the first map's value.
 
@@ -1035,7 +1049,7 @@ export impl Monoid (Map k v) requires Ord k where
    > countOn (x => x) ([] : List Int)
    fromList [] -}
 export
-countOn : Ord k => (a -> k) -> List a -> Map k Int
+countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
 countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
 
 {- | The elements of the list collected under the key each maps to.
@@ -1047,10 +1061,11 @@ countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
    > groupOn (x => x) ([] : List Int)
    fromList [] -}
 export
-groupOn : Ord k => (a -> k) -> List a -> Map k (List a)
+groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
+-- The fold is an argument, not a `let`: bound by a `let` here, the row of
+-- `insertWith`'s pure callback stays unsolved and the definition is rejected.
 groupOn key xs =
-  let reversed = fold (m x => insertWith (++) (key x) [x] m) Tip xs
-  map reverse reversed
+  map reverse (fold (m x => insertWith (++) (key x) [x] m) Tip xs)
 
 -- # Invariants
 

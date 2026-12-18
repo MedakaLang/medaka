@@ -1369,7 +1369,7 @@ Applies `onErr` to the error of an `Err`, or `onOk` to the value of an
 ### `mapErr`
 
 ```
-mapErr : (e -> f) -> Result e a -> Result f a
+mapErr : (e -> <x> f) -> Result e a -> <x> Result f a
 mapErr f _
 ```
 

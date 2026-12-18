@@ -388,7 +388,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`resultOrPanic`](core.md#resultorpanic): `Display e => String -> Result e a -> a`
 - [`bestEffort`](core.md#besteffort): `String -> Result e a -> Unit`
 - [`result`](core.md#result-1): `(e -> <eff> c) -> (a -> <eff> c) -> Result e a -> <eff> c`
-- [`mapErr`](core.md#maperr): `(e -> f) -> Result e a -> Result f a`
+- [`mapErr`](core.md#maperr): `(e -> <x> f) -> Result e a -> <x> Result f a`
 - [`identity`](core.md#identity): `a -> a`
 - [`fst`](core.md#fst): `(a, b) -> a`
 - [`snd`](core.md#snd): `(a, b) -> b`
@@ -585,13 +585,13 @@ A mutable hash table from keys to values.
 - [`has`](hash_map.md#has): `(Eq k, Hashable k) => k -> HashMap k v -> Bool`
 - [`getOr`](hash_map.md#getor): `(Eq k, Hashable k) => v -> k -> HashMap k v -> v`
 - [`insertInPlace`](hash_map.md#insertinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
-- [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit`
-- [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit`
+- [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit`
+- [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Unit`
 - [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`
 - [`union`](hash_map.md#union): `(Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v`
-- [`unionWith`](hash_map.md#unionwith): `(Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v`
+- [`unionWith`](hash_map.md#unionwith): `(Eq k, Hashable k) => (v -> v -> <e> v) -> HashMap k v -> HashMap k v -> <e> HashMap k v`
 - [`difference`](hash_map.md#difference): `(Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v`
-- [`intersectionWith`](hash_map.md#intersectionwith): `(Eq k, Hashable k) => (v -> w -> x) -> HashMap k v -> HashMap k w -> HashMap k x`
+- [`intersectionWith`](hash_map.md#intersectionwith): `(Eq k, Hashable k) => (v -> w -> <e> x) -> HashMap k v -> HashMap k w -> <e> HashMap k x`
 - [`filterWithKey`](hash_map.md#filterwithkey): `(Eq k, Hashable k) => (k -> v -> <e> Bool) -> HashMap k v -> <e> HashMap k v`
 - [`mapWithKey`](hash_map.md#mapwithkey): `(Eq k, Hashable k) => (k -> v -> <e> w) -> HashMap k v -> <e> HashMap k w`
 - [`entries`](hash_map.md#entries): `HashMap k v -> List (k, v)`
@@ -928,8 +928,8 @@ An immutable map from keys to values, ordered by key.
 - [`has`](map.md#has): `Ord k => k -> Map k v -> Bool`
 - [`getOr`](map.md#getor): `Ord k => v -> k -> Map k v -> v`
 - [`insert`](map.md#insert): `Ord k => k -> v -> Map k v -> Map k v`
-- [`insertWith`](map.md#insertwith): `Ord k => (v -> v -> v) -> k -> v -> Map k v -> Map k v`
-- [`adjust`](map.md#adjust): `Ord k => (v -> v) -> k -> Map k v -> Map k v`
+- [`insertWith`](map.md#insertwith): `Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v`
+- [`adjust`](map.md#adjust): `Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v`
 - [`delete`](map.md#delete): `Ord k => k -> Map k v -> Map k v`
 - [`minView`](map.md#minview): `Map k v -> Option (k, v, Map k v)`
 - [`maxView`](map.md#maxview): `Map k v -> Option (k, v, Map k v)`
@@ -949,12 +949,12 @@ An immutable map from keys to values, ordered by key.
 - [`filterWithKey`](map.md#filterwithkey): `Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v`
 - [`union`](map.md#union): `Ord k => Map k v -> Map k v -> Map k v`
 - [`unions`](map.md#unions): `Ord k => List (Map k v) -> Map k v`
-- [`unionWith`](map.md#unionwith): `Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v`
+- [`unionWith`](map.md#unionwith): `Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v`
 - [`difference`](map.md#difference): `Ord k => Map k v -> Map k w -> Map k v`
-- [`intersectionWith`](map.md#intersectionwith): `Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x`
+- [`intersectionWith`](map.md#intersectionwith): `Ord k => (v -> w -> <e> x) -> Map k v -> Map k w -> <e> Map k x`
 - [`intersection`](map.md#intersection): `Ord k => Map k v -> Map k w -> Map k v`
-- [`countOn`](map.md#counton): `Ord k => (a -> k) -> List a -> Map k Int`
-- [`groupOn`](map.md#groupon): `Ord k => (a -> k) -> List a -> Map k (List a)`
+- [`countOn`](map.md#counton): `Ord k => (a -> <e> k) -> List a -> <e> Map k Int`
+- [`groupOn`](map.md#groupon): `Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)`
 - [`wellFormed`](map.md#wellformed): `Ord k => Map k v -> Bool`
 
 ## [`math`](math.md)
@@ -1530,16 +1530,16 @@ Operations on `String` and `Char`.
 - [`padLeft`](string.md#padleft): `Int -> Char -> String -> String`
 - [`padRight`](string.md#padright): `Int -> Char -> String -> String`
 - [`center`](string.md#center): `Int -> Char -> String -> String`
-- [`takeWhile`](string.md#takewhile): `(Char -> Bool) -> String -> String`
-- [`dropWhile`](string.md#dropwhile): `(Char -> Bool) -> String -> String`
-- [`span`](string.md#span): `(Char -> Bool) -> String -> (String, String)`
-- [`takeWhileEnd`](string.md#takewhileend): `(Char -> Bool) -> String -> String`
-- [`dropWhileEnd`](string.md#dropwhileend): `(Char -> Bool) -> String -> String`
-- [`all`](string.md#all): `(Char -> Bool) -> String -> Bool`
-- [`any`](string.md#any): `(Char -> Bool) -> String -> Bool`
-- [`find`](string.md#find): `(Char -> Bool) -> String -> Option Char`
-- [`findIndex`](string.md#findindex): `(Char -> Bool) -> String -> Option Int`
-- [`countWhere`](string.md#countwhere): `(Char -> Bool) -> String -> Int`
+- [`takeWhile`](string.md#takewhile): `(Char -> <e> Bool) -> String -> <e> String`
+- [`dropWhile`](string.md#dropwhile): `(Char -> <e> Bool) -> String -> <e> String`
+- [`span`](string.md#span): `(Char -> <e> Bool) -> String -> <e> (String, String)`
+- [`takeWhileEnd`](string.md#takewhileend): `(Char -> <e> Bool) -> String -> <e> String`
+- [`dropWhileEnd`](string.md#dropwhileend): `(Char -> <e> Bool) -> String -> <e> String`
+- [`all`](string.md#all): `(Char -> <e> Bool) -> String -> <e> Bool`
+- [`any`](string.md#any): `(Char -> <e> Bool) -> String -> <e> Bool`
+- [`find`](string.md#find): `(Char -> <e> Bool) -> String -> <e> Option Char`
+- [`findIndex`](string.md#findindex): `(Char -> <e> Bool) -> String -> <e> Option Int`
+- [`countWhere`](string.md#countwhere): `(Char -> <e> Bool) -> String -> <e> Int`
 - [`chars`](string.md#chars): `String -> List Char`
 - [`StrCursor`](string.md#strcursor): `data StrCursor  -- abstract: the constructors are not exported`
 - [`startCursor`](string.md#startcursor): `String -> StrCursor`
@@ -1818,7 +1818,7 @@ A growable, mutable array.
 - [`setInPlace`](vector.md#setinplace): `Int -> a -> Vector a -> Unit`
 - [`swapInPlace`](vector.md#swapinplace): `Int -> Int -> Vector a -> Unit`
 - [`clearInPlace`](vector.md#clearinplace): `Vector a -> Unit`
-- [`mapInPlace`](vector.md#mapinplace): `(a -> a) -> Vector a -> Unit`
+- [`mapInPlace`](vector.md#mapinplace): `(a -> <e> a) -> Vector a -> <e> Unit`
 - [`insertAtInPlace`](vector.md#insertatinplace): `Int -> a -> Vector a -> Unit`
 - [`removeAtInPlace`](vector.md#removeatinplace): `Int -> Vector a -> Unit`
 - [`sortInPlaceBy`](vector.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Vector a -> <e> Unit`
