@@ -7,6 +7,7 @@ import tools.doctest.{
   buildSynthDecls,
   buildSynthResults,
   extractExamples,
+  firstDifference,
   exampleInput,
   exampleExpected,
   exampleLabel,
@@ -181,4 +182,14 @@ test "a verdict without what the test printed is the message it was given" = exp
       "two\nlines"
       (withoutPrinted (printedUnder "two\nlines" "x" "")),
     expectEqual "boom" (withoutPrinted "boom"),
+  ]
+
+test "a failed example names where its texts first part, by code point" = expectAll
+  [
+    expectEqual
+      "character 4, U+00E9 expected and U+0065 actual"
+      (firstDifference "\"ab\u{E9}\"" "\"abe\u{301}\""),
+    expectEqual
+      "character 3, the end expected and U+0020 actual"
+      (firstDifference "\"a" "\"a  \""),
   ]

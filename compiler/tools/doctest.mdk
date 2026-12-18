@@ -29,7 +29,7 @@ import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
 import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, mustCompile, isMatch, find}
-import string.{indexOf, repeat, trimAscii}
+import string.{fromIntRadix, indexOf, padLeft, repeat, toUpper, trimAscii}
 import list.{dropWhileEnd, takeWhile}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -203,6 +203,7 @@ printDoctestOne target told ex res =
       putStrLn "  FAIL \{loc}: \{exampleLabel ex}"
       putStrLn ("       expected: " ++ expected)
       putStrLn ("         actual: " ++ actual)
+      putStrLn ("     differs at: " ++ firstDifference expected actual)
     Errored msg =>
       putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
       match told
@@ -210,6 +211,32 @@ printDoctestOne target told ex res =
           putStrLn
             "        the same error as \{target}:\{intToString line}, above"
         _ => putStrLn ("        " ++ msg)
+
+-- Where the expected and the actual text first part, with the code point each
+-- has there: two texts can print alike, as a combining mark after a letter
+-- does beside the letter written whole, or a space at the end of a line.
+firstDifference : String -> String -> String
+firstDifference expected actual =
+  let e = stringToChars expected
+  let a = stringToChars actual
+  let k = commonPrefix e a
+  "character \{intToString (k + 1)}, \{codePointAt e k} expected and \{codePointAt a k} actual"
+
+commonPrefix : Array Char -> Array Char -> Int
+commonPrefix e a = go 0
+  where
+    go i
+      | i < arrayLength e
+        && i < arrayLength a
+        && arrayGetUnsafe i e == arrayGetUnsafe i a = go (i + 1)
+      | otherwise = i
+
+codePointAt : Array Char -> Int -> String
+codePointAt cs k
+  | k >= arrayLength cs = "the end"
+  | otherwise =
+    let digits = optionOr "" (fromIntRadix 16 (charCode (arrayGetUnsafe k cs)))
+    "U+" ++ padLeft 4 '0' (toUpper digits)
 
 -- ── small string helpers (compiler avoids the stdlib) ──────────────────────
 
