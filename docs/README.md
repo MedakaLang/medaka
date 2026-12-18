@@ -213,6 +213,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`i64.md`](stdlib/i64.md) | i64 | — |
 | [`index.md`](stdlib/index.md) | Library Index | — |
 | [`io.md`](stdlib/io.md) | io | — |
+| [`io_error.md`](stdlib/io_error.md) | io_error | — |
 | [`json.md`](stdlib/json.md) | json | — |
 | [`json_decode.md`](stdlib/json_decode.md) | json_decode | — |
 | [`list.md`](stdlib/list.md) | list | — |

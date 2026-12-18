@@ -36,11 +36,12 @@
 
 import core.{Result(..)}
 import file_mode.{ownerOnlyMode}
+import io_error.{fromHostText}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf, split,
-  startsWith, stripPrefix, stripSuffix, take, toChars
+  contains, drop, endsWith, indexOf, lastIndexOf, split, startsWith,
+  stripPrefix, stripSuffix, take
 }
 
 -- # Metadata
@@ -323,20 +324,12 @@ errCode e = match splitCode e
   (code, _) => code
 
 -- `e` as its token (`""` when none) and the message after the token's `": "`.
+-- `io_error` owns the reading of a token; text it strips nothing from opened
+-- with none.
 splitCode : String -> (String, String)
-splitCode e = match indexOf ": " e
-  None => ("", e)
-  Some i =>
-    let token = take i e
-    if isCodeToken token then (token, drop (i + 2) e) else ("", e)
-
-isCodeToken : String -> Bool
-isCodeToken token = match stripPrefix "E" token
-  Some rest => rest /= "" && all isCodeChar (toChars rest)
-  None => False
-
-isCodeChar : Char -> Bool
-isCodeChar c = isUpperAscii c || isDigit c || c == '_'
+splitCode e =
+  let read = fromHostText e
+  if read.message == e then ("", e) else (read.code, read.message)
 
 -- `e` led by `path: `, unless it already starts with the path, as a
 -- confinement refusal (`p is outside the granted authority`) does. A token

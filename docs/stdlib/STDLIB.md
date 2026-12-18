@@ -1178,6 +1178,13 @@ recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `isDir`/`isFile`/`fileSize`. Gated by 6 `test/llvm_fixtures/s13_*` build fixtures
 (effectful → no doctests).
 
+### I/O errors
+
+`io_error.IoError` is the error a file or network operation fails with: a
+portable `kind` to branch on, the host's `code`, the `subject` the call named
+and the host's `message`. `io_error.fromHostText` reads one from a `runtime`
+extern's `Err` text. [I/O error reference](io_error.md)
+
 ### Temporary entries
 
 `temp.createFileIn` and `temp.createDirIn` create private entries in an

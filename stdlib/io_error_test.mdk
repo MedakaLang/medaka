@@ -1,0 +1,229 @@
+-- Tests for `stdlib/io_error.mdk`: the token table, the reading of a host's
+-- `Err` text, and `display`.
+
+import io_error.{
+  IoError(..), Kind(..), fromHostText, fromHostTextAt, kindOf, new, newAt
+}
+import test.{expectAll, expectEach, expectEqual, expectSatisfies}
+
+-- # Tokens
+
+-- Every token with a category of its own, beside that category.
+categorized : List (String, Kind)
+categorized = [
+  ("ENOENT", NotFound),
+  ("EACCES", PermissionDenied),
+  ("EPERM", PermissionDenied),
+  ("ENOTCAPABLE", NotCapable),
+  ("EEXIST", AlreadyExists),
+  ("ENOTDIR", NotADirectory),
+  ("EISDIR", IsADirectory),
+  ("ENOTEMPTY", DirectoryNotEmpty),
+  ("EINVAL", InvalidInput),
+  ("ENAMETOOLONG", InvalidInput),
+  ("E2BIG", InvalidInput),
+  ("EOVERFLOW", InvalidInput),
+  ("EILSEQ", InvalidData),
+  ("EBADF", Closed),
+  ("ETIMEDOUT", TimedOut),
+  ("EAGAIN", WouldBlock),
+  ("EWOULDBLOCK", WouldBlock),
+  ("EINPROGRESS", WouldBlock),
+  ("EINTR", Interrupted),
+  ("ECONNREFUSED", ConnectionRefused),
+  ("ECONNRESET", ConnectionReset),
+  ("ECONNABORTED", ConnectionAborted),
+  ("ENOTCONN", NotConnected),
+  ("EPIPE", BrokenPipe),
+  ("EADDRINUSE", AddressInUse),
+  ("EADDRNOTAVAIL", AddressNotAvailable),
+  ("EAI_NONAME", HostNotFound),
+  ("EAI_NODATA", HostNotFound),
+  ("EHOSTUNREACH", HostUnreachable),
+  ("EHOSTDOWN", HostUnreachable),
+  ("ENETUNREACH", NetworkUnreachable),
+  ("ENETDOWN", NetworkUnreachable),
+  ("ENOSPC", StorageFull),
+  ("EDQUOT", StorageFull),
+  ("EROFS", ReadOnlyFilesystem),
+  ("EXDEV", CrossesDevices),
+  ("EBUSY", ResourceBusy),
+  ("EMFILE", TooManyOpenFiles),
+  ("ENFILE", TooManyOpenFiles),
+  ("ENOSYS", Unsupported),
+  ("ENOTSUP", Unsupported),
+  ("EOPNOTSUPP", Unsupported),
+]
+
+-- Tokens the runtime can write that have no category of their own.
+uncategorized : List String
+uncategorized = [
+  "EUNKNOWN",
+  "EIO",
+  "ENOMEM",
+  "ELOOP",
+  "EFBIG",
+  "ESPIPE",
+  "ETXTBSY",
+  "EAI_AGAIN",
+  "EAI_FAIL",
+  "ECANCELED",
+  "",
+]
+
+-- Every `Kind` but `Other`.
+namedKinds : List Kind
+namedKinds = [
+  NotFound,
+  PermissionDenied,
+  NotCapable,
+  AlreadyExists,
+  NotADirectory,
+  IsADirectory,
+  DirectoryNotEmpty,
+  InvalidInput,
+  InvalidData,
+  Closed,
+  TimedOut,
+  WouldBlock,
+  Interrupted,
+  ConnectionRefused,
+  ConnectionReset,
+  ConnectionAborted,
+  NotConnected,
+  BrokenPipe,
+  AddressInUse,
+  AddressNotAvailable,
+  HostNotFound,
+  HostUnreachable,
+  NetworkUnreachable,
+  StorageFull,
+  ReadOnlyFilesystem,
+  CrossesDevices,
+  ResourceBusy,
+  TooManyOpenFiles,
+  Unsupported,
+]
+
+test "each categorized token reads as its category" =
+  expectEach
+    (map
+      (row => (fst row, expectEqual (snd row) (kindOf (fst row))))
+      categorized)
+
+test "a token with no category of its own is Other" =
+  expectEach
+    (map (token => (token, expectEqual Other (kindOf token))) uncategorized)
+
+test "the code new records for a kind reads back as that kind" =
+  expectEach
+    (map
+      (kind => (debug kind, expectEqual kind (kindOf (new kind "").code)))
+      namedKinds)
+
+test "every kind but Other has a token in the table" =
+  expectEach
+    (map
+      (kind => (
+        debug kind,
+        expectSatisfies
+          "has a token"
+          (wanted => any (row => snd row == wanted) categorized)
+          kind,
+      ))
+      namedKinds)
+
+test "an error raised as Other carries the code EUNKNOWN" =
+  expectEqual "EUNKNOWN" (new Other "odd").code
+
+-- # Reading a host's text
+
+test "a token opens the text and the rest is the message" =
+  expectEqual
+    IoError {
+      kind = ConnectionRefused,
+      code = "ECONNREFUSED",
+      subject = None,
+      message = "Connection refused",
+    }
+    (fromHostText "ECONNREFUSED: Connection refused")
+
+test "text with no token is Other under EUNKNOWN, whole" =
+  expectEqual
+    IoError {
+      kind = Other,
+      code = "EUNKNOWN",
+      subject = None,
+      message = "waitpid failed: Interrupted",
+    }
+    (fromHostText "waitpid failed: Interrupted")
+
+test "a word that is not all capitals, digits and _ is not a token" = expectAll
+  [
+    expectEqual "EUNKNOWN" (fromHostText "Error: bad").code,
+    expectEqual "EUNKNOWN" (fromHostText "E: bad").code,
+    expectEqual "EUNKNOWN" (fromHostText "ENOENT").code,
+    expectEqual "EAI_NONAME" (fromHostText "EAI_NONAME: unknown host").code,
+    expectEqual "E2BIG" (fromHostText "E2BIG: Argument list too long").code,
+  ]
+
+test "a message keeps a later colon" =
+  expectEqual "a: b: c" (fromHostText "EIO: a: b: c").message
+
+test "a subject the host led with leaves the message" =
+  expectEqual
+    IoError {
+      kind = PermissionDenied,
+      code = "EACCES",
+      subject = Some "out/log.txt",
+      message = "Permission denied",
+    }
+    (fromHostTextAt "out/log.txt" "EACCES: out/log.txt: Permission denied")
+
+test "a quoted subject a JavaScript host ended with leaves the message" =
+  expectEqual
+    "no such file or directory"
+    (fromHostTextAt
+      "a.txt"
+      "ENOENT: no such file or directory, open 'a.txt'").message
+
+test "a message that names another path is kept whole" = expectAll [
+  expectEqual
+    "b.txt: No such file or directory"
+    (fromHostTextAt "a.txt" "ENOENT: b.txt: No such file or directory").message,
+  expectEqual
+    "no such file or directory, rename 'a.txt' -> 'b.txt'"
+    (fromHostTextAt
+      "a.txt"
+      "ENOENT: no such file or directory, rename 'a.txt' -> 'b.txt'").message,
+  expectEqual
+    "Connection refused"
+    (fromHostTextAt
+      "example.com:443"
+      "ECONNREFUSED: Connection refused").message,
+]
+
+-- # display
+
+test "display leads with the subject" = expectAll [
+  expectEqual
+    "example.com:443: Connection refused"
+    (display
+      (fromHostTextAt "example.com:443" "ECONNREFUSED: Connection refused")),
+  expectEqual
+    "out: already exists"
+    (display (newAt "out" AlreadyExists "already exists")),
+]
+
+test "display is the message alone when there is no subject" =
+  expectEqual
+    "Connection refused"
+    (display (fromHostText "ECONNREFUSED: Connection refused"))
+
+test "display does not repeat a subject the message opens with" =
+  expectEqual
+    "data.txt is outside the granted authority []"
+    (display
+      (fromHostTextAt
+        "data.txt"
+        "ENOTCAPABLE: data.txt is outside the granted authority []"))

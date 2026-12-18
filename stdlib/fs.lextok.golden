@@ -15,6 +15,12 @@ IDENT "ownerOnlyMode"
 RBRACE
 NEWLINE
 IMPORT
+IDENT "io_error"
+DOT_LBRACE
+IDENT "fromHostText"
+RBRACE
+NEWLINE
+IMPORT
 IDENT "list"
 DOT_LBRACE
 IDENT "last"
@@ -49,10 +55,6 @@ IDENT "endsWith"
 COMMA
 IDENT "indexOf"
 COMMA
-IDENT "isDigit"
-COMMA
-IDENT "isUpperAscii"
-COMMA
 IDENT "lastIndexOf"
 COMMA
 IDENT "split"
@@ -64,8 +66,6 @@ COMMA
 IDENT "stripSuffix"
 COMMA
 IDENT "take"
-COMMA
-IDENT "toChars"
 RBRACE
 NEWLINE
 PUBLIC
@@ -1195,108 +1195,37 @@ NEWLINE
 IDENT "splitCode"
 IDENT "e"
 EQUAL
-MATCH
-IDENT "indexOf"
-STRING ": "
-IDENT "e"
-INDENT
-UPPER "None"
-FAT_ARROW
-LPAREN
-STRING ""
-COMMA
-IDENT "e"
-RPAREN
-NEWLINE
-UPPER "Some"
-IDENT "i"
-FAT_ARROW
 INDENT
 LET
-IDENT "token"
+IDENT "read"
 EQUAL
-IDENT "take"
-IDENT "i"
+IDENT "fromHostText"
 IDENT "e"
 NEWLINE
 IF
-IDENT "isCodeToken"
-IDENT "token"
+IDENT "read"
+DOT
+IDENT "message"
+EQ_EQ
+IDENT "e"
 THEN
 LPAREN
-IDENT "token"
+STRING ""
 COMMA
-IDENT "drop"
-LPAREN
-IDENT "i"
-PLUS
-INT 2
-RPAREN
 IDENT "e"
 RPAREN
 ELSE
 LPAREN
-STRING ""
+IDENT "read"
+DOT
+IDENT "code"
 COMMA
-IDENT "e"
+IDENT "read"
+DOT
+IDENT "message"
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isCodeToken"
-COLON
-UPPER "String"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isCodeToken"
-IDENT "token"
-EQUAL
-MATCH
-IDENT "stripPrefix"
-STRING "E"
-IDENT "token"
-INDENT
-UPPER "Some"
-IDENT "rest"
-FAT_ARROW
-IDENT "rest"
-NEQ
-STRING ""
-AND
-IDENT "all"
-IDENT "isCodeChar"
-LPAREN
-IDENT "toChars"
-IDENT "rest"
-RPAREN
-NEWLINE
-UPPER "None"
-FAT_ARROW
-UPPER "False"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isCodeChar"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isCodeChar"
-IDENT "c"
-EQUAL
-IDENT "isUpperAscii"
-IDENT "c"
-OR
-IDENT "isDigit"
-IDENT "c"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "_"
 NEWLINE
 IDENT "namePath"
 COLON
