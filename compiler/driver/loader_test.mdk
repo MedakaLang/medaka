@@ -19,7 +19,7 @@ import test.{
 }
 import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
 import fs.{mkdirAll}
-import list.{get, last, lookup, nub, nubBy, sort, take}
+import list.{get, last, lookup, uniqueBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
   DerivedProject(..),
@@ -452,7 +452,7 @@ allSame (x :: rest) = all (== x) rest
 allSame [] = True
 
 allDistinct : Eq a => List a -> Bool
-allDistinct xs = length (nub xs) == length xs
+allDistinct xs = length (uniqueBy (==) xs) == length xs
 
 -- The tree of `tree`'s files and `declared`'s manifests mints one id per
 -- file whatever reached it, root order does not move an id, and no two files
@@ -532,7 +532,7 @@ extentLinkTargets = [
 -- The links generated pairs name, one per package directory: its first pair.
 extentLinks : List (Int, Int) -> List (String, String)
 extentLinks pairs =
-  nubBy
+  uniqueBy
     (l1 l2 => fst l1 == fst l2)
     (map
       ((from, to) => (pickOf extentLinkFroms from, pickOf extentLinkTargets to))

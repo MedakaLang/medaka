@@ -20,7 +20,7 @@
 import driver.diagnostic_value.{Diag}
 import map as M
 import set as S
-import list.{lookup, maximumBy, nub, sortOn}
+import list.{lookup, maximumBy, uniqueBy, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
   join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
@@ -289,7 +289,8 @@ shownAt open ledger path uri = match M.get path open
 -- that judged a graph, every owner's, each diagnostic once; of any other
 -- question, the most recent.
 answerOf : Question -> List (Owner, (Int, List Diag)) -> List Diag
-answerOf OfRootGraph statements = nub (flatMap (b => snd (snd b)) statements)
+answerOf OfRootGraph statements =
+  uniqueBy (==) (flatMap (b => snd (snd b)) statements)
 answerOf OfModule statements = latestOf statements
 answerOf OfGraph statements = latestOf statements
 answerOf OfRootKeys statements = latestOf statements

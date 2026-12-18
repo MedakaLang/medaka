@@ -63,7 +63,7 @@ import types.tc_solve.{
   walkGoalSame,
 }
 import types.tc_solve_entail.{reqWalkSeed}
-import list.{nub, sort}
+import list.{unique, sort}
 import types.tc_mono.{tconBuiltin}
 import types.tc_test_support.{
   boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM
@@ -102,7 +102,7 @@ allKinds = [
 ]
 
 test "every goal kind has its own tag" =
-  expectEqual (length allKinds) (length (nub (map goalKindTag allKinds)))
+  expectEqual (length allKinds) (length (unique (map goalKindTag allKinds)))
 
 test "a goal kind's name is its constructor's spelling" = expectEach [
   ("return", expectEqual "GKReturnSite" (goalKindName GKReturnSite)),

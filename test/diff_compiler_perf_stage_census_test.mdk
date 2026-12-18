@@ -19,7 +19,7 @@
    not visible here); that the perf gate measures what it names; anything about
    timing. Pure text analysis: no compiler build, no spawn. -}
 
-import list.{nub}
+import list.{unique}
 import regex.{Regex, compileOrPanic, isMatch}
 import string.{lines, split, startsWith, trim}
 import test.{
@@ -178,7 +178,7 @@ assignedValue l = match split "\"" l
 gradedOf : String -> Option (List String)
 gradedOf perf = match assignedWords "TIME_STAGES" (lines perf)
   None => None
-  Some t => map (o => nub (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
+  Some t => map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
 
 unmeasured : List String -> List String -> List (String, String) -> List String
 unmeasured _ _ [] = []

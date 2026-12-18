@@ -120,7 +120,7 @@ import compiler_cli_test_support.{emitterBin, inFreshDirOf, spawnEach, stageRun}
 import fs.{fixtureDirs, fixtureFiles, mkdirAll}
 import io.{runVerb}
 import list.{
-  chunks, drop, errs, indexed, lookup, mapWithIndex, nub, oks, permutations,
+  chunks, drop, errs, indexed, lookup, mapWithIndex, unique, oks, permutations,
   range, reverse, somes, sort, zip
 }
 import path.{basename}
@@ -589,8 +589,8 @@ runCase scratch unit =
                   clauseCount = n,
                   orderingCount = length trials,
                   partial = plan.shrunken,
-                  sigs = sort (nub (map (t => t.sigText) trials)),
-                  emitSigs = sort (nub (map (t => t.emitText) trials)),
+                  sigs = sort (unique (map (t => t.sigText) trials)),
+                  emitSigs = sort (unique (map (t => t.emitText) trials)),
                   anyBuilt = any (t => t.madeBinary) trials,
                   anyEmitted =
                     any (t => contains "emit=0:ir" t.emitText) trials,
@@ -639,7 +639,7 @@ rowOf pinAt line =
       rowCase = fields[0],
       tag = fields[1],
       reason = if pinAt >= 3 then fields[2] else "",
-      pins = sort (nub (filter (/= "") (drop pinAt fields))),
+      pins = sort (unique (filter (/= "") (drop pinAt fields))),
     }
 
 rowFor : String -> List Row -> Option Row

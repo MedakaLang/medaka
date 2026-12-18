@@ -83,7 +83,7 @@ import support.util.{
 }
 import string.{trimAscii, split}
 import hash_map.{HashMap, new, setInPlace, has, getOr, entries}
-import list.{sortBy, reverse, nub, lookup}
+import list.{sortBy, reverse, unique, lookup}
 import path.{basename}
 import fs.{mkdirAll}
 import io.{runVerb}
@@ -1189,7 +1189,7 @@ keyCovered log key = match readQuery "" key
 export
 answersHold : ProjectIndex -> List Answer -> Bool
 answersHold ix recorded =
-  match nub (map ansDigestOf (filterList isOwnerAnswer recorded))
+  match unique (map ansDigestOf (filterList isOwnerAnswer recorded))
     [] => allList (answerHolds ix "") recorded
     [root] => allList (answerHolds ix root) recorded
     _ => False
@@ -1333,7 +1333,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "unique" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1629,7 +1629,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "keyCovered" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "answersHold" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
-(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
+(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isOwnerAnswer" (TyFun (TyCon "Answer") (TyCon "Bool")))
 (DFunDef false "isOwnerAnswer" ((PVar "a")) (EApp (EApp (EVar "startsWith") (ELit (LString "o:"))) (EFieldAccess (EVar "a") "ansQuestion")))
 (DTypeSig false "ansDigestOf" (TyFun (TyCon "Answer") (TyCon "String")))
@@ -1679,7 +1679,7 @@ localModOfKey key = match readQuery "" key
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false) (mem "anyList" false) (mem "allList" false) (mem "startsWith" false) (mem "insertNames" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "entries" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "nub" false) (mem "lookup" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "reverse" false) (mem "unique" false) (mem "lookup" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
@@ -1975,7 +1975,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "keyCovered" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "keyCovered" ((PVar "log") (PVar "key")) (EMatch (EApp (EApp (EVar "readQuery") (ELit (LString ""))) (EVar "key")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "subsumed") (EVar "log")) (EVar "q"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "answersHold" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
-(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
+(DFunDef false "answersHold" ((PVar "ix") (PVar "recorded")) (EMatch (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "ansDigestOf")) (EApp (EApp (EVar "filterList") (EVar "isOwnerAnswer")) (EVar "recorded")))) (arm (PList) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (ELit (LString "")))) (EVar "recorded"))) (arm (PList (PVar "root")) () (EApp (EApp (EVar "allList") (EApp (EApp (EVar "answerHolds") (EVar "ix")) (EVar "root"))) (EVar "recorded"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isOwnerAnswer" (TyFun (TyCon "Answer") (TyCon "Bool")))
 (DFunDef false "isOwnerAnswer" ((PVar "a")) (EApp (EApp (EVar "startsWith") (ELit (LString "o:"))) (EFieldAccess (EVar "a") "ansQuestion")))
 (DTypeSig false "ansDigestOf" (TyFun (TyCon "Answer") (TyCon "String")))

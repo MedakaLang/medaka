@@ -33,7 +33,7 @@ import string.{
   toChars, fromChars, isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii,
   toInt
 }
-import list.{nub, sort, sortBy, takeWhile, dropWhile}
+import list.{unique, sort, sortBy, takeWhile, dropWhile}
 
 -- Read every subject file once. Result is (ast, the censused sources joined,
 -- site ledger, decl ledger). The source list matches SRCS in test/catch_all_census.py.
@@ -180,7 +180,7 @@ test "catch_all_census: every Decl constructor has a named runner row, no TODO" 
 
 ctorSet : String -> String -> List String
 ctorSet sumName astText =
-  nub
+  unique
     (ctorsFrom
       (sumBody ("public export data " ++ sumName ++ " =") (lines astText)))
 
@@ -472,7 +472,7 @@ censusRows : String -> String -> List String
 censusRows astText srcText =
   let exprs = ctorSet "Expr" astText
   let decls = ctorSet "Decl" astText
-  nub (sortRows (rowsOf exprs decls (occurrences (itemsOf (lines srcText)))))
+  unique (sortRows (rowsOf exprs decls (occurrences (itemsOf (lines srcText)))))
 
 -- Python sorts the rows as (name, sum, k, n): name and sum as strings, k and n
 -- as numbers. A plain string sort puts "10/42" before "2/42".
@@ -557,7 +557,7 @@ tagClause _ [] = []
 tagClause ci ((i, j, h) :: rest) = (i, j, ci, h) :: tagClause ci rest
 
 keysOf : List (Int, Int, Int, Option String) -> List (Int, Int)
-keysOf ts = nub (map keyOfT ts)
+keysOf ts = unique (map keyOfT ts)
 
 keyOfT : (Int, Int, Int, Option String) -> (Int, Int)
 keyOfT (i, j, _, _) = (i, j)
@@ -655,7 +655,7 @@ isWildHead (Some s) = s == "_"
 
 -- Named constructor heads at a position: not None, not "_".
 namedHeads : List (Int, Option String) -> List String
-namedHeads hs = nub (catHeads hs)
+namedHeads hs = unique (catHeads hs)
 
 catHeads : List (Int, Option String) -> List String
 catHeads [] = []
@@ -667,7 +667,7 @@ keepHead (Some s) rest = if s == "_" then rest else s :: rest
 
 -- The sum(s) the named heads belong to. Decl overrides Expr, as in the census.
 ownersOf : List String -> List String -> List String -> List String
-ownersOf exprs decls named = nub (ownerList exprs decls named)
+ownersOf exprs decls named = unique (ownerList exprs decls named)
 
 ownerList : List String -> List String -> List String -> List String
 ownerList _ _ [] = []

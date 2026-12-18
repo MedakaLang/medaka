@@ -34,7 +34,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array, sliceClamped}
 import crypto.sha256.{sha256}
 import hex.{encode}
-import list.{lookup, nub, range, sort}
+import list.{lookup, unique, range, sort}
 import string.{padLeft}
 import test.{expectEqual}
 import lib.car.{carBlocks, carDecode, carRoots}
@@ -516,7 +516,7 @@ wholeTreeBlocks before after event =
       (must (mstCoveringProofBlocks (map opPathOf event.ops) (repoTree after)))
   let records = flatMap opRecordCids event.ops
   let commit = cidToString (repoCommitCid (repoLatestCommit after))
-  sort (nub (created ++ proof ++ records ++ [commit]))
+  sort (unique (created ++ proof ++ records ++ [commit]))
 
 opPathOf : SyncRepoOp -> Bytes
 opPathOf (SyncOpCreate path _) = path

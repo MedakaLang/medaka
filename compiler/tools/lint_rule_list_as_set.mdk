@@ -46,7 +46,7 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{ExprKind(..), childExprs, stmtExprs}
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, indexed, last, nub}
+import list.{findMap, get, indexed, last, unique}
 import map as M
 import string.{contains, endsWith}
 import tools.lint_calls.{lastSegment}
@@ -181,14 +181,14 @@ helperEntry (rd@(Reader scopes _)) searches (name, ds) =
     (Helper _ k _ _) <- M.get name searches
     k
   let tested =
-    nub
+    unique
       (flatMap
         ((Def _ ps _ calls) =>
           map
             ((Probe _ callee _ _, j) => (j, callee))
             (paramProbes rd (Some name) ps calls))
         ds)
-  let grown = nub (flatMap (clauseReturnsGrown scopes) ds)
+  let grown = unique (flatMap (clauseReturnsGrown scopes) ds)
   match (search, tested, grown)
     (None, [], []) => []
     _ => [(name, Helper (arityOf ds) search tested grown)]
@@ -244,7 +244,7 @@ searchPos scopes name ds = match flatMap (defSelfCalls scopes name) ds
   calls =>
     findMap
       (k => if all (walksAt scopes k) calls then Some k else None)
-      (nub (flatMap consPositions ds))
+      (unique (flatMap consPositions ds))
 
 defSelfCalls : FileScopes -> String -> Def -> List (List Pat, SelfCall)
 defSelfCalls scopes name (Def _ ps body _) =

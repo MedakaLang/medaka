@@ -13,7 +13,7 @@ import types.effect_rows.{
   effrowNorm,
   linkRow,
 }
-import list.{sort, nub, reverse}
+import list.{sort, unique, reverse}
 import test.{expectTrue, expectAll, expectEqual}
 
 labelOfInt : Int -> String
@@ -26,7 +26,7 @@ closedRow : List Int -> EffRow
 closedRow xs = EffRow (canonicalAtoms xs) None
 
 modelLabels : List Int -> List String
-modelLabels xs = sort (nub (map labelOfInt xs))
+modelLabels xs = sort (unique (map labelOfInt xs))
 
 -- Row constructors require a canonical finite map; normalization itself is
 -- tested separately on unordered atoms, without using it to build this input.
@@ -122,7 +122,7 @@ closedTripleHolds code =
   let b = rowFromBits (code / 8 % 8)
   let c = rowFromBits (code / 64)
   let ab = observedLabels (closedJoin a b)
-  ab == sort (nub (observedLabels a ++ observedLabels b))
+  ab == sort (unique (observedLabels a ++ observedLabels b))
     && ab == observedLabels (closedJoin b a)
     && observedLabels (closedJoin (closedJoin a b) c)
       == observedLabels (closedJoin a (closedJoin b c))

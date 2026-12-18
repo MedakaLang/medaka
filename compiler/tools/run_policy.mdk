@@ -28,7 +28,7 @@
 
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import string.{contains, split}
-import list.{last, nub}
+import list.{last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.effect_domain.{Param(..)}
@@ -67,7 +67,7 @@ readPolicy file text = match parseKeepingRepeats text
 -- The labels [rows] name under `[package.capabilities]`, in the file's order.
 declaredLabels : List (String, TomlValue) -> List String
 declaredLabels rows =
-  nub
+  unique
     (filterMap
       ((key, _) => match keySegments key
         "package" :: "capabilities" :: label :: _ => Some label

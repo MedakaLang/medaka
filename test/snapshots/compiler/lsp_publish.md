@@ -1,5 +1,5 @@
 # META
-source_lines=391
+source_lines=392
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 import driver.diagnostic_value.{Diag}
 import map as M
 import set as S
-import list.{lookup, maximumBy, nub, sortOn}
+import list.{lookup, maximumBy, uniqueBy, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
   join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
@@ -293,7 +293,8 @@ shownAt open ledger path uri = match M.get path open
 -- that judged a graph, every owner's, each diagnostic once; of any other
 -- question, the most recent.
 answerOf : Question -> List (Owner, (Int, List Diag)) -> List Diag
-answerOf OfRootGraph statements = nub (flatMap (b => snd (snd b)) statements)
+answerOf OfRootGraph statements =
+  uniqueBy (==) (flatMap (b => snd (snd b)) statements)
 answerOf OfModule statements = latestOf statements
 answerOf OfGraph statements = latestOf statements
 answerOf OfRootKeys statements = latestOf statements
@@ -398,7 +399,7 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "uniqueBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
@@ -447,7 +448,7 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DTypeSig false "shownAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "M.entries")) (EApp (EVar "M.groupOn") (ELam ((PVar "statement")) (EApp (EVar "questionOf") (EApp (EVar "fst") (EVar "statement")))))) (EVar "M.entries")) (EApp (EVar "flatMap") (ELam ((PTuple (PVar "question") (PVar "statements"))) (EApp (EApp (EVar "answerOf") (EVar "question")) (EVar "statements"))))))))
 (DTypeSig false "answerOf" (TyFun (TyCon "Question") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyCon "List") (TyCon "Diag")))))
-(DFunDef false "answerOf" ((PCon "OfRootGraph") (PVar "statements")) (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "b"))))) (EVar "statements"))))
+(DFunDef false "answerOf" ((PCon "OfRootGraph") (PVar "statements")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "b"))))) (EVar "statements"))))
 (DFunDef false "answerOf" ((PCon "OfModule") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))
 (DFunDef false "answerOf" ((PCon "OfGraph") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))
 (DFunDef false "answerOf" ((PCon "OfRootKeys") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))
@@ -485,7 +486,7 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "uniqueBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
@@ -534,7 +535,7 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DTypeSig false "shownAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "M.entries")) (EApp (EVar "M.groupOn") (ELam ((PVar "statement")) (EApp (EVar "questionOf") (EApp (EVar "fst") (EVar "statement")))))) (EVar "M.entries")) (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "question") (PVar "statements"))) (EApp (EApp (EVar "answerOf") (EVar "question")) (EVar "statements"))))))))
 (DTypeSig false "answerOf" (TyFun (TyCon "Question") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyCon "List") (TyCon "Diag")))))
-(DFunDef false "answerOf" ((PCon "OfRootGraph") (PVar "statements")) (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "b"))))) (EVar "statements"))))
+(DFunDef false "answerOf" ((PCon "OfRootGraph") (PVar "statements")) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "b"))))) (EVar "statements"))))
 (DFunDef false "answerOf" ((PCon "OfModule") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))
 (DFunDef false "answerOf" ((PCon "OfGraph") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))
 (DFunDef false "answerOf" ((PCon "OfRootKeys") (PVar "statements")) (EApp (EVar "latestOf") (EVar "statements")))

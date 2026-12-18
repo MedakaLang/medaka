@@ -20,7 +20,7 @@ error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:11:18: unbou
   |
 11 | count xs = L.len (L.uniq xs)
   |                   ^
-  help: did you mean `L.nub`?
+  help: did you mean `L.unique`?
 error: test/error_quality_fixtures/resolve/foreign_member_names.mdk:14:8: unbound variable `B.fromString`: module `bytes` has no export `fromString`
   |
 14 | raw s = B.fromString s

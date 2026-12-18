@@ -140,7 +140,7 @@ import support.util.{
   contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc, splitNl,
   splitOnChar, startsWith
 }
-import list.{get, last, nub, sort, reverse, take}
+import list.{get, last, unique, sort, reverse, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{TcReport(..)}
 import types.tc_solve_test.{
@@ -3366,7 +3366,7 @@ test "every goal that writes a method cell notes into that cell's summary" =
     expectEqual [] (filter (o => not (snd o)) observed),
     expectEqual
       ["GKArgStamp", "GKMethodDict", "GKReturnSite"]
-      (sort (nub (map fst observed))),
+      (sort (unique (map fst observed))),
   ]
 
 -- ── what `IO` joins follows the selected target profile ──────────────────────

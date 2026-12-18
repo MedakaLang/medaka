@@ -37,7 +37,7 @@ import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
 import tools.repl.{replResultScheme, needsMore, printParseErr}
-import list.{lookup, nub, span}
+import list.{lookup, unique, span}
 import string.{
   trimAscii, startsWith, toChars, fromChars, isLowerAscii, isAlphaNumAscii
 }
@@ -141,7 +141,7 @@ expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
 
 reportLines : TcReport -> List String
 reportLines report =
-  nub
+  unique
     (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
@@ -608,7 +608,7 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "replResultScheme" false) (mem "needsMore" false) (mem "printParseErr" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "nub" false) (mem "span" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false) (mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
@@ -624,7 +624,7 @@ prompt host state pending =
 (DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
 (DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "nub") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
+(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EVar "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "oneLine" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
@@ -736,7 +736,7 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "replResultScheme" false) (mem "needsMore" false) (mem "printParseErr" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "nub" false) (mem "span" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false) (mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
@@ -752,7 +752,7 @@ prompt host state pending =
 (DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
 (DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "nub") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
+(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EMethodRef "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "oneLine" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))

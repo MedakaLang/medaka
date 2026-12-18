@@ -10,7 +10,7 @@ import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
-import list.{drop, elemIndex, filter, lookup, nub, reverse}
+import list.{drop, elemIndex, filter, lookup, unique, reverse}
 import string.{isAlphaNumAscii, join, toChars}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
@@ -406,7 +406,7 @@ pick grounds k = match drop (k % length grounds) grounds
 -- k-th ground, cyclically.
 instanceAt : (Ty -> Ty) -> List GTy -> Ty -> Ty
 instanceAt wrap grounds ty =
-  let vars = nub (occurrences ty)
+  let vars = unique (occurrences ty)
   let gs = groundsOf grounds
   substTy
     (name => match elemIndex name vars

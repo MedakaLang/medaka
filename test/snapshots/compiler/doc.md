@@ -452,8 +452,8 @@ ppRequireOne (Require { requireHead = iface, requireArgs = tys }) = match tys
 -- author wrote one (`DTypeSig`/`DExtern`), because it is the surface a reader
 -- wrote and `ppTyDoc` renders it faithfully — `ppScheme` (types/typecheck)
 -- DROPS constraint contexts and `TyEffect` rows, so rendering off the inferred
--- scheme silently published `nub : List a -> List a` for a source line reading
--- `nub : Eq a => List a -> List a` (#2448).  Only when there is no written
+-- scheme silently published `unique : List a -> List a` for a source line reading
+-- `unique : Ord a => List a -> List a` (#2448).  Only when there is no written
 -- annotation at all (a bare `DFunDef`, or a `let` group) is the inferred scheme
 -- the sole source of truth; its lossiness there is a separate problem.
 valueSig : String -> List (String, Scheme) -> Option Ty -> String

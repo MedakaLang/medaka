@@ -375,7 +375,7 @@ A name listed in `import m.{…}` that no expression, signature, constraint, pat
 
 ```
 Before:
-  import list.{sort, nub}
+  import list.{sort, unique}
   main = sort [2, 1]
 After:
   import list.{sort}

@@ -4,7 +4,7 @@
 -- model type language (`MTy`) whose reading as a `Mono` is the generator; the expected
 -- answer of each law is computed on the model, never read back from the module under test.
 
-import list.{lookup, nub, zip}
+import list.{lookup, unique, zip}
 import test.{
   Expectation,
   expectAll,
@@ -153,7 +153,7 @@ toMonoIn cells (MFun a b) = TFun (toMonoIn cells a) pureRow (toMonoIn cells b)
 
 toMono : MTy -> Mono
 toMono t =
-  let cells = varsOf t |> nub |> cellsFor
+  let cells = varsOf t |> unique |> cellsFor
   toMonoIn cells t
 
 modelSubst : List (Int, MTy) -> MTy -> MTy

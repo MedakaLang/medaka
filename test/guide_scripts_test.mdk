@@ -11,7 +11,7 @@
 
 import fs.{walkFiles}
 import io.{runVerb}
-import list.{nub, sort}
+import list.{unique, sort}
 import string.{
   contains,
   dedent,
@@ -517,7 +517,7 @@ test "without MEDAKA_SEED three runs of the same program draw differently" = wit
       Err e => fail e
       Ok b => match clean (spawnBody bin file unseededRun)
         Err e => fail e
-        Ok c => expectEqual 3 (length (nub [a, b, c])))
+        Ok c => expectEqual 3 (length (unique [a, b, c])))
 
 -- # Limits
 
@@ -755,7 +755,7 @@ test "test/guide_scripts holds exactly the programs this test names" =
           (filterMap
             (f => stripSuffix ".mdk" (replaceAll prefix "" f))
             (filter (endsWith ".mdk") files))
-      let named = nub everyFile
+      let named = unique everyFile
       labelFail
         "a program the test does not name"
         (expectEqual [] (filter (s => not (any (== s) named)) stems))

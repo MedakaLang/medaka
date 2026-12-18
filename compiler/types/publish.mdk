@@ -23,7 +23,7 @@ import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map(..)}
-import list.{nub, reverse, mapAccum, last, lookup}
+import list.{uniqueBy, reverse, mapAccum, last, lookup}
 import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
@@ -681,7 +681,7 @@ liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row 
   let w3 = walkMono name ids effIds authIds t w2
   let w4 = foldWalk (walkObl name ids effIds authIds) ctx w3
   match w4
-    Walk _ found => nub (reverse found)
+    Walk _ found => uniqueBy (==) (reverse found)
 
 -- At graph end nothing in the graph can fix an unquantified cell: it is a
 -- weak variable.

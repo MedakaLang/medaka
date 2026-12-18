@@ -25,7 +25,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
 }
-import list.{last, nub, replicate, sort}
+import list.{last, unique, replicate, sort}
 import frontend.name_scope_test.{
   bareVarsOf,
   declId,
@@ -578,7 +578,7 @@ test "no name has two answers in the alias tables, and no answer is itself a row
   let written = map fst prelude ++ map fst libraryRenames
   let answers = map snd prelude ++ map (row => fst (snd row)) libraryRenames
   expectAll [
-    expectEqual (sort written) (sort (nub written)),
+    expectEqual (sort written) (sort (unique written)),
     expectEqual [] (filter (name => elem name answers) written),
   ]
 

@@ -72,7 +72,7 @@ deletion, references = orchestrator (`test-conversion-orchestrator`).
   `GIT_INDEX_FILE`); never create files in the repo.
 
 ## Compile traps
-- Import non-prelude names: `import string.{lines, split, startsWith}`, `import list.{nub, sort}`.
+- Import non-prelude names: `import string.{lines, split, startsWith}`, `import list.{unique, sort}`.
   `core`/`runtime` names (`map`, `filter`, `length`, `readFile`, `intToString`) are never
   qualified (`S.map` errors). `string`/`list`/`regex` share `split`/`replaceAll`: import
   selectively or `import string as S`. Follow the compiler's "add `import …`" hint.
@@ -96,7 +96,7 @@ deletion, references = orchestrator (`test-conversion-orchestrator`).
 | `grep -o RE` | `map (m => m.text) (findAll re s)` |
 | `sed 's/a/b/g'` | string `replaceAll "a" "b" s`; regex `replaceAll re "b" s` |
 | `sed -n '/a/,/b/p'` | `dropWhile`/`takeWhile` over `lines` |
-| `sort -u` | `nub (sort xs)` |
+| `sort -u` | `unique (sort xs)` |
 | `comm -23 a b` | `filter (x => not (elem x b)) a` |
 | `tr '\|' '\n'` | `split "\|" s` |
 | python `json.load` | `json.parse`, `get`, `asString`, `asArray` |

@@ -26,7 +26,7 @@
 
    Run: `medaka gate run sqlite/test/oracle`. -}
 
-import list.{lookup, nubBy}
+import list.{lookup, uniqueBy}
 import string.{join, trim}
 import test.{Expectation(..), expectEqualLines}
 import test.oracle_support.{
@@ -72,7 +72,7 @@ buildKey row = join " " (row.entry :: row.buildFlags)
 
 -- One build per distinct key, in the order the rows first name it.
 distinctBuildRows : List OracleRow
-distinctBuildRows = nubBy (a b => buildKey a == buildKey b) rows
+distinctBuildRows = uniqueBy (a b => buildKey a == buildKey b) rows
 
 -- Every demo the rows run, built together in ONE batch by
 -- `test.oracle_support.buildBatch`. `demoBuilds` memoizes it in a once-cell,

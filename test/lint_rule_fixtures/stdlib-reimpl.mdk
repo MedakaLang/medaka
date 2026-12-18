@@ -90,15 +90,15 @@ insertSet : Ord a => a -> Set a -> Set a
 insertSet _ s = s
 
 -- NEGATIVE fixture: an EXACT stdlib name whose declared signature matches none
--- of that name's stdlib candidates.  `nub` is declared by list;
--- `Matrix -> Matrix` is not its signature, so a domain type's own `nub`
+-- of that name's stdlib candidates.  `unique` is declared by list;
+-- `Matrix -> Matrix` is not its signature, so a domain type's own `unique`
 -- is not a reimplementation of anything and must not be flagged.
 export
 data Matrix = Matrix (List (List Int))
 
 export
-nub : Matrix -> Matrix
-nub m = m
+unique : Matrix -> Matrix
+unique m = m
 
 -- Positive fixture for rule-stdlib-reimpl under NAME RELAXATION (#2248 Miss 2).
 -- `listReverse` is not itself a stdlib name, but it ENDS WITH one, and its

@@ -402,8 +402,9 @@ into a sequence; `string.toSeq` yields its characters.
 - ✅ `isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` — whether every adjacent pair satisfies the relation (a `Bool`, so strict ascent is `isSortedBy (<)`); `True` for an empty or one-element list; an effectful relation runs left to right and stops at the first `False`
 - ✅ `isSorted : Ord a => List a -> Bool` — whether each element is `<=` the next (equal neighbours allowed); `True` for an empty or one-element list
 - ✅ `sortOn : Ord b => (a -> b) -> List a -> List a` — sort by a derived key, computing the key **once per element** (decorate–sort–undecorate). (Historically used the recompute-per-comparison form to dodge a `sortBy` generalisation bug; that bug was fixed in Phase 90, so both `List.sortOn` and `array.sortOn` now decorate.)
-- ✅ `nub : Eq a => List a -> List a` — remove duplicates, keeping the first occurrence; O(N²) baseline
-- ✅ `nubBy : (a -> a -> Bool) -> List a -> List a` — `nub` with a custom equality test
+- ✅ `unique : Ord a => List a -> List a` — remove duplicates, keeping the first occurrence in place; O(N log N)
+- ✅ `uniqueOn : Ord k => (a -> k) -> List a -> List a` — keep the first element for each key
+- ✅ `uniqueBy : (a -> a -> Bool) -> List a -> List a` — duplicates decided by a custom equality test; O(N²)
 
 ### Grouping
 

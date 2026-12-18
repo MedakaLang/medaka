@@ -1,9 +1,9 @@
--- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `zipExact`
--- and `zipWithExact` in `stdlib/list.mdk`.
+-- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `unique`,
+-- `uniqueBy`, `uniqueOn`, `zipExact` and `zipWithExact` in `stdlib/list.mdk`.
 
 import list.{
-  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unsnoc, unzip,
-  zip, zipExact, zipWithExact
+  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unique,
+  uniqueBy, uniqueOn, unsnoc, unzip, zip, zipExact, zipWithExact
 }
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
@@ -300,6 +300,29 @@ test "a comparator that alternates Lt and Gt returns a permutation of the input"
 test "20000 random Ints sort into order and keep their count" =
   let sorted = sortBy compare (randomInts 20000 1 1000000)
   expectAll [expectEqual 20000 (length sorted), expectTrue (isSorted sorted)]
+
+-- # Removing duplicates
+
+prop "unique agrees with uniqueBy under == on lists with many ties" (xs : List Int) =
+  let tied = map (x => x % 5) xs
+  unique tied == uniqueBy (==) tied
+
+prop "unique agrees with uniqueBy under == on arbitrary Int lists" (xs : List Int) =
+  unique xs == uniqueBy (==) xs
+
+prop "uniqueOn keeps the first element of each key, in its place" (xs : List Int) =
+  uniqueOn (x => x % 3) xs == uniqueBy (a b => a % 3 == b % 3) xs
+
+test "unique of a list without duplicates is that list" =
+  expectEqual [3, 1, 2] (unique [3, 1, 2])
+
+test "uniqueOn computes its key once per element" =
+  let calls : Ref Int = Ref 0
+  let key x =
+    calls := !calls + 1
+    x % 2
+  let kept = uniqueOn key [1, 2, 3, 4]
+  expectAll [expectEqual [1, 2] kept, expectEqual 4 !calls]
 
 -- # Exact zips
 
