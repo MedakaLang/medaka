@@ -1,0 +1,296 @@
+-- Sibling test for frontend/import_qualifier.mdk: which qualifier an import
+-- derives, and that a program gains `import m as Q` exactly for the derived
+-- qualifiers it writes, in every position a qualifier can stand.
+
+import test.{Expectation, expectEach, expectEqual, fail}
+import frontend.ast.{Decl(..), Loc(..), UsePath(..)}
+import frontend.import_qualifier.{
+  bindUsedQualifiers, derivedQualifier, moduleQualifier, qualifierAliases,
+  usedQualifiers
+}
+import frontend.parser.{parseLocatedResult}
+
+test "a module's qualifier is its last segment in CamelCase" =
+  expectEqual
+    ["Map", "HashMap", "Sha256", "Sha256Fast", "U32", "HashMap", "Tls"]
+    (map moduleQualifier [
+      "map",
+      "hash_map",
+      "crypto.sha256",
+      "crypto.sha256_fast",
+      "u32",
+      "collections.HashMap",
+      "net._tls",
+    ])
+
+test "every import form but `as` derives the qualifier of the module it reads" =
+  expectEqual
+    [Some "Map", Some "Shapes", Some "HashMap", Some "Path", None]
+    (map derivedQualifier [
+      UseName ["map"],
+      UseName ["shapes", "area"],
+      UseGroup ["hash_map"] [],
+      UseWild ["support", "path"],
+      UseAlias ["map"] "M",
+    ])
+
+-- The `(module, alias, line, column)` of each `import m as A` in [decls].
+aliasesIn : List Decl -> List (String, String, Int, Int)
+aliasesIn [] = []
+aliasesIn ((DUse _ (UseAlias ns a) (Loc _ line col _ _)) :: rest) =
+  (stringJoin "." ns, a, line, col) :: aliasesIn rest
+aliasesIn (_ :: rest) = aliasesIn rest
+
+-- Whether [src], with its used qualifiers bound, holds exactly the alias
+-- imports [expected].
+binds : List (String, String, Int, Int) -> String -> Expectation
+binds expected src = match parseLocatedResult src
+  Ok decls => expectEqual expected (aliasesIn (bindUsedQualifiers decls))
+  Err _ => fail "the program does not parse"
+
+test "a derived qualifier is bound where the file writes it" = expectEach [
+  (
+    "a value",
+    binds
+      [("map", "Map", 1, 0)]
+      """
+import map.{singleton}
+
+main = Map.size (singleton 1 2)
+""",
+  ),
+  (
+    "a bare import",
+    binds [("map", "Map", 1, 0)] """
+import map
+
+main = Map.size Map.empty
+""",
+  ),
+  (
+    "a type in a signature",
+    binds
+      [("map", "Map", 1, 0)]
+      """
+import map.{size}
+
+f : Map.Map Int Int -> Int
+f m = size m
+""",
+  ),
+  (
+    "a constructor pattern",
+    binds
+      [("shapes", "Shapes", 1, 0)]
+      """
+import shapes.*
+
+f s = match s
+  Shapes.Circle r => r
+  _ => 0
+""",
+  ),
+  (
+    "a constructor in an expression",
+    binds
+      [("shapes", "Shapes", 1, 0)]
+      """
+import shapes.{area}
+
+main = area (Shapes.Circle 2)
+""",
+  ),
+  (
+    "an impl head and its type",
+    binds
+      [("shapes", "Shapes", 1, 0), ("show_it", "ShowIt", 2, 0)]
+      """
+import shapes.{area}
+import show_it.{render}
+
+impl ShowIt.Render Shapes.Shape where
+  draw s = area s
+""",
+  ),
+  (
+    "a constraint",
+    binds
+      [("show_it", "ShowIt", 1, 0)]
+      """
+import show_it.{render}
+
+f : ShowIt.Render a => a -> Int
+f x = render x
+""",
+  ),
+  (
+    "a lambda parameter and a let pattern",
+    binds
+      [("pair", "Pair", 1, 0), ("shapes", "Shapes", 2, 0)]
+      """
+import pair.{swap}
+import shapes.{area}
+
+f = (Pair.P a b) => a + b
+
+g s =
+  let (Shapes.Circle r) = s
+  r
+""",
+  ),
+  (
+    "a nested module read through the name its parent exports",
+    binds
+      [("shapes", "Shapes", 1, 0)]
+      """
+import shapes.area
+
+main = Shapes.perimeter 2
+""",
+  ),
+]
+
+test "an import whose qualifier the file does not write gains nothing" = expectEach
+  [
+    (
+      "no qualifier at all",
+      binds [] """
+import map.{singleton, size}
+
+main = size (singleton 1 2)
+""",
+    ),
+    (
+      "another module's qualifier",
+      binds
+        [("set", "Set", 2, 0)]
+        """
+import map.{singleton}
+import set.{member}
+
+main = Set.size Set.empty
+""",
+    ),
+    (
+      "a field access on a lowercase value",
+      binds [] """
+import map.{singleton}
+
+main = map.size
+""",
+    ),
+    (
+      "an attributed import",
+      binds
+        []
+        """
+@deprecated
+import map.{singleton}
+
+main = Map.size (singleton 1 2)
+""",
+    ),
+  ]
+
+test "an `as` import names its own qualifier and derives none" = expectEach [
+  (
+    "the module's name is not bound",
+    binds [("map", "M", 1, 0)] """
+import map as M
+
+main = Map.size M.empty
+""",
+  ),
+  (
+    "a derived alias equal to a written one is not bound twice",
+    binds
+      [("map", "Map", 1, 0)]
+      """
+import map as Map
+import map.{singleton}
+
+main = Map.size (singleton 1 2)
+""",
+  ),
+  (
+    "two imports of one module bind its qualifier once",
+    binds
+      [("map", "Map", 1, 0)]
+      """
+import map.{singleton}
+import map.{size}
+
+main = Map.insert 1 2 (singleton 1 2)
+""",
+  ),
+  (
+    "two modules deriving one qualifier are both bound",
+    binds
+      [("path", "Path", 1, 0), ("support.path", "Path", 2, 0)]
+      """
+import path.{joinPath}
+import support.path.{normalize}
+
+main = Path.joinPath "a" "b"
+""",
+  ),
+]
+
+-- The alias imports an example writing `Map.` and `Set.` needs beside [src].
+needed : String -> Result String (List (String, String, Int, Int))
+needed src = match (
+  parseLocatedResult src,
+  parseLocatedResult "example = Map.size (Set.toList Set.empty)\n",
+)
+  (Ok prog, Ok users) => Ok (aliasesIn (qualifierAliases users prog))
+  _ => Err "the program does not parse"
+
+test "the aliases other declarations need are the ones the program lacks" = expectEach
+  [
+    (
+      "neither qualifier is bound",
+      expectEqual
+        (Ok [("map", "Map", 1, 0), ("set", "Set", 2, 0)])
+        (needed """
+import map.{singleton}
+import set.{member}
+
+main = 1
+"""),
+    ),
+    (
+      "the program writes one itself",
+      expectEqual
+        (Ok [("set", "Set", 3, 0)])
+        (needed
+          """
+import map.{singleton}
+import map as Map
+import set.{member}
+
+main = 1
+"""),
+    ),
+    (
+      "the program imports neither module",
+      expectEqual (Ok []) (needed "import list.{sort}\n\nmain = 1\n"),
+    ),
+  ]
+
+-- The derived qualifiers [src] writes.
+written : String -> Result String (List String)
+written src = match parseLocatedResult src
+  Ok prog => Ok (usedQualifiers prog)
+  Err _ => Err "the program does not parse"
+
+test "the qualifiers a program writes are reported once each" =
+  expectEqual
+    (Ok ["Map", "Set"])
+    (written
+      """
+import map.{singleton}
+import set.{member}
+import list.{sort}
+
+main = Map.size (Map.union (singleton 1 2) Map.empty) + Set.size Set.empty
+""")

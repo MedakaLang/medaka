@@ -1244,6 +1244,52 @@ export import list.{reverse, take}  -- re-export
 main = println (reverse (take 2 [1, 2, 3]))
 ```
 
+### The module qualifier
+
+Every import also binds the module's own name as a **qualifier**: the last segment of
+the module path in CamelCase, each `_`-separated word capitalized (`map` → `Map`,
+`hash_map` → `HashMap`, `crypto.sha256` → `Sha256`, `u32` → `U32`). Whatever names the
+import form brings into scope, everything the module exports can be written through
+the qualifier, in each position a module alias covers (below): a value `Map.size`, a
+type `Map.Map k v`, a constructor `Map.Tip` in an expression or a pattern, an
+interface in an `impl` head or a constraint.
+
+```medaka-project
+-- file: paint_box.mdk
+public export data Paint = Red | Blue
+
+export name p = match p
+  Red => "red"
+  Blue => "blue"
+
+export mix a b = name a ++ "+" ++ name b
+-- file: main.mdk
+import paint_box.{mix}
+
+first : PaintBox.Paint
+first = PaintBox.Red
+
+main = println (mix first PaintBox.Blue ++ " / " ++ PaintBox.name first)
+```
+
+| form | qualifier |
+|---|---|
+| `import m` | `M.`, and nothing else: the bare form binds no unqualified name |
+| `import m.{a, b}` / `import m.*` / `import m.{T(..)}` | `M.`, beside the names the form binds |
+| `import m as A` | `A.` only. `as` names the qualifier, so `M.` is not bound |
+| `import a.b` | the module `a.b` when there is one, bound as `B.`; otherwise the name `b` of the module `a`, with `A.` |
+
+`import a.b` reads a module first. Where a module `a.b` exists and the module `a` also
+exports a name `b`, `import a.b` is the module and `import a.{b}` takes the name.
+
+A qualifier is not a value, a type or a constructor, so it collides with none of them:
+`import map.{Map}` gives the type `Map` and the qualifier `Map.` at once. Two imports
+whose modules derive one qualifier (`path` and `support.path`) share it, as two
+`import … as A` of one alias do: `Path.name` means whichever of the modules exports
+`name`, and is an ambiguous-occurrence error when both do, resolved by giving one of
+them an `as`. The implicit prelude has no qualifier until a file imports it
+(`import core` binds `Core.`).
+
 A module's exports fall into nine namespaces
 (`compiler/frontend/resolve.mdk`'s `ExpNs` block): values, types,
 constructors, type→constructor sets (what `T(..)` expands), field owners,
@@ -1346,8 +1392,8 @@ main = println (EA.emit ++ emitB)
 | `import m.{a as b, c}` | binds `m`'s `a` as `b`, plus `c`. Does **not** bind bare `a`. |
 | `import core as C` / `import core.{a as b}` | the implicit prelude takes both forms like any other module (#95). The bare prelude names stay in scope either way — an explicit `core` import adds spellings, it never replaces them. The alias surface is core's EXPORTS, so a private core helper is not reachable as `C.name`. |
 
-**An alias REPLACES the unqualified import** (like Python's `import x as y`, or
-Haskell's `qualified`). That is what makes a collision resolvable: `import emit_a as A`
+**An alias REPLACES the unqualified import and the module's own qualifier** (like
+Python's `import x as y`, or Haskell's `qualified … as`). That is what makes a collision resolvable: `import emit_a as A`
 and `import emit_b as B` puts both modules' `emit` in scope, as `A.emit` and `B.emit`.
 
 **Interface methods follow the same rule.** `import m as A` binds `m`'s methods as
@@ -1355,7 +1401,7 @@ and `import emit_b as B` puts both modules' `emit` in scope, as `A.emit` and `B.
 (`import m.{method}`) or a wildcard brings it in. `import m.{I}` (an interface name)
 binds no bare method name either. What every import form shares, aliased or not, is
 dispatch: importing a module in any form brings its `impl`s into scope, the same rule that
-makes a bare `import map` (binding no names at all) still change dispatch behavior (see
+makes a bare `import map` (binding only the qualifier `Map.`) still change dispatch behavior (see
 stdlib import forms, above).
 
 **A bare name means one declaration, chosen by scope alone** (SHADOW-SEMANTICS L1-L5).

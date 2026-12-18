@@ -769,6 +769,12 @@ inlang-frontend-decl-heads-test:
 inlang-frontend-desugar-test:
 	./medaka test --engines eval,native compiler/frontend/desugar_test.mdk
 
+## compiler/frontend/import_qualifier_test.mdk is a `*_test.mdk` sibling, outside
+## every entry's import closure ([W-MODULE-BLIND]): it pins which qualifier an
+## import derives and each position a written qualifier is found in.
+inlang-frontend-import-qualifier-test:
+	./medaka test compiler/frontend/import_qualifier_test.mdk
+
 ## compiler/frontend/visibility_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the producer's facets.
 inlang-frontend-visibility-test:

@@ -25,6 +25,7 @@ import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{Decl(..), Expr(..), UsePath(..), preludeAlias}
 import frontend.parser.{parseLocatedResult, parseErrorMessage}
 import frontend.desugar.{desugar, moduleAliases, qualifyAliasRefsWith}
+import frontend.import_qualifier.{qualifierAliases}
 import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
 import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
@@ -444,29 +445,32 @@ export
 buildSynthResults : List Decl ->
   List Example ->
   List (Result String (List Decl))
-buildSynthResults targetDecls examples =
-  buildSynthResultsGo (moduleAliases targetDecls) 0 examples
+buildSynthResults targetDecls examples = go 0 examples
+  where
+    aliases = moduleAliases targetDecls
+    go _ [] = []
+    go i (ex :: rest) = synthOne targetDecls aliases i ex :: go (i + 1) rest
 
-buildSynthResultsGo : List String ->
+-- A qualifier the module's imports derive and only the example writes is bound
+-- by an `import m as Q` carried with the example (`qualifierAliases`); desugar
+-- reads that import as it reads a module's own.
+synthOne : List Decl ->
+  List String ->
   Int ->
-  List Example ->
-  List (Result String (List Decl))
-buildSynthResultsGo _ _ [] = []
-buildSynthResultsGo aliases i (ex :: rest) =
-  synthOne aliases i ex :: buildSynthResultsGo aliases (i + 1) rest
-
-synthOne : List String -> Int -> Example -> Result String (List Decl)
-synthOne aliases i ex =
+  Example ->
+  Result String (List Decl)
+synthOne targetDecls aliases i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
   let wrap = severalLines ex && isSome (exampleExpected ex)
   let src = if wrap then rawSynth (synthName i) ex else synthSrc i ex
   match parseLocatedResult (pad ++ src)
     Ok ds =>
       let shown = if wrap then map (debugOf i) ds else ds
+      let bound = shown ++ qualifierAliases shown targetDecls
       Ok
         (map
           (renameSynthBinder i)
-          (desugar (qualifyAliasRefsWith aliases shown)))
+          (desugar (qualifyAliasRefsWith aliases bound)))
     Err e => Err ("parse error: " ++ parseErrorMessage e)
 
 -- The binding of an example of several lines is parsed from the example alone
