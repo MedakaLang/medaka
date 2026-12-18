@@ -67,7 +67,9 @@ source_closure_ok() {
   # field.mdk gained one `@noinline` line above each helper the linked-symbol
   # and disassembly checks below read, so LLVM keeps those helpers as symbols.
   # No definition changed.
-  [ "$(cksum "$tree/pds/lib/secp256k1.mdk" | awk '{print $1 " " $2}')" = '2286411630 24231' ] || return 1
+  # Re-pinned 2026-12-18 for a name only: the one `MB.fill` call is
+  # `MB.fillInPlace`.
+  [ "$(cksum "$tree/pds/lib/secp256k1.mdk" | awk '{print $1 " " $2}')" = '756474091 24238' ] || return 1
   # Re-audited when both modules' limb arithmetic moved to U64 expressions
   # over Int storage (#3427): every limb step widens through U64.truncate and
   # narrows through U64.toIntTruncating, the secret byte scan's validity and

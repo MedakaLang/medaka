@@ -19,7 +19,7 @@
    to `sha256`'s result on the same key and message (S-hmac-
    midstate, #3371 Part B). -}
 
-import crypto.hmac.{ctEq, sha256, sha256Key, sha256WithKey}
+import crypto.hmac.{ctEq}
 import bytes as B
 import bytes.{Bytes}
 import hex.{decode}
@@ -69,8 +69,8 @@ parseRows lns = filterMap parseLine lns
 -- untruncated tag.
 rowHolds : Row -> Bool
 rowHolds r =
-  let full = sha256 r.key r.msg
-  let keyed = sha256WithKey (sha256Key r.key) r.msg
+  let full = Hmac.sha256 r.key r.msg
+  let keyed = Hmac.sha256WithKey (Hmac.sha256Key r.key) r.msg
   let truncated = B.take (r.tagBits / 8) full
   ctEq truncated r.tag == r.expectedValid && keyed == full
 

@@ -64,7 +64,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import crypto.hmac.{ctEq}
 import json.{Json, Json(..), asInt, asString, get, jObject, render}
-import crypto.sha256.{digest}
+import crypto.sha256
 import lib.atsyntax.{stripDidFragment}
 import lib.hmac_sha256.{hmacSha256FixedKey}
 import lib.jws.{b64uEncode, compactSegments, decodeSegmentJson}
@@ -395,7 +395,7 @@ es256kSignature : SecretKey ->
 es256kSignature key signingInput =
   map
     (signature => b64uEncode (signatureCompact signature))
-    (signServiceAuthDigest key (digest (encodeUtf8 signingInput)))
+    (signServiceAuthDigest key (Sha256.digest (encodeUtf8 signingInput)))
 
 {- | A service-auth token for `request`, signed with the issuing account's own
      repo key.

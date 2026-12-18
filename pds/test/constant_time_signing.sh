@@ -120,16 +120,23 @@ write_source_manifest() {
 # keeps those helpers as symbols however it inlines. No definition changed.
 # stdlib/crypto/sha256.mdk likewise gained one `@noinline`, above
 # sha256ResumeFrom, which both linked-closure lists below require.
+# Re-pinned 2026-12-18 for names only: `crypto.sha256` exports `digest`,
+# `resumeFrom` and `foldKeyBlock`, `crypto.hmac` exports `sha256`, `sha256Key`
+# and `sha256WithKey`, and `mut_bytes.fill` is `fillInPlace`. sha256.mdk,
+# hmac.mdk, hmac_sha256.mdk and secp256k1.mdk moved by those names and by the
+# `Sha256.` and `Hmac.` qualifiers their call sites now write. No definition
+# changed: the closure and control manifests below hold the same rows under
+# the new symbol names.
 expected_internal_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-3591666895 11732  stdlib/crypto/sha256.mdk
-1600059297 7332  stdlib/crypto/hmac.mdk
+4080063227 11684  stdlib/crypto/sha256.mdk
+510681749 7219  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
-2849009910 1365  pds/lib/hmac_sha256.mdk
-2286411630 24231  pds/lib/secp256k1.mdk
+264066013 1349  pds/lib/hmac_sha256.mdk
+756474091 24238  pds/lib/secp256k1.mdk
 3551598025 4736  pds/test/constant_time_signing_main.mdk
 EOF
 }
@@ -150,12 +157,12 @@ expected_public_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-3591666895 11732  stdlib/crypto/sha256.mdk
-1600059297 7332  stdlib/crypto/hmac.mdk
+4080063227 11684  stdlib/crypto/sha256.mdk
+510681749 7219  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
-2849009910 1365  pds/lib/hmac_sha256.mdk
-2286411630 24231  pds/lib/secp256k1.mdk
+264066013 1349  pds/lib/hmac_sha256.mdk
+756474091 24238  pds/lib/secp256k1.mdk
 2451873097 6303  pds/lib/sign.mdk
 1008417625 3197  pds/test/constant_time_signing_public_main.mdk
 EOF
@@ -173,7 +180,7 @@ EOF
 # and every transitive leaf. The byte modules `bytes`, `mut_bytes` and `u8` are
 # not in the list, yet their symbols reach the emitted closure:
 # `mdk_bytes__` byteAt, concat, concatFill, concatLength, lendByteBlockUnsafe
-# and length; `mdk_mut_bytes__` fill, fillFrom, freeze and setInPlace;
+# and length; `mdk_mut_bytes__` fillInPlace, fillFrom, freeze and setInPlace;
 # `mdk_u8__truncateU64__rw` and `mdk_u64__fromU8__rw` (the per-symbol notes
 # further down this file list them). The manifest is a hand-maintained claim
 # about the SIGNING source, not about the stdlib; widening it is open in #3504.
@@ -247,16 +254,16 @@ internal_source_routes_ok() {
   grep -F -q 'let signed1 = signCandidate secret digest (injectedCandidate bytes1 valid1)' "$secp" || return 1
   grep -F -q 'let r = scFromFixedBytesReduce (feToBytes x)' "$secp" || return 1
   grep -F -q 'scFromFixedBytesReduce bs = reduce256 (limbsOfBytes bs)' "$scalar" || return 1
-  # The HMAC schedule hashes through `sha256` at every step: normalization,
-  # inner hash and outer hash. `sha256` takes `Bytes`, whose type carries the
+  # The HMAC schedule hashes through `Sha256.digest` at every step: normalization,
+  # inner hash and outer hash. `digest` takes `Bytes`, whose type carries the
   # byte domain, so it scans nothing; the one scan that could put a
   # secret-derived early exit in the signing closure is a checked `fromArray`
   # door, which the guard below is pinned never to use. The normalization line
-  # is shared by `hmacSha256` and `hmacSha256Key`, hence two; the inner and
-  # outer hash are `hmacSha256`'s alone.
-  [ "$(grep -F -c 'let normalized = if B.length key > blockBytes then sha256 key else key' "$hmac" || true)" -eq 2 ] || return 1
-  [ "$(grep -F -c 'let inner = sha256 (concat [keyPad normalized 0x36, message])' "$hmac" || true)" -eq 1 ] || return 1
-  [ "$(grep -F -c 'sha256 (concat [keyPad normalized 0x5c, inner])' "$hmac" || true)" -eq 1 ] || return 1
+  # is shared by `Hmac.sha256` and `Hmac.sha256Key`, hence two; the inner and
+  # outer hash are `Hmac.sha256`'s alone.
+  [ "$(grep -F -c 'let normalized = if B.length key > blockBytes then Sha256.digest key else key' "$hmac" || true)" -eq 2 ] || return 1
+  [ "$(grep -F -c 'let inner = Sha256.digest (concat [keyPad normalized 0x36, message])' "$hmac" || true)" -eq 1 ] || return 1
+  [ "$(grep -F -c '  Sha256.digest (concat [keyPad normalized 0x5c, inner])' "$hmac" || true)" -eq 1 ] || return 1
   # The 32-byte guard is the whole of pds/lib/hmac_sha256.mdk: it must still
   # reject every other length, and it hands key and message to the schedule
   # unchanged. Re-pinned 2026-09-27: the guard takes `Bytes`, whose type is
@@ -265,10 +272,10 @@ internal_source_routes_ok() {
   # path from `Array Int`, and the scanning `fromArray` would branch on each
   # secret byte. Its one test is on the public length.
   grep -F -q 'if B.length key /= keyBytes then' "$guard" || return 1
-  [ "$(grep -F -c 'hmacSha256 key message' "$guard" || true)" -eq 1 ] || return 1
+  [ "$(grep -F -c '    Hmac.sha256 key message' "$guard" || true)" -eq 1 ] || return 1
   if grep -F -q 'fromArrayAssumeByteDomain' "$guard"; then return 1; fi
   if grep -E -q '(^|[^A-Za-z])fromArray([^A-Za-z]|$)' "$guard"; then return 1; fi
-  grep -F -q 'sha256 msg = sha256ResumeFrom h0Init 0 msg' "$sha" || return 1
+  grep -F -q 'digest msg = resumeFrom h0Init 0 msg' "$sha" || return 1
   return 0
 }
 
@@ -802,7 +809,14 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # `u64BitXor x 0xFFFFFFFFFFFFFFFF`, a wrapper that forwards its parameter and
 # one literal, so each caller now does the xor itself against the same static
 # U64 constant the worker read. 100 definitions.
-[ "$closure_grade" = '1211929026 2929' ] || fail "emitted transitive closure drifted ($closure_grade)"
+# Re-derived 2026-12-18 for the stdlib renames, symbol by symbol against the
+# 100 above: `mdk_crypto_hmac__hmacSha256` is `mdk_crypto_hmac__sha256`,
+# `mdk_crypto_sha256__sha256` is `mdk_crypto_sha256__digest`,
+# `mdk_crypto_sha256__sha256ResumeFrom` is `mdk_crypto_sha256__resumeFrom` and
+# `mdk_mut_bytes__fill` is `mdk_mut_bytes__fillInPlace`. The earlier list with
+# those four names rewritten, sorted, is this list byte for byte. Nothing
+# entered or left. 100 definitions.
+[ "$closure_grade" = '2697037667 2926' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -986,7 +1000,10 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # the rows above. `mdk_mut_bytes__fillFrom` lost one branch (2 -> 1): its
 # second guard is `| otherwise`, which loaded core's `otherwise` and branched
 # on it. The branch tested a constant; no column grew and no other row moved.
-[ "$control_grade" = '2427555499 4557' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+# Re-derived 2026-12-18 for the stdlib renames: the four rows named at the
+# closure grade above carry their new symbol names and the same eight counts,
+# and no other row moved.
+[ "$control_grade" = '695927489 4554' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -996,8 +1013,8 @@ for symbol in \
   mdk_lib_secp256k1__selectSigningCandidates \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_hmac__hmacSha256 \
-  mdk_crypto_sha256__sha256ResumeFrom \
+  mdk_crypto_hmac__sha256 \
+  mdk_crypto_sha256__resumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_scalar__scInverse \
@@ -1011,11 +1028,11 @@ pass 'emitted closure contains RFC/HMAC/SHA, both complete point paths, inverse,
 
 # Clang may inline wrappers, so require the audited non-inlined leaves rather
 # than pretending every emitted definition survives as a symbol.
-# The HMAC schedule, `hmacSha256`, is inlined into its only caller here, the
+# The HMAC schedule, `Hmac.sha256`, is inlined into its only caller here, the
 # 32-byte guard, so the leaf pinned for it is the guard,
 # mdk_lib_hmac_sha256__hmacSha256FixedKey, which carries the inlined schedule,
 # and beside it the SHA-256 body that schedule calls,
-# mdk_crypto_sha256__sha256ResumeFrom. The schedule is still pinned by
+# mdk_crypto_sha256__resumeFrom. The schedule is still pinned by
 # source text above and by the IR closure manifests, which read definitions
 # rather than surviving link-time symbols.
 #
@@ -1034,7 +1051,7 @@ for symbol in \
   mdk_lib_secp256k1__signCandidate \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_sha256__sha256ResumeFrom \
+  mdk_crypto_sha256__resumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \
@@ -1217,8 +1234,8 @@ for symbol in \
   mdk_lib_secp256k1__selectSigningCandidates \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_hmac__hmacSha256 \
-  mdk_crypto_sha256__sha256ResumeFrom \
+  mdk_crypto_hmac__sha256 \
+  mdk_crypto_sha256__resumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \
@@ -1317,7 +1334,10 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # closure is unchanged and no public-only row moved.
 # The public union is the internal grade's closure and control rows under the
 # same unfolding rule, with no row beyond the public-only rows above.
-if [ "$public_closure_grade" != '3620102296 3284' ] || [ "$public_control_grade" != '3047703808 5109' ]; then
+# Re-derived 2026-12-18 for the stdlib renames: the same four symbols renamed
+# as in the internal grade above, in the closure and in the control rows. The
+# counts are unchanged and no public-only row moved.
+if [ "$public_closure_grade" != '4144664725 3281' ] || [ "$public_control_grade" != '2393389014 5106' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
@@ -1334,7 +1354,7 @@ for symbol in \
   mdk_lib_secp256k1__signCandidate \
   mdk_lib_secp256k1__rfc6979NonceSchedule \
   mdk_lib_hmac_sha256__hmacSha256FixedKey \
-  mdk_crypto_sha256__sha256ResumeFrom \
+  mdk_crypto_sha256__resumeFrom \
   mdk_lib_secp256k1__scalarLadder \
   mdk_lib_secp256k1__pointAddComplete \
   mdk_lib_secp256k1__pointDoubleComplete \

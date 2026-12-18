@@ -35,7 +35,7 @@
 
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
-import crypto.sha256.{digest}
+import crypto.sha256
 import json.{Json(..), get, parse, render}
 import hex.{decode, encode}
 import io.{readLines}
@@ -445,7 +445,7 @@ unrepresentableStore did secretHex =
   let signature =
     resultOrPanic
       "read_handlers: signing failed"
-      (signCommitDigest secret (digest unsigned))
+      (signCommitDigest secret (Sha256.digest unsigned))
   let signed =
     resultOrPanic
       "read_handlers: commit encoding failed"

@@ -15,7 +15,7 @@
 -- lint-disable-file rule-stdlib-reimpl
 
 import bytes as B
-import crypto.hmac.{sha256}
+import crypto.hmac
 
 keyBytes : Int
 keyBytes = 32
@@ -31,4 +31,4 @@ hmacSha256FixedKey key message =
   if B.length key /= keyBytes then
     panic "hmac_sha256: expected a 32-byte key"
   else
-    sha256 key message
+    Hmac.sha256 key message

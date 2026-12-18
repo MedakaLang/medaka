@@ -35,7 +35,7 @@ import test.{
   pass,
 }
 import u8 as U8
-import crypto.sha1.{digest}
+import crypto.sha1
 import lib.websocket.{
   AssembleEvent(..),
   DecodeResult(..),
@@ -121,7 +121,7 @@ test "RFC 3174 §7.3 TEST1: \"abc\"" =
       0xd8,
       0x9d,
     |])
-    (digest (encodeUtf8 "abc"))
+    (Sha1.digest (encodeUtf8 "abc"))
 
 test "RFC 3174 §7.3 TEST2: the 56-byte alphabet string" =
   expectEqual
@@ -147,7 +147,7 @@ test "RFC 3174 §7.3 TEST2: the 56-byte alphabet string" =
       0x70,
       0xf1,
     |])
-    (digest
+    (Sha1.digest
       (encodeUtf8 "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
 
 -- RFC 3174 TEST3's message: the one byte of "a", a million times. Built by
@@ -183,7 +183,7 @@ test "RFC 3174 §7.3 TEST3: one million 'a'" =
       0x01,
       0x6f,
     |])
-    (digest millionA)
+    (Sha1.digest millionA)
 
 test "RFC 3174 §7.3 TEST4: a 64-byte pattern ten times (exact block multiple)" =
   expectEqual
@@ -209,14 +209,14 @@ test "RFC 3174 §7.3 TEST4: a 64-byte pattern ten times (exact block multiple)" 
       0x04,
       0x52,
     |])
-    (digest
+    (Sha1.digest
       (repeatedBytes
         (encodeUtf8
           "0123456701234567012345670123456701234567012345670123456701234567")
         10))
 
 test "the digest is 20 bytes" =
-  expectEqual 20 (B.length (digest (encodeUtf8 "")))
+  expectEqual 20 (B.length (Sha1.digest (encodeUtf8 "")))
 
 -- # The opening handshake — RFC 6455 §1.3
 

@@ -6,12 +6,12 @@
 -- implementation.
 
 import bytes.{encodeUtf8}
-import crypto.sha1.{digest}
+import crypto.sha1 as Sha1
 import hex as Hex
 import test.{expectEqual}
 
 digestHex : String -> String
-digestHex s = Hex.encode (digest (encodeUtf8 s))
+digestHex s = Hex.encode (Sha1.digest (encodeUtf8 s))
 
 test "sha1 of the empty message" =
   expectEqual "da39a3ee5e6b4b0d3255bfef95601890afd80709" (digestHex "")

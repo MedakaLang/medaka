@@ -49,7 +49,7 @@ import lib.resource_limits.{
   maxCarBytes,
   maxMstBlocks,
 }
-import crypto.sha256.{digest}
+import crypto.sha256
 import lib.sign.{
   PublicKey,
   SecretKey,
@@ -279,7 +279,7 @@ buildCommit did secret rev tree store = do
   unsigned <- encodeCommit "unsigned" (unsignedValue did (mstRootCid tree) rev)
   signature <- mapErr
     (message => "repo: signing failed: \{message}")
-    (signCommitDigest secret (digest unsigned))
+    (signCommitDigest secret (Sha256.digest unsigned))
   signed <- encodeCommit
     "signed"
     (signedValue did (mstRootCid tree) rev signature)
@@ -1083,4 +1083,4 @@ repoVerifyCommit did publicKey (RepoCommit rev dataCid _ unsigned signed signatu
     Err _ => False
     Ok parsed =>
       signatureCompact parsed == signatureCompact signature
-        && verifyDigest publicKey (digest unsigned) signature
+        && verifyDigest publicKey (Sha256.digest unsigned) signature

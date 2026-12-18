@@ -248,10 +248,7 @@ processTail tail st =
 -- message.
 @noinline
 export
-resumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) ->
-  Int ->
-  Bytes ->
-  Bytes
+resumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes
 resumeFrom priorState priorBytes msg =
   let block = lendByteBlockUnsafe msg
   let len = byteBlockLength block

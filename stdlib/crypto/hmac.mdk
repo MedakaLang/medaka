@@ -16,7 +16,7 @@ import bytes.{
   fromU8Array,
   lendByteBlockUnsafe,
 }
-import crypto.sha256.{digest, resumeFrom, foldKeyBlock}
+import crypto.sha256 as Sha256
 import bytes as B
 import u8 as U8
 
@@ -91,9 +91,9 @@ keyPad key pad =
 export
 sha256 : Bytes -> Bytes -> Bytes
 sha256 key message =
-  let normalized = if B.length key > blockBytes then digest key else key
-  let inner = digest (concat [keyPad normalized 0x36, message])
-  digest (concat [keyPad normalized 0x5c, inner])
+  let normalized = if B.length key > blockBytes then Sha256.digest key else key
+  let inner = Sha256.digest (concat [keyPad normalized 0x36, message])
+  Sha256.digest (concat [keyPad normalized 0x5c, inner])
 
 -- RFC 4231 test case 1, and the same message under the key lengths that
 -- bracket the schedule's two branches: empty, just under and just over the
@@ -128,10 +128,10 @@ export data HmacSha256Key =
 export
 sha256Key : Bytes -> HmacSha256Key
 sha256Key key =
-  let normalized = if B.length key > blockBytes then digest key else key
+  let normalized = if B.length key > blockBytes then Sha256.digest key else key
   HmacSha256Key
-    (foldKeyBlock (keyPad normalized 0x36))
-    (foldKeyBlock (keyPad normalized 0x5c))
+    (Sha256.foldKeyBlock (keyPad normalized 0x36))
+    (Sha256.foldKeyBlock (keyPad normalized 0x5c))
 
 {- | The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
@@ -140,8 +140,8 @@ sha256Key key =
 export
 sha256WithKey : HmacSha256Key -> Bytes -> Bytes
 sha256WithKey (HmacSha256Key innerStart outerStart) message =
-  let inner = resumeFrom innerStart blockBytes message
-  resumeFrom outerStart blockBytes inner
+  let inner = Sha256.resumeFrom innerStart blockBytes message
+  Sha256.resumeFrom outerStart blockBytes inner
 
 -- > let key = sha256Key (fromU8Array (arrayMake 20 0x0b)) in sha256WithKey key (encodeUtf8 "Hi There") == sha256 (fromU8Array (arrayMake 20 0x0b)) (encodeUtf8 "Hi There")
 -- True
