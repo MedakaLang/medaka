@@ -56,7 +56,7 @@ validateHandleLabel bytes start end isFinal =
     Err "handle: label length must be 1..63 characters"
   else if byteAt bytes start == 45 || byteAt bytes (end - 1) == 45 then
     Err "handle: label must not start or end with a hyphen"
-  else if not (isFullMatchBytes handleLabelRe bytes start end) then
+  else if not (isFullMatchBytes start end handleLabelRe bytes) then
     Err "handle: label contains invalid characters"
   else if isFinal && not (alphaByte (byteAt bytes start)) then
     Err "handle: final label must start with an ASCII letter"
@@ -137,7 +137,7 @@ validateDid did =
         if idStart >= len then
           Err "did: identifier must be non-empty"
         else if not
-          (isFullMatchBytes didIdentifierRe bytes idStart (len - 1)) then
+          (isFullMatchBytes idStart (len - 1) didIdentifierRe bytes) then
           Err "did: identifier contains invalid characters"
         else if not (didLastByte (byteAt bytes (len - 1))) then
           Err "did: identifier must not end with \":\" or \"%\""
@@ -170,7 +170,7 @@ validateRecordKey key =
     Err "record key: must not be \".\" or \"..\""
   else if len == 2 && byteAt bytes 0 == 46 && byteAt bytes 1 == 46 then
     Err "record key: must not be \".\" or \"..\""
-  else if not (isFullMatchBytes recordKeyRe bytes 0 len) then
+  else if not (isFullMatchBytes 0 len recordKeyRe bytes) then
     Err "record key: invalid characters"
   else
     Ok ()

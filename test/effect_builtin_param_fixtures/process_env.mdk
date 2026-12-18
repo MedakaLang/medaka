@@ -3,9 +3,9 @@ launch : Unit -> <Exec "/bin/sh"> Unit
 launch _ =
   let path = getEnv "PATH"
   let _ = start "/bin/sh" SpawnOptions {
-    argv = [],
-    cwd = "/tmp",
-    env = [("PATH", optionOr "" path)],
+    arguments = [],
+    workDir = "/tmp",
+    environment = [("PATH", optionOr "" path)],
     stdin = Null,
     stdout = Null,
     stderr = Null, group = SameGroup,

@@ -13,7 +13,7 @@
 
    The child inherits nothing. The program is an absolute path, run directly
    with no shell and no search of `PATH`. Its environment is exactly the
-   `env` list, and each of its standard streams is either a pipe to this
+   `environment` list, and each of its standard streams is either a pipe to this
    program or the null device.
 
    To run a command and collect its output in one call, `runCommand` and
@@ -56,20 +56,20 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
 
 {- | How to start a child.
 
-   `argv` holds the arguments after the program name. `cwd` is the child's
-   working directory, an absolute path. `env` is its whole environment, so
-   an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
+   `arguments` holds the arguments after the program name. `workDir` is the
+   child's working directory, an absolute path. `environment` is its whole
+   environment, so an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
    choose each stream's connection, and `group` its process group.
 
-   The options are refused with `InvalidSpawn` when the program or `cwd` is
+   The options are refused with `InvalidSpawn` when the program or `workDir` is
    not an absolute path, when any string holds a NUL character, or when the
    strings together pass the system's limit on a program's arguments and
    environment (`ARG_MAX`, commonly 2 MiB). Every way of starting a child
    applies the same rules. -}
 public export data SpawnOptions = SpawnOptions {
-  argv : List String,
-  cwd : String,
-  env : List (String, String),
+  arguments : List String,
+  workDir : String,
+  environment : List (String, String),
   stdin : PipeChoice,
   stdout : PipeChoice,
   stderr : PipeChoice,
@@ -81,18 +81,18 @@ public export data SpawnOptions = SpawnOptions {
    program's process group.
 
    Update the fields a launch needs:
-   `{ spawnOptions | argv = ["-l"], stdout = Piped }`.
+   `{ spawnOptions | arguments = ["-l"], stdout = Piped }`.
 
-   > spawnOptions.cwd
+   > spawnOptions.workDir
    "/"
-   > spawnOptions.argv
+   > spawnOptions.arguments
    [] -}
 export
 spawnOptions : SpawnOptions
 spawnOptions = SpawnOptions {
-  argv = [],
-  cwd = "/",
-  env = [],
+  arguments = [],
+  workDir = "/",
+  environment = [],
   stdin = Inherit,
   stdout = Inherit,
   stderr = Inherit,
@@ -334,12 +334,12 @@ startResult named (Err (op, err, msg, Some ticket)) =
    `start` and `run` already name them; this is for a launch whose outcome
    came from `checkStart`, which does not hold the options.
 
-   > display (launchPaths "/bin/true" { spawnOptions | cwd = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
+   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
    "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
 export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
 launchPaths _ opts (SpawnFailed Chdir number _) =
-  SpawnFailed Chdir number "chdir \{opts.cwd}"
+  SpawnFailed Chdir number "chdir \{opts.workDir}"
 launchPaths program _ (SpawnFailed ExecImage number "interpreter missing") =
   SpawnFailed
     ExecImage
@@ -377,9 +377,9 @@ submit program opts =
     rawError
     (processSubmitRaw
       program
-      opts.argv
-      opts.cwd
-      opts.env
+      opts.arguments
+      opts.workDir
+      opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
       (choice opts.stderr)
@@ -401,9 +401,9 @@ start program opts =
     (launchPaths program opts)
     (processStartRaw
       program
-      opts.argv
-      opts.cwd
-      opts.env
+      opts.arguments
+      opts.workDir
+      opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
       (choice opts.stderr)
@@ -562,8 +562,8 @@ pid p = mapErr rawError (processPidRaw p)
 {- | What `run` is asked to do, read from `runOptions` and changed field by
    field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 
-   `arguments`, `workDir` and `environment` mean what `argv`, `cwd` and `env`
-   mean in `SpawnOptions`: the arguments after the program name, the child's
+   `arguments`, `workDir` and `environment` are the fields of the same names
+   in `SpawnOptions`: the arguments after the program name, the child's
    working directory as an absolute path, and its whole environment, so an
    empty list starts it with no variables. `input` is the bytes written to
    the child's standard input, after which the input is closed, so text is
@@ -687,9 +687,9 @@ readRounds = 16
 
 pipedOptions : RunOptions -> SpawnOptions
 pipedOptions opts = SpawnOptions {
-  argv = opts.arguments,
-  cwd = opts.workDir,
-  env = opts.environment,
+  arguments = opts.arguments,
+  workDir = opts.workDir,
+  environment = opts.environment,
   stdin = if isSome opts.input then Piped else Null,
   stdout = Piped,
   stderr = Piped,
@@ -700,9 +700,9 @@ pipedOptions opts = SpawnOptions {
 -- program's own, and the child stays in this program's group.
 attachedOptions : RunOptions -> SpawnOptions
 attachedOptions opts = SpawnOptions {
-  argv = opts.arguments,
-  cwd = opts.workDir,
-  env = opts.environment,
+  arguments = opts.arguments,
+  workDir = opts.workDir,
+  environment = opts.environment,
   stdin = if isSome opts.input then Piped else Inherit,
   stdout = Inherit,
   stderr = Inherit,

@@ -557,12 +557,12 @@ savedSyntax : (String -> <IO> Unit) ->
   String ->
   <IO> Option (List Decl)
 savedSyntax notice root compiler path src = do
-  file <- fromResult (canonicalizePath path)
+  file <- toOption (canonicalizePath path)
   mid <- moduleIdUnder root file
   if mid == "core" then
     None
   else do
-    text <- fromResult (readFile (file ++ "d"))
+    text <- toOption (readFile (file ++ "d"))
     match (readModuleDecls
       (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
       text)

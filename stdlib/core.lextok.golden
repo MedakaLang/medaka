@@ -9757,7 +9757,7 @@ IDENT "dflt"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 COLON
 IDENT "e"
 ARROW
@@ -9768,7 +9768,7 @@ UPPER "Result"
 IDENT "e"
 IDENT "a"
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 UNDERSCORE
 LPAREN
 UPPER "Some"
@@ -9778,7 +9778,7 @@ EQUAL
 UPPER "Ok"
 IDENT "a"
 NEWLINE
-IDENT "toResult"
+IDENT "okOr"
 IDENT "e"
 UPPER "None"
 EQUAL
@@ -9787,7 +9787,7 @@ IDENT "e"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 COLON
 UPPER "Result"
 IDENT "e"
@@ -9796,7 +9796,7 @@ ARROW
 UPPER "Option"
 IDENT "a"
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
 UPPER "Ok"
 IDENT "a"
@@ -9805,7 +9805,7 @@ EQUAL
 UPPER "Some"
 IDENT "a"
 NEWLINE
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
 UPPER "Err"
 UNDERSCORE
@@ -11869,7 +11869,7 @@ EQ_EQ
 IDENT "x"
 NEWLINE
 PROP
-STRING "toResult/fromResult round-trip on Some"
+STRING "okOr/toOption round-trip on Some"
 LPAREN
 IDENT "x"
 COLON
@@ -11879,9 +11879,9 @@ EQUAL
 INDENT
 IDENT "eq"
 LPAREN
-IDENT "fromResult"
+IDENT "toOption"
 LPAREN
-IDENT "toResult"
+IDENT "okOr"
 STRING "missing"
 LPAREN
 UPPER "Some"

@@ -11,9 +11,9 @@ import time.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {
-  argv = [],
-  cwd = "/tmp",
-  env = [],
+  arguments = [],
+  workDir = "/tmp",
+  environment = [],
   stdin = Piped,
   stdout = Piped,
   stderr = Null,

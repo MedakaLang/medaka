@@ -456,7 +456,7 @@ spawnPhase : List (Result String ((String, String), Agreement)) ->
   (Agreement -> (Int, String, String) -> Agreement) ->
   <Exec, IO> List (Result String ((String, String), Agreement))
 spawnPhase states spawnOf what fill =
-  let wanted = somes (map (st => flatMap spawnOf (fromResult st)) states)
+  let wanted = somes (map (st => flatMap spawnOf (toOption st)) states)
   settle
     spawnOf
     what
@@ -541,7 +541,7 @@ sweepAgreements : List unit ->
 sweepAgreements units plan grade rowFailure summarize = inFreshScratch
   (scratch =>
     let plans = map (u => (u, plan scratch u)) units
-    match sharedPaths (map snd (somes (map (p => fromResult (snd p)) plans)))
+    match sharedPaths (map snd (somes (map (p => toOption (snd p)) plans)))
       [] =>
         let graded = flatMap (gradePlanned grade) (chunks (testJobs ()) plans)
         summarize (length graded) (somes (map rowFailure graded))
@@ -552,7 +552,7 @@ gradePlanned : (unit -> (String, String) -> Result String Agreement -> <Exec, Fi
   List (unit, Result row (String, String)) ->
   <Exec, FileRead, IO> List row
 gradePlanned grade batch =
-  let spawned = checkRunBuildAll (somes (map (p => fromResult (snd p)) batch))
+  let spawned = checkRunBuildAll (somes (map (p => toOption (snd p)) batch))
   gradeEach grade batch spawned
 
 gradeEach : (unit -> (String, String) -> Result String Agreement -> <Exec, FileRead, IO> row) ->

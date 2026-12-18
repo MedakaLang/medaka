@@ -478,7 +478,7 @@ elapsedMs dir cmd = do
       "-c",
       "s=$(date +%s%N); \{cmd}; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))",
     ])
-  toResult "no elapsed time in \{out}" (toInt (trim out))
+  okOr "no elapsed time in \{out}" (toInt (trim out))
 
 -- One bulk run: the directory it runs in, the words that launch the probe
 -- (none for a native run, the valgrind command line for memcheck), the probe's

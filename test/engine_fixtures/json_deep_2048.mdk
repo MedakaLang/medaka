@@ -50,7 +50,7 @@ digest label steps text = match (parse text, parse text)
     " get=",
     debug (map (_ => ()) (get "a" j)),
     " atPath=",
-    debug (map (_ => ()) (fromResult (atPath steps j))),
+    debug (map (_ => ()) (toOption (atPath steps j))),
     " lines=",
     intToString (length (parseLines (stringConcat [text, "\n", text]))),
     " out=",

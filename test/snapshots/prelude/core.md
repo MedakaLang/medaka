@@ -2099,25 +2099,25 @@ option dflt _ None = dflt
 
 {- | The option as a result, with `e` as the error for `None`.
 
-   > toResult "missing" (Some 1)
+   > okOr "missing" (Some 1)
    Ok 1
-   > toResult "missing" (None : Option Int)
+   > okOr "missing" (None : Option Int)
    Err "missing" -}
 export
-toResult : e -> Option a -> Result e a
-toResult _ (Some a) = Ok a
-toResult e None = Err e
+okOr : e -> Option a -> Result e a
+okOr _ (Some a) = Ok a
+okOr e None = Err e
 
 {- | The result as an option, discarding the error.
 
-   > fromResult (Ok 1)
+   > toOption (Ok 1)
    Some 1
-   > fromResult (Err "boom" : Result String Int)
+   > toOption (Err "boom" : Result String Int)
    None -}
 export
-fromResult : Result e a -> Option a
-fromResult (Ok a) = Some a
-fromResult (Err _) = None
+toOption : Result e a -> Option a
+toOption (Ok a) = Some a
+toOption (Err _) = None
 
 -- # Results
 
@@ -2513,8 +2513,8 @@ prop "any/all duality" (xs : List Int) = any (> 0) xs == not (all (<= 0) xs)
 
 prop "optionOr d (Some x) == x" (x : Int) (d : Int) = optionOr d (Some x) == x
 
-prop "toResult/fromResult round-trip on Some" (x : Int) =
-  eq (fromResult (toResult "missing" (Some x))) (Some x)
+prop "okOr/toOption round-trip on Some" (x : Int) =
+  eq (toOption (okOr "missing" (Some x))) (Some x)
 
 prop "option dflt f (Some x) == f x" (x : Int) (d : Int) =
   option d (* 2) (Some x) == x * 2
@@ -2879,8 +2879,8 @@ optionOr : a -> Option a -> a
 optionOrElse : (Unit -> <a> b) -> Option b -> <a> b
 optionOrPanic : String -> Option a -> a
 option : a -> (b -> <c> a) -> Option b -> <c> a
-toResult : a -> Option b -> Result a b
-fromResult : Result a b -> Option b
+okOr : a -> Option b -> Result a b
+toOption : Result a b -> Option b
 isOk : Result a b -> Bool
 isErr : Result a b -> Bool
 resultOr : a -> Result b a -> a

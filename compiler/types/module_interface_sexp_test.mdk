@@ -783,7 +783,7 @@ test "a high-water the digest does not cover is refused before any section is de
         ),
         (
           "the file as written reads its high-water",
-          expectEqual (Some writerHigh) (map fst (fromResult (readFor mi good))),
+          expectEqual (Some writerHigh) (map fst (toOption (readFor mi good))),
         ),
       ]
 
@@ -932,7 +932,7 @@ test "a stale key is named before the digest and the body are read" =
           "the header-only reader names the key and reads no body",
           expectEqual
             (Some (fileKeyText (fileKeyOf "mf_mid")))
-            (map fileKeyText (fromResult (readModuleFileKey garbage))),
+            (map fileKeyText (toOption (readModuleFileKey garbage))),
         ),
       ]
 
@@ -1325,10 +1325,10 @@ test "a carried block is read back as written, with the section it is stored bes
       expectAll [
         expectEqual
           (Some (rowTexts carriedRows))
-          (map rowTexts (fromResult (carriedOfFile mi text))),
+          (map rowTexts (toOption (carriedOfFile mi text))),
         expectEqual
           (Some [])
-          (map rowTexts (fromResult (carriedOfFile mi plain))),
+          (map rowTexts (toOption (carriedOfFile mi plain))),
         expectEqual plain (carryingFile mi []),
         expectEqual "ok" (fullVerdict mi text),
       ]

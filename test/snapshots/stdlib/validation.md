@@ -1,5 +1,5 @@
 # META
-source_lines=176
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 {- | A result type that collects every error instead of stopping at the
@@ -15,9 +15,8 @@ stages=DESUGAR,MARK
    at the first failure, which is the opposite of accumulating. To
    sequence, convert to a `Result` first.
 
-   `toResult` and `fromResult` share their names with prelude functions on
-   `Option`. Import this module qualified, `import validation as V`, and
-   write `V.toResult`. -}
+   Import this module qualified, `import validation as V`, and write
+   `V.toResult`. -}
 
 import core.{
   Result(..),

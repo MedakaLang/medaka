@@ -293,8 +293,8 @@ empty match at the end.
 ### `isFullMatchBytes`
 
 ```
-isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
-isFullMatchBytes re bytes start end
+isFullMatchBytes : Int -> Int -> Regex -> Bytes -> Bool
+isFullMatchBytes start end re bytes
 ```
 
 Whether the pattern matches the whole of `bytes[start..end)`, read as
@@ -307,19 +307,19 @@ and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
 ends of the window.
 
 ```medaka
-> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc") 0 3
+> isFullMatchBytes 0 3 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc")
 True
-> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 3
+> isFullMatchBytes 0 3 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.")
 True
-> isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 4
+> isFullMatchBytes 0 4 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.")
 False
 ```
 
 ### `findBytes`
 
 ```
-findBytes : Regex -> Bytes -> Int -> Int -> Option Match
-findBytes re bytes start end
+findBytes : Int -> Int -> Regex -> Bytes -> Option Match
+findBytes start end re bytes
 ```
 
 The leftmost match in `bytes[start..end)`, or `None`.
@@ -330,19 +330,19 @@ codepoint's first byte. The match's text and each group's text are the
 matched bytes decoded as UTF-8.
 
 ```medaka
-> map (m => (m : Match).text) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+> map (m => (m : Match).text) (findBytes 0 4 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b"))
 Some "12"
-> map (m => (m : Match).start) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+> map (m => (m : Match).start) (findBytes 0 4 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b"))
 Some 1
-> findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 1
+> findBytes 0 1 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b")
 None
 ```
 
 ### `findBytesFrom`
 
 ```
-findBytesFrom : Int -> Regex -> Bytes -> Int -> Int -> Option Match
-findBytesFrom from re bytes start end
+findBytesFrom : Int -> Int -> Int -> Regex -> Bytes -> Option Match
+findBytesFrom from start end re bytes
 ```
 
 The leftmost match in `bytes[start..end)` that starts at or after
@@ -355,19 +355,19 @@ proportional to how far it reads. `from` is clamped to the window and is
 expected to be a codepoint's first byte, such as the end of a match.
 
 ```medaka
-> map (m => (m : Match).start) (findBytesFrom 2 (compileOrPanic "ab") (B.encodeUtf8 "ababab") 0 6)
+> map (m => (m : Match).start) (findBytesFrom 2 0 6 (compileOrPanic "ab") (B.encodeUtf8 "ababab"))
 Some 2
-> findBytesFrom 2 (compileOrPanic "^ab") (B.encodeUtf8 "ababab") 0 6
+> findBytesFrom 2 0 6 (compileOrPanic "^ab") (B.encodeUtf8 "ababab")
 None
-> map (m => (m : Match).start) (findBytesFrom 1 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b") 0 4)
+> map (m => (m : Match).start) (findBytesFrom 1 0 4 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b"))
 Some 3
 ```
 
 ### `findAllBytes`
 
 ```
-findAllBytes : Regex -> Bytes -> Int -> Int -> List Match
-findAllBytes re bytes start end
+findAllBytes : Int -> Int -> Regex -> Bytes -> List Match
+findAllBytes start end re bytes
 ```
 
 Every match in `bytes[start..end)`, left to right, none of them
@@ -378,9 +378,9 @@ match is kept as `findAll` keeps it. Offsets are byte offsets into the
 whole buffer, and `^`, `$` and `\b` mean the ends of the window.
 
 ```medaka
-> map (m => (m : Match).start) (findAllBytes (compileOrPanic "^ab|b") (B.encodeUtf8 "abab") 0 4)
+> map (m => (m : Match).start) (findAllBytes 0 4 (compileOrPanic "^ab|b") (B.encodeUtf8 "abab"))
 [0, 3]
-> map (m => (m : Match).text) (findAllBytes (compileOrPanic "é+") (B.encodeUtf8 "éaéé") 0 7)
+> map (m => (m : Match).text) (findAllBytes 0 7 (compileOrPanic "é+") (B.encodeUtf8 "éaéé"))
 ["é", "éé"]
 ```
 
