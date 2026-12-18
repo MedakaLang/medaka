@@ -1807,11 +1807,12 @@ jobs:
           if-no-files-found: error
 
   # ── The in-language suite: doctests, properties, `test "..."` decls ───────────
-  # `make test` runs in four shards (`INLANG_SHARD`, Makefile): shard 1 is the
-  # `compiler/types` directory step alone with every core, shards 2 to 4 deal the
-  # other steps round-robin.  With two such shards each took ~26 min of the 30 min
-  # timeout and a slow runner crossed it; the Makefile derives each
-  # shard's steps, so a new `inlang-*` step needs no edit here.  The required
+  # `make test` runs in five shards (`INLANG_SHARD`, Makefile): shard 1 is the
+  # `compiler/types` directory step and shard 2 the stdlib suite, each alone with
+  # every core; shards 3 to 5 deal the other steps round-robin.  As two shards the
+  # suite took ~26 min of the 30 min timeout in each and a slow runner crossed it.
+  # The Makefile derives each shard's steps, so a new `inlang-*` step needs no edit
+  # here.  The required
   # context stays `inlang`: the job after this one passes only when every shard did.
   inlang-shard:
     # `build` for the binaries (#1928); `if:` guard as on `gates` above.
@@ -1823,7 +1824,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/4', '2/4', '3/4', '4/4']
+        shard: ['1/5', '2/5', '3/5', '4/5', '5/5']
     steps:
       - uses: actions/checkout@v4
       # #1931. The job-level `if:` stays `!cancelled()` — NEVER a job-level skip, or
