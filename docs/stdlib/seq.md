@@ -269,11 +269,11 @@ A sequence of each element paired with its position, counting from `0`.
 [(0, "a"), (1, "b")]
 ```
 
-### `scanLeft`
+### `scan`
 
 ```
-scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
-scanLeft f seed source
+scan : (b -> a -> b) -> b -> Seq a -> Seq b
+scan f seed source
 ```
 
 A sequence of the running values of a left fold, starting with the seed.
@@ -282,7 +282,7 @@ It is one element longer than a finite source, and it works on an infinite
 one. The function runs only when the corresponding element is requested.
 
 ```medaka
-> toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+> toList (scan (acc n => acc + n) 0 (fromList [1, 2, 3]))
 [0, 1, 3, 6]
 ```
 

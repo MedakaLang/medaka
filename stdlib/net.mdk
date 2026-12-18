@@ -24,7 +24,7 @@
 import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import list.{drop, reverse, take}
-import vector.{Vector, new, push, toArray}
+import vector.{Vector, new, pushInPlace, toArray}
 import string.{fromUtf8}
 import time.{Duration, toMillis}
 import u8 as U8
@@ -238,7 +238,7 @@ recvLineLoop conn buf = go ()
           if b == 10 then
             Ok (Some (fromUtf8 (toArray buf)))
           else
-            push b buf
+            pushInPlace b buf
             go ()
 
 {- | Receives one line, without its newline.

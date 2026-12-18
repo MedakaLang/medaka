@@ -351,11 +351,11 @@ lexicographic order of the original positions.
 
 ## Folds and scans
 
-### `scanLeft`
+### `scan`
 
 ```
-scanLeft : (b -> a -> <e> b) -> b -> List a -> <e> List b
-scanLeft f z _
+scan : (b -> a -> <e> b) -> b -> List a -> <e> List b
+scan f z _
 ```
 
 Every intermediate value of a left fold, starting with the seed.
@@ -363,7 +363,7 @@ Every intermediate value of a left fold, starting with the seed.
 The result is one element longer than the input.
 
 ```medaka
-> scanLeft (acc x => acc + x) 0 [1, 2, 3]
+> scan (acc x => acc + x) 0 [1, 2, 3]
 [0, 1, 3, 6]
 ```
 
@@ -558,11 +558,11 @@ Each element paired with its index, counting from `0`.
 [(0, "a"), (1, "b"), (2, "c")]
 ```
 
-### `mapAccumL`
+### `mapAccum`
 
 ```
-mapAccumL : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
-mapAccumL f s _
+mapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
+mapAccum f s _
 ```
 
 A `map` that threads a state value from left to right.
@@ -571,23 +571,23 @@ A `map` that threads a state value from left to right.
 mapped element. The result is the final state and the mapped list.
 
 ```medaka
-> mapAccumL (s x => (s + x, s)) 0 [1, 2, 3]
+> mapAccum (s x => (s + x, s)) 0 [1, 2, 3]
 (6, [0, 1, 3])
 ```
 
-### `mapAccumR`
+### `mapAccumRight`
 
 ```
-mapAccumR : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
-mapAccumR f s xs
+mapAccumRight : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
+mapAccumRight f s xs
 ```
 
-Like `mapAccumL`, but threads the state from right to left.
+Like `mapAccum`, but threads the state from right to left.
 
 The mapped list keeps the input's order.
 
 ```medaka
-> mapAccumR (s x => (s + x, s)) 0 [1, 2, 3]
+> mapAccumRight (s x => (s + x, s)) 0 [1, 2, 3]
 (6, [5, 3, 0])
 ```
 

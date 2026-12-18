@@ -20,9 +20,9 @@ running doctests in stdlib/array.mdk
   ok   stdlib/array.mdk:274: let (xs, ys) = unzip (fromList [(1, 2), (3, 4)]) in (toList xs, toList ys)
   ok   stdlib/array.mdk:288: toList (filter isEven (fromList [1, 2, 3, 4]))
   ok   stdlib/array.mdk:368: let arr = fromList [1, 2, 3] in let _ = setInPlace 1 9 arr in toList arr
-  ok   stdlib/array.mdk:382: let arr = fromList [1, 2, 3] in let _ = swap 0 2 arr in toList arr
-  ok   stdlib/array.mdk:394: let arr = fromList [1, 2, 3] in let _ = fill 0 arr in toList arr
-  ok   stdlib/array.mdk:406: let dst = make 4 0 in let _ = blit (fromList [1, 2]) 0 dst 1 2 in toList dst
+  ok   stdlib/array.mdk:382: let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
+  ok   stdlib/array.mdk:394: let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
+  ok   stdlib/array.mdk:406: let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
   ok   stdlib/array.mdk:433: let arr = fromList [3, 1, 2] in let _ = sortInPlaceBy compare arr in toList arr
   ok   stdlib/array.mdk:445: let arr = fromList [3, 1, 2] in let _ = sortInPlace arr in toList arr
   ok   stdlib/array.mdk:456: toList (sortBy (x y => compare y x) (fromList [3, 1, 2]))

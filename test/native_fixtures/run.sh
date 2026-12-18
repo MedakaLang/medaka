@@ -125,7 +125,7 @@ case "$out" in
   *) bad inline_let_missing_in "got [$out]" ;;
 esac
 
-# arrayBlit + arraySetUnsafe in native interpreter: Vector.push triggers both.
+# arrayBlit + arraySetUnsafe in native interpreter: Vector.pushInPlace triggers both.
 # Before the fix: "unbound identifier: arrayBlit" on the 3rd push (first grow).
 out="$(perl -e 'alarm 30; exec @ARGV or die qq(exec: $!)' -- "$M" run "$FIX/vector_push.mdk" 2>&1)"
 case "$out" in

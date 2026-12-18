@@ -331,7 +331,7 @@ fi
 
 # ── run: sequence bounds guards, interpreter arm (#3267, #3192, #3256) ───────
 # The four `Slice` impls (`Bytes`, `Array a`, `String`, `List a`) and
-# `array.blit` reject an out-of-range range. Each fixture feeds a range whose
+# `array.blitInPlace` reject an out-of-range range. Each fixture feeds a range whose
 # `hi - lo` (or `off + len`) WRAPS, so a guard written in that additive form
 # admits it and reaches an unchecked read.
 #
@@ -361,8 +361,8 @@ if [ "$RUN_WIRED" = 1 ]; then
   sl_run_case slice_string_oob    "E-SLICE-OOB"
   sl_run_case slice_list_wrap     "E-SLICE-OOB"
   sl_run_case slice_list_oob      "E-SLICE-OOB"
-  sl_run_case array_blit_src_oob  "Array.blit: source out of bounds"
-  sl_run_case array_blit_dst_oob  "Array.blit: destination out of bounds"
+  sl_run_case array_blit_src_oob  "Array.blitInPlace: source out of bounds"
+  sl_run_case array_blit_dst_oob  "Array.blitInPlace: destination out of bounds"
 fi
 
 # ── test ──────────────────────────────────────────────────────────────────────
@@ -693,8 +693,8 @@ else
   mb_case slice_string_oob    "E-SLICE-OOB"
   mb_case slice_list_wrap     "E-SLICE-OOB"
   mb_case slice_list_oob      "E-SLICE-OOB"
-  mb_case array_blit_src_oob  "Array.blit: source out of bounds"
-  mb_case array_blit_dst_oob  "Array.blit: destination out of bounds"
+  mb_case array_blit_src_oob  "Array.blitInPlace: source out of bounds"
+  mb_case array_blit_dst_oob  "Array.blitInPlace: destination out of bounds"
 fi
 
 # error/* — RETIRED with the OCaml oracle (native canonical; oracle-coupled leg

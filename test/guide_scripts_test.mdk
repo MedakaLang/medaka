@@ -794,7 +794,7 @@ cheatRowsText =
   `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")`
   `json.loads(s)["a"]["b"]` ==> `println (debug (atPath ["a", "b"] doc))`
   `basename p`, `os.path.basename(p)` ==> `println (basename "src/lib/main.mdk")`
-  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countBy (x => x) ["a", "b", "a"])))`
+  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countOn (x => x) ["a", "b", "a"])))`
   `diff -u a b`, `difflib.unified_diff` ==> `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))`
   `os.symlink(t, p)`, `ln -s t p` ==> `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")`
   `os.utime(p, (t, t))`, `touch -d @t p` ==> `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)`

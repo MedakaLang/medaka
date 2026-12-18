@@ -4,7 +4,7 @@
 (`stdlib/array.mdk`) and the `IndexMut (Vector a)` impl (`stdlib/vector.mdk`) both raise
 the `indexErrorAt` extern, so interp and native now agree on
 `[E-INDEX-OOB]: index N out of bounds`. What remains open is the wasm trap collapse
-(§7 fork 1), `Array.blit`'s five bare `panic`s (`stdlib/array.mdk:385-393`), and the
+(§7 fork 1), `Array.blitInPlace`'s five bare `panic`s (`stdlib/array.mdk:385-393`), and the
 absent loc on native/wasm (§5). Staged-and-ready open work (reproduction matrix, target
 format, touchpoints, staging plan already written); resolves
 `compiler/RUNTIME-DESIGN.md`'s explicitly-deferred "panic unwind model" item.
@@ -50,7 +50,7 @@ loc. Bad-main → the diagnostic channel as a coded driver diagnostic (`E-NO-MAI
   `setInPlace`/`IndexMut` half is **done** — both raise `indexErrorAt`
   (`stdlib/runtime.mdk:200`), which is the coded-OOB seam fork 4 asked for, so the
   "stdlib has no `runtimePanic`" constraint is answered. Still bare `panic`:
-  `Array.blit`'s five argument checks, `stdlib/array.mdk:385-393`.
+  `Array.blitInPlace`'s five argument checks, `stdlib/array.mdk:385-393`.
 - **(3) runtime/medaka_rt.c** (NOT in seed graph, C): `mdk_oob:192`, `mdk_div_zero:345`,
   `mdk_mod_zero:349`, `mdk_nonexhaustive_match:360` already coded (loc blocked, §5;
   `mdk_oob` could take the index arg → `index N` -- **DONE, #1787**, though not the way
@@ -92,7 +92,7 @@ project: `mdk_oob` printing `index N` -- **taken, #1787** (via `mdk_oob_at`; see
 | B1 | typecheck.mdk (4) dedup message builder | Sonnet | yes (in-graph, mechanical) |
 | ~~B2~~ | ~~medaka_rt.c (3): `mdk_panic` → `[E-PANIC]` prefix; `mdk_oob(index)` → `index N`~~ **DONE** — the index half as `mdk_oob_at` + wasm parity (#1787), the `mdk_panic` half in `05720f053` | Sonnet | no |
 | B3 | eval.mdk (1): route `:693`/`:2462` via `runtimePanic`; no-main → `E-NO-MAIN` | Opus | **yes — make seed** |
-| B4 | stdlib array/vector (2): coded-OOB seam — **done** for `setInPlace`/`IndexMut` via `indexErrorAt`; `Array.blit`'s five checks remain | Opus | no (stdlib) |
+| B4 | stdlib array/vector (2): coded-OOB seam — **done** for `setInPlace`/`IndexMut` via `indexErrorAt`; `Array.blitInPlace`'s five checks remain | Opus | no (stdlib) |
 | B5 | wasm_emit.mdk (5): divisor guard + coded trap text via `mdk_write_err_byte` + surface in worker.js/run.js | Opus | no (wasm from source) |
 Order B1→B2→B3→B4→B5; batch B1+B3 re-mint.
 
@@ -109,7 +109,7 @@ Order B1→B2→B3→B4→B5; batch B1+B3 re-mint.
    playground preserve it); one-line flush for parity — in scope?
 4. **Stdlib coded-OOB seam (B4):** SETTLED as the primitive — `indexErrorAt : Int -> a`
    (`stdlib/runtime.mdk:200`), lowered per backend, not compiler special-casing of
-   `"…out of bounds"` panic strings. Open residue: whether `Array.blit`'s five
+   `"…out of bounds"` panic strings. Open residue: whether `Array.blitInPlace`'s five
    argument checks get a seam of their own or reuse this one.
 5. **User-panic code identity:** SETTLED — native user `panic` prints
    `runtime error [E-PANIC]: <msg>`, matching the interpreter minus the loc.

@@ -40,7 +40,7 @@ import string.{
   lines, startsWith, trim, stripPrefix, stripSuffix, split, toInt, indexOf
 }
 import list.{indexed, sort}
-import map.{Map, countBy, entries, getOr, groupByKey}
+import map.{Map, countOn, entries, getOr, groupOn}
 import regex.{Regex, compile, isMatch}
 import array as Arr
 
@@ -105,8 +105,8 @@ keysOf src hits =
 -- The keys found more times in `after` than in `before`.
 risen : List String -> List String -> List String
 risen before after =
-  let old = countBy (k => k) before
-  entries (countBy (k => k) after)
+  let old = countOn (k => k) before
+  entries (countOn (k => k) after)
     |> filter ((k, n) => n > getOr 0 k old)
     |> map fst
 
@@ -163,7 +163,7 @@ risenPairs dir pairs = do
   let numbered = indexed pairs
   paths <- writeAll dir numbered
   hits <- lintHits paths
-  let byPath = groupByKey (h => h.hitPath) hits
+  let byPath = groupOn (h => h.hitPath) hits
   Ok (flatMap (pairFindings dir byPath) numbered)
 
 -- Git-touching helpers ---------------------------------------------------------
@@ -328,7 +328,7 @@ uncovered emojiRe shoutRe path hits = match readFile path
 coverMisses : Regex -> Regex -> <Exec, IO, FileRead> Result String (List String)
 coverMisses emojiRe shoutRe =
   let missesIn hits =
-    entries (groupByKey (h => h.hitPath) hits)
+    entries (groupOn (h => h.hitPath) hits)
       |> flatMap ((path, hs) => uncovered emojiRe shoutRe path hs)
   map missesIn (lintHits (map underRoot lintRoots))
 

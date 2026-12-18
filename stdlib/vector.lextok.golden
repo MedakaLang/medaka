@@ -414,7 +414,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "push"
+IDENT "pushInPlace"
 COLON
 IDENT "a"
 ARROW
@@ -423,7 +423,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "push"
+IDENT "pushInPlace"
 IDENT "x"
 LPAREN
 UPPER "Vector"
@@ -516,7 +516,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "pop"
+IDENT "popInPlace"
 COLON
 UPPER "Vector"
 IDENT "a"
@@ -524,7 +524,7 @@ ARROW
 UPPER "Option"
 IDENT "a"
 NEWLINE
-IDENT "pop"
+IDENT "popInPlace"
 LPAREN
 UPPER "Vector"
 IDENT "backing"
@@ -672,7 +672,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 COLON
 UPPER "Int"
 ARROW
@@ -683,7 +683,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 IDENT "i"
 IDENT "j"
 LPAREN
@@ -727,14 +727,14 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "clear"
+IDENT "clearInPlace"
 COLON
 UPPER "Vector"
 IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "clear"
+IDENT "clearInPlace"
 LPAREN
 UPPER "Vector"
 UNDERSCORE
@@ -1019,7 +1019,7 @@ IDENT "min"
 IDENT "i"
 IDENT "n"
 NEWLINE
-IDENT "push"
+IDENT "pushInPlace"
 IDENT "x"
 LPAREN
 UPPER "Vector"
@@ -1983,7 +1983,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "pushArray"
+IDENT "pushArrayInPlace"
 COLON
 UPPER "Array"
 IDENT "a"
@@ -1993,7 +1993,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "pushArray"
+IDENT "pushArrayInPlace"
 IDENT "xs"
 LPAREN
 UPPER "Vector"
@@ -2669,7 +2669,7 @@ EQUAL
 IDENT "fromList"
 IDENT "xs"
 NEWLINE
-IDENT "push"
+IDENT "pushInPlace"
 IDENT "y"
 IDENT "b"
 NEWLINE
@@ -2692,7 +2692,7 @@ NEWLINE
 LET
 IDENT "popped"
 EQUAL
-IDENT "pop"
+IDENT "popInPlace"
 IDENT "b"
 NEWLINE
 IDENT "differs"

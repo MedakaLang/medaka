@@ -1,8 +1,8 @@
--- Tests for `countBy`, `groupByKey`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
+-- Tests for `countOn`, `groupOn`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
 -- the visit order of the walkers in `stdlib/map.mdk`.
 
 import list.{reverse, take}
-import map.{countBy, entries, groupByKey}
+import map.{countOn, entries, groupOn}
 import test.{
   Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual,
   expectTrue
@@ -11,25 +11,25 @@ import map as M
 import hash_map as HM
 import seq as Q
 
-test "countBy of an empty list is empty" =
-  expectEqual [] (entries (countBy (x => x) ([] : List Int)))
+test "countOn of an empty list is empty" =
+  expectEqual [] (entries (countOn (x => x) ([] : List Int)))
 
-test "countBy counts each key" =
-  expectEqual [(0, 2), (1, 3)] (entries (countBy (x => x % 2) [1, 2, 3, 4, 5]))
+test "countOn counts each key" =
+  expectEqual [(0, 2), (1, 3)] (entries (countOn (x => x % 2) [1, 2, 3, 4, 5]))
 
-test "groupByKey of an empty list is empty" =
-  expectEqual [] (entries (groupByKey (x => x) ([] : List Int)))
+test "groupOn of an empty list is empty" =
+  expectEqual [] (entries (groupOn (x => x) ([] : List Int)))
 
-test "groupByKey keeps input order inside a group" =
+test "groupOn keeps input order inside a group" =
   expectEqual
     [(0, [4, 2, 6]), (1, [5, 1, 3])]
-    (entries (groupByKey (x => x % 2) [5, 4, 1, 2, 3, 6]))
+    (entries (groupOn (x => x % 2) [5, 4, 1, 2, 3, 6]))
 
-test "groupByKey on a long list stays linear and ordered" =
+test "groupOn on a long list stays linear and ordered" =
   let xs = [1..=20000]
   expectEqual
     [(0, 10000), (1, 10000)]
-    (entries (map length (groupByKey (x => x % 2) xs)))
+    (entries (map length (groupOn (x => x % 2) xs)))
 
 test "Hashable Map: equal maps built in different orders hash equal" =
   expectEqual

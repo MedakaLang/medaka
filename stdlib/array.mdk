@@ -2,7 +2,7 @@
 
    An array is a fixed-size sequence with `O(1)` indexing, written
    `[|1, 2, 3|]`. The functions here return new arrays, except those whose
-   names say they work in place (`setInPlace`, `swap`, `fill`, `blit`,
+   names say they work in place (`setInPlace`, `swapInPlace`, `fillInPlace`, `blitInPlace`,
    `sortInPlace`), which change the array they are given and return `Unit`.
    For an array that grows, see `vector`.
 
@@ -16,7 +16,7 @@
 --   1. Performance vs. functional feel.  The public API is a pure facade
 --      where it can be (`map`, `filter`, `sort`, etc. return fresh arrays)
 --      and explicitly mutates in place where that's the whole point
---      (`setInPlace`, `swap`, `sortInPlace`), untracked, no effect in the
+--      (`setInPlace`, `swapInPlace`, `sortInPlace`), untracked, no effect in the
 --      signature.
 --
 --   2. Opaque builtin vs. typeclass member.  `Array a` cannot be pattern-
@@ -379,11 +379,11 @@ setInPlace i x arr =
 
    Both indices must be in range.
 
-   > let arr = fromList [1, 2, 3] in let _ = swap 0 2 arr in toList arr
+   > let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
    [3, 2, 1] -}
 export
-swap : Int -> Int -> Array a -> Unit
-swap i j arr =
+swapInPlace : Int -> Int -> Array a -> Unit
+swapInPlace i j arr =
   let xi = arrayGetUnsafe i arr
   let xj = arrayGetUnsafe j arr
   arraySetUnsafe i xj arr
@@ -391,11 +391,11 @@ swap i j arr =
 
 {- | Replaces every element with `x`.
 
-   > let arr = fromList [1, 2, 3] in let _ = fill 0 arr in toList arr
+   > let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
    [0, 0, 0] -}
 export
-fill : a -> Array a -> Unit
-fill x arr = arrayFill x arr
+fillInPlace : a -> Array a -> Unit
+fillInPlace x arr = arrayFill x arr
 
 {- | Copies `len` elements from `src`, starting at `srcOff`, into `dst`,
    starting at `dstOff`.
@@ -403,24 +403,24 @@ fill x arr = arrayFill x arr
    Panics when any argument is negative or the copy would run past either
    array's end.
 
-   > let dst = make 4 0 in let _ = blit (fromList [1, 2]) 0 dst 1 2 in toList dst
+   > let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
    [0, 1, 2, 0] -}
 export
-blit : Array a -> Int -> Array a -> Int -> Int -> Unit
-blit src srcOff dst dstOff len =
+blitInPlace : Array a -> Int -> Array a -> Int -> Int -> Unit
+blitInPlace src srcOff dst dstOff len =
   -- Each bound is `len > length - off` rather than `off + len > length`: the
   -- sum overflows for an `off` near `maxBound`. The negative-argument arms
   -- come first so the subtraction cannot itself overflow. `mut_bytes.blit` guards the same way.
   if len < 0 then
-    panic "Array.blit: negative length"
+    panic "Array.blitInPlace: negative length"
   else if srcOff < 0 then
-    panic "Array.blit: negative srcOff"
+    panic "Array.blitInPlace: negative srcOff"
   else if dstOff < 0 then
-    panic "Array.blit: negative dstOff"
+    panic "Array.blitInPlace: negative dstOff"
   else if len > arrayLength src - srcOff then
-    panic "Array.blit: source out of bounds"
+    panic "Array.blitInPlace: source out of bounds"
   else if len > arrayLength dst - dstOff then
-    panic "Array.blit: destination out of bounds"
+    panic "Array.blitInPlace: destination out of bounds"
   else
     arrayBlit src srcOff dst dstOff len
 
@@ -547,7 +547,7 @@ insertionShift cmp a lo j0 x = go j0
 
 -- Bottom-up merge sort over two equal-length buffers, `src` and `dst`. Each
 -- pass merges adjacent runs of `width` from `src` into `dst`, then the roles
--- swap and `width` doubles; the buffer that holds the sorted run is returned.
+-- swapInPlace and `width` doubles; the buffer that holds the sorted run is returned.
 -- Stable: on ties the left run's element is taken first.
 mergePasses : (a -> a -> <e> Ordering) ->
   Array a ->

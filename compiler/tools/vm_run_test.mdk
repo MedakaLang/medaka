@@ -1190,8 +1190,8 @@ test "VM JSON reports user and standard library traps at their own source ranges
       user, "E-INDEX-OOB", "\"range\":{", "\"character\":11", "\"character\":13"
     ],
     jsonPathCase (entry "pkg_trap_location") 1 "before\n" [
-      "stdlib/array.mdk", "E-PANIC", "Array.blit: destination out of bounds",
-      "\"range\":{"
+      "stdlib/array.mdk", "E-PANIC",
+      "Array.blitInPlace: destination out of bounds", "\"range\":{"
     ],
   ]
 

@@ -308,11 +308,11 @@ foldAccIndex : String -> Option Int
 foldAccIndex "fold" = Some 0
 foldAccIndex "foldThen" = Some 0
 foldAccIndex "foldlSet" = Some 0
-foldAccIndex "foldlWithKey" = Some 0
+foldAccIndex "foldWithKey" = Some 0
 foldAccIndex "foldWithIndex" = Some 0
 foldAccIndex "foldRight" = Some 1
 foldAccIndex "foldrSet" = Some 1
-foldAccIndex "foldrWithKey" = Some 2
+foldAccIndex "foldRightWithKey" = Some 2
 foldAccIndex _ = None
 
 lamAppends : Int -> Expr -> Bool

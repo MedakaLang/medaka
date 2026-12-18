@@ -353,8 +353,8 @@ into a sequence; `string.toSeq` yields its characters.
 
 ### Folds and scans
 
-- ✅ `scanLeft : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator
-- ✅ `scanRight : (a -> b -> b) -> b -> List a -> List b` — right-associated `scanLeft`
+- ✅ `scan : (b -> a -> b) -> b -> List a -> List b` — like `fold` but keeps every intermediate accumulator
+- ✅ `scanRight : (a -> b -> b) -> b -> List a -> List b` — right-associated `scan`
 - ✅ `maximum` / `minimum` — **generic in `core`** now (`(Foldable t, Ord a) => t a -> Option a`); they work on `List` directly, so no List-specific copy is needed here
 
 ### Search
@@ -768,7 +768,7 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
 - **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
-- **Folds / traversal (ascending key order):** `foldrWithKey`, `foldlWithKey`,
+- **Folds / traversal (ascending key order):** `foldRightWithKey`, `foldWithKey`,
   `entries` (assoc pairs), `keys`, `values`, `mapWithKey`, `filterWithKey`
 - **Combining:** `union` (left-biased), `unions` (a list of maps; the earliest
   map holding a key wins), `unionWith`, `difference`, `intersectionWith`

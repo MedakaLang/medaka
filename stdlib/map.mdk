@@ -456,21 +456,22 @@ deleteMax (Bin _ k v l r) = balanceL k v l (deleteMax r)
 
 {- | A right fold over the entries in ascending key order.
 
-   > foldrWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
+   > foldRightWithKey (k v acc => k :: acc) [] (fromList [(2, 0), (1, 0)])
    [1, 2] -}
 export
-foldrWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
-foldrWithKey _f z Tip = z
-foldrWithKey f z (Bin _ k v l r) = foldrWithKey f (f k v (foldrWithKey f z r)) l
+foldRightWithKey : (k -> v -> b -> <e> b) -> b -> Map k v -> <e> b
+foldRightWithKey _f z Tip = z
+foldRightWithKey f z (Bin _ k v l r) =
+  foldRightWithKey f (f k v (foldRightWithKey f z r)) l
 
 {- | A left fold over the entries in ascending key order.
 
-   > foldlWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
+   > foldWithKey (acc k v => acc + v) 0 (fromList [(1, 10), (2, 20)])
    30 -}
 export
-foldlWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
-foldlWithKey _f z Tip = z
-foldlWithKey f z (Bin _ k v l r) = foldlWithKey f (f (foldlWithKey f z l) k v) r
+foldWithKey : (b -> k -> v -> <e> b) -> b -> Map k v -> <e> b
+foldWithKey _f z Tip = z
+foldWithKey f z (Bin _ k v l r) = foldWithKey f (f (foldWithKey f z l) k v) r
 
 {- | The entries as pairs, in ascending key order.
 
@@ -760,8 +761,8 @@ union Tip b = b
 union a Tip = a
 -- A side at most a sixteenth the size of the other is cheaper to insert entry by entry.
 union a b
-  | size b * 16 <= size a = foldlWithKey (acc k v => insertAbsent k v acc) a b
-  | size a * 16 <= size b = foldlWithKey (acc k v => set k v acc) b a
+  | size b * 16 <= size a = foldWithKey (acc k v => insertAbsent k v acc) a b
+  | size a * 16 <= size b = foldWithKey (acc k v => set k v acc) b a
   | otherwise = unionSplit a b
 
 -- `insertAbsent` adds `k` only when it is missing; an existing entry is kept.
@@ -820,8 +821,8 @@ unionWith _f Tip b = b
 unionWith _f a Tip = a
 unionWith f a b
   | size b * 16 <= size a =
-    foldlWithKey (acc k w => insertWith (x y => f y x) k w acc) a b
-  | size a * 16 <= size b = foldlWithKey (acc k v => setWith f k v acc) b a
+    foldWithKey (acc k w => insertWith (x y => f y x) k w acc) a b
+  | size a * 16 <= size b = foldWithKey (acc k v => setWith f k v acc) b a
   | otherwise = unionWithSplit f a b
 
 -- `insertWith` that stores the given key on a collision, so a key of the first
@@ -952,8 +953,8 @@ foldUntilTree f z0 t0 = go z0 t0
    > sum (fromList [(1, 10), (2, 20)])
    30 -}
 export impl Foldable (Map k) where
-  fold f z m = foldlWithKey (acc _ v => f acc v) z m
-  foldRight f z m = foldrWithKey (_ v acc => f v acc) z m
+  fold f z m = foldWithKey (acc _ v => f acc v) z m
+  foldRight f z m = foldRightWithKey (_ v acc => f v acc) z m
   foldUntil f z m = match foldUntilTree f z m
     Continue r => r
     Break r => r
@@ -1029,25 +1030,25 @@ export impl Monoid (Map k v) requires Ord k where
 
    Only keys that occur are present.
 
-   > countBy (x => x % 2) [1, 2, 3, 5]
+   > countOn (x => x % 2) [1, 2, 3, 5]
    fromList [(0, 1), (1, 3)]
-   > countBy (x => x) ([] : List Int)
+   > countOn (x => x) ([] : List Int)
    fromList [] -}
 export
-countBy : Ord k => (a -> k) -> List a -> Map k Int
-countBy key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
+countOn : Ord k => (a -> k) -> List a -> Map k Int
+countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
 
 {- | The elements of the list collected under the key each maps to.
 
    Within a group the elements keep their order in the input.
 
-   > groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+   > groupOn (x => x % 2) [1, 2, 3, 4, 5]
    fromList [(0, [2, 4]), (1, [1, 3, 5])]
-   > groupByKey (x => x) ([] : List Int)
+   > groupOn (x => x) ([] : List Int)
    fromList [] -}
 export
-groupByKey : Ord k => (a -> k) -> List a -> Map k (List a)
-groupByKey key xs =
+groupOn : Ord k => (a -> k) -> List a -> Map k (List a)
+groupOn key xs =
   let reversed = fold (m x => insertWith (++) (key x) [x] m) Tip xs
   map reverse reversed
 
@@ -1173,16 +1174,16 @@ prop "union is left-biased on shared keys" (k : Int) (xs : List (Int, Int)) =
    doctest correctly, so `wellFormed` is asserted alongside each one. -}
 
 naiveUnion : Ord k => Map k v -> Map k v -> Map k v
-naiveUnion a b = foldrWithKey (k v acc => set k v acc) b a
+naiveUnion a b = foldRightWithKey (k v acc => set k v acc) b a
 
 naiveUnionWith : Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
-naiveUnionWith f a b = foldrWithKey (k v acc => insertWith f k v acc) b a
+naiveUnionWith f a b = foldRightWithKey (k v acc => insertWith f k v acc) b a
 
 naiveDifference : Ord k => Map k v -> Map k w -> Map k v
-naiveDifference a b = foldrWithKey (k _ acc => delete k acc) a b
+naiveDifference a b = foldRightWithKey (k _ acc => delete k acc) a b
 
 naiveIntersectionWith : Ord k => (v -> w -> x) -> Map k v -> Map k w -> Map k x
-naiveIntersectionWith f a b = foldrWithKey (naiveIntersectStep f b) Tip a
+naiveIntersectionWith f a b = foldRightWithKey (naiveIntersectStep f b) Tip a
 
 naiveIntersectStep : Ord k =>
   (v -> w -> x) ->
@@ -1196,7 +1197,7 @@ naiveIntersectStep f b k v acc = match get k b
   Some w => set k (f v w) acc
 
 naiveFilterWithKey : Ord k => (k -> v -> Bool) -> Map k v -> Map k v
-naiveFilterWithKey p m = foldrWithKey (naiveFilterStep p) Tip m
+naiveFilterWithKey p m = foldRightWithKey (naiveFilterStep p) Tip m
 
 naiveFilterStep : Ord k => (k -> v -> Bool) -> k -> v -> Map k v -> Map k v
 naiveFilterStep p k v acc = if p k v then set k v acc else acc

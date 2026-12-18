@@ -21,7 +21,7 @@ stages=DESUGAR,MARK
 
 import base64.{encodeUrlSafeUnpadded}
 import bytes.{Bytes, fromArrayAssumeByteDomain}
-import array.{swap}
+import array.{swapInPlace}
 import math.{isFinite}
 
 -- The smallest `2^k - 1` that is at least `d`.
@@ -176,7 +176,7 @@ shufflePrefix k xs =
   if m <= 0 then
     []
   else
-    eachIndex 0 m (i => swap i (intBetween i (n - 1)) arr)
+    eachIndex 0 m (i => swapInPlace i (intBetween i (n - 1)) arr)
     consRange arr 0 m []
 
 {- | The list in a uniformly random order (a forward Fisher-Yates shuffle),
@@ -246,7 +246,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("base64") ((mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("array") ((mem "swap" false))))
+(DUse false (UseGroup ("array") ((mem "swapInPlace" false))))
 (DUse false (UseGroup ("math") ((mem "isFinite" false))))
 (DTypeSig false "maskCovering" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "maskCovering" ((PVar "d")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EIf (EBinOp ">=" (EVar "t") (EVar "d")) (EVar "t") (EApp (EVar "go") (EBinOp "+" (EBinOp "*" (EVar "t") (ELit (LInt 2))) (ELit (LInt 1)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
@@ -274,7 +274,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DTypeSig false "consRange" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
 (DTypeSig false "shufflePrefix" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EVar "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swap") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
+(DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EVar "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swapInPlace") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
 (DTypeSig true "shuffle" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "shuffle" ((PVar "xs")) (EApp (EApp (EVar "shufflePrefix") (EVar "intMaxBound")) (EVar "xs")))
 (DTypeSig true "sample" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
@@ -289,7 +289,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("base64") ((mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
-(DUse false (UseGroup ("array") ((mem "swap" false))))
+(DUse false (UseGroup ("array") ((mem "swapInPlace" false))))
 (DUse false (UseGroup ("math") ((mem "isFinite" false))))
 (DTypeSig false "maskCovering" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "maskCovering" ((PVar "d")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EIf (EBinOp ">=" (EVar "t") (EVar "d")) (EVar "t") (EApp (EVar "go") (EBinOp "+" (EBinOp "*" (EVar "t") (ELit (LInt 2))) (ELit (LInt 1)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
@@ -317,7 +317,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DTypeSig false "consRange" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
 (DTypeSig false "shufflePrefix" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EMethodRef "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swap") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
+(DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EMethodRef "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swapInPlace") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
 (DTypeSig true "shuffle" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "shuffle" ((PVar "xs")) (EApp (EApp (EVar "shufflePrefix") (EVar "intMaxBound")) (EVar "xs")))
 (DTypeSig true "sample" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))

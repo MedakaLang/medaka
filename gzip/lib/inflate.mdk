@@ -36,7 +36,7 @@
 -- invisible to a subsequent Huffman block's `copyBackPacked`.
 
 import array.{get, make, sliceClamped}
-import vector.{Vector, push, get as maGet, toArray, fromList}
+import vector.{Vector, pushInPlace, get as maGet, toArray, fromList}
 import bytebuilder.{
   Builder, newBuilder, emitU8, emitBytes, builderParts, buildBytes
 }
@@ -102,7 +102,7 @@ mask32 = 4294967295
 -- ---------------------------------------------------------------------------
 
 {- | Copy `length` bytes from `distance` bytes back in `out` to the end of
-   `out`, READ-then-PUSH one byte at a time (never a `blit`, never a
+   `out`, READ-then-PUSH one byte at a time (never a `blitInPlace`, never a
    pre-snapshotted slice — see the module header and the design doc's
    "overlap case" section: when `distance < length` the source region
    overlaps the bytes this very call is producing, and `distance = 1` — pure
@@ -135,9 +135,9 @@ copyBackGo distance remaining0 out = go remaining0
         let outLen = length out
         match maGet (outLen - distance) out
           Some b =>
-            push b out
+            pushInPlace b out
             go (remaining - 1)
-          -- `outLen` only grows across this loop (one `push` per iteration) and
+          -- `outLen` only grows across this loop (one `pushInPlace` per iteration) and
           -- `distance <= outLen` was already established by `copyBack` before
           -- the first call, so `outLen - distance` is always a valid live index
           -- — this arm is unreachable. Panic rather than a quiet `Err`: a

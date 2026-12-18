@@ -104,7 +104,7 @@ stages=DESUGAR,MARK
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{isSortedBy, mapAccumL, reverse, sortOn}
+import list.{isSortedBy, mapAccum, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -481,7 +481,7 @@ zonkSlotArgs : PredicateSlot -> PredicateSlot
 zonkSlotArgs s = match s.psArgs
   PSArgsUnknown => s
   PSArgsKnown args =>
-    { s | psArgs = PSArgsKnown (snd (mapAccumL zonkMono emptyZonk args)) }
+    { s | psArgs = PSArgsKnown (snd (mapAccum zonkMono emptyZonk args)) }
 
 surfaceTySExp : Ty -> SExp
 surfaceTySExp = surfaceNode
@@ -504,8 +504,8 @@ export
 recordInfoSExp : RecordInfo -> SExp
 recordInfoSExp (RecordInfo ids authIds result fields index) =
   let (z1, result1) = zonkMono emptyZonk result
-  let (z2, fields1) = mapAccumL zonkNamed z1 fields
-  let (_, index1) = mapAccumL zonkNamed z2 (IdMap.entries index)
+  let (z2, fields1) = mapAccum zonkNamed z1 fields
+  let (_, index1) = mapAccum zonkNamed z2 (IdMap.entries index)
   recordNode (RecordInfo ids authIds result1 fields1 (IdMap.fromList index1))
 
 export
@@ -1883,7 +1883,7 @@ decodeParsed _ _ top =
   mapErr Malformed (refuse "file" top "expected a header node")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccum" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2064,7 +2064,7 @@ decodeParsed _ _ top =
 (DTypeSig false "zonkNamed" (TyFun (TyCon "ZState") (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyTuple (TyCon "String") (TyCon "Mono"))))))
 (DFunDef false "zonkNamed" ((PVar "z") (PTuple (PVar "name") (PVar "m"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "m1")) (EApp (EApp (EVar "zonkMono") (EVar "z")) (EVar "m"))) (DoExpr (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "m1"))))))
 (DTypeSig false "zonkSlotArgs" (TyFun (TyCon "PredicateSlot") (TyCon "PredicateSlot")))
-(DFunDef false "zonkSlotArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "s")) (arm (PCon "PSArgsKnown" (PVar "args")) () (ERecordUpdate (EVar "s") ((fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkMono")) (EVar "emptyZonk")) (EVar "args"))))))))))
+(DFunDef false "zonkSlotArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "s")) (arm (PCon "PSArgsKnown" (PVar "args")) () (ERecordUpdate (EVar "s") ((fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkMono")) (EVar "emptyZonk")) (EVar "args"))))))))))
 (DTypeSig false "surfaceTySExp" (TyFun (TyCon "Ty") (TyCon "SExp")))
 (DFunDef false "surfaceTySExp" () (EVar "surfaceNode"))
 (DTypeSig true "variantSExp" (TyFun (TyCon "Variant") (TyCon "SExp")))
@@ -2074,7 +2074,7 @@ decodeParsed _ _ top =
 (DTypeSig true "dataVisSExp" (TyFun (TyCon "DataVis") (TyCon "SExp")))
 (DFunDef false "dataVisSExp" () (EVar "dataVisNode"))
 (DTypeSig true "recordInfoSExp" (TyFun (TyCon "RecordInfo") (TyCon "SExp")))
-(DFunDef false "recordInfoSExp" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fields1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkNamed")) (EVar "z1")) (EVar "fields"))) (DoLet false false (PTuple PWild (PVar "index1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkNamed")) (EVar "z2")) (EApp (EVar "IdMap.entries") (EVar "index")))) (DoExpr (EApp (EVar "recordNode") (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EVar "fields1")) (EApp (EVar "IdMap.fromList") (EVar "index1")))))))
+(DFunDef false "recordInfoSExp" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fields1")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkNamed")) (EVar "z1")) (EVar "fields"))) (DoLet false false (PTuple PWild (PVar "index1")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkNamed")) (EVar "z2")) (EApp (EVar "IdMap.entries") (EVar "index")))) (DoExpr (EApp (EVar "recordNode") (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EVar "fields1")) (EApp (EVar "IdMap.fromList") (EVar "index1")))))))
 (DTypeSig true "predicateSlotSExp" (TyFun (TyCon "PredicateSlot") (TyCon "SExp")))
 (DFunDef false "predicateSlotSExp" ((PVar "s")) (EApp (EVar "slotNode") (EApp (EVar "zonkSlotArgs") (EVar "s"))))
 (DTypeSig true "methodPredicateSlotSExp" (TyFun (TyCon "MethodPredicateSlot") (TyCon "SExp")))
@@ -2552,7 +2552,7 @@ decodeParsed _ _ top =
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccum" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2733,7 +2733,7 @@ decodeParsed _ _ top =
 (DTypeSig false "zonkNamed" (TyFun (TyCon "ZState") (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyTuple (TyCon "String") (TyCon "Mono"))))))
 (DFunDef false "zonkNamed" ((PVar "z") (PTuple (PVar "name") (PVar "m"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "m1")) (EApp (EApp (EVar "zonkMono") (EVar "z")) (EVar "m"))) (DoExpr (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "m1"))))))
 (DTypeSig false "zonkSlotArgs" (TyFun (TyCon "PredicateSlot") (TyCon "PredicateSlot")))
-(DFunDef false "zonkSlotArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "s")) (arm (PCon "PSArgsKnown" (PVar "args")) () (ERecordUpdate (EVar "s") ((fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkMono")) (EVar "emptyZonk")) (EVar "args"))))))))))
+(DFunDef false "zonkSlotArgs" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "s")) (arm (PCon "PSArgsKnown" (PVar "args")) () (ERecordUpdate (EVar "s") ((fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkMono")) (EVar "emptyZonk")) (EVar "args"))))))))))
 (DTypeSig false "surfaceTySExp" (TyFun (TyCon "Ty") (TyCon "SExp")))
 (DFunDef false "surfaceTySExp" () (EVar "surfaceNode"))
 (DTypeSig true "variantSExp" (TyFun (TyCon "Variant") (TyCon "SExp")))
@@ -2743,7 +2743,7 @@ decodeParsed _ _ top =
 (DTypeSig true "dataVisSExp" (TyFun (TyCon "DataVis") (TyCon "SExp")))
 (DFunDef false "dataVisSExp" () (EVar "dataVisNode"))
 (DTypeSig true "recordInfoSExp" (TyFun (TyCon "RecordInfo") (TyCon "SExp")))
-(DFunDef false "recordInfoSExp" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fields1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkNamed")) (EVar "z1")) (EVar "fields"))) (DoLet false false (PTuple PWild (PVar "index1")) (EApp (EApp (EApp (EVar "mapAccumL") (EVar "zonkNamed")) (EVar "z2")) (EApp (EVar "IdMap.entries") (EMethodRef "index")))) (DoExpr (EApp (EVar "recordNode") (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EVar "fields1")) (EApp (EVar "IdMap.fromList") (EVar "index1")))))))
+(DFunDef false "recordInfoSExp" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fields1")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkNamed")) (EVar "z1")) (EVar "fields"))) (DoLet false false (PTuple PWild (PVar "index1")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "zonkNamed")) (EVar "z2")) (EApp (EVar "IdMap.entries") (EMethodRef "index")))) (DoExpr (EApp (EVar "recordNode") (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EVar "fields1")) (EApp (EVar "IdMap.fromList") (EVar "index1")))))))
 (DTypeSig true "predicateSlotSExp" (TyFun (TyCon "PredicateSlot") (TyCon "SExp")))
 (DFunDef false "predicateSlotSExp" ((PVar "s")) (EApp (EVar "slotNode") (EApp (EVar "zonkSlotArgs") (EVar "s"))))
 (DTypeSig true "methodPredicateSlotSExp" (TyFun (TyCon "MethodPredicateSlot") (TyCon "SExp")))

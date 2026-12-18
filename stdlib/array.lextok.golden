@@ -1407,7 +1407,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 COLON
 UPPER "Int"
 ARROW
@@ -1418,7 +1418,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "swap"
+IDENT "swapInPlace"
 IDENT "i"
 IDENT "j"
 IDENT "arr"
@@ -1452,7 +1452,7 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "fill"
+IDENT "fillInPlace"
 COLON
 IDENT "a"
 ARROW
@@ -1461,7 +1461,7 @@ IDENT "a"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "fill"
+IDENT "fillInPlace"
 IDENT "x"
 IDENT "arr"
 EQUAL
@@ -1471,7 +1471,7 @@ IDENT "arr"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "blit"
+IDENT "blitInPlace"
 COLON
 UPPER "Array"
 IDENT "a"
@@ -1487,7 +1487,7 @@ UPPER "Int"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "blit"
+IDENT "blitInPlace"
 IDENT "src"
 IDENT "srcOff"
 IDENT "dst"
@@ -1502,7 +1502,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative length"
+STRING "Array.blitInPlace: negative length"
 NEWLINE
 DEDENT
 ELSE
@@ -1513,7 +1513,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative srcOff"
+STRING "Array.blitInPlace: negative srcOff"
 NEWLINE
 DEDENT
 ELSE
@@ -1524,7 +1524,7 @@ INT 0
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: negative dstOff"
+STRING "Array.blitInPlace: negative dstOff"
 NEWLINE
 DEDENT
 ELSE
@@ -1538,7 +1538,7 @@ IDENT "srcOff"
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: source out of bounds"
+STRING "Array.blitInPlace: source out of bounds"
 NEWLINE
 DEDENT
 ELSE
@@ -1552,7 +1552,7 @@ IDENT "dstOff"
 THEN
 INDENT
 IDENT "panic"
-STRING "Array.blit: destination out of bounds"
+STRING "Array.blitInPlace: destination out of bounds"
 NEWLINE
 DEDENT
 ELSE

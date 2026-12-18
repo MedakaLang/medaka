@@ -1,6 +1,6 @@
 -- Strings and a String-keyed ordered map: join 200k words, split them, count each.
 import string.{split, join}
-import map.{Map(..), insertWith, size, foldlWithKey}
+import map.{Map(..), insertWith, size, foldWithKey}
 
 mkWords : Int -> List String -> List String
 mkWords n acc =
@@ -18,7 +18,7 @@ workload : Unit -> Int
 workload _ =
   let text = join " " (mkWords 200000 [])
   let m = count (split " " text) Tip
-  let weight = foldlWithKey (a k v => a + v * stringLength k) 0 m
+  let weight = foldWithKey (a k v => a + v * stringLength k) 0 m
   size m + weight
 
 main : <IO> Unit

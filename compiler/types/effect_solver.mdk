@@ -344,7 +344,7 @@ grow work id atoms leaves = match M.get id work.eswNodes
   Some node =>
     let newAtoms = atomsDiff atoms node.ewnAtoms.value
     let newLeaves =
-      M.foldlWithKey
+      M.foldWithKey
         (acc key cell =>
           if M.has key node.ewnLeaves.value then acc else M.set key cell acc)
         Tip
@@ -356,12 +356,12 @@ grow work id atoms leaves = match M.get id work.eswNodes
       Tip => False
       _ =>
         node.ewnLeaves :=
-          M.foldlWithKey
+          M.foldWithKey
             (acc key cell => M.set key cell acc)
             node.ewnLeaves.value
             newLeaves
         node.ewnPendingLeaves :=
-          M.foldlWithKey
+          M.foldWithKey
             (acc key cell => M.set key cell acc)
             node.ewnPendingLeaves.value
             newLeaves
@@ -481,7 +481,7 @@ propagate work atoms delta xs0 = go xs0
     go [] = ()
     go (edge :: rest) =
       let leaves =
-        M.foldlWithKey
+        M.foldWithKey
           (acc id cell =>
             if M.has id edge.eseCoverLeaves then acc else M.set id cell acc)
           Tip
@@ -683,7 +683,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let relationRoots =
     fold
       (acc rel =>
-        M.foldlWithKey (roots id _ => M.set id () roots) acc rel.esrProtected)
+        M.foldWithKey (roots id _ => M.set id () roots) acc rel.esrProtected)
       protected
       untransferred
   let frozen = relationRoots
@@ -716,8 +716,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- Published flexible leaves are symbolic inputs to the least equations, not
   -- zero-information vertices. Otherwise S = input, S <= input would erase
   -- the input by solving both vertices from bottom.
-  let leastFrozen =
-    M.foldlWithKey (acc id _ => M.set id () acc) frozen retained2
+  let leastFrozen = M.foldWithKey (acc id _ => M.set id () acc) frozen retained2
   let nodes = relationNodes scope leastFrozen relations initial
   solveEquations
     scope.essOwner
@@ -845,7 +844,7 @@ solveOwnedAuthorities scope rigid outward held internal widen =
 -- which decides every obligation over it.
 withoutRigid : Map Int Unit -> Map Int Unit -> Map Int Unit
 withoutRigid rigid outward =
-  M.foldlWithKey
+  M.foldWithKey
     (acc id _ => if M.has id rigid then acc else M.set id () acc)
     Tip
     outward
@@ -958,13 +957,13 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
       wanteds
   -- every component is walked once, eligible or not
   snd
-    (M.foldlWithKey
+    (M.foldWithKey
       ((seen, acc) id _ =>
         if M.has id seen then
           (seen, acc)
         else
           let comp = componentOf edges [id] Tip
-          let seen2 = M.foldlWithKey (m k _ => M.set k () m) seen comp
+          let seen2 = M.foldWithKey (m k _ => M.set k () m) seen comp
           let ids = M.keys comp
           match componentMember quantifiable rigid outside forced mentions ids
             Some member => (
@@ -1436,7 +1435,7 @@ indexTransferRelations [] _ rows users = TransferWork {
 indexTransferRelations (rel :: rest) id rows users =
   let roots = relationRoots rel
   let users2 =
-    M.foldlWithKey
+    M.foldWithKey
       (acc root _ => M.set root (id :: optionOr [] (M.get root acc)) acc)
       users
       roots
@@ -1456,7 +1455,7 @@ selectTransferRows work (root :: rest) =
             pending
           else
             work.etwSelected := M.set id () work.etwSelected.value
-            M.foldlWithKey
+            M.foldWithKey
               (acc key _ => key :: acc)
               pending
               (optionOr Tip (M.get id work.etwRows)))
@@ -1531,7 +1530,7 @@ transferAllowances solver cells = match solver.essStack.value
 transferOutwardChoices : SummarySolver c -> Map Int Unit -> Unit
 transferOutwardChoices solver outward = match solver.essStack.value
   scope :: parent :: _ =>
-    M.foldlWithKey
+    M.foldWithKey
       (_ id cell =>
         if M.has id outward then
           parent.essExistentials := M.set id cell parent.essExistentials.value)
@@ -1563,7 +1562,7 @@ solveEquations owner nodes summaries relations borrowed escape makeJoin makeResi
   }
   addBodyEquations work summaries
   addRelationEquations work relations
-  M.foldlWithKey
+  M.foldWithKey
     (_ id node => seedBorrowedResidual work borrowed makeResidual id node)
     ()
     nodes
@@ -1609,7 +1608,7 @@ collapseInclusionCycles scope rigid retained relations =
       -- reuse those keys; the hot row/worklist maps remain integer-keyed.
       let names = M.mapWithKey (id _ => intToString id) cells
       let byName =
-        M.foldlWithKey
+        M.foldWithKey
           (acc id cell => M.set (inclusionName names id) cell acc)
           Tip
           cells

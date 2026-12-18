@@ -3,7 +3,7 @@ import fs.{copyFile, mkdirAll}
 import io.{getEnvOr, readLines}
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
-import map.{countBy, entries}
+import map.{countOn, entries}
 import path.{basename}
 import regex as R
 import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
@@ -42,7 +42,7 @@ main =
   println (debug (map length (readLines "notes.txt")))
   resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")
   println (basename "src/lib/main.mdk")
-  println (debug (entries (countBy (x => x) ["a", "b", "a"])))
+  println (debug (entries (countOn (x => x) ["a", "b", "a"])))
   println (debug (atPath ["a", "b"] doc))
   print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))
   resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")

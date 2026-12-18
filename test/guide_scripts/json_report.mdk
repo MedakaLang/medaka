@@ -1,7 +1,7 @@
 import csv as C
 import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
 import list.{partitionResults}
-import map.{entries, groupByKey}
+import map.{entries, groupOn}
 import math.{mean, median, percentile, roundInt}
 import string.{dedent, toFixed}
 
@@ -49,7 +49,7 @@ main =
   let (bad, parsed) = partitionResults (parseLines (dedent log))
   let (unusable, reqs) = partitionResults (map request parsed)
   let times = map (r => r.ms) reqs
-  let byStatus = entries (groupByKey (r => r.status) reqs)
+  let byStatus = entries (groupOn (r => r.status) reqs)
   let stats = jObject [
     ("mean", whole (mean times)),
     ("median", whole (median times)),
@@ -65,5 +65,5 @@ main =
   println (pretty 2 report)
   println (debug (atPath ["by_status", "200"] report))
   println (debug (atPath ["ms", "max"] report))
-  let byPath = entries (groupByKey (r => r.path) reqs)
+  let byPath = entries (groupOn (r => r.path) reqs)
   print (C.render (["path", "count", "mean_ms"] :: map pathRow byPath))
