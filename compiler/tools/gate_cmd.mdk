@@ -3040,7 +3040,7 @@ explainRelative root canon =
     Err
       "medaka gate explain: \{canon} is the repo root itself, not a path in it"
   else
-    toResult
+    okOr
       "medaka gate explain: \{canon} is outside the repo root \{root}"
       (stripPrefix prefix canon)
 

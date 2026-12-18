@@ -105,7 +105,7 @@ splitOutput mode entry libs arguments =
       ([mode, entry] ++ libs ++ ["--"] ++ arguments)
   match spawned
     Err reason => Err reason
-    Ok (0, out, err) => toResult (noLinkCounts err) (splitReport out err)
+    Ok (0, out, err) => okOr (noLinkCounts err) (splitReport out err)
     Ok (code, out, err) => Err (oracleFailed code out err)
 
 -- The result of a split run whose stderr is [err] and whose last line is the
@@ -432,7 +432,7 @@ packageOutputVia launcher interfacePath nativePath entry arguments =
 
 parseExit : String -> Result String Int
 parseExit text =
-  toResult "expected.exit is not an Int: \{debug text}" (toInt (trim text))
+  okOr "expected.exit is not an Int: \{debug text}" (toInt (trim text))
 
 -- The exit code and stderr of the whole-native build of [dir]/entry.mdk, run to
 -- its end.
@@ -563,7 +563,7 @@ diagnosticOf text = do
 -- The diagnostic of a refusal, or why [text] holds none.
 refusalOf : String -> String -> Result String String
 refusalOf who text =
-  toResult
+  okOr
     "\{who} refused without a diagnostic: \{debug (trim text)}"
     (diagnosticOf text)
 
@@ -906,7 +906,7 @@ rewrittenInterface text old new =
     Some rest => match stripSuffix ")" rest
       None => Err "interface file does not end with its closing parenthesis"
       Some inner => do
-        space <- toResult "interface file has no digest" (indexOf " " inner)
+        space <- okOr "interface file has no digest" (indexOf " " inner)
         body <- replaceOnce old new (drop (space + 1) inner)
         let digest = Hex.encode (sha256Fast (encodeUtf8 body))
         Ok "\{header}\{digest} \{body})"
@@ -1137,7 +1137,7 @@ linkedRun : String ->
   <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String PackageResult
 linkedRun scratch entry arguments = do
   run <- runCaptured [] "require" "\{scratch}.report" entry arguments
-  report <- toResult
+  report <- okOr
     "run wrote no report: exit \{run.runCode} stderr \{debug (trim run.runErr)}"
     (flatMap parseLinkReport run.runReport)
   if report.reportPath == "linked" then
@@ -1362,7 +1362,7 @@ shuffledRoot dir name = do
   root <- copiedRoot dir name
   args <- readFile "\{root}/stdlib/args.mdk"
   array <- readFile "\{root}/stdlib/array.mdk"
-  kept <- toResult
+  kept <- okOr
     "args.mdk has no final newline to move"
     (stripSuffix "\n" args)
   _ <- writeFile "\{root}/stdlib/args.mdk" kept

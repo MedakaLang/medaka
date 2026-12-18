@@ -80,7 +80,7 @@ Operations on `Array a`.
 - [`findIndex`](array.md#findindex): `(a -> <e> Bool) -> Array a -> <e> Option Int`
 - [`partitionPoint`](array.md#partitionpoint): `(a -> <e> Bool) -> Array a -> <e> Int`
 - [`foldWithIndex`](array.md#foldwithindex): `(b -> Int -> a -> <e> b) -> b -> Array a -> <e> b`
-- [`forEachWithIndex`](array.md#foreachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
+- [`eachWithIndex`](array.md#eachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
 - [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
 
 ## [`async`](async.md)
@@ -224,7 +224,7 @@ An immutable string of bytes.
 - [`startsWith`](bytes.md#startswith): `Bytes -> Bytes -> Bool`
 - [`endsWith`](bytes.md#endswith): `Bytes -> Bytes -> Bool`
 - [`fold`](bytes.md#fold): `(b -> U8 -> <e> b) -> b -> Bytes -> <e> b`
-- [`forEach`](bytes.md#foreach): `(U8 -> <e> Unit) -> Bytes -> <e> Unit`
+- [`each`](bytes.md#each): `(U8 -> <e> Unit) -> Bytes -> <e> Unit`
 - [`any`](bytes.md#any): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`all`](bytes.md#all): `(U8 -> <e> Bool) -> Bytes -> <e> Bool`
 - [`map`](bytes.md#map): `(U8 -> <e> U8) -> Bytes -> <e> Bytes`
@@ -269,6 +269,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`debug`](core.md#debug): `Debug a => a -> String`
 - [`Display`](core.md#display): `interface Display a`
   - [`display`](core.md#display): `Display a => a -> String`
+- [`derivedDisplayWrap`](core.md#deriveddisplaywrap): `String -> String`
 - [`derivedShowWrap`](core.md#derivedshowwrap): `String -> String`
 - [`derivedDebugWrap`](core.md#deriveddebugwrap): `String -> String`
 - [`Hashable`](core.md#hashable): `interface Hashable a`
@@ -322,7 +323,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`repeatThen`](core.md#repeatthen): `Thenable m => Int -> m a -> m (List a)`
 - [`filterThen`](core.md#filterthen): `Thenable m => (a -> <e> m Bool) -> List a -> <e> m (List a)`
 - [`forEach`](core.md#foreach): `Thenable m => (a -> <e> m Unit) -> List a -> <e> m Unit`
-- [`each`](core.md#each): `(a -> <e> Unit) -> List a -> <e> Unit`
+- [`each`](core.md#each): `Foldable t => (a -> <e> Unit) -> t a -> <e> Unit`
 - [`runEach`](core.md#runeach): `Thenable m => List (m a) -> m Unit`
 - [`Alternative`](core.md#alternative): `interface Alternative f`
   - [`noMatch`](core.md#alternative): `Alternative f => f a`
@@ -378,8 +379,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`optionOrElse`](core.md#optionorelse): `(Unit -> <e> a) -> Option a -> <e> a`
 - [`optionOrPanic`](core.md#optionorpanic): `String -> Option a -> a`
 - [`option`](core.md#option-1): `b -> (a -> <e> b) -> Option a -> <e> b`
-- [`toResult`](core.md#toresult): `e -> Option a -> Result e a`
-- [`fromResult`](core.md#fromresult): `Result e a -> Option a`
+- [`okOr`](core.md#okor): `e -> Option a -> Result e a`
+- [`toOption`](core.md#tooption): `Result e a -> Option a`
 - [`isOk`](core.md#isok): `Result e a -> Bool`
 - [`isErr`](core.md#iserr): `Result e a -> Bool`
 - [`resultOr`](core.md#resultor): `a -> Result e a -> a`
@@ -408,8 +409,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Rep`](core.md#rep): `data Rep`
 - [`RField`](core.md#rfield): `data RField`
 - [`Generic`](core.md#generic): `interface Generic a`
-  - [`to_rep`](core.md#generic): `Generic a => a -> Rep`
-  - [`from_rep`](core.md#generic): `Generic a => Rep -> a`
+  - [`toRep`](core.md#generic): `Generic a => a -> Rep`
+  - [`fromRep`](core.md#generic): `Generic a => Rep -> a`
 - [`Process`](core.md#process): `extern data Process (p : Authority Exec)`
 - [`LaunchTicket`](core.md#launchticket): `extern data LaunchTicket (p : Authority Exec)`
 - [`VmProgram`](core.md#vmprogram): `extern data VmProgram`
@@ -582,7 +583,7 @@ A mutable hash table from keys to values.
 - [`get`](hash_map.md#get): `(Eq k, Hashable k) => k -> HashMap k v -> Option v`
 - [`has`](hash_map.md#has): `(Eq k, Hashable k) => k -> HashMap k v -> Bool`
 - [`getOr`](hash_map.md#getor): `(Eq k, Hashable k) => v -> k -> HashMap k v -> v`
-- [`setInPlace`](hash_map.md#setinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
+- [`insertInPlace`](hash_map.md#insertinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
 - [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit`
 - [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit`
 - [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`
@@ -1197,10 +1198,10 @@ Regular expressions, matched in linear time.
 - [`findFrom`](regex.md#findfrom): `Int -> Regex -> String -> Option Match`
 - [`fullMatch`](regex.md#fullmatch): `Regex -> String -> Option Match`
 - [`findAll`](regex.md#findall): `Regex -> String -> List Match`
-- [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Regex -> Bytes -> Int -> Int -> Bool`
-- [`findBytes`](regex.md#findbytes): `Regex -> Bytes -> Int -> Int -> Option Match`
-- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Regex -> Bytes -> Int -> Int -> Option Match`
-- [`findAllBytes`](regex.md#findallbytes): `Regex -> Bytes -> Int -> Int -> List Match`
+- [`isFullMatchBytes`](regex.md#isfullmatchbytes): `Int -> Int -> Regex -> Bytes -> Bool`
+- [`findBytes`](regex.md#findbytes): `Int -> Int -> Regex -> Bytes -> Option Match`
+- [`findBytesFrom`](regex.md#findbytesfrom): `Int -> Int -> Int -> Regex -> Bytes -> Option Match`
+- [`findAllBytes`](regex.md#findallbytes): `Int -> Int -> Regex -> Bytes -> List Match`
 - [`replaceFirst`](regex.md#replacefirst): `Regex -> String -> String -> String`
 - [`replaceAll`](regex.md#replaceall): `Regex -> String -> String -> String`
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`

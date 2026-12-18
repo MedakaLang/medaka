@@ -227,8 +227,8 @@ and prepended to every program by the compiler.
   - ✅ `isSome : Option a -> Bool` — true if `Some _`
   - ✅ `isNone : Option a -> Bool` — true if `None`
   - ✅ `fromOption : a -> Option a -> a` — extract value or fall back to default (also known as `withDefault` in some langs)
-  - ✅ `toResult : e -> Option a -> Result e a` — `Some x → Ok x`, `None → Err e`
-  - ✅ `fromResult : Result e a -> Option a` — `Ok x → Some x`, `Err _ → None` *(was named `toOption` in earlier draft)*
+  - ✅ `okOr : e -> Option a -> Result e a` — `Some x → Ok x`, `None → Err e`
+  - ✅ `toOption : Result e a -> Option a` — `Ok x → Some x`, `Err _ → None`
   - ✅ Instances: `Eq (Option a)`, `Ord (Option a)`, `Debug (Option a)`, `Mappable Option`, `Foldable Option`, `Applicative Option`, `Thenable Option`
 
 - ✅ `Result e a` — `Ok a | Err e` — success-or-error value
@@ -708,7 +708,7 @@ typechecked as if it had no declared effect, then errored on the
 - ✅ `partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int` — binary search: the index of the first element for which the predicate is false, given it holds for a prefix and fails for the rest (`partitionPoint (< x)` is the lower bound, `partitionPoint (<= x)` the upper bound); `length arr` when it holds throughout; an unspecified index in `[0, length arr]` when it does not partition
 - 🟡 `elem`, `sum`, `product`, `maximum`, `minimum` — **no longer array-specific**: the generic `Foldable` versions in `core` dispatch over `impl Foldable Array` (same tight loop), so the array copies were removed as redundant
 - ✅ `foldWithIndex : (b -> Int -> a -> <e> b) -> b -> Array a -> <e> b` — left-to-right fold threading the index alongside each element; bounds-safe by construction (#1294)
-- ✅ `forEachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit` — visit every element in order for its side effect, given its index; bounds-safe replacement for hand-rolled index recursion over `get`/`arrayGetUnsafe` (#1294)
+- ✅ `eachWithIndex : (Int -> a -> <e> Unit) -> Array a -> <e> Unit` — visit every element in order for its side effect, given its index; bounds-safe replacement for hand-rolled index recursion over `get`/`arrayGetUnsafe` (#1294)
 
 ### Sorting (pure)
 
@@ -1301,7 +1301,7 @@ There is no `import option`; the name is in the auto-prelude:
   a default for `None`, a function for `Some` (Haskell calls this `maybe`;
   Medaka names it for the type it eliminates)
 
-It sits with `Option`/`isSome`/`isNone`/`optionOr`/`toResult`/`fromResult`
+It sits with `Option`/`isSome`/`isNone`/`optionOr`/`okOr`/`toOption`
 (`optionOr` was `fromOption` until #2306 D-1 — `fromX` now always means
 "build from an X").
 

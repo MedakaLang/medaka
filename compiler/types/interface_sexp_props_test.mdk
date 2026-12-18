@@ -537,12 +537,12 @@ test "the tiny interface file matches its fixture and round-trips" =
             (Some [2])
             (map
               (f => map (s => length s.isJoins) f.ifSections)
-              (fromResult (decodeInterface golden)))),
+              (toOption (decodeInterface golden)))),
         labelFail
           "decode then encode returns the fixture"
           (expectEqual
             (Some golden)
-            (map encodeInterface (fromResult (decodeInterface golden)))),
+            (map encodeInterface (toOption (decodeInterface golden)))),
       ]
 
 -- ── 9. a live link ──────────────────────────────────────────────────────────

@@ -1690,12 +1690,10 @@ test "the digest hashes the file's bytes after the header line" =
           "claimed digest"
           (expectEqual
             (Some (sha256Hex body))
-            (map snd (fromResult (readInterface good)))),
+            (map snd (toOption (readInterface good)))),
         labelFail
           "a changed body byte"
-          (expectEqual
-            None
-            (map snd (fromResult (readInterface (good ++ " "))))),
+          (expectEqual None (map snd (toOption (readInterface (good ++ " "))))),
       ]
 
 failureOf : String -> Option (String, String)

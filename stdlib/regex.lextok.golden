@@ -9255,21 +9255,21 @@ EXPORT
 NEWLINE
 IDENT "isFullMatchBytes"
 COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "Regex"
 ARROW
 UPPER "Bytes"
 ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
 UPPER "Bool"
 NEWLINE
 IDENT "isFullMatchBytes"
-IDENT "re"
-IDENT "bytes"
 IDENT "start"
 IDENT "end"
+IDENT "re"
+IDENT "bytes"
 EQUAL
 INDENT
 IF
@@ -9343,22 +9343,22 @@ EXPORT
 NEWLINE
 IDENT "findBytes"
 COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "Regex"
 ARROW
 UPPER "Bytes"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Option"
 UPPER "Match"
 NEWLINE
 IDENT "findBytes"
-IDENT "re"
-IDENT "bytes"
 IDENT "start"
 IDENT "end"
+IDENT "re"
+IDENT "bytes"
 EQUAL
 INDENT
 IF
@@ -9579,23 +9579,23 @@ IDENT "findBytesFrom"
 COLON
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "Regex"
 ARROW
 UPPER "Bytes"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Option"
 UPPER "Match"
 NEWLINE
 IDENT "findBytesFrom"
 IDENT "from"
-IDENT "re"
-IDENT "bytes"
 IDENT "start"
 IDENT "end"
+IDENT "re"
+IDENT "bytes"
 EQUAL
 INDENT
 LET
@@ -9633,10 +9633,10 @@ IDENT "lo"
 THEN
 INDENT
 IDENT "findBytes"
-IDENT "re"
-IDENT "bytes"
 IDENT "lo"
 IDENT "hi"
+IDENT "re"
+IDENT "bytes"
 NEWLINE
 DEDENT
 ELSE
@@ -9673,22 +9673,22 @@ EXPORT
 NEWLINE
 IDENT "findAllBytes"
 COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "Regex"
 ARROW
 UPPER "Bytes"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "List"
 UPPER "Match"
 NEWLINE
 IDENT "findAllBytes"
-IDENT "re"
-IDENT "bytes"
 IDENT "start"
 IDENT "end"
+IDENT "re"
+IDENT "bytes"
 EQUAL
 INDENT
 LET

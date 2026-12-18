@@ -40,7 +40,7 @@ capture script = run (defer
   let token = newCancelToken ()
   let opts = {
     spawnOptions |
-    argv = ["-c", script],
+    arguments = ["-c", script],
     stdin = Null,
     stdout = Piped,
     stderr = Piped,

@@ -1804,15 +1804,15 @@ findAllGo build vm anchorStart pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
    and `end` are clamped to the buffer, and `^`, `$` and `\b` refer to the
    ends of the window.
 
-   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc") 0 3
+   > isFullMatchBytes 0 3 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc")
    True
-   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 3
+   > isFullMatchBytes 0 3 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.")
    True
-   > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.") 0 4
+   > isFullMatchBytes 0 4 (compileOrPanic "[a-z]+") (B.encodeUtf8 "abc.")
    False -}
 export
-isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
-isFullMatchBytes re bytes start end =
+isFullMatchBytes : Int -> Int -> Regex -> Bytes -> Bool
+isFullMatchBytes start end re bytes =
   if lacksRequiredBytes re bytes start end then
     False
   else
@@ -1822,31 +1822,31 @@ isFullMatchBytes re bytes start end =
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
--- > isFullMatchBytes (compileOrPanic "[a-z]*") (B.encodeUtf8 "a") 0 99
+-- > isFullMatchBytes 0 99 (compileOrPanic "[a-z]*") (B.encodeUtf8 "a")
 -- True
--- > isFullMatchBytes (compileOrPanic "[a-z]*") (B.encodeUtf8 "a") 5 1
+-- > isFullMatchBytes 5 1 (compileOrPanic "[a-z]*") (B.encodeUtf8 "a")
 -- True
--- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "a") 5 1
+-- > isFullMatchBytes 5 1 (compileOrPanic "[a-z]+") (B.encodeUtf8 "a")
 -- False
--- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "a") (-3) 1
+-- > isFullMatchBytes (-3) 1 (compileOrPanic "[a-z]+") (B.encodeUtf8 "a")
 -- True
 
 -- `^` and `$` are the ends of the WINDOW, so a slice grades as that slice
 -- standing alone, and so does `\b`.
--- > isFullMatchBytes (compileOrPanic "^b$") (B.encodeUtf8 "abc") 1 2
+-- > isFullMatchBytes 1 2 (compileOrPanic "^b$") (B.encodeUtf8 "abc")
 -- True
--- > isFullMatchBytes (compileOrPanic "\\bb\\b") (B.encodeUtf8 "abc") 1 2
+-- > isFullMatchBytes 1 2 (compileOrPanic "\\bb\\b") (B.encodeUtf8 "abc")
 -- True
 
 -- A codepoint outside ASCII is one character of the subject, however many
 -- bytes it takes, and no ASCII class matches it.
--- > isFullMatchBytes (compileOrPanic "[a-z]+") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes 0 3 (compileOrPanic "[a-z]+") (B.encodeUtf8 "aé")
 -- False
--- > isFullMatchBytes (compileOrPanic "a.") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes 0 3 (compileOrPanic "a.") (B.encodeUtf8 "aé")
 -- True
--- > isFullMatchBytes (compileOrPanic "a..") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes 0 3 (compileOrPanic "a..") (B.encodeUtf8 "aé")
 -- False
--- > isFullMatchBytes (compileOrPanic "aé") (B.encodeUtf8 "aé") 0 3
+-- > isFullMatchBytes 0 3 (compileOrPanic "aé") (B.encodeUtf8 "aé")
 -- True
 
 {- | The leftmost match in `bytes[start..end)`, or `None`.
@@ -1856,15 +1856,15 @@ isFullMatchBytes re bytes start end =
    codepoint's first byte. The match's text and each group's text are the
    matched bytes decoded as UTF-8.
 
-   > map (m => (m : Match).text) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+   > map (m => (m : Match).text) (findBytes 0 4 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b"))
    Some "12"
-   > map (m => (m : Match).start) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 4)
+   > map (m => (m : Match).start) (findBytes 0 4 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b"))
    Some 1
-   > findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b") 0 1
+   > findBytes 0 1 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b")
    None -}
 export
-findBytes : Regex -> Bytes -> Int -> Int -> Option Match
-findBytes re bytes start end =
+findBytes : Int -> Int -> Regex -> Bytes -> Option Match
+findBytes start end re bytes =
   if lacksRequiredBytes re bytes start end then
     None
   else
@@ -1907,19 +1907,19 @@ bytesMatch re bytes offsets slots =
    proportional to how far it reads. `from` is clamped to the window and is
    expected to be a codepoint's first byte, such as the end of a match.
 
-   > map (m => (m : Match).start) (findBytesFrom 2 (compileOrPanic "ab") (B.encodeUtf8 "ababab") 0 6)
+   > map (m => (m : Match).start) (findBytesFrom 2 0 6 (compileOrPanic "ab") (B.encodeUtf8 "ababab"))
    Some 2
-   > findBytesFrom 2 (compileOrPanic "^ab") (B.encodeUtf8 "ababab") 0 6
+   > findBytesFrom 2 0 6 (compileOrPanic "^ab") (B.encodeUtf8 "ababab")
    None
-   > map (m => (m : Match).start) (findBytesFrom 1 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b") 0 4)
+   > map (m => (m : Match).start) (findBytesFrom 1 0 4 (compileOrPanic "\\bb") (B.encodeUtf8 "ab b"))
    Some 3 -}
 export
-findBytesFrom : Int -> Regex -> Bytes -> Int -> Int -> Option Match
-findBytesFrom from re bytes start end =
+findBytesFrom : Int -> Int -> Int -> Regex -> Bytes -> Option Match
+findBytesFrom from start end re bytes =
   let (lo, hi) = clampWindow (B.length bytes) start end
   let at = max lo (min from hi)
   if at == lo then
-    findBytes re bytes lo hi
+    findBytes lo hi re bytes
   else if lacksRequiredBytes re bytes at hi then
     None
   else
@@ -1932,13 +1932,13 @@ findBytesFrom from re bytes start end =
    match is kept as `findAll` keeps it. Offsets are byte offsets into the
    whole buffer, and `^`, `$` and `\b` mean the ends of the window.
 
-   > map (m => (m : Match).start) (findAllBytes (compileOrPanic "^ab|b") (B.encodeUtf8 "abab") 0 4)
+   > map (m => (m : Match).start) (findAllBytes 0 4 (compileOrPanic "^ab|b") (B.encodeUtf8 "abab"))
    [0, 3]
-   > map (m => (m : Match).text) (findAllBytes (compileOrPanic "é+") (B.encodeUtf8 "éaéé") 0 7)
+   > map (m => (m : Match).text) (findAllBytes 0 7 (compileOrPanic "é+") (B.encodeUtf8 "éaéé"))
    ["é", "éé"] -}
 export
-findAllBytes : Regex -> Bytes -> Int -> Int -> List Match
-findAllBytes re bytes start end =
+findAllBytes : Int -> Int -> Regex -> Bytes -> List Match
+findAllBytes start end re bytes =
   let (lo, hi) = clampWindow (B.length bytes) start end
   if lacksRequiredBytes re bytes lo hi then
     []
@@ -1950,24 +1950,24 @@ findAllBytes re bytes start end =
 
 -- A literal outside ASCII matches its UTF-8 encoding, and the offsets count
 -- its bytes.
--- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (compileOrPanic "é+") (B.encodeUtf8 "caféé!") 0 8)
+-- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes 0 8 (compileOrPanic "é+") (B.encodeUtf8 "caféé!"))
 -- Some (3, 7, "éé")
 
 -- A byte that starts no valid sequence is U+FFFD, and `.` matches it as it
 -- matches any character. A sequence cut off after its first bytes is one
 -- U+FFFD, as `string.fromUtf8` reads it.
--- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes 0 3 (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 255, 98|]))
 -- Some (0, 3)
--- > map (m => (m : Match).start) (findBytes (compileOrPanic "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]) 0 3)
+-- > map (m => (m : Match).start) (findBytes 0 3 (compileOrPanic "\\u{FFFD}") (B.fromArrayAssumeByteDomain [|97, 255, 98|]))
 -- Some 1
--- > map (m => ((m : Match).start, (m : Match).end)) (findBytes (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]) 0 4)
+-- > map (m => ((m : Match).start, (m : Match).end)) (findBytes 0 4 (compileOrPanic "a.b") (B.fromArrayAssumeByteDomain [|97, 226, 130, 98|]))
 -- Some (0, 4)
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
--- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b34") 3 6)
+-- > map (m => ((m : Match).start, (m : Match).end, (m : Match).text)) (findBytes 3 6 (compileOrPanic "[0-9]+") (B.encodeUtf8 "a12b34"))
 -- Some (4, 6, "34")
--- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).text)) g) (m : Match).groups) (findBytes (compileOrPanic "(x)|([0-9])") (B.encodeUtf8 "ab7") 1 3)
+-- > map (m => map (g => map (g2 => ((g2 : Group).start, (g2 : Group).text)) g) (m : Match).groups) (findBytes 1 3 (compileOrPanic "(x)|([0-9])") (B.encodeUtf8 "ab7"))
 -- Some [None, Some (2, "7")]
 
 -- Groups
@@ -2550,18 +2550,18 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "findAll" ((PVar "re") (PVar "s")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EListLit) (EBlock (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EVar "s"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))
 (DTypeSig false "findAllGo" (TyFun (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")) (TyFun (TyCon "Vm") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyApp (TyCon "List") (TyCon "Match")))))))))
 (DFunDef false "findAllGo" ((PVar "build") (PVar "vm") (PVar "anchorStart") (PVar "pos0") (PVar "prevEnd0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "prevEnd") (PVar "acc")) (EIf (EBinOp ">" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EVar "acc") (EMatch (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "pos")) (EVar "anchorStart")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "slots")) () (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoLet false false (PVar "keep") (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "==" (EVar "lo") (EVar "prevEnd"))))) (DoLet false false (PVar "next") (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))) (EVar "hi"))) (DoLet false false (PVar "acc2") (EIf (EVar "keep") (EBinOp "::" (EApp (EVar "build") (EVar "slots")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "hi")) (EVar "acc2")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "prevEnd0")) (EVar "acc0"))))
-(DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "isFullMatchBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
-(DTypeSig true "findBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))
-(DFunDef false "findBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
+(DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyCon "Bool"))))))
+(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
+(DTypeSig true "findBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match")))))))
+(DFunDef false "findBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
 (DTypeSig false "searchBytesGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))
 (DFunDef false "searchBytesGrowing" ((PVar "re") (PVar "bytes") (PVar "lo") (PVar "hi") (PVar "skip") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "cut") (EApp (EApp (EVar "min") (EVar "hi")) (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "skip")) (EVar "w")))) (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "cut")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "skip")) (EApp (EVar "startsAtBol") (EVar "re")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "cut") (EVar "hi")) (EUnOp "!" (EFieldAccess (EVar "vm") "reachedEnd"))) (EApp (EVar "go") (EBinOp "*" (ELit (LInt 2)) (EVar "w"))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "found")))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig false "bytesMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match"))))))
 (DFunDef false "bytesMatch" ((PVar "re") (PVar "bytes") (PVar "offsets") (PVar "slots")) (EApp (EApp (EApp (EVar "mkMatchWith") (ELam ((PVar "from") (PVar "to")) (EApp (EVar "fromUtf8") (EApp (EApp (EApp (EVar "bytesIn") (EVar "bytes")) (EVar "from")) (EVar "to"))))) (EVar "re")) (EApp (EApp (EVar "atOffsets") (EVar "offsets")) (EVar "slots"))))
-(DTypeSig true "findBytesFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match"))))))))
-(DFunDef false "findBytesFrom" ((PVar "from") (PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "max") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "from")) (EVar "hi")))) (DoExpr (EIf (EBinOp "==" (EVar "at") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "at")) (EVar "hi")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (EVar "hi")) (ELit (LInt 1))) (EVar "firstWindow")))))))
-(DTypeSig true "findAllBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Match")))))))
-(DFunDef false "findAllBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EListLit) (EBlock (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))))
+(DTypeSig true "findBytesFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match"))))))))
+(DFunDef false "findBytesFrom" ((PVar "from") (PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "max") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "from")) (EVar "hi")))) (DoExpr (EIf (EBinOp "==" (EVar "at") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "lo")) (EVar "hi")) (EVar "re")) (EVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "at")) (EVar "hi")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (EVar "hi")) (ELit (LInt 1))) (EVar "firstWindow")))))))
+(DTypeSig true "findAllBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "List") (TyCon "Match")))))))
+(DFunDef false "findAllBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EListLit) (EBlock (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))))
 (DTypeSig true "replaceFirst" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceFirst" ((PVar "re") (PVar "repl") (PVar "s")) (EMatch (EApp (EApp (EVar "find") (EVar "re")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s")) (EApp (EApp (EVar "expandRepl") (EVar "repl")) (EVar "m"))) (EApp (EApp (EApp (EVar "sliceClamped") (EFieldAccess (EVar "m") "end")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -2852,7 +2852,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "leadingInto" (TyFun (TyApp (TyCon "Array") (TyCon "Inst")) (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyCon "Bool")))))
 (DFunDef false "leadingInto" ((PVar "prog") (PVar "seen") (PVar "flags")) (ELetGroup ((lgb "go" (clause ((PVar "pc")) (EIf (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EVar "seen")) (EVar "True") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "pc")) (EVar "True")) (EVar "seen"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EVar "prog")) (arm (PCon "IChar" (PVar "c")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EApp (EApp (EMethodRef "min") (ELit (LInt 128))) (EVar "c"))) (EVar "True")) (EVar "flags"))) (DoExpr (EVar "True")))) (arm (PCon "ISet" (PVar "rs") (PVar "negated")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "flagSet") (EVar "rs")) (EVar "negated")) (EVar "flags"))) (DoExpr (EVar "True")))) (arm (PCon "IAny" PWild) () (EVar "False")) (arm (PCon "IMatch") () (EVar "False")) (arm (PCon "IJmp" (PVar "x")) () (EApp (EVar "go") (EVar "x"))) (arm (PCon "ISplit" (PVar "x") (PVar "y")) () (EBinOp "&&" (EApp (EVar "go") (EVar "x")) (EApp (EVar "go") (EVar "y")))) (arm (PCon "ISave" PWild) () (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (arm (PCon "IAssert" PWild) () (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "flagSet" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyCon "Unit")))))
-(DFunDef false "flagSet" ((PVar "rs") (PVar "negated") (PVar "flags")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EIf (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EVar "c")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "c")) (EVar "True")) (EVar "flags")) (ELit LUnit)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 127)) true))) (DoExpr (EIf (EBinOp "||" (EVar "negated") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "rs"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 128))) (EVar "True")) (EVar "flags")) (ELit LUnit)))))
+(DFunDef false "flagSet" ((PVar "rs") (PVar "negated") (PVar "flags")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EIf (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EVar "c")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "c")) (EVar "True")) (EVar "flags")) (ELit LUnit)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 127)) true))) (DoExpr (EIf (EBinOp "||" (EVar "negated") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "rs"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 128))) (EVar "True")) (EVar "flags")) (ELit LUnit)))))
 (DTypeSig false "codesOf" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DFunDef false "codesOf" ((PVar "s")) (EApp (EVar "toChars") (EVar "s")))
 (DTypeSig false "searchFrom" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
@@ -2937,18 +2937,18 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "findAll" ((PVar "re") (PVar "s")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EListLit) (EBlock (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EVar "s"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))
 (DTypeSig false "findAllGo" (TyFun (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")) (TyFun (TyCon "Vm") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyApp (TyCon "List") (TyCon "Match")))))))))
 (DFunDef false "findAllGo" ((PVar "build") (PVar "vm") (PVar "anchorStart") (PVar "pos0") (PVar "prevEnd0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "prevEnd") (PVar "acc")) (EIf (EBinOp ">" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EVar "acc") (EMatch (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "pos")) (EVar "anchorStart")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "slots")) () (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoLet false false (PVar "keep") (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "==" (EVar "lo") (EVar "prevEnd"))))) (DoLet false false (PVar "next") (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))) (EVar "hi"))) (DoLet false false (PVar "acc2") (EIf (EVar "keep") (EBinOp "::" (EApp (EVar "build") (EVar "slots")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "hi")) (EVar "acc2")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "prevEnd0")) (EVar "acc0"))))
-(DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "isFullMatchBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
-(DTypeSig true "findBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))
-(DFunDef false "findBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
+(DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyCon "Bool"))))))
+(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
+(DTypeSig true "findBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match")))))))
+(DFunDef false "findBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
 (DTypeSig false "searchBytesGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))
 (DFunDef false "searchBytesGrowing" ((PVar "re") (PVar "bytes") (PVar "lo") (PVar "hi") (PVar "skip") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "cut") (EApp (EApp (EMethodRef "min") (EVar "hi")) (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "skip")) (EVar "w")))) (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "cut")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "skip")) (EApp (EVar "startsAtBol") (EVar "re")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "cut") (EVar "hi")) (EUnOp "!" (EFieldAccess (EVar "vm") "reachedEnd"))) (EApp (EVar "go") (EBinOp "*" (ELit (LInt 2)) (EVar "w"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "found")))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig false "bytesMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match"))))))
 (DFunDef false "bytesMatch" ((PVar "re") (PVar "bytes") (PVar "offsets") (PVar "slots")) (EApp (EApp (EApp (EVar "mkMatchWith") (ELam ((PVar "from") (PVar "to")) (EApp (EVar "fromUtf8") (EApp (EApp (EApp (EVar "bytesIn") (EVar "bytes")) (EVar "from")) (EVar "to"))))) (EVar "re")) (EApp (EApp (EVar "atOffsets") (EVar "offsets")) (EVar "slots"))))
-(DTypeSig true "findBytesFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match"))))))))
-(DFunDef false "findBytesFrom" ((PVar "from") (PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PVar "at") (EApp (EApp (EMethodRef "max") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "from")) (EVar "hi")))) (DoExpr (EIf (EBinOp "==" (EVar "at") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "at")) (EVar "hi")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (EVar "hi")) (ELit (LInt 1))) (EVar "firstWindow")))))))
-(DTypeSig true "findAllBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Match")))))))
-(DFunDef false "findAllBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EListLit) (EBlock (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))))
+(DTypeSig true "findBytesFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match"))))))))
+(DFunDef false "findBytesFrom" ((PVar "from") (PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PVar "at") (EApp (EApp (EMethodRef "max") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "from")) (EVar "hi")))) (DoExpr (EIf (EBinOp "==" (EVar "at") (EVar "lo")) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "lo")) (EVar "hi")) (EVar "re")) (EVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "at")) (EVar "hi")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (EVar "hi")) (ELit (LInt 1))) (EVar "firstWindow")))))))
+(DTypeSig true "findAllBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "List") (TyCon "Match")))))))
+(DFunDef false "findAllBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EListLit) (EBlock (DoLet false false (PTuple (PVar "codes") (PVar "offsets")) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EApp (EVar "bytesMatch") (EVar "re")) (EVar "bytes")) (EVar "offsets"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))))
 (DTypeSig true "replaceFirst" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceFirst" ((PVar "re") (PVar "repl") (PVar "s")) (EMatch (EApp (EApp (EVar "find") (EVar "re")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EFieldAccess (EVar "m") "start")) (EVar "s")) (EApp (EApp (EVar "expandRepl") (EVar "repl")) (EVar "m"))) (EApp (EApp (EApp (EVar "sliceClamped") (EFieldAccess (EVar "m") "end")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s"))))))
 (DTypeSig true "replaceAll" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

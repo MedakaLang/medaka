@@ -23,7 +23,7 @@ import ir.core_walk.{foldExpr, clauseBody}
 import support.util.{filterList}
 import support.graph.{markReachable}
 import backend.emit_support.{forEachU}
-import hash_map.{HashMap, new, setInPlace, has, getOr}
+import hash_map.{HashMap, new, insertInPlace, has, getOr}
 
 export
 reachProgram : List String -> CProgram -> CProgram
@@ -45,7 +45,7 @@ reachClosedProgram : List String -> CProgram -> CProgram
 reachClosedProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
   let defined = definedKeys groups []
   let graph = new ()
-  let add key refs = setInPlace key (refs ++ getOr [] key graph) graph
+  let add key refs = insertInPlace key (refs ++ getOr [] key graph) graph
   forEachU
     ((CBind name clauses _ _) =>
       add
@@ -115,8 +115,8 @@ closedRefs _ acc _ = acc
 definedKeys : List CBind -> List CImplEntry -> HashMap String Unit
 definedKeys groups impls =
   let s = new ()
-  forEachU (b => setInPlace (bindKey b) () s) groups
-  forEachU (e => setInPlace (implKey e) () s) impls
+  forEachU (b => insertInPlace (bindKey b) () s) groups
+  forEachU (e => insertInPlace (implKey e) () s) impls
   s
 
 canonKey : HashMap String Unit -> String -> String
@@ -154,7 +154,7 @@ addEdges : HashMap String Unit ->
   List String ->
   Unit
 addEdges defined g key refs =
-  setInPlace key (map (canonKey defined) refs ++ getOr [] key g) g
+  insertInPlace key (map (canonKey defined) refs ++ getOr [] key g) g
 
 refsE : CExpr -> List String
 refsE (CLit _) = []

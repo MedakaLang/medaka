@@ -33,7 +33,7 @@ CORE_NOTES = (
     "comment, `-- lint-disable-next-line <rule> <reason>` suppresses one lint "
     "finding. `let _ = e` discards a value. The stdlib has `List`, `Array`, "
     "`Vector`, `Map`, `HashMap`, `Set`, and the usual `map`/`filter`/`any`/"
-    "`all`/`find`/`count`/`elem`/`fold`/`foldRight`/`optionOr`/`orElse`/`mapErr`/`toResult`. "
+    "`all`/`find`/`count`/`elem`/`fold`/`foldRight`/`optionOr`/`orElse`/`mapErr`/`okOr`. "
     "Strings interpolate with `\"\\{e}\"`; triple-quoted strings are multi-line."
 )
 
@@ -73,7 +73,7 @@ MONAD_NOTES = (
     "    step3 b\n"
     "Failure arms that differ still sequence: each check becomes a named step "
     "whose failure is an error constructor, and the steps go in one `do`. "
-    "`toResult err opt` turns an `Option` into a `Result`, so a chain mixing "
+    "`okOr err opt` turns an `Option` into a `Result`, so a chain mixing "
     "the two also fits one `do`. `orElse` (from `Alternative`) expresses a "
     "fallback staircase (`None => match ...`); it is strict in its second "
     "argument. Effectful steps are fine inside `do`."

@@ -103,7 +103,7 @@ bridgeOf operand globals ambiguousBinders (CBind name clauses site _) =
         if length pats /= arity then
           Err "native VM bridge clauses have different arities"
         else
-          toResult
+          okOr
             "native VM bridge body is outside the supported value and tail-callback subset"
             (callbackBody operand names body)
       do

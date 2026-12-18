@@ -64,7 +64,7 @@ distMulN () = match distMul ()
 -- ── newtype deriving (Generic) ───────────────────────────────────────────────
 -- Expected shape: RCon "WrapGen" [RInt 5]
 newtype WrapGen = WrapGen Int deriving (Generic)
-genNewtypeName () = match to_rep (WrapGen 5)
+genNewtypeName () = match toRep (WrapGen 5)
   RCon name _ => name
   _ => ""
 

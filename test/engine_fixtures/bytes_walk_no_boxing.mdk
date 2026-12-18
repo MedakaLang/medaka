@@ -1,5 +1,5 @@
 -- Walking a byte string with the library's own vocabulary, with no `Array Int`
--- anywhere in the path: `fold`, `forEach`, `any`, `all` and `map` each read the
+-- anywhere in the path: `fold`, `each`, `any`, `all` and `map` each read the
 -- packed block by index.  The route they replace -- `toArray`, then a prelude
 -- walk over the array -- boxes a machine word per byte before the first step
 -- runs, which is the cost the packed representation exists to avoid, so a walk
@@ -24,7 +24,7 @@ sumBytes b = B.fold (acc x => acc + U8.toInt x) 0 b
 countOver : Int -> Bytes -> Int
 countOver lim b =
   let seen = Ref 0
-  let _ = B.forEach (x => if U8.toInt x > lim then seen := !seen + 1) b
+  let _ = B.each (x => if U8.toInt x > lim then seen := !seen + 1) b
   !seen
 
 main = (

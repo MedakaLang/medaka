@@ -78,7 +78,7 @@ import support.util.{
   isNonEmptyL,
 }
 import string.{trimAscii, split}
-import hash_map.{HashMap, new, setInPlace, has, getOr, entries}
+import hash_map.{HashMap, new, insertInPlace, has, getOr, entries}
 import list.{sortBy, reverse, unique, lookup}
 import path.{basename}
 import fs.{mkdirAll}
@@ -191,10 +191,10 @@ sigRowsOf : String -> HashMap String Unit -> Decl -> List IndexRow
 sigRowsOf m signed d0 = go d0
   where
     go (DTypeSig pub name ty loc) =
-      setInPlace name () signed
+      insertInPlace name () signed
       [mkRow m name RkValue (sigOf ty) "" [] 0 pub (Some loc)]
     go (DExtern (ExternDecl { edPub = pub, edName = name, edTy = ty, edLoc = loc, ... })) =
-      setInPlace name () signed
+      insertInPlace name () signed
       [mkRow m name RkValue (sigOf ty) "" [] 0 pub (Some loc)]
     go (DAttrib _ d) = go d
     go (DData { dataVis = vis, dataName = name, dataParams = ps, dataCtors = ctors, dataNameLoc = loc, ... }) =
@@ -306,7 +306,7 @@ unsignedRow : String ->
 unsignedRow m signed seen pub name loc
   | has name signed || has name seen = []
   | otherwise =
-    setInPlace name () seen
+    insertInPlace name () seen
     [mkRow m name RkValue NoSig "" [] 0 pub (Some loc)]
 
 -- A signature's own spans point into the file that declared it and answer
@@ -887,7 +887,7 @@ rowModule r = r.ixrModule
 groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
 groupInto [] _ = ()
 groupInto (r :: rest) m =
-  setInPlace r.ixrName (r :: getOr [] r.ixrName m) m
+  insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m
   groupInto rest m
 
 sortedUnique : List String -> List String
@@ -1122,7 +1122,7 @@ logAnswer log ix q a =
   if subsumed log q then
     ()
   else
-    setInPlace (queryKey q) (answerDigest ix q a) log
+    insertInPlace (queryKey q) (answerDigest ix q a) log
 
 subsumed : HashMap String String -> Query -> Bool
 subsumed log q = match scopesOf q

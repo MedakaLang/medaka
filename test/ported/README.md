@@ -254,8 +254,8 @@ cases not yet ported. They could be added in a follow-up pass:
 
 - **No stdout capture**: same as `test_run_ported.mdk`.
 - **Typecheck vs runtime errors**: `@Unknown` impl selectors and unbound variables fail at typecheck in the typed pipeline; `runExpectation` only catches `Eval_error` (runtime). (`t_named_unknown`, `t_order_unbound_is_clear_error` skipped.)
-- **Rep has no Debug impl**: `Generic.to_rep` returns `Rep` which has no `Debug`,
-  so `debug (to_rep x)` fails. Workaround: pattern-match on `Rep` constructors to
+- **Rep has no Debug impl**: `Generic.toRep` returns `Rep` which has no `Debug`,
+  so `debug (toRep x)` fails. Workaround: pattern-match on `Rep` constructors to
   extract names/lengths (ctor names verified; field values not, since `RInt`/`RString`
   have no `Eq`/`Debug` either). Full structural equality requires writing a custom
   `repEq` or adding `Debug Rep` to the stdlib.
