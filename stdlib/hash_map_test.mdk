@@ -431,3 +431,44 @@ test "filterWithKey of 12,000 entries keeps the even keys" =
 test "mapWithKey of 12,000 entries rewrites every value" =
   let out = HM.mapWithKey (+) (bigTable 1)
   expectEqual (big, big + big * (big + 1) / 2) (HM.size out, total out)
+
+-- # Effectful callbacks
+
+-- Each callback sleeps for no time, which gives it an effect its type shows.
+
+test "insertWithInPlace and adjustInPlace run an effectful function once, on the stored value" =
+  let calls : Ref (List Int) = Ref []
+  let noting v =
+    sleepMs 0
+    calls := v :: !calls
+    v + 1
+  let m = HM.fromList [(1, 1)]
+  HM.insertWithInPlace (new old => noting old + new) 1 5 m
+  HM.adjustInPlace noting 1 m
+  HM.adjustInPlace noting 2 m
+  expectEqual (Some 8, [7, 1]) (HM.get 1 m, !calls)
+
+test "unionWith and intersectionWith run an effectful function once per shared key" =
+  let seen : Ref (List Int) = Ref []
+  let noting a b =
+    sleepMs 0
+    seen := a :: !seen
+    a + b
+  let a = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let b = HM.fromList [(2, 20), (3, 30), (4, 40)]
+  let both = HM.intersectionWith noting a b
+  let afterIntersection = sort !seen
+  let either = HM.unionWith noting a b
+  expectEqual
+    (
+      [(2, 22), (3, 33)],
+      [2, 3],
+      [(1, 1), (2, 22), (3, 33), (4, 40)],
+      [2, 2, 3, 3],
+    )
+    (
+      sort (HM.entries both),
+      afterIntersection,
+      sort (HM.entries either),
+      sort !seen,
+    )

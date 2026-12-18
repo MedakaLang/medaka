@@ -1,5 +1,5 @@
 # META
-source_lines=433
+source_lines=474
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/hash_map.mdk`: the `Foldable` `foldUntil`, and the
@@ -435,6 +435,47 @@ test "filterWithKey of 12,000 entries keeps the even keys" =
 test "mapWithKey of 12,000 entries rewrites every value" =
   let out = HM.mapWithKey (+) (bigTable 1)
   expectEqual (big, big + big * (big + 1) / 2) (HM.size out, total out)
+
+-- # Effectful callbacks
+
+-- Each callback sleeps for no time, which gives it an effect its type shows.
+
+test "insertWithInPlace and adjustInPlace run an effectful function once, on the stored value" =
+  let calls : Ref (List Int) = Ref []
+  let noting v =
+    sleepMs 0
+    calls := v :: !calls
+    v + 1
+  let m = HM.fromList [(1, 1)]
+  HM.insertWithInPlace (new old => noting old + new) 1 5 m
+  HM.adjustInPlace noting 1 m
+  HM.adjustInPlace noting 2 m
+  expectEqual (Some 8, [7, 1]) (HM.get 1 m, !calls)
+
+test "unionWith and intersectionWith run an effectful function once per shared key" =
+  let seen : Ref (List Int) = Ref []
+  let noting a b =
+    sleepMs 0
+    seen := a :: !seen
+    a + b
+  let a = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let b = HM.fromList [(2, 20), (3, 30), (4, 40)]
+  let both = HM.intersectionWith noting a b
+  let afterIntersection = sort !seen
+  let either = HM.unionWith noting a b
+  expectEqual
+    (
+      [(2, 22), (3, 33)],
+      [2, 3],
+      [(1, 1), (2, 22), (3, 33), (4, 40)],
+      [2, 2, 3, 3],
+    )
+    (
+      sort (HM.entries both),
+      afterIntersection,
+      sort (HM.entries either),
+      sort !seen,
+    )
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -518,6 +559,8 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "intersectionWith of two tables of 12,000 entries sharing every key" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "+" (EBinOp "*" (EVar "x") (ELit (LInt 10))) (EVar "y")))) (EApp (EVar "bigTable") (ELit (LInt 1)))) (EApp (EVar "bigTable") (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "*" (ELit (LInt 12)) (EVar "big")))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "total") (EVar "r")))))))
 (DTest false "filterWithKey of 12,000 entries keeps the even keys" (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EApp (EVar "isEven") (EVar "k")))) (EApp (EVar "bigTable") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EBinOp "/" (EVar "big") (ELit (LInt 2))))) (ETuple (EApp (EVar "HM.size") (EVar "kept")) (EApp (EVar "total") (EVar "kept")))))))
 (DTest false "mapWithKey of 12,000 entries rewrites every value" (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "bigTable") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "+" (EVar "big") (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2)))))) (ETuple (EApp (EVar "HM.size") (EVar "out")) (EApp (EVar "total") (EVar "out")))))))
+(DTest false "insertWithInPlace and adjustInPlace run an effectful function once, on the stored value" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "v")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "v") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "v") (ELit (LInt 1))))))) (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EApp (EVar "noting") (EVar "old")) (EVar "new")))) (ELit (LInt 1))) (ELit (LInt 5))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (EVar "noting")) (ELit (LInt 1))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (EVar "noting")) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 8))) (EListLit (ELit (LInt 7)) (ELit (LInt 1))))) (ETuple (EApp (EApp (EVar "HM.get") (ELit (LInt 1))) (EVar "m")) (EUnOp "!" (EVar "calls")))))))
+(DTest false "unionWith and intersectionWith run an effectful function once per shared key" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "a") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "a") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "b") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 4)) (ELit (LInt 40)))))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "HM.intersectionWith") (EVar "noting")) (EVar "a")) (EVar "b"))) (DoLet false false (PVar "afterIntersection") (EApp (EVar "sort") (EUnOp "!" (EVar "seen")))) (DoLet false false (PVar "either") (EApp (EApp (EApp (EVar "HM.unionWith") (EVar "noting")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33)))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 40)))) (EListLit (ELit (LInt 2)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 3))))) (ETuple (EApp (EVar "sort") (EApp (EVar "HM.entries") (EVar "both"))) (EVar "afterIntersection") (EApp (EVar "sort") (EApp (EVar "HM.entries") (EVar "either"))) (EApp (EVar "sort") (EUnOp "!" (EVar "seen"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -601,3 +644,5 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "intersectionWith of two tables of 12,000 entries sharing every key" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "+" (EBinOp "*" (EVar "x") (ELit (LInt 10))) (EVar "y")))) (EApp (EVar "bigTable") (ELit (LInt 1)))) (EApp (EVar "bigTable") (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "*" (ELit (LInt 12)) (EVar "big")))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "total") (EVar "r")))))))
 (DTest false "filterWithKey of 12,000 entries keeps the even keys" (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EApp (EVar "isEven") (EVar "k")))) (EApp (EVar "bigTable") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EBinOp "/" (EVar "big") (ELit (LInt 2))))) (ETuple (EApp (EVar "HM.size") (EVar "kept")) (EApp (EVar "total") (EVar "kept")))))))
 (DTest false "mapWithKey of 12,000 entries rewrites every value" (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "bigTable") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "+" (EVar "big") (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2)))))) (ETuple (EApp (EVar "HM.size") (EVar "out")) (EApp (EVar "total") (EVar "out")))))))
+(DTest false "insertWithInPlace and adjustInPlace run an effectful function once, on the stored value" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "v")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "v") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "v") (ELit (LInt 1))))))) (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EApp (EVar "noting") (EVar "old")) (EVar "new")))) (ELit (LInt 1))) (ELit (LInt 5))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (EVar "noting")) (ELit (LInt 1))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (EVar "noting")) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 8))) (EListLit (ELit (LInt 7)) (ELit (LInt 1))))) (ETuple (EApp (EApp (EVar "HM.get") (ELit (LInt 1))) (EVar "m")) (EUnOp "!" (EVar "calls")))))))
+(DTest false "unionWith and intersectionWith run an effectful function once per shared key" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "a") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "a") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "b") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 4)) (ELit (LInt 40)))))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "HM.intersectionWith") (EVar "noting")) (EVar "a")) (EVar "b"))) (DoLet false false (PVar "afterIntersection") (EApp (EVar "sort") (EUnOp "!" (EVar "seen")))) (DoLet false false (PVar "either") (EApp (EApp (EApp (EVar "HM.unionWith") (EVar "noting")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33)))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 40)))) (EListLit (ELit (LInt 2)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 3))))) (ETuple (EApp (EVar "sort") (EApp (EVar "HM.entries") (EVar "both"))) (EVar "afterIntersection") (EApp (EVar "sort") (EApp (EVar "HM.entries") (EVar "either"))) (EApp (EVar "sort") (EUnOp "!" (EVar "seen"))))))))

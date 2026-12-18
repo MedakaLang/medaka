@@ -69,7 +69,8 @@ add when a caller appears.
 ### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
-  2026-12-17 that it need not wait for the release.
+  2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
+  module; no function returns it yet.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -312,7 +313,7 @@ Approved or already filed. No placement question remains; only signatures. State
 | A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, `nowEpochSeconds`, `nowEpochMillis` |
 | A3 | Working directory, symlink read and create, permission read and set, recursive remove, `copyTree` | `MedakaLang/medaka#430` (fs batteries), `MedakaLang/medaka#4635` (fs traversal) | `copyTree` is built. The rest are new externs on three engines; do after A5 so they are born with the typed error |
 | A4 | Instance holes; `Enum` | `MedakaLang/medaka#425` (instance matrix), `MedakaLang/medaka#83` (Enum for ranges) | The instances are **built** and `MedakaLang/medaka#425` is closed. `Enum` is open |
-| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type itself is after 0.1.0. Every I/O function added before it lands is one more signature to migrate |
+| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`); no function returns it yet. Every I/O function added before it lands is one more signature to migrate |
 | A6 | The one-call process record: stdin, timeout with a distinct `TimedOut`, inherited or captured output | `MedakaLang/medaka#4626` (process-spawn record) | |
 
 ### Phase B: finish the thin modules
@@ -399,13 +400,14 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 
 Steps 1, 3 and 5 are done, and step 2's first half. What is left, in order: the design
 notes of step 4 (D1 and D2 are written; D2 is ruled), then steps 6 and 7; the second half of step 2
-waits for 0.1.0.
+is under way: the type is built, and the functions that return it are next.
 
 1. **A1 and A2.** Done. Approved, pure, small, and they cleared the oldest promises.
 2. **A5 in two steps.** First the step Val ruled for before 0.1.0 on
    `MedakaLang/medaka#429` (stringly IO errors): a stable code token on every fs and
    net `Err` string, `fs.errCode`, and `canonicalizePath` returning a `Result`. Then
-   `IoError` (`MedakaLang/medaka#3756`), which she placed after 0.1.0. The token is
+   `IoError` (`MedakaLang/medaka#3756`), which she first placed after 0.1.0 and released
+   from it on 2026-12-17; the type is the `io_error` module. The token is
    the transport `IoError` needs, so the library can build the typed error from it
    and the externs keep their signatures. New I/O surface (A3, C5, C8) still waits
    for `IoError`.
@@ -468,8 +470,11 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
 
-Adopted under decision triage in the audit of 2026-12-17, none built, each still owed a
-surface review and overturnable in one line:
+Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
+Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,
+and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace` and
+`core.mapErr`. Not built: the callbacks of `fs`, the abstract containers, and the `int`,
+`float` and `char` modules.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.

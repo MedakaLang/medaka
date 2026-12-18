@@ -2210,7 +2210,7 @@ result onErr _ (Err e) = onErr e
    > mapErr (e => "failed: " ++ e) (Err "boom" : Result String Int)
    Err "failed: boom" -}
 export
-mapErr : (e -> f) -> Result e a -> Result f a
+mapErr : (e -> <x> f) -> Result e a -> <x> Result f a
 mapErr f (Err e) = Err (f e)
 mapErr _ (Ok a) = Ok a
 
@@ -2897,7 +2897,7 @@ resultOrElse : (a -> <b> c) -> Result a c -> <b> c
 resultOrPanic : Display a => String -> Result a b -> b
 bestEffort : String -> Result a b -> Unit
 result : (a -> <b> c) -> (d -> <b> c) -> Result a d -> <b> c
-mapErr : (a -> b) -> Result a c -> Result b c
+mapErr : (a -> <b> c) -> Result a d -> <b> Result c d
 fst : (a, b) -> a
 snd : (a, b) -> b
 const : a -> b -> a
