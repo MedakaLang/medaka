@@ -1,5 +1,5 @@
 # META
-source_lines=1767
+source_lines=1772
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -13,6 +13,7 @@ stages=DESUGAR,MARK
 -- post-order (children first, then the node).
 
 import support.stage_count.{stageBump}
+import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
   TyConOrigin(..),
   patHasOr,
@@ -1514,8 +1515,12 @@ qualifyAliasRefsWith [] prog = prog
 qualifyAliasRefsWith aliases prog = mapProg (rewriteAliasQual aliases) prog
 
 -- No alias in this file ⇒ the identity, so an alias-free program is untouched.
+-- A derived qualifier the file writes is an alias by the time this reads the
+-- imports (`bindUsedQualifiers`).
 qualifyAliasRefs : List Decl -> List Decl
-qualifyAliasRefs prog = qualifyAliasRefsWith (moduleAliases prog) prog
+qualifyAliasRefs prog =
+  let bound = bindUsedQualifiers prog
+  qualifyAliasRefsWith (moduleAliases bound) bound
 
 -- The head must be matched THROUGH `ELoc` — the parser wraps every atom in the
 -- transparent location wrapper, so the alias reference is `EFieldAccess (ELoc _ (EVar
@@ -1772,6 +1777,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
@@ -2301,7 +2307,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "qualifyAliasRefsWith" ((PList) (PVar "prog")) (EVar "prog"))
 (DFunDef false "qualifyAliasRefsWith" ((PVar "aliases") (PVar "prog")) (EApp (EApp (EVar "mapProg") (EApp (EVar "rewriteAliasQual") (EVar "aliases"))) (EVar "prog")))
 (DTypeSig false "qualifyAliasRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "qualifyAliasRefs" ((PVar "prog")) (EApp (EApp (EVar "qualifyAliasRefsWith") (EApp (EVar "moduleAliases") (EVar "prog"))) (EVar "prog")))
+(DFunDef false "qualifyAliasRefs" ((PVar "prog")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "bindUsedQualifiers") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "qualifyAliasRefsWith") (EApp (EVar "moduleAliases") (EVar "bound"))) (EVar "bound")))))
 (DTypeSig false "rewriteAliasQual" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteAliasQual" ((PVar "aliases") (PAs "e" (PCon "EFieldAccess" (PVar "head") (PVar "f") PWild))) (EMatch (EApp (EVar "stripLocE") (EVar "head")) (arm (PCon "EVar" (PVar "a")) () (EIf (EApp (EApp (EVar "contains") (EVar "a")) (EVar "aliases")) (EApp (EApp (EApp (EVar "qualifiedAt") (EVar "head")) (EVar "f")) (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "f")))) (EVar "e"))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewriteAliasQual" (PWild (PVar "e")) (EVar "e"))
@@ -2417,6 +2423,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
@@ -2946,7 +2953,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "qualifyAliasRefsWith" ((PList) (PVar "prog")) (EVar "prog"))
 (DFunDef false "qualifyAliasRefsWith" ((PVar "aliases") (PVar "prog")) (EApp (EApp (EVar "mapProg") (EApp (EVar "rewriteAliasQual") (EVar "aliases"))) (EVar "prog")))
 (DTypeSig false "qualifyAliasRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "qualifyAliasRefs" ((PVar "prog")) (EApp (EApp (EVar "qualifyAliasRefsWith") (EApp (EVar "moduleAliases") (EVar "prog"))) (EVar "prog")))
+(DFunDef false "qualifyAliasRefs" ((PVar "prog")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "bindUsedQualifiers") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "qualifyAliasRefsWith") (EApp (EVar "moduleAliases") (EVar "bound"))) (EVar "bound")))))
 (DTypeSig false "rewriteAliasQual" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteAliasQual" ((PVar "aliases") (PAs "e" (PCon "EFieldAccess" (PVar "head") (PVar "f") PWild))) (EMatch (EApp (EVar "stripLocE") (EVar "head")) (arm (PCon "EVar" (PVar "a")) () (EIf (EApp (EApp (EVar "contains") (EVar "a")) (EVar "aliases")) (EApp (EApp (EApp (EVar "qualifiedAt") (EVar "head")) (EVar "f")) (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "f")))) (EVar "e"))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewriteAliasQual" (PWild (PVar "e")) (EVar "e"))

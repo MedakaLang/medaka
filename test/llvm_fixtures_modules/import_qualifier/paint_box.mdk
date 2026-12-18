@@ -1,0 +1,19 @@
+-- Reached from entry.mdk through the qualifier its import derives, `PaintBox`.
+-- The interface method is the case that needs care: a method is one coalesced
+-- dispatcher and appears in no module's export list, so the qualified spelling
+-- has to bind it and the call still has to dispatch on the receiver.
+public export data Paint = Red | Blue
+public export data Tin = Tin Int
+
+export interface Weigh a where
+  weight : a -> Int
+
+export impl Weigh Paint where
+  weight Red = 3
+  weight Blue = 4
+
+export impl Weigh Tin where
+  weight (Tin n) = 10 * n
+
+export double : Int -> Int
+double n = n + n

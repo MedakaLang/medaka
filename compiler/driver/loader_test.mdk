@@ -2158,13 +2158,12 @@ nestedSays dir entry needles = match checkBesideNested dir entry
   Ok text => expectTextContainsAll needles text
   Err e => fail "could not run: \{e}"
 
-test "an unknown module that is a directory of modules says how a nested module is imported" = withScratchDir
+test "an `import a.b` that reads neither a module nor a name says so" = withScratchDir
   (dir => expectEach [
     (
-      "the directory holds modules",
-      nestedSays dir "import shapes.area\n\nmain = 1\n" [
-        "unknown module: shapes; `import shapes.area` takes the name `area` from a module `shapes`, and `shapes` is a directory of modules",
-        "write `import shapes.area.{name}`, `import shapes.area.*` or `import shapes.area as M`",
+      "the directory holds modules, not this one",
+      nestedSays dir "import shapes.volume\n\nmain = 1\n" [
+        "unknown module: shapes; `import shapes.volume` reads the module `shapes.volume`, or else the name `volume` from a module `shapes`, and there is neither: `shapes` is a directory of modules",
       ],
     ),
     (
@@ -2174,6 +2173,70 @@ test "an unknown module that is a directory of modules says how a nested module 
       ],
     ),
   ])
+
+-- What `medaka run` prints, with its exit code, for [entry], the `main.mdk`
+-- of a project in [dir] that holds each of [files], a path under [dir] with
+-- its text.
+runProject : String ->
+  List (String, String) ->
+  String ->
+  <Exec, IO, FileWrite> Result String (Int, String)
+runProject dir files entry = do
+  _ <- mkdirAll "\{dir}/shapes"
+  _ <- traverse ((path, text) => writeFile "\{dir}/\{path}" text) files
+  _ <- writeFile "\{dir}/main.mdk" entry
+  (code, out, err) <- boundedVerb (medakaBin ()) ["run", "\{dir}/main.mdk"]
+  pure (code, out ++ err)
+
+nestedArea : (String, String)
+nestedArea = ("shapes/area.mdk", "export square n = n * n\n")
+
+-- A module `shapes` that exports the name `area`, the name a nested module
+-- `shapes.area` also spells.
+parentWithArea : (String, String)
+parentWithArea = ("shapes.mdk", "export area = 7\n\nexport sides = 4\n")
+
+test "`import a.b` reads the module `a.b` when there is one" = expectEach [
+  (
+    "the nested module alone",
+    withScratchDir (dir =>
+      expectEqual
+        (Ok (0, "9\n"))
+        (runProject
+          dir
+          [nestedArea]
+          "import shapes.area\n\nmain = println (Area.square 3)\n")),
+  ),
+  (
+    "beside a parent that exports the same name",
+    withScratchDir (dir =>
+      expectEqual
+        (Ok (0, "9\n"))
+        (runProject
+          dir
+          [nestedArea, parentWithArea]
+          "import shapes.area\n\nmain = println (Area.square 3)\n")),
+  ),
+  (
+    "the braces take the parent's name there",
+    withScratchDir (dir =>
+      expectEqual
+        (Ok (0, "11\n"))
+        (runProject
+          dir
+          [nestedArea, parentWithArea]
+          "import shapes.{area}\n\nmain = println (area + Shapes.sides)\n")),
+  ),
+]
+
+test "`import a.b` takes the name `b` from `a` when no module `a.b` exists" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (0, "11\n"))
+      (runProject
+        dir
+        [parentWithArea]
+        "import shapes.area\n\nmain = println (area + Shapes.sides)\n"))
 
 -- What `medaka <verb>` writes, and its exit code, for a project whose
 -- manifest holds [manifest] and whose `main.mdk` prints a line.

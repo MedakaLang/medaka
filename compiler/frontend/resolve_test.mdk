@@ -564,7 +564,7 @@ test "an unbound name that is a library module's id is answered with that module
   expectAll [
     expectEqual
       [
-        "unbound variable `list`: `list` is a module this file does not import; write `import list.{name}` to bind a name of it, or `import list as M` and `M.name`; for a value named `list`, add `import json_decode.{list}`",
+        "unbound variable `list`: `list` is a module this file does not import; write `import list` and `List.name`, or `import list.{name}` to bind a name of it; for a value named `list`, add `import json_decode.{list}`",
       ]
       (answer "list" None),
     expectEqual (answer "list" None) (answer "list" (Some "lst")),

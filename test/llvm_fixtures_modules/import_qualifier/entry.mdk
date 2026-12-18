@@ -1,0 +1,19 @@
+-- Each position a derived qualifier stands in (a type, a constructor in a pattern
+-- and in an expression, a value, an interface method), beside the names the group
+-- import binds bare.  The bare `import tools` binds only the qualifier `Tools`.
+import paint_box.{double, Paint(..)}
+import tools
+
+heavier : PaintBox.Paint -> Int
+heavier p = match p
+  PaintBox.Red => PaintBox.weight p
+  Blue => double (PaintBox.weight p)
+
+total : Int
+total =
+  heavier Red
+    + heavier PaintBox.Blue
+    + PaintBox.weight (PaintBox.Tin 2)
+    + Tools.spare
+
+main = putStrLn (intToString total)
