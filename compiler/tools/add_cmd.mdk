@@ -506,7 +506,7 @@ replaceText file seen text = mapErr hostText (stageReplace file seen text)
 stageReplace : String -> String -> String -> <IO> Result String Unit
 stageReplace file seen text = do
   mode <- fileMode file
-  staged <- createFileIn (dirOf file)
+  staged <- mapErr display (createFileIn (dirOf file))
   tidy staged (staging file seen text mode staged)
 
 -- [result] of staging in [staged], and when it failed that file removed.

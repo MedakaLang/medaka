@@ -1,12 +1,13 @@
 # META
-source_lines=229
+source_lines=258
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/io_error.mdk`: the token table, the reading of a host's
 -- `Err` text, and `display`.
 
 import io_error.{
-  IoError(..), Kind(..), fromHostText, fromHostTextAt, kindOf, new, newAt
+  IoError(..), Kind(..), fromHostText, fromHostTextAt, kindOf, new, newAt,
+  toHostText
 }
 import test.{expectAll, expectEach, expectEqual, expectSatisfies}
 
@@ -231,8 +232,36 @@ test "display does not repeat a subject the message opens with" =
       (fromHostTextAt
         "data.txt"
         "ENOTCAPABLE: data.txt is outside the granted authority []"))
+
+test "toHostText spells an error as a runtime extern does" = expectAll [
+  expectEqual
+    "ENOENT: a.txt: No such file or directory"
+    (toHostText
+      (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory")),
+  expectEqual
+    "ENOENT: a.txt: No such file or directory"
+    (toHostText (fromHostTextAt "a.txt" "ENOENT: No such file or directory")),
+  expectEqual "EINVAL: bad" (toHostText (new InvalidInput "bad")),
+  expectEqual
+    "EEXIST: d: already exists"
+    (toHostText (newAt "d" AlreadyExists "already exists")),
+]
+
+test "toHostText of an error with no code is its display" = expectAll [
+  expectEqual "boom" (toHostText (fromHostText "boom")),
+  expectEqual "p: boom" (toHostText (fromHostTextAt "p" "boom")),
+]
+
+test "toHostText does not name a subject the message already opens with" =
+  let refused =
+    "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"
+  expectEqual refused (toHostText (fromHostTextAt "cfg/../x" refused))
+
+prop "fromHostText reads back what toHostText spells" (message : String) =
+  let e = new NotFound message
+  fromHostText (toHostText e) == e
 # DESUGAR
-(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "kindOf" false) (mem "new" false) (mem "newAt" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "kindOf" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectSatisfies" false))))
 (DTypeSig false "categorized" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))
 (DFunDef false "categorized" () (EListLit (ETuple (ELit (LString "ENOENT")) (EVar "NotFound")) (ETuple (ELit (LString "EACCES")) (EVar "PermissionDenied")) (ETuple (ELit (LString "EPERM")) (EVar "PermissionDenied")) (ETuple (ELit (LString "ENOTCAPABLE")) (EVar "NotCapable")) (ETuple (ELit (LString "EEXIST")) (EVar "AlreadyExists")) (ETuple (ELit (LString "ENOTDIR")) (EVar "NotADirectory")) (ETuple (ELit (LString "EISDIR")) (EVar "IsADirectory")) (ETuple (ELit (LString "ENOTEMPTY")) (EVar "DirectoryNotEmpty")) (ETuple (ELit (LString "EINVAL")) (EVar "InvalidInput")) (ETuple (ELit (LString "ENAMETOOLONG")) (EVar "InvalidInput")) (ETuple (ELit (LString "E2BIG")) (EVar "InvalidInput")) (ETuple (ELit (LString "EOVERFLOW")) (EVar "InvalidInput")) (ETuple (ELit (LString "EILSEQ")) (EVar "InvalidData")) (ETuple (ELit (LString "EBADF")) (EVar "Closed")) (ETuple (ELit (LString "ETIMEDOUT")) (EVar "TimedOut")) (ETuple (ELit (LString "EAGAIN")) (EVar "WouldBlock")) (ETuple (ELit (LString "EWOULDBLOCK")) (EVar "WouldBlock")) (ETuple (ELit (LString "EINPROGRESS")) (EVar "WouldBlock")) (ETuple (ELit (LString "EINTR")) (EVar "Interrupted")) (ETuple (ELit (LString "ECONNREFUSED")) (EVar "ConnectionRefused")) (ETuple (ELit (LString "ECONNRESET")) (EVar "ConnectionReset")) (ETuple (ELit (LString "ECONNABORTED")) (EVar "ConnectionAborted")) (ETuple (ELit (LString "ENOTCONN")) (EVar "NotConnected")) (ETuple (ELit (LString "EPIPE")) (EVar "BrokenPipe")) (ETuple (ELit (LString "EADDRINUSE")) (EVar "AddressInUse")) (ETuple (ELit (LString "EADDRNOTAVAIL")) (EVar "AddressNotAvailable")) (ETuple (ELit (LString "EAI_NONAME")) (EVar "HostNotFound")) (ETuple (ELit (LString "EAI_NODATA")) (EVar "HostNotFound")) (ETuple (ELit (LString "EHOSTUNREACH")) (EVar "HostUnreachable")) (ETuple (ELit (LString "EHOSTDOWN")) (EVar "HostUnreachable")) (ETuple (ELit (LString "ENETUNREACH")) (EVar "NetworkUnreachable")) (ETuple (ELit (LString "ENETDOWN")) (EVar "NetworkUnreachable")) (ETuple (ELit (LString "ENOSPC")) (EVar "StorageFull")) (ETuple (ELit (LString "EDQUOT")) (EVar "StorageFull")) (ETuple (ELit (LString "EROFS")) (EVar "ReadOnlyFilesystem")) (ETuple (ELit (LString "EXDEV")) (EVar "CrossesDevices")) (ETuple (ELit (LString "EBUSY")) (EVar "ResourceBusy")) (ETuple (ELit (LString "EMFILE")) (EVar "TooManyOpenFiles")) (ETuple (ELit (LString "ENFILE")) (EVar "TooManyOpenFiles")) (ETuple (ELit (LString "ENOSYS")) (EVar "Unsupported")) (ETuple (ELit (LString "ENOTSUP")) (EVar "Unsupported")) (ETuple (ELit (LString "EOPNOTSUPP")) (EVar "Unsupported"))))
@@ -255,8 +284,12 @@ test "display does not repeat a subject the message opens with" =
 (DTest false "display leads with the subject" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "example.com:443: Connection refused"))) (EApp (EVar "display") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "example.com:443"))) (ELit (LString "ECONNREFUSED: Connection refused"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "out: already exists"))) (EApp (EVar "display") (EApp (EApp (EApp (EVar "newAt") (ELit (LString "out"))) (EVar "AlreadyExists")) (ELit (LString "already exists"))))))))
 (DTest false "display is the message alone when there is no subject" (EApp (EApp (EVar "expectEqual") (ELit (LString "Connection refused"))) (EApp (EVar "display") (EApp (EVar "fromHostText") (ELit (LString "ECONNREFUSED: Connection refused"))))))
 (DTest false "display does not repeat a subject the message opens with" (EApp (EApp (EVar "expectEqual") (ELit (LString "data.txt is outside the granted authority []"))) (EApp (EVar "display") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "data.txt"))) (ELit (LString "ENOTCAPABLE: data.txt is outside the granted authority []"))))))
+(DTest false "toHostText spells an error as a runtime extern does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT: a.txt: No such file or directory"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "a.txt"))) (ELit (LString "ENOENT: a.txt: No such file or directory"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT: a.txt: No such file or directory"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "a.txt"))) (ELit (LString "ENOENT: No such file or directory"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL: bad"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "new") (EVar "InvalidInput")) (ELit (LString "bad"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST: d: already exists"))) (EApp (EVar "toHostText") (EApp (EApp (EApp (EVar "newAt") (ELit (LString "d"))) (EVar "AlreadyExists")) (ELit (LString "already exists"))))))))
+(DTest false "toHostText of an error with no code is its display" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "boom"))) (EApp (EVar "toHostText") (EApp (EVar "fromHostText") (ELit (LString "boom"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "p: boom"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "p"))) (ELit (LString "boom"))))))))
+(DTest false "toHostText does not name a subject the message already opens with" (EBlock (DoLet false false (PVar "refused") (ELit (LString "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "refused")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "cfg/../x"))) (EVar "refused")))))))
+(DProp false "fromHostText reads back what toHostText spells" ((pp "message" (TyCon "String"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "new") (EVar "NotFound")) (EVar "message"))) (DoExpr (EBinOp "==" (EApp (EVar "fromHostText") (EApp (EVar "toHostText") (EVar "e"))) (EVar "e")))))
 # MARK
-(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "kindOf" false) (mem "new" false) (mem "newAt" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "kindOf" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectSatisfies" false))))
 (DTypeSig false "categorized" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))
 (DFunDef false "categorized" () (EListLit (ETuple (ELit (LString "ENOENT")) (EVar "NotFound")) (ETuple (ELit (LString "EACCES")) (EVar "PermissionDenied")) (ETuple (ELit (LString "EPERM")) (EVar "PermissionDenied")) (ETuple (ELit (LString "ENOTCAPABLE")) (EVar "NotCapable")) (ETuple (ELit (LString "EEXIST")) (EVar "AlreadyExists")) (ETuple (ELit (LString "ENOTDIR")) (EVar "NotADirectory")) (ETuple (ELit (LString "EISDIR")) (EVar "IsADirectory")) (ETuple (ELit (LString "ENOTEMPTY")) (EVar "DirectoryNotEmpty")) (ETuple (ELit (LString "EINVAL")) (EVar "InvalidInput")) (ETuple (ELit (LString "ENAMETOOLONG")) (EVar "InvalidInput")) (ETuple (ELit (LString "E2BIG")) (EVar "InvalidInput")) (ETuple (ELit (LString "EOVERFLOW")) (EVar "InvalidInput")) (ETuple (ELit (LString "EILSEQ")) (EVar "InvalidData")) (ETuple (ELit (LString "EBADF")) (EVar "Closed")) (ETuple (ELit (LString "ETIMEDOUT")) (EVar "TimedOut")) (ETuple (ELit (LString "EAGAIN")) (EVar "WouldBlock")) (ETuple (ELit (LString "EWOULDBLOCK")) (EVar "WouldBlock")) (ETuple (ELit (LString "EINPROGRESS")) (EVar "WouldBlock")) (ETuple (ELit (LString "EINTR")) (EVar "Interrupted")) (ETuple (ELit (LString "ECONNREFUSED")) (EVar "ConnectionRefused")) (ETuple (ELit (LString "ECONNRESET")) (EVar "ConnectionReset")) (ETuple (ELit (LString "ECONNABORTED")) (EVar "ConnectionAborted")) (ETuple (ELit (LString "ENOTCONN")) (EVar "NotConnected")) (ETuple (ELit (LString "EPIPE")) (EVar "BrokenPipe")) (ETuple (ELit (LString "EADDRINUSE")) (EVar "AddressInUse")) (ETuple (ELit (LString "EADDRNOTAVAIL")) (EVar "AddressNotAvailable")) (ETuple (ELit (LString "EAI_NONAME")) (EVar "HostNotFound")) (ETuple (ELit (LString "EAI_NODATA")) (EVar "HostNotFound")) (ETuple (ELit (LString "EHOSTUNREACH")) (EVar "HostUnreachable")) (ETuple (ELit (LString "EHOSTDOWN")) (EVar "HostUnreachable")) (ETuple (ELit (LString "ENETUNREACH")) (EVar "NetworkUnreachable")) (ETuple (ELit (LString "ENETDOWN")) (EVar "NetworkUnreachable")) (ETuple (ELit (LString "ENOSPC")) (EVar "StorageFull")) (ETuple (ELit (LString "EDQUOT")) (EVar "StorageFull")) (ETuple (ELit (LString "EROFS")) (EVar "ReadOnlyFilesystem")) (ETuple (ELit (LString "EXDEV")) (EVar "CrossesDevices")) (ETuple (ELit (LString "EBUSY")) (EVar "ResourceBusy")) (ETuple (ELit (LString "EMFILE")) (EVar "TooManyOpenFiles")) (ETuple (ELit (LString "ENFILE")) (EVar "TooManyOpenFiles")) (ETuple (ELit (LString "ENOSYS")) (EVar "Unsupported")) (ETuple (ELit (LString "ENOTSUP")) (EVar "Unsupported")) (ETuple (ELit (LString "EOPNOTSUPP")) (EVar "Unsupported"))))
@@ -279,3 +312,7 @@ test "display does not repeat a subject the message opens with" =
 (DTest false "display leads with the subject" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "example.com:443: Connection refused"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "example.com:443"))) (ELit (LString "ECONNREFUSED: Connection refused"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "out: already exists"))) (EApp (EMethodRef "display") (EApp (EApp (EApp (EVar "newAt") (ELit (LString "out"))) (EVar "AlreadyExists")) (ELit (LString "already exists"))))))))
 (DTest false "display is the message alone when there is no subject" (EApp (EApp (EVar "expectEqual") (ELit (LString "Connection refused"))) (EApp (EMethodRef "display") (EApp (EVar "fromHostText") (ELit (LString "ECONNREFUSED: Connection refused"))))))
 (DTest false "display does not repeat a subject the message opens with" (EApp (EApp (EVar "expectEqual") (ELit (LString "data.txt is outside the granted authority []"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "data.txt"))) (ELit (LString "ENOTCAPABLE: data.txt is outside the granted authority []"))))))
+(DTest false "toHostText spells an error as a runtime extern does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT: a.txt: No such file or directory"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "a.txt"))) (ELit (LString "ENOENT: a.txt: No such file or directory"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT: a.txt: No such file or directory"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "a.txt"))) (ELit (LString "ENOENT: No such file or directory"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL: bad"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "new") (EVar "InvalidInput")) (ELit (LString "bad"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST: d: already exists"))) (EApp (EVar "toHostText") (EApp (EApp (EApp (EVar "newAt") (ELit (LString "d"))) (EVar "AlreadyExists")) (ELit (LString "already exists"))))))))
+(DTest false "toHostText of an error with no code is its display" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "boom"))) (EApp (EVar "toHostText") (EApp (EVar "fromHostText") (ELit (LString "boom"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "p: boom"))) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "p"))) (ELit (LString "boom"))))))))
+(DTest false "toHostText does not name a subject the message already opens with" (EBlock (DoLet false false (PVar "refused") (ELit (LString "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "refused")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (ELit (LString "cfg/../x"))) (EVar "refused")))))))
+(DProp false "fromHostText reads back what toHostText spells" ((pp "message" (TyCon "String"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "new") (EVar "NotFound")) (EVar "message"))) (DoExpr (EBinOp "==" (EApp (EVar "fromHostText") (EApp (EVar "toHostText") (EVar "e"))) (EVar "e")))))

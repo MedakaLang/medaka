@@ -1,10 +1,10 @@
 import fs as FS
 import io.{ownerOnlyMode}
+import io_error.{IoError, Kind(..), fromHostTextAt, new}
 import path.{dirname, join}
 import temp as T
 import test.{
-  Expectation, expectAll, expectEqual, expectErr, expectFalse, expectNotEqual,
-  fail
+  Expectation, expectAll, expectEqual, expectFalse, expectNotEqual, fail
 }
 import test_process.{withScratchDir}
 
@@ -39,8 +39,8 @@ privateFileChecks scratch =
         expectEqual (Ok [||]) (readFileBytes first),
         expectEqual (Ok [||]) (readFileBytes second),
       ]
-      (Err e, _) => fail e
-      (_, Err e) => fail e
+      (Err e, _) => fail (display e)
+      (_, Err e) => fail (display e)
 
 privateDirChecks : String -> <IO> Expectation
 privateDirChecks scratch =
@@ -67,8 +67,11 @@ privateDirChecks scratch =
         expectEqual (Ok []) (listDir first),
         expectEqual (Ok []) (listDir second),
       ]
-      (Err e, _) => fail e
-      (_, Err e) => fail e
+      (Err e, _) => fail (display e)
+      (_, Err e) => fail (display e)
+
+kindOfErr : Result IoError a -> Result Kind a
+kindOfErr result = mapErr (e => e.kind) result
 
 invalidParentChecks : String -> <IO> Expectation
 invalidParentChecks scratch =
@@ -77,12 +80,15 @@ invalidParentChecks scratch =
   match writeFile regular "intact"
     Err e => fail e
     Ok _ => expectAll [
-      expectErr (T.createFileIn absent),
-      expectErr (T.createDirIn absent),
-      expectErr (T.createFileIn regular),
-      expectErr (T.createDirIn regular),
+      expectEqual (Err NotFound) (kindOfErr (T.createFileIn absent)),
+      expectEqual (Err NotFound) (kindOfErr (T.createDirIn absent)),
+      expectEqual (Err NotADirectory) (kindOfErr (T.createFileIn regular)),
+      expectEqual (Err NotADirectory) (kindOfErr (T.createDirIn regular)),
       expectEqual (Ok "intact") (readFile regular),
     ]
+
+callbackFailure : IoError
+callbackFailure = new Other "callback failure"
 
 scopedSuccessChecks : String -> <IO> Expectation
 scopedSuccessChecks dir =
@@ -90,8 +96,8 @@ scopedSuccessChecks dir =
   let result = T.withFileIn dir (path =>
     captured := path
     do
-      () <- writeFile path "hello"
-      readFile path)
+      () <- mapErr (fromHostTextAt path) (writeFile path "hello")
+      mapErr (fromHostTextAt path) (readFile path))
   expectAll [
     expectEqual (Ok "hello") result,
     expectEqual dir (dirname !captured),
@@ -103,23 +109,23 @@ scopedFailureChecks dir =
   let captured = Ref ""
   let result = T.withFileIn dir (path =>
     captured := path
-    Err "callback failure" : Result String Unit)
+    Err callbackFailure : Result IoError Unit)
   expectAll [
-    expectEqual (Err "callback failure") result,
+    expectEqual (Err callbackFailure) result,
     expectFalse (fileExists !captured),
   ]
 
 cleanupFailureChecks : String -> <IO> Expectation
 cleanupFailureChecks dir =
   let success = T.withFileIn dir (path => do
-    () <- removeFile path
+    () <- mapErr (fromHostTextAt path) (removeFile path)
     Ok "callback success")
   let failure = T.withFileIn dir (path => do
-    () <- removeFile path
-    Err "callback failure" : Result String Unit)
+    () <- mapErr (fromHostTextAt path) (removeFile path)
+    Err callbackFailure : Result IoError Unit)
   expectAll [
-    expectErr success,
-    expectEqual (Err "callback failure") failure,
+    expectEqual (Err NotFound) (kindOfErr success),
+    expectEqual (Err callbackFailure) failure,
   ]
 
 test "temporary files are private, empty, unique, and in the requested directory" =
@@ -141,7 +147,7 @@ test "scoped cleanup reports failure while preserving a callback error" =
   withScratchDir cleanupFailureChecks
 
 test "a relative parent produces a relative path" = match T.createFileIn "."
-  Err e => fail e
+  Err e => fail (display e)
   Ok path =>
     let parent = dirname path
     let removed = removeFile path

@@ -702,7 +702,7 @@ ffiScratch () = match !ffiScratchCell
       Err e => Err e
       Ok root =>
         let dir = "\{root}/ffi"
-        map (() => dir) (mkdirAll dir)
+        map (() => dir) (mapErr display (mkdirAll dir))
     ffiScratchCell := Some v
     v
 

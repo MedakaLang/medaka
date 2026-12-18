@@ -39,5 +39,8 @@ main =
     (editFile "app.toml" (replaceOnce "port = 8080" "port = 9090"))
   resultOrPanic "splice" (editFile "app.toml" splice)
   print (resultOrPanic "read" (readFile "app.toml"))
-  println (debug (editFile "app.toml" (replaceOnce "no such text" "x")))
-  println (debug (editFile "app.toml" (replaceOnce "line" "LINE")))
+  println
+    (debug
+      (mapErr display (editFile "app.toml" (replaceOnce "no such text" "x"))))
+  println
+    (debug (mapErr display (editFile "app.toml" (replaceOnce "line" "LINE"))))

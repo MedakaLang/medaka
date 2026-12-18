@@ -100,7 +100,7 @@ test "medaka doc: every single-file fixture matches its golden" =
 -- ── library mode ───────────────────────────────────────────────────────────
 
 mdkPaths : Unit -> <IO, FileRead> Result String (List String)
-mdkPaths () = map (ps => L.filter (endsWith ".mdk") ps) (walkDir (libFix ()))
+mdkPaths () = map (ps => L.filter (endsWith ".mdk") ps) (mapErr display (walkDir (libFix ())))
 
 -- Writes the library pages into `tmp`, which the caller owns (withScratchDir);
 -- fails on a non-zero exit.
@@ -169,7 +169,7 @@ libChecks dir = match libPages dir
 -- The whole output tree, names and bytes, against the committed golden tree.
 treeRels : String -> <IO, FileRead> Result String (List String)
 treeRels root =
-  map (ps => L.sort (map (p => replaceAll "\{root}/" "" p) ps)) (walkDir root)
+  map (ps => L.sort (map (p => replaceAll "\{root}/" "" p) ps)) (mapErr display (walkDir root))
 
 libTreeRow : String -> String -> <FileRead, IO> Expectation
 libTreeRow tmp rel = match readFile "\{tmp}/\{rel}"
@@ -198,9 +198,9 @@ dupRun : String -> <Exec, IO, FileRead> Result String (Int, String, String)
 dupRun base = do
   a <- readFile "\{libFix ()}/alpha.mdk"
   b <- readFile "\{libFix ()}/beta.mdk"
-  _ <- mkdirAll "\{base}/a"
-  _ <- mkdirAll "\{base}/b"
-  _ <- mkdirAll "\{base}/out"
+  _ <- mapErr display (mkdirAll "\{base}/a")
+  _ <- mapErr display (mkdirAll "\{base}/b")
+  _ <- mapErr display (mkdirAll "\{base}/out")
   _ <- writeFile "\{base}/a/samename.mdk" a
   _ <- writeFile "\{base}/b/samename.mdk" b
   res <- boundedVerb (medakaBin ()) [
@@ -250,7 +250,7 @@ docOutExpect out wantCode wantLine =
 docOutFixtures : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 docOutFixtures base = do
   () <- writeFile "\{base}/afile" "x"
-  () <- mkdirAll "\{base}/adir"
+  () <- mapErr display (mkdirAll "\{base}/adir")
   match boundedVerb "ln" ["-s", "nowhere", "\{base}/dangling"]
     Err e => Err e
     Ok (0, _, _) => Ok ()
@@ -282,7 +282,7 @@ testTargetRun : String ->
   <Exec, IO, FileRead> Result String (Int, String, String)
 testTargetRun base = do
   a <- readFile "\{libFix ()}/alpha.mdk"
-  _ <- mkdirAll "\{base}/out"
+  _ <- mapErr display (mkdirAll "\{base}/out")
   _ <- writeFile "\{base}/probe_test.mdk" a
   res <- boundedVerb (medakaBin ()) [
     "doc",
@@ -471,7 +471,7 @@ stageFiles : String ->
   <IO, FileRead, FileWrite> Result String Unit
 stageFiles _ [] = Ok ()
 stageFiles dir ((sub, name, text) :: rest) = do
-  _ <- mkdirAll "\{dir}/\{sub}"
+  _ <- mapErr display (mkdirAll "\{dir}/\{sub}")
   _ <- writeFile "\{dir}/\{sub}/\{name}" text
   stageFiles dir rest
 

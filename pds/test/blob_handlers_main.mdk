@@ -252,7 +252,7 @@ runRead (Ok raw) =
 
 runMain : List String ->
   <Env, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
-runMain [corpusPath] = runRead (readLines corpusPath)
+runMain [corpusPath] = runRead (mapErr display (readLines corpusPath))
 runMain _ = panic "usage: blob_handlers_main <ledger-owned-blob-corpus>"
 
 main : <Env, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit

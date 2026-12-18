@@ -231,7 +231,7 @@ wrote expenses.log
 2
 ```
 
-The failure is a value. `readLines` returns `Result String (List String)`, so there
+The failure is a value. `readLines` returns `Result IoError (List String)`, so there
 is nothing to catch and nothing to forget, only a `match` you cannot skip. Notice
 also that the effect and the failure are tracked separately. `<IO>` in the row says
 the function touches the disk. `Result` in the return type says the touch might not

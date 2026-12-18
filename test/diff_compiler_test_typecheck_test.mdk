@@ -285,7 +285,7 @@ writeFixtures : String ->
   <Exec, IO, FileWrite> Result String Unit
 writeFixtures _ [] = Ok ()
 writeFixtures dir ((name, text) :: rest) =
-  match mkdirAll (dirname "\{dir}/\{name}")
+  match mapErr display (mkdirAll (dirname "\{dir}/\{name}"))
     Err e => Err e
     Ok _ => match writeFile "\{dir}/\{name}" text
       Err e => Err e

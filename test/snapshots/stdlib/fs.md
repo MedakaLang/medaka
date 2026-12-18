@@ -1,5 +1,5 @@
 # META
-source_lines=1282
+source_lines=1258
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -9,38 +9,46 @@ stages=DESUGAR,MARK
    `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
    `canonicalizePath`, and for links, permission bits and file times
    `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
-   `setFileMode` and `setModifiedTime`. This module adds a `FileStat` record over
-   `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
-   the composed operations `copyFile`, `editFile`,
-   `replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-   `walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
-   `walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+   `setFileMode` and `setModifiedTime`. This module adds a `FileStat` record
+   over `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is,
+   and the composed operations `copyFile`, `editFile`, `replaceDurably`,
+   `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
+   `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
+   `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
+   `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
    (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
    `listDir` returns a directory's names in no particular order. `walkFiles`,
    `glob` and `fixtureFilesIn` list theirs in plain string order.
 
-   Every operation returns `Result String a`, with the host's error message
-   in `Err`. A message may open with an error token, `E` and then upper-case
-   letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-   reads it. An operation on a path names it in its message, and the token
-   stays first: `"ENOENT: <path>: No such file or directory"`. That holds for
-   the primitives (`readFile`, `listDir`, `rename`, …) as for the operations
-   built on them. A failed `rename` names its first path, and a failed
-   `copyFile` the source until it has been read and the destination after.
+   Every operation of this module returns `Result IoError a`. An
+   `io_error.IoError` carries a kind to branch on (`io_error.NotFound`,
+   `io_error.AlreadyExists`, …), the host's code (`"ENOENT"`), the path the
+   failure is about as its subject, and the host's message; `display` renders
+   it as `<path>: <message>`. A failed `copyFile` is about the source until it
+   has been read and the destination after.
 
-   A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
-   judged or any file is touched, and `fileExists` answers `False`.
+   The primitives return `Result String a`, with the host's text in `Err`.
+   That text opens with the error token and names the path next: `"ENOENT:
+   <path>: No such file or directory"`. `errCode` reads the token, and
+   `io_error.fromHostTextAt` reads the whole text as an `IoError`. A failed
+   `rename` names its first path.
 
-   `medaka run`, `medaka repl`, `medaka test` and a built program touch the real
-   filesystem. Only `medaka test --engines eval` and `medaka repl --engine eval`
-   do not bind the file primitives, so a doctest that reaches one is rejected there; see
-   [ENGINES](ENGINES.md) for every engine. -}
+   A path that holds a NUL is refused as `io_error.InvalidInput` (`"EINVAL: …"`
+   from a primitive) before any grant is judged or any file is touched, and
+   `fileExists` answers `False`.
+
+   `medaka run`, `medaka repl`, `medaka test` and a built program touch the
+   real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
+   eval` do not bind the file primitives, so a doctest that reaches one is
+   rejected there; see [ENGINES](ENGINES.md) for every engine. -}
 
 import core.{Result(..)}
 import file_mode.{ownerOnlyMode}
-import io_error.{fromHostText}
+import io_error.{
+  IoError, Kind(..), fromHostText, fromHostTextAt, new, newAt, toHostText
+}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
@@ -64,27 +72,27 @@ public export data FileStat = FileStat {
 {- | The metadata of a path as a `FileStat`, or `Err` when the path cannot
    be examined, for instance because it does not exist. -}
 export
-stat : (path : String) -> <FileRead path> Result String FileStat
+stat : (path : String) -> <FileRead path> Result IoError FileStat
 stat p =
   map
     ((sz, d, f, m) => FileStat { size = sz, isDir = d, isFile = f, mtime = m })
-    (mapErr (namePath p) (statFile p))
+    (mapErr (fromHostTextAt p) (statFile p))
 
 {- | Whether a path is a directory, or `Err` when the path cannot be
    examined, for instance because it does not exist. -}
 export
-isDir : (path : String) -> <FileRead path> Result String Bool
+isDir : (path : String) -> <FileRead path> Result IoError Bool
 isDir p = map (st => st.isDir) (stat p)
 
 {- | Whether a path is a regular file, or `Err` when the path cannot be
    examined, for instance because it does not exist. -}
 export
-isFile : (path : String) -> <FileRead path> Result String Bool
+isFile : (path : String) -> <FileRead path> Result IoError Bool
 isFile p = map (st => st.isFile) (stat p)
 
 {- | The size of a file in bytes. -}
 export
-fileSize : (path : String) -> <FileRead path> Result String Int
+fileSize : (path : String) -> <FileRead path> Result IoError Int
 fileSize p = map (st => st.size) (stat p)
 
 {- | What an entry is: a regular file, a directory, a symbolic link, or
@@ -100,20 +108,20 @@ public export data FileKind =
    link: a link is a `SymbolicLink` whatever it points at, a dangling one and
    a link to a directory included.
 
-   A path that cannot be examined is the `Err` of the host, for a missing one
-   `"ENOENT: …"`. Use it to branch on all four kinds with one call; when only
-   links matter, `isSymlink` alone is enough.
+   A path that cannot be examined is an `Err`, for a missing one of kind
+   `io_error.NotFound`. Use it to branch on all four kinds with one call; when
+   only links matter, `isSymlink` alone is enough.
 
    > entryKind "stdlib"
    Ok Directory
    > entryKind "stdlib/fs.mdk"
    Ok RegularFile
-   > entryKind "stdlib/no-such-entry-doctest"
-   Err "ENOENT: stdlib/no-such-entry-doctest: No such file or directory" -}
+   > mapErr (e => e.kind) (entryKind "stdlib/no-such-entry-doctest")
+   Err NotFound -}
 export
-entryKind : (path : String) -> <FileRead path> Result String FileKind
+entryKind : (path : String) -> <FileRead path> Result IoError FileKind
 entryKind path = do
-  link <- mapErr (namePath path) (isSymlink path)
+  link <- mapErr (fromHostTextAt path) (isSymlink path)
   if link then Ok SymbolicLink else map kindOfStat (stat path)
 
 kindOfStat : FileStat -> FileKind
@@ -143,7 +151,8 @@ kindOfStat st
    set. The check does not ask whether the current user may run it, so a file
    that is executable only for another user is still found.
 
-   On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`. -}
+   On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
+   "/bin/sh"`. -}
 export
 findProgram : String -> <Env, FileRead> Option String
 findProgram name =
@@ -204,69 +213,77 @@ absoluteDir dir =
 export
 copyFile : (src : String) ->
   (dst : String) ->
-  <FileRead src, FileWrite dst> Result String Unit
-copyFile src dst = copyFileRaw src dst
+  <FileRead src, FileWrite dst> Result IoError Unit
+copyFile src dst = mapErr (copyError src dst) (copyFileRaw src dst)
+
+-- The host's text names the path that failed, the source or the destination.
+copyError : String -> String -> String -> IoError
+copyError src dst e =
+  let read = fromHostText e
+  if startsWith "\{src}: " read.message then
+    fromHostTextAt src e
+  else if startsWith "\{dst}: " read.message then
+    fromHostTextAt dst e
+  else
+    read
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 
-   `Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`,
-   whatever `e` begins with. A failure to read or to write is `Err
-   "<TOKEN>: <path>: <message>"`, or `Err "<path>: <message>"` when the host
-   text has no token. The file is written only when the new text differs
-   from what was read, so an unchanged edit leaves the modification time
-   alone. The write is a plain `writeFile`, not a durable replace. -}
+   `Err` from `f` writes nothing and is returned as an `io_error.InvalidData`
+   error about `path` whose message is `f`'s text. The file is written only
+   when the new text differs from what was read, so an unchanged edit leaves
+   the modification time alone. The write is a plain `writeFile`, not a durable
+   replace. -}
 export
 editFile : (path : String) ->
   (String -> Result String String) ->
-  <FileRead path, FileWrite path> Result String Unit
-editFile path f = match readFile path
-  Err e => Err (namePath path e)
-  Ok text => match f text
-    Err e => Err (namePath0 path e)
-    Ok t =>
-      if t == text then Ok () else mapErr (namePath path) (writeFile path t)
+  <FileRead path, FileWrite path> Result IoError Unit
+editFile path f = do
+  text <- mapErr (fromHostTextAt path) (readFile path)
+  edited <- mapErr (newAt path InvalidData) (f text)
+  if edited == text then
+    Ok ()
+  else
+    mapErr (fromHostTextAt path) (writeFile path edited)
 
 {- | Copies the directory `src` to a new directory `dst`, every regular file
    and every directory under it, empty ones included. Other entries (named
    pipes, sockets, devices) are left out.
 
-   An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
-   is written. `dst` must not exist, of any kind, a dangling symbolic link
-   included: if it does the result is `Err "EEXIST: <dst>: already exists"`
-   and nothing is written. A `src` that is a file is
-   `Err "ENOTDIR: <src>: not a directory"`, and one that cannot be examined
-   is `Err "<TOKEN>: <src>: <message>"`. The missing parents of `dst` are
-   created, as by `mkdirAll`. All of `src` is listed before the first write,
-   so a `src` that cannot be walked writes nothing, and a `dst` inside `src`
+   An empty `src` or `dst` is a `io_error.NotFound` error and nothing is
+   written. `dst` must not exist, of any kind, a dangling symbolic link
+   included: if it does the result is an `io_error.AlreadyExists` error about
+   `dst` and nothing is written. A `src` that is a file is a
+   `io_error.NotADirectory` error about `src`. The missing parents of `dst` are
+   created, as by `mkdirAll`. All of `src` is listed before the first write, so
+   a `src` that cannot be walked writes nothing, and a `dst` inside `src`
    copies `src` as it was. Each file is copied by `copyFile`. The first step
-   that fails stops the copy, returns its `Err` naming the path it was
-   copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
-   <message>"` when the host text has no token), and leaves what was already
-   copied. Symbolic links are followed, as `walkFiles` does.
+   that fails stops the copy, returns its error, whose subject is the path it
+   was copying or creating, and leaves what was already copied. Symbolic links
+   are followed, as `walkFiles` does.
 
    Each file is a new one, so it gets the permission bits of its source, as
    `copyFile` does, and an executable file stays executable. A directory takes
    the default mode, not its source's, and neither owner nor times are kept.
 
-   > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
-   Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst")
+   Err NotFound -}
 export
-copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
+copyTree : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyTree src dst =
   if src == "" || dst == "" then
-    Err "ENOENT: copyTree: empty path"
+    Err (new NotFound "copyTree: empty path")
   else if fileExists dst || listedInParent dst then
-    Err "EEXIST: \{dst}: already exists"
-  else match stat src
-    Err e => Err (namePath src e)
-    Ok st =>
-      if not st.isDir then
-        Err "ENOTDIR: \{src}: not a directory"
-      else do
-        dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
-        files <- walkFiles src
-        () <- mapErr (namePath dst) (mkdirAll dst)
-        copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
+    Err (newAt dst AlreadyExists "already exists")
+  else do
+    st <- stat src
+    if not st.isDir then
+      Err (newAt src NotADirectory "not a directory")
+    else do
+      dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
+      files <- walkFiles src
+      () <- mkdirAll dst
+      copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
 
 -- Whether `path` is named in its parent directory. `fileExists` follows
 -- links, so it misses a dangling one.
@@ -290,7 +307,7 @@ withoutTrailingSlashes path = match stripSuffix "/" path
 copyEntries : String ->
   String ->
   List String ->
-  <FileRead, FileWrite> Result String Unit
+  <FileRead, FileWrite> Result IoError Unit
 copyEntries prefix dst entries0 = go entries0
   where
     go [] = Ok ()
@@ -304,19 +321,20 @@ copyEntries prefix dst entries0 = go entries0
 
 -- One entry: a directory (listed with a trailing `/`) is created, a file is
 -- copied.
-copyEntry : String -> String -> <FileRead, FileWrite> Result String Unit
+copyEntry : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyEntry from to =
   if endsWith "/" from then
     let dir = optionOr to (stripSuffix "/" to)
-    mapErr (namePath dir) (makeDir dir)
+    mapErr (fromHostTextAt dir) (makeDir dir)
   else
     copyFile from to
 
-{- | The error token that opens `e`, or `""` when none does.
+{- | The error token that opens a `runtime` extern's `Err` text, or `""`
+   when none does.
 
    A token is the text before the first `": "` when it is an `E` followed by
-   one or more of `A-Z`, `0-9` and `_`. A message from outside this library
-   that happens to begin with such a word is read as a token too.
+   one or more of `A-Z`, `0-9` and `_`. The functions of this module return an
+   `IoError`, whose code and kind say the same without this.
 
    > errCode "ENOENT: No such file or directory"
    "ENOENT"
@@ -324,41 +342,26 @@ copyEntry from to =
    "" -}
 export
 errCode : String -> String
-errCode e = match splitCode e
-  (code, _) => code
-
--- `e` as its token (`""` when none) and the message after the token's `": "`.
--- `io_error` owns the reading of a token; text it strips nothing from opened
--- with none.
-splitCode : String -> (String, String)
-splitCode e =
+errCode e =
   let read = fromHostText e
-  if read.message == e then ("", e) else (read.code, read.message)
+  if read.message == e then "" else read.code
 
--- `e` led by `path: `, unless it already starts with the path, as a
--- confinement refusal (`p is outside the granted authority`) does. A token
--- stays first.
-namePath : String -> String -> String
-namePath path e = match splitCode e
-  ("", _) => namePath0 path e
-  (code, rest) => "\{code}: \{namePath0 path rest}"
+-- The error for `e`, the host's text about the entry `full` that a walk
+-- listed. `listDir` spells a name that is not UTF-8 with U+FFFD for its bad
+-- bytes, and the path that spells names nothing, so its `io_error.NotFound` would
+-- blame a file that is there.
+entryError : String -> String -> IoError
+entryError full e = unspeakable full (fromHostTextAt full e)
 
--- `namePath` for an entry a walk listed. `listDir` spells a name that is not
--- UTF-8 with U+FFFD for its bad bytes, and the path that spells names
--- nothing, so its `ENOENT` would blame a file that is there.
-entryError : String -> String -> String
-entryError full e =
-  if contains "\u{fffd}" full && errCode e == "ENOENT" then
-    "EILSEQ: \{full}: the name of this entry is not UTF-8, so no path names it"
+unspeakable : String -> IoError -> IoError
+unspeakable full e =
+  if contains "\u{fffd}" full && e.kind == NotFound then
+    newAt
+      full
+      InvalidData
+      "the name of this entry is not UTF-8, so no path names it"
   else
-    namePath full e
-
-namePath0 : String -> String -> String
-namePath0 path e =
-  if startsWith "\{path}: " e || startsWith "\{path} " e then
     e
-  else
-    "\{path}: \{e}"
 
 {- | Replaces `target` with `content` so that a crash leaves either the
    old file or the new one, never a partial write.
@@ -382,16 +385,16 @@ namePath0 path e =
    regular file and the file it named is left as it was. To rewrite that
    file instead, pass `canonicalizePath target` as `target`.
 
-   > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-   Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
+   > mapErr (e => e.kind) (replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1")
+   Err NotFound -}
 export
 replaceDurably : String ->
   String ->
   String ->
-  <FileRead, FileWrite> Result String Unit
+  <FileRead, FileWrite> Result IoError Unit
 replaceDurably staged target content = do
   () <- mapErr
-    (namePath staged)
+    (fromHostTextAt staged)
     (writeFileMode staged (keptMode target) content)
   commitStaged staged target
 
@@ -402,41 +405,43 @@ replaceDurably staged target content = do
    `target`, and a `target` that is a symbolic link is replaced, not written
    through.
 
-   > replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
-   Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory" -}
+   > mapErr (e => e.kind) (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|])
+   Err NotFound -}
 export
 replaceDurablyBytes : String ->
   String ->
   Array Int ->
-  <FileRead, FileWrite> Result String Unit
+  <FileRead, FileWrite> Result IoError Unit
 replaceDurablyBytes staged target content = do
   -- The empty write leaves `staged` at its mode before any byte of `content`
   -- is written, and the byte write truncates it without changing that mode.
-  () <- mapErr (namePath staged) (writeFileMode staged (keptMode target) "")
-  () <- mapErr (namePath staged) (writeFileBytes staged content)
+  () <- mapErr
+    (fromHostTextAt staged)
+    (writeFileMode staged (keptMode target) "")
+  () <- mapErr (fromHostTextAt staged) (writeFileBytes staged content)
   commitStaged staged target
 
 -- Flushes `staged`, renames it onto `target` and flushes `target`'s
 -- directory. A failed rename names both paths, as `staged -> target`.
-commitStaged : String -> String -> <FileRead, FileWrite> Result String Unit
+commitStaged : String -> String -> <FileRead, FileWrite> Result IoError Unit
 commitStaged staged target = do
-  () <- mapErr (namePath staged) (fsync staged)
+  () <- mapErr (fromHostTextAt staged) (fsync staged)
   () <- mapErr (renameError staged target) (rename staged target)
   let dir = dirname target
-  mapErr (namePath dir) (fsync dir)
+  mapErr (fromHostTextAt dir) (fsync dir)
 
--- A failed `rename` of `staged` onto `target`: `rename` names `staged`, and
--- the message names both, as `staged -> target`, behind the token.
-renameError : String -> String -> String -> String
-renameError staged target e = namePath "\{staged} -> \{target}" (unnamed e)
+-- A failed `rename` of `staged` onto `target`: the host names `staged`, and
+-- the error is about both, as `staged -> target`.
+renameError : String -> String -> String -> IoError
+renameError staged target e = about "\{staged} -> \{target}" e
 
--- `e` without the path it names: the text after its last `": "`, which the
--- host's own message never holds, behind the token when it has one.
-unnamed : String -> String
-unnamed e =
-  let (code, rest) = splitCode e
-  let text = textAfterLastColon rest
-  if code == "" then text else "\{code}: \{text}"
+-- The error `e` describes, about `subject`, whatever path the host named: the
+-- message is the text after the last `": "`, which the host's own message
+-- never holds.
+about : String -> String -> IoError
+about subject e =
+  let read = fromHostText e
+  { read | subject = Some subject, message = textAfterLastColon read.message }
 
 textAfterLastColon : String -> String
 textAfterLastColon rest = match lastIndexOf ": " rest
@@ -451,18 +456,19 @@ keptMode target = match fileMode target
 
 {- | Creates a directory and every missing parent, like `mkdir -p`.
 
-   A directory that already exists, or a link to one, is not an error. A
-   path that holds anything else (a regular file, a dangling link, a link to
-   a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
-   reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
-   below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. The
-   `Err` names `path`, as `"<TOKEN>: <path>: <message>"`. -}
+   A directory that already exists, or a link to one, is not an error. A path
+   that holds anything else (a regular file, a dangling link, a link to a file)
+   is an `io_error.AlreadyExists` error, as `mkdir -p` reports it. A path below
+   a regular file is a `io_error.NotADirectory` error. A path below a dangling
+   link is a `io_error.NotFound` error, not the link's
+   `io_error.AlreadyExists`. The error's subject is `path`. -}
 export
-mkdirAll : String -> <FileRead, FileWrite> Result String Unit
-mkdirAll path = mapErr (e => namePath path (unnamed e)) (makeDirs path)
+mkdirAll : String -> <FileRead, FileWrite> Result IoError Unit
+mkdirAll path = mapErr (about path) (makeDirs path)
 
--- `mkdirAll` before its `Err` is renamed for `path`: a failure while making a
--- parent names that parent, which the walk reads codes from.
+-- `mkdirAll` before its `Err` is named for `path`: the host's own text, where a
+-- failure while making a parent names that parent, which the walk reads codes
+-- from.
 makeDirs : String -> <FileRead, FileWrite> Result String Unit
 makeDirs path =
   if path == "" || path == "." || path == "/" then
@@ -498,12 +504,12 @@ existingDir path e = match isDir path
    and flushing its parent. A later call finds it present and skips the
    flush, so a crash after that can still lose it.
 
-   > mkdirAllDurably "/dev/null"
-   Err "EEXIST: /dev/null: File exists"
-   > mkdirAllDurably "/dev/null/sub"
-   Err "ENOTDIR: /dev/null/sub: Not a directory" -}
+   > mapErr (e => e.kind) (mkdirAllDurably "/dev/null")
+   Err AlreadyExists
+   > mapErr (e => e.kind) (mkdirAllDurably "/dev/null/sub")
+   Err NotADirectory -}
 export
-mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
+mkdirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
 mkdirAllDurably path = match durableWalk path
   Ok () => Ok ()
   Err (Unmade e) => Err e
@@ -511,7 +517,7 @@ mkdirAllDurably path = match durableWalk path
 
 -- Both constructors are failures: which step failed decides whether the walk goes on.
 -- lint-disable-next-line rule-clone-type
-data DurableErr = Unmade String | Unflushed String
+data DurableErr = Unmade IoError | Unflushed IoError
 
 -- A failed flush below means nothing further is created; a failed creation below means `path`'s own `mkdirAll` answer is the verdict.
 durableWalk : String -> <FileRead, FileWrite> Result DurableErr Unit
@@ -522,7 +528,7 @@ durableWalk path =
     Ok () => match mkdirAll path
       Err e => Err (Unmade e)
       Ok () => match fsync (dirname path)
-        Err e => Err (Unflushed (namePath (dirname path) e))
+        Err e => Err (Unflushed (fromHostTextAt (dirname path) e))
         Ok () => Ok ()
     Err (Unflushed e) => Err (Unflushed e)
     Err (Unmade pe) => match mkdirAll path
@@ -533,13 +539,12 @@ durableWalk path =
    first.
 
    Each result is the full path, joined onto `root`. `Err` on the first
-   directory that cannot be read or entry that cannot be examined. The `Err`
-   names the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-   `"<path>: <message>"` when the host text has no token. -}
+   directory that cannot be read or entry that cannot be examined. The
+   error's subject is the path that failed. -}
 export
-walkDir : String -> <FileRead> Result String (List String)
+walkDir : String -> <FileRead> Result IoError (List String)
 walkDir root = do
-  entries <- mapErr (namePath root) (listDir root)
+  entries <- mapErr (fromHostTextAt root) (listDir root)
   walkEntries root entries
 
 -- Each directory's result is built forward, so no pass is as deep as the
@@ -547,18 +552,19 @@ walkDir root = do
 -- evaluator would otherwise overflow on a large tree.  The explicit `match`
 -- chain, not a `do` block, keeps the per-entry frame count of a flat directory
 -- at its current limit.
-walkEntries : String -> List String -> <FileRead> Result String (List String)
+walkEntries : String -> List String -> <FileRead> Result IoError (List String)
 walkEntries _ [] = Ok []
 -- lint-disable-next-line rule-bind-chain-to-do
 walkEntries root (name :: rest) =
   let full = join root name
   -- Bound: a `do` chain costs more frames per entry on the widest directory `run` can walk.
+  -- lint-disable-next-line rule-passthrough-arm
   match stat full
-    Err e => Err (namePath full e)
+    Err e => Err e
     Ok st =>
       -- Bound: a `do` bind on the `stat` result adds one frame for every entry of the directory.
       if st.isDir then match listDir full
-        Err e => Err (namePath full e)
+        Err e => Err (fromHostTextAt full e)
         -- Bound: a `do` bind on the `listDir` result adds one frame for every nested directory.
         -- lint-disable-next-line rule-passthrough-arm
         Ok subs => match walkEntries full subs
@@ -575,22 +581,21 @@ walkEntries root (name :: rest) =
    directory that cannot be read or entry that cannot be examined. The order
    does not depend on the host's `listDir` order, so the result is stable.
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
-   to a directory is walked and a link loop reports an `Err`. An `Err` names
-   the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-   `"<path>: <message>"` when the host text has no token.
+   to a directory is walked and a link loop reports an `Err`. An error's
+   subject is the path that failed.
 
    A working tree can hold two kinds of entry that cannot be examined. A
-   dangling link is one, which an editor leaves as a lock file. An entry whose name
-   is not UTF-8 is the other: no `String` path names it, and its `Err` is
-   `EILSEQ`, naming it as `listDir` spells it. A tree that may hold either
-   needs `walkFilesLenient`, which goes on past an entry it cannot read and
-   does not enter a link to a directory;
+   dangling link is one, which an editor leaves as a lock file. An entry whose
+   name is not UTF-8 is the other: no `String` path names it, and its error is
+   `io_error.InvalidData`, about the name as `listDir` spells it. A tree that
+   may hold either needs `walkFilesLenient`, which goes on past an entry it
+   cannot read and does not enter a link to a directory;
    `walkFilesLenientSkipping` also skips directories.
 
-   > walkFiles "stdlib/no-such-walk-doctest-dir"
-   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (walkFiles "stdlib/no-such-walk-doctest-dir")
+   Err NotFound -}
 export
-walkFiles : String -> <FileRead> Result String (List String)
+walkFiles : String -> <FileRead> Result IoError (List String)
 walkFiles root = walkFilesSkipping (_ => False) root
 
 {- | `walkFiles`, but a directory whose path satisfies `skip` is not entered.
@@ -600,12 +605,12 @@ walkFiles root = walkFilesSkipping (_ => False) root
    predicate that holds for it still walks it.
    An `Err` has the shape `walkFiles` gives it.
 
-   > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   > mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
+   Err NotFound -}
 export
 walkFilesSkipping : (String -> Bool) ->
   String ->
-  <FileRead> Result String (List String)
+  <FileRead> Result IoError (List String)
 walkFilesSkipping skip root = walkFilesTo FilesOnly (-1) skip root
 
 -- What a walk reports: only the files, or the directories as well.
@@ -625,9 +630,9 @@ walkFilesTo : WalkKind ->
   Int ->
   (String -> Bool) ->
   String ->
-  <FileRead> Result String (List String)
+  <FileRead> Result IoError (List String)
 walkFilesTo kind levels skip root = match listDir root
-  Err e => Err (namePath root e)
+  Err e => Err (fromHostTextAt root e)
   Ok names => walkDirSorted kind levels skip root names
 
 -- A directory's entries, kept when a file or a directory not skipped, each as
@@ -645,7 +650,7 @@ collectEntries : WalkKind ->
   (String -> Bool) ->
   String ->
   List String ->
-  <FileRead> Result String (List WalkEntry)
+  <FileRead> Result IoError (List WalkEntry)
 collectEntries kind levels skip root names0 = go names0
   where
     go [] = Ok []
@@ -654,7 +659,7 @@ collectEntries kind levels skip root names0 = go names0
     go (name :: rest) =
       let full = join root name
       match stat full
-        Err e => Err (entryError full e)
+        Err e => Err (unspeakable full e)
         Ok st =>
           if st.isDir then
             if skip full || levels == 1 && not (listsDirs kind) then
@@ -674,7 +679,7 @@ walkDirSorted : WalkKind ->
   (String -> Bool) ->
   String ->
   List String ->
-  <FileRead> Result String (List String)
+  <FileRead> Result IoError (List String)
 -- lint-disable-next-line rule-bind-chain-to-do
 walkDirSorted kind levels skip root names =
   let collected = collectEntries kind levels skip root names
@@ -689,7 +694,7 @@ walkSorted : WalkKind ->
   Int ->
   (String -> Bool) ->
   List WalkEntry ->
-  <FileRead> Result String (List String)
+  <FileRead> Result IoError (List String)
 walkSorted kind levels skip xs0 = go xs0
   where
     go [] = Ok []
@@ -701,7 +706,7 @@ walkSorted kind levels skip xs0 = go xs0
         if listsDirs kind && levels == 1 then
           map ("\{full}/" :: _) (go rest)
         else match listDir full
-          Err e => Err (namePath full e)
+          Err e => Err (fromHostTextAt full e)
           -- Bound: a `do` bind on the recursive `walkDirSorted` result adds one frame per directory level.
           -- lint-disable-next-line rule-passthrough-arm
           Ok subs => match walkDirSorted kind (belowLevel levels) skip full subs
@@ -718,43 +723,43 @@ belowLevel : Int -> Int
 belowLevel levels = if levels < 0 then levels else levels - 1
 
 {- | `walkFiles` for a tree that may hold entries it cannot read: the regular
-   files under `root`, and a message for each entry that could not be read.
+   files under `root`, and an error for each entry that could not be read.
 
    The files are listed as `walkFiles` lists them, each joined onto `root` and
-   in the same order. A message has the shape of a `walkFiles` `Err`,
-   `"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
+   in the same order. Each error is the one `walkFiles` would have stopped
+   with, its subject the path that failed, and the errors are in walk order. A
    directory that cannot be read, an entry that cannot be examined and a
    symbolic link whose target cannot be examined (a dangling link) are each
    reported, and the walk goes on; so is an entry whose name is not UTF-8,
-   as `EILSEQ`. A symbolic link to a file is listed as a
+   as `io_error.InvalidData`. A symbolic link to a file is listed as a
    file. A symbolic link to a directory is neither listed nor entered, so a
    link that points at its own parent cannot trap the walk. A `root` that
-   cannot be read gives no files and one message.
+   cannot be read gives no files and one error.
 
-   > walkFilesLenient "stdlib/no-such-walk-doctest-dir"
-   ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"]) -}
+   > map (e => e.kind) (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
+   [NotFound] -}
 export
-walkFilesLenient : String -> <FileRead> (List String, List String)
+walkFilesLenient : String -> <FileRead> (List String, List IoError)
 walkFilesLenient root = walkFilesLenientSkipping (_ => False) root
 
 {- | `walkFilesLenient`, but a directory whose path satisfies `skip` is not
    entered, as `walkFilesSkipping` skips one: the predicate sees the path
    joined onto `root`, and `root` itself is never tested. A skipped
-   directory adds no files and no messages.
+   directory adds no files and no errors.
 
-   > walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-   ([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"]) -}
+   > map (e => e.kind) (snd (walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"))
+   [NotFound] -}
 export
 walkFilesLenientSkipping : (String -> Bool) ->
   String ->
-  <FileRead> (List String, List String)
+  <FileRead> (List String, List IoError)
 walkFilesLenientSkipping skip root = match listDir root
-  Err e => ([], [namePath root e])
+  Err e => ([], [fromHostTextAt root e])
   Ok names => lenientDir skip root names
 
--- What `walkFilesLenient` does with an entry: list it, enter it, report a
--- message about it, or leave it out (a link to a directory, a socket).
-data LenientKind = LenientFile | LenientDir | LenientBad String | LenientSkip
+-- What `walkFilesLenient` does with an entry: list it, enter it, report an
+-- error about it, or leave it out (a link to a directory, a socket).
+data LenientKind = LenientFile | LenientDir | LenientBad IoError | LenientSkip
 
 -- An entry as (sort key, full path, kind). The key is the one `walkFilesTo`
 -- sorts by, so the two walks list files in the same order.
@@ -764,7 +769,7 @@ lenientKind : String -> <FileRead> LenientKind
 lenientKind full = match isSymlink full
   Err e => LenientBad (entryError full e)
   Ok linked => match stat full
-    Err e => LenientBad (entryError full e)
+    Err e => LenientBad (unspeakable full e)
     Ok st =>
       if st.isFile then
         LenientFile
@@ -794,7 +799,7 @@ lenientCollect skip root names = go names
 lenientDir : (String -> Bool) ->
   String ->
   List String ->
-  <FileRead> (List String, List String)
+  <FileRead> (List String, List IoError)
 lenientDir skip root names =
   lenientSorted
     skip
@@ -802,7 +807,7 @@ lenientDir skip root names =
 
 lenientSorted : (String -> Bool) ->
   List LenientEntry ->
-  <FileRead> (List String, List String)
+  <FileRead> (List String, List IoError)
 lenientSorted _ [] = ([], [])
 lenientSorted skip ((_, full, kind) :: rest) =
   let (files, notes) = lenientSorted skip rest
@@ -811,25 +816,13 @@ lenientSorted skip ((_, full, kind) :: rest) =
     LenientBad note => (files, note :: notes)
     LenientSkip => (files, notes)
     LenientDir => match listDir full
-      Err e => (files, namePath full e :: notes)
+      Err e => (files, fromHostTextAt full e :: notes)
       Ok subs =>
         let (innerFiles, innerNotes) = lenientDir skip full subs
         (innerFiles ++ files, innerNotes ++ notes)
 
-{- | One thing a `walkTree` could not read: the path, the host's error token
-   and the host's message.
-
-   `path` is the path as the walk joined it onto the root. `code` is the token
-   `errCode` reads, or `""` when the host gave none. `detail` is the host's
-   text with neither the token nor the path. -}
-public export data WalkProblem = WalkProblem {
-  path : String,
-  code : String,
-  detail : String,
-} deriving (Eq, Debug)
-
-{- | Every entry under `root` with its `FileKind`, and a `WalkProblem` for each
-   part of the tree that could not be read.
+{- | Every entry under `root` with its `FileKind`, and an error for each part
+   of the tree that could not be read.
 
    The entries come in the order `walkFilesLenient` lists files: sorted as
    `walkFiles` sorts, a directory ahead of its contents, each path joined onto
@@ -843,47 +836,27 @@ public export data WalkProblem = WalkProblem {
    `root` is never tested. An entry that `keep` refuses is not listed, not
    examined and not entered, and it adds no problem.
 
-   A problem is an entry that could not be examined, a directory that could
-   not be read, or a `root` that cannot be read, which gives no entries and one
-   problem. An entry whose name is not UTF-8 is `EILSEQ`. The problems are in
-   walk order.
+   An error is an entry that could not be examined, a directory that could not
+   be read, or a `root` that cannot be read, which gives no entries and one
+   error. Its subject is the path as the walk joined it onto the root. An entry
+   whose name is not UTF-8 is `io_error.InvalidData`. The errors are in walk
+   order.
 
    > fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
    []
-   > map (p => (p.path, p.code)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
-   [("stdlib/no-such-walk-doctest-dir", "ENOENT")] -}
+   > map (e => (e.subject, e.kind)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
+   [(Some "stdlib/no-such-walk-doctest-dir", NotFound)] -}
 export
 walkTree : (String -> Bool) ->
   String ->
-  <FileRead> (List (String, FileKind), List WalkProblem)
+  <FileRead> (List (String, FileKind), List IoError)
 walkTree keep root = match listDir root
-  Err e => ([], [walkProblem root e])
+  Err e => ([], [entryError root e])
   Ok names => treeDir keep root names
-
--- The problem for `e`, the host's text about `full`. `entryError` leaves the
--- token first and the path next, unless the host text never named the path,
--- so the order of the two tells which is which.
-walkProblem : String -> String -> WalkProblem
-walkProblem full e =
-  let msg = entryError full e
-  match stripAfterPath full msg
-    Some detail => WalkProblem { path = full, code = "", detail = detail }
-    None =>
-      let (code, rest) = splitCode msg
-      WalkProblem {
-        path = full,
-        code = code,
-        detail = optionOr rest (stripAfterPath full rest),
-      }
-
-stripAfterPath : String -> String -> Option String
-stripAfterPath full msg = match stripPrefix "\{full}: " msg
-  Some rest => Some rest
-  None => stripPrefix "\{full} " msg
 
 -- An entry as (sort key, full path, its kind or the problem with it), keyed as
 -- `walkFilesTo` keys.
-type TreeEntry = (String, String, Result WalkProblem FileKind)
+type TreeEntry = (String, String, Result IoError FileKind)
 
 treeCollect : (String -> Bool) ->
   String ->
@@ -897,27 +870,27 @@ treeCollect keep root names = go names
       if not (keep full) then
         go rest
       else match entryKind full
-        Err e => (name, full, Err (walkProblem full e)) :: go rest
+        Err e => (name, full, Err (unspeakable full e)) :: go rest
         Ok Directory => ("\{name}/", full, Ok Directory) :: go rest
         Ok kind => (name, full, Ok kind) :: go rest
 
 treeDir : (String -> Bool) ->
   String ->
   List String ->
-  <FileRead> (List (String, FileKind), List WalkProblem)
+  <FileRead> (List (String, FileKind), List IoError)
 treeDir keep root names =
   treeSorted keep (sortOn ((key, _, _) => key) (treeCollect keep root names))
 
 treeSorted : (String -> Bool) ->
   List TreeEntry ->
-  <FileRead> (List (String, FileKind), List WalkProblem)
+  <FileRead> (List (String, FileKind), List IoError)
 treeSorted _ [] = ([], [])
 treeSorted keep ((_, full, item) :: rest) =
   let (entries, problems) = treeSorted keep rest
   match item
     Err problem => (entries, problem :: problems)
     Ok Directory => match listDir full
-      Err e => ((full, Directory) :: entries, walkProblem full e :: problems)
+      Err e => ((full, Directory) :: entries, entryError full e :: problems)
       Ok subs =>
         let (innerEntries, innerProblems) = treeDir keep full subs
         (
@@ -931,29 +904,29 @@ treeSorted keep ((_, full, item) :: rest) =
    A symbolic link is removed and never followed, so what it points at stays.
    A directory the owner cannot read or search is given owner access first, so
    a tree that holds one is still removed. `Ok ()` when the path does not
-   exist, as for `rm -rf`. An `Err` names the entry that failed, as
-   `walkFiles` does, and the entries not yet reached stay. An entry whose
-   name is not UTF-8 has no path a `String` can spell, so it stays, and the
-   `Err` (`EILSEQ`) names it as `listDir` reads it.
+   exist, as for `rm -rf`. An error is about the entry that failed, as for
+   `walkFiles`, and the entries not yet reached stay. An entry whose name is
+   not UTF-8 has no path a `String` can spell, so it stays, and the error
+   (`io_error.InvalidData`) is about the name as `listDir` reads it.
 
    The path must be absolute and name something below `/`: `""`, `"/"`, a
-   relative path and a path with a `.` or `..` component are refused with an
-   `Err`, and nothing is touched.
+   relative path and a path with a `.` or `..` component are refused as
+   `io_error.InvalidInput`, and nothing is touched.
 
-   > removeTree ""
-   Err "EINVAL: removeTree: the path is empty"
-   > removeTree "/"
-   Err "EINVAL: removeTree: refusing the root directory"
-   > removeTree "tmp/x"
-   Err "EINVAL: removeTree: tmp/x is not an absolute path"
-   > removeTree "/tmp/../x"
-   Err "EINVAL: removeTree: /tmp/../x has a . or .. component"
+   > mapErr display (removeTree "")
+   Err "removeTree: the path is empty"
+   > mapErr display (removeTree "/")
+   Err "removeTree: refusing the root directory"
+   > mapErr display (removeTree "tmp/x")
+   Err "removeTree: tmp/x is not an absolute path"
+   > mapErr display (removeTree "/tmp/../x")
+   Err "removeTree: /tmp/../x has a . or .. component"
    > removeTree "/tmp/medaka-doctest-no-such-tree"
    Ok () -}
 export
-removeTree : String -> <FileRead, FileWrite> Result String Unit
+removeTree : String -> <FileRead, FileWrite> Result IoError Unit
 removeTree path = match treeRefusal path
-  Some why => Err "EINVAL: removeTree: \{why}"
+  Some why => Err (new InvalidInput "removeTree: \{why}")
   None => removeEntry path
 
 treeRefusal : String -> Option String
@@ -971,53 +944,56 @@ treeRefusal path =
 
 -- A missing entry is already removed. A link is removed itself, whatever it
 -- points at.
-removeEntry : String -> <FileRead, FileWrite> Result String Unit
+removeEntry : String -> <FileRead, FileWrite> Result IoError Unit
 removeEntry path = match isSymlink path
-  Err e => if errCode e == "ENOENT" then Ok () else Err (namePath path e)
-  Ok True => mapErr (namePath path) (removeFile path)
+  Err e => if errCode e == "ENOENT" then Ok () else Err (fromHostTextAt path e)
+  Ok True => mapErr (fromHostTextAt path) (removeFile path)
   Ok False => match stat path
-    Err e => if errCode e == "ENOENT" then Ok () else Err (namePath path e)
+    Err e => if e.kind == NotFound then Ok () else Err e
     Ok st =>
       if st.isDir then
         removeDirTree path
       else
-        mapErr (namePath path) (removeFile path)
+        mapErr (fromHostTextAt path) (removeFile path)
 
-removeDirTree : String -> <FileRead, FileWrite> Result String Unit
+removeDirTree : String -> <FileRead, FileWrite> Result IoError Unit
 removeDirTree path = do
   () <- grantOwner path
-  names <- mapErr (namePath path) (listDir path)
+  names <- mapErr (fromHostTextAt path) (listDir path)
   () <- removeEntries path names
   mapErr (leftBehind path names) (removeDir path)
 
 -- A name that is not UTF-8 is listed with U+FFFD for its bad bytes. The path
 -- that spells is not the entry, which therefore read as already removed and
 -- is what keeps the directory from being removed.
-leftBehind : String -> List String -> String -> String
+leftBehind : String -> List String -> String -> IoError
 leftBehind path names e = match filter (contains "\u{fffd}") names
   name :: _ =>
     if errCode e == "ENOTEMPTY" || errCode e == "EEXIST" then
-      "EILSEQ: \{join path name}: the name of this entry is not UTF-8, so no path names it and it is left in place"
+      newAt
+        (join path name)
+        InvalidData
+        "the name of this entry is not UTF-8, so no path names it and it is left in place"
     else
-      namePath path e
-  [] => namePath path e
+      fromHostTextAt path e
+  [] => fromHostTextAt path e
 
 removeEntries : String ->
   List String ->
-  <FileRead, FileWrite> Result String Unit
+  <FileRead, FileWrite> Result IoError Unit
 removeEntries _ [] = Ok ()
 removeEntries dir (name :: rest) = do
   () <- removeEntry (join dir name)
   removeEntries dir rest
 
 -- The owner needs read, write and search on a directory to empty it.
-grantOwner : String -> <FileRead, FileWrite> Result String Unit
+grantOwner : String -> <FileRead, FileWrite> Result IoError Unit
 grantOwner path = do
-  mode <- mapErr (namePath path) (fileMode path)
+  mode <- mapErr (fromHostTextAt path) (fileMode path)
   if bitAnd mode 0o700 == 0o700 then
     Ok ()
   else
-    mapErr (namePath path) (setFileMode path (bitOr mode 0o700))
+    mapErr (fromHostTextAt path) (setFileMode path (bitOr mode 0o700))
 
 {- | Runs `body` with the path of a new, empty directory, removes the directory
    and everything `body` left in it, and returns what `body` returned.
@@ -1035,9 +1011,9 @@ grantOwner path = do
 export
 withTempDir : String ->
   (String -> <e> a) ->
-  <FileRead, FileWrite | e> Result String a
+  <FileRead, FileWrite | e> Result IoError a
 withTempDir prefix body = do
-  dir <- makeTempDir prefix
+  dir <- mapErr fromHostText (makeTempDir prefix)
   let value = body dir
   () <- removeTree dir
   Ok value
@@ -1061,12 +1037,12 @@ withTempDir prefix body = do
    segment such as `.git` does. The result is what `path.matchGlob` accepts
    among all the files (or directories) under the prefix.
 
-   > glob "stdlib/no-such-glob-doctest-dir/*.mdk"
-   Err "ENOENT: stdlib/no-such-glob-doctest-dir: No such file or directory"
+   > mapErr (e => e.kind) (glob "stdlib/no-such-glob-doctest-dir/*.mdk")
+   Err NotFound
    > glob "no-such-glob-doctest-file"
    Ok [] -}
 export
-glob : String -> <FileRead> Result String (List String)
+glob : String -> <FileRead> Result IoError (List String)
 glob pattern =
   let dirs = endsWith "/" pattern
   match wildcardIndex pattern
@@ -1149,10 +1125,10 @@ dropDotSlash : String -> String -> String
 dropDotSlash prefix p =
   if prefix == "" && startsWith "./" p then drop 2 p else p
 
-filesOnly : List String -> <FileRead> Result String (List String)
+filesOnly : List String -> <FileRead> Result IoError (List String)
 filesOnly [] = Ok []
 filesOnly (p :: rest) = match isFile p
-  Err e => Err (namePath p e)
+  Err e => Err e
   Ok True => map (p :: _) (filesOnly rest)
   Ok False => filesOnly rest
 
@@ -1171,13 +1147,13 @@ filesOnly (p :: rest) = match isFile p
 export
 fixtureFiles : String -> <FileRead> Result String (List String)
 fixtureFiles root = do
-  paths <- walkDir root
+  paths <- mapErr toHostText (walkDir root)
   nonEmptyFiles root paths
 
 -- The regular files among `paths`, each a path under `root`, or the floor `Err`.
 nonEmptyFiles : String -> List String -> <FileRead> Result String (List String)
 nonEmptyFiles root paths = match filesOnly paths
-  Err e => Err e
+  Err e => Err (toHostText e)
   Ok [] => Err "ENOENT: \{root}: no fixture files found"
   Ok fs => Ok fs
 
@@ -1194,10 +1170,10 @@ nonEmptyFiles root paths = match filesOnly paths
 export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
-  names <- mapErr (namePath root) (listDir root)
+  names <- mapErr (e => toHostText (fromHostTextAt root e)) (listDir root)
   nonEmptyFiles root (sort (map (join root) names))
 
-dirsOnly : List String -> <FileRead> Result String (List String)
+dirsOnly : List String -> <FileRead> Result IoError (List String)
 dirsOnly [] = Ok []
 dirsOnly (p :: rest) = match isDir p
   Err e => Err e
@@ -1218,9 +1194,9 @@ dirsOnly (p :: rest) = match isDir p
 export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do
-  names <- mapErr (namePath root) (listDir root)
+  names <- mapErr (e => toHostText (fromHostTextAt root e)) (listDir root)
   match dirsOnly (map (join root) names)
-    Err e => Err e
+    Err e => Err (toHostText e)
     Ok [] => Err "ENOENT: \{root}: no fixture directories found"
     Ok ds => Ok ds
 
@@ -1288,26 +1264,26 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Result" true))))
 (DUse false (UseGroup ("file_mode") ((mem "ownerOnlyMode" false))))
-(DUse false (UseGroup ("io_error") ((mem "fromHostText" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DData Public "FileStat" () ((variant "FileStat" (ConNamed (field "size" (TyCon "Int")) (field "isDir" (TyCon "Bool")) (field "isFile" (TyCon "Bool")) (field "mtime" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "FileStat")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) (PRec "FileStat" ((rf "size" (PVar "$der$b0")) (rf "isDir" (PVar "$der$b1")) (rf "isFile" (PVar "$der$b2")) (rf "mtime" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FileStat")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FileStat {")) (ELit (LString " size = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", isDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", isFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mtime = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DTypeSig true "stat" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "FileStat")))))
-(DFunDef false "stat" ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sz") (PVar "d") (PVar "f") (PVar "m"))) (ERecordCreate "FileStat" ((fa "size" (EVar "sz")) (fa "isDir" (EVar "d")) (fa "isFile" (EVar "f")) (fa "mtime" (EVar "m")))))) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "p"))) (EApp (EVar "statFile") (EVar "p")))))
-(DTypeSig true "isDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DTypeSig true "stat" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileStat")))))
+(DFunDef false "stat" ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sz") (PVar "d") (PVar "f") (PVar "m"))) (ERecordCreate "FileStat" ((fa "size" (EVar "sz")) (fa "isDir" (EVar "d")) (fa "isFile" (EVar "f")) (fa "mtime" (EVar "m")))))) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "p"))) (EApp (EVar "statFile") (EVar "p")))))
+(DTypeSig true "isDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
 (DFunDef false "isDir" ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "isDir"))) (EApp (EVar "stat") (EVar "p"))))
-(DTypeSig true "isFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DTypeSig true "isFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
 (DFunDef false "isFile" ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "isFile"))) (EApp (EVar "stat") (EVar "p"))))
-(DTypeSig true "fileSize" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DTypeSig true "fileSize" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
 (DFunDef false "fileSize" ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "size"))) (EApp (EVar "stat") (EVar "p"))))
 (DData Public "FileKind" () ((variant "RegularFile" (ConPos)) (variant "Directory" (ConPos)) (variant "SymbolicLink" (ConPos)) (variant "SpecialFile" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "FileKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegularFile") (PCon "RegularFile")) () (EVar "True")) (arm (PTuple (PCon "Directory") (PCon "Directory")) () (EVar "True")) (arm (PTuple (PCon "SymbolicLink") (PCon "SymbolicLink")) () (EVar "True")) (arm (PTuple (PCon "SpecialFile") (PCon "SpecialFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FileKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegularFile") () (ELit (LString "RegularFile"))) (arm (PCon "Directory") () (ELit (LString "Directory"))) (arm (PCon "SymbolicLink") () (ELit (LString "SymbolicLink"))) (arm (PCon "SpecialFile") () (ELit (LString "SpecialFile")))))))
-(DTypeSig true "entryKind" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "FileKind")))))
-(DFunDef false "entryKind" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "isSymlink") (EVar "path")))) (ELam ((PVar "link")) (EIf (EVar "link") (EApp (EVar "Ok") (EVar "SymbolicLink")) (EApp (EApp (EVar "map") (EVar "kindOfStat")) (EApp (EVar "stat") (EVar "path")))))))
+(DTypeSig true "entryKind" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileKind")))))
+(DFunDef false "entryKind" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "isSymlink") (EVar "path")))) (ELam ((PVar "link")) (EIf (EVar "link") (EApp (EVar "Ok") (EVar "SymbolicLink")) (EApp (EApp (EVar "map") (EVar "kindOfStat")) (EApp (EVar "stat") (EVar "path")))))))
 (DTypeSig false "kindOfStat" (TyFun (TyCon "FileStat") (TyCon "FileKind")))
 (DFunDef false "kindOfStat" ((PVar "st")) (EIf (EFieldAccess (EVar "st") "isDir") (EVar "Directory") (EIf (EFieldAccess (EVar "st") "isFile") (EVar "RegularFile") (EIf (EVar "otherwise") (EVar "SpecialFile") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "findProgram" (TyFun (TyCon "String") (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1321,129 +1297,120 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "join") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "join") (EVar "here")) (EVar "dir"))))))))
-(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst")))
-(DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "editFile" ((PVar "path") (PVar "f")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "f") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "t")) () (EIf (EBinOp "==" (EVar "t") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "t")))))))))
-(DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "ENOENT: copyTree: empty path"))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EEXIST: ")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists")))) (EMatch (EApp (EVar "stat") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "src")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dst"))) (EApp (EVar "mkdirAll") (EVar "dst")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
+(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
+(DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited")))))))))
+(DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))
 (DFunDef false "listedInParent" ((PVar "path")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "withoutTrailingSlashes") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "listDir") (EApp (EVar "dirname") (EVar "bare"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "elem") (EApp (EVar "basename") (EVar "bare"))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig false "withoutTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "withoutTrailingSlashes" ((PVar "path")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "withoutTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "path"))))
-(DTypeSig false "copyEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "copyEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
 (DFunDef false "copyEntries" ((PVar "prefix") (PVar "dst") (PVar "entries0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "entry") (PVar "rest"))) (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "optionOr") (EVar "entry")) (EApp (EApp (EVar "stripPrefix") (EVar "prefix")) (EVar "entry")))) (DoExpr (EMatch (EApp (EApp (EVar "copyEntry") (EVar "entry")) (EApp (EApp (EVar "join") (EVar "dst")) (EVar "rel"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "entries0"))))
-(DTypeSig false "copyEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyEntry" ((PVar "from") (PVar "to")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "from")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (EVar "to")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "to")))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dir"))) (EApp (EVar "makeDir") (EVar "dir"))))) (EApp (EApp (EVar "copyFile") (EVar "from")) (EVar "to"))))
+(DTypeSig false "copyEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyEntry" ((PVar "from") (PVar "to")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "from")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (EVar "to")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "to")))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "dir"))) (EApp (EVar "makeDir") (EVar "dir"))))) (EApp (EApp (EVar "copyFile") (EVar "from")) (EVar "to"))))
 (DTypeSig true "errCode" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "errCode" ((PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PVar "code") PWild) () (EVar "code"))))
-(DTypeSig false "splitCode" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "splitCode" ((PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "read") "message") (EVar "e")) (ETuple (ELit (LString "")) (EVar "e")) (ETuple (EFieldAccess (EVar "read") "code") (EFieldAccess (EVar "read") "message"))))))
-(DTypeSig false "namePath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "namePath" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PLit (LString "")) PWild) () (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e"))) (arm (PTuple (PVar "code") (PVar "rest")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "rest")))) (ELit (LString ""))))))
-(DTypeSig false "entryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "entryError" ((PVar "full") (PVar "e")) (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "�"))) (EVar "full")) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT")))) (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it"))) (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e"))))
-(DTypeSig false "namePath0" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "namePath0" ((PVar "path") (PVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EVar "e")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "e"))) (EVar "e") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))
-(DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))
-(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString ""))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))))))
-(DTypeSig false "commitStaged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "commitStaged" ((PVar "staged") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EVar "fsync") (EVar "staged")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "renameError") (EVar "staged")) (EVar "target"))) (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "dir") (EApp (EVar "dirname") (EVar "target")) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dir"))) (EApp (EVar "fsync") (EVar "dir")))))))))))))
-(DTypeSig false "renameError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "renameError" ((PVar "staged") (PVar "target") (PVar "e")) (EApp (EApp (EVar "namePath") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "staged"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EApp (EVar "unnamed") (EVar "e"))))
-(DTypeSig false "unnamed" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "unnamed" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "e"))) (DoLet false false (PVar "text") (EApp (EVar "textAfterLastColon") (EVar "rest"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LString ""))) (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))))))
+(DFunDef false "errCode" ((PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "read") "message") (EVar "e")) (ELit (LString "")) (EFieldAccess (EVar "read") "code")))))
+(DTypeSig false "entryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "entryError" ((PVar "full") (PVar "e")) (EApp (EApp (EVar "unspeakable") (EVar "full")) (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e"))))
+(DTypeSig false "unspeakable" (TyFun (TyCon "String") (TyFun (TyCon "IoError") (TyCon "IoError"))))
+(DFunDef false "unspeakable" ((PVar "full") (PVar "e")) (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "�"))) (EVar "full")) (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound"))) (EApp (EApp (EApp (EVar "newAt") (EVar "full")) (EVar "InvalidData")) (ELit (LString "the name of this entry is not UTF-8, so no path names it"))) (EVar "e")))
+(DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))
+(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString ""))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))))))
+(DTypeSig false "commitStaged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "commitStaged" ((PVar "staged") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EVar "fsync") (EVar "staged")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "renameError") (EVar "staged")) (EVar "target"))) (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "dir") (EApp (EVar "dirname") (EVar "target")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "dir"))) (EApp (EVar "fsync") (EVar "dir")))))))))))))
+(DTypeSig false "renameError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "renameError" ((PVar "staged") (PVar "target") (PVar "e")) (EApp (EApp (EVar "about") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "staged"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "e")))
+(DTypeSig false "about" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "about" ((PVar "subject") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (ERecordUpdate (EVar "read") ((fa "subject" (EApp (EVar "Some") (EVar "subject"))) (fa "message" (EApp (EVar "textAfterLastColon") (EFieldAccess (EVar "read") "message"))))))))
 (DTypeSig false "textAfterLastColon" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "textAfterLastColon" ((PVar "rest")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString ": "))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "rest"))) (arm (PCon "None") () (EVar "rest"))))
 (DTypeSig false "keptMode" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Int"))))
 (DFunDef false "keptMode" ((PVar "target")) (EMatch (EApp (EVar "fileMode") (EVar "target")) (arm (PCon "Ok" (PVar "mode")) () (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))) (arm (PCon "Err" PWild) () (EVar "ownerOnlyMode"))))
-(DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "mkdirAll" ((PVar "path")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EApp (EVar "namePath") (EVar "path")) (EApp (EVar "unnamed") (EVar "e"))))) (EApp (EVar "makeDirs") (EVar "path"))))
+(DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "mkdirAll" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "about") (EVar "path"))) (EApp (EVar "makeDirs") (EVar "path"))))
 (DTypeSig false "makeDirs" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "makeDirs" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "EEXIST")) () (EApp (EApp (EVar "existingDir") (EVar "path")) (EVar "e"))) (arm (PLit (LString "ENOENT")) () (EMatch (EApp (EVar "makeDirs") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e2")) (ELit (LString "EEXIST"))) (EApp (EApp (EVar "existingDir") (EVar "path")) (EVar "e2")) (EApp (EVar "Err") (EVar "e2")))))) (arm (PCon "Err" (PVar "pe")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "pe")) (ELit (LString "EEXIST"))) (EApp (EVar "Err") (EVar "e")) (EApp (EVar "Err") (EVar "pe")))))) (arm PWild () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "existingDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "existingDir" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "isDir") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "Ok") (ELit LUnit))) (arm PWild () (EApp (EVar "Err") (EVar "e")))))
-(DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "mkdirAllDurably" ((PVar "path")) (EMatch (EApp (EVar "durableWalk") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PCon "Unmade" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EVar "e")))))
-(DData Private "DurableErr" () ((variant "Unmade" (ConPos (TyCon "String"))) (variant "Unflushed" (ConPos (TyCon "String")))) ())
+(DData Private "DurableErr" () ((variant "Unmade" (ConPos (TyCon "IoError"))) (variant "Unflushed" (ConPos (TyCon "IoError")))) ())
 (DTypeSig false "durableWalk" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "DurableErr")) (TyCon "Unit")))))
-(DFunDef false "durableWalk" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EBinOp "==" (EApp (EVar "isDir") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "durableWalk") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EApp (EApp (EVar "namePath") (EApp (EVar "dirname") (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))))))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EVar "e")))) (arm (PCon "Err" (PCon "Unmade" (PVar "pe"))) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "pe")))))))))
-(DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "walkDir" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "entries")) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "entries")))))
-(DTypeSig false "walkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "durableWalk" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EBinOp "==" (EApp (EVar "isDir") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "durableWalk") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EApp (EApp (EVar "fromHostTextAt") (EApp (EVar "dirname") (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))))))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EVar "e")))) (arm (PCon "Err" (PCon "Unmade" (PVar "pe"))) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "pe")))))))))
+(DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "walkDir" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "entries")) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "entries")))))
+(DTypeSig false "walkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "walkEntries" (PWild (PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "walkEntries" ((PVar "root") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EVar "walkEntries") (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EApp (EApp (EVar "map") (ELam ((PVar "after")) (EBinOp "::" (EVar "full") (EBinOp "++" (EVar "inner") (EVar "after"))))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest"))))))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest")))))))))
-(DTypeSig true "walkFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "walkEntries" ((PVar "root") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EVar "walkEntries") (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EApp (EApp (EVar "map") (ELam ((PVar "after")) (EBinOp "::" (EVar "full") (EBinOp "++" (EVar "inner") (EVar "after"))))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest"))))))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest")))))))))
+(DTypeSig true "walkFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "walkFiles" ((PVar "root")) (EApp (EApp (EVar "walkFilesSkipping") (ELam (PWild) (EVar "False"))) (EVar "root")))
-(DTypeSig true "walkFilesSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig true "walkFilesSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "walkFilesSkipping" ((PVar "skip") (PVar "root")) (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesOnly")) (EUnOp "-" (ELit (LInt 1)))) (EVar "skip")) (EVar "root")))
 (DData Private "WalkKind" () ((variant "FilesOnly" (ConPos)) (variant "FilesAndDirs" (ConPos))) ())
 (DTypeSig false "listsDirs" (TyFun (TyCon "WalkKind") (TyCon "Bool")))
 (DFunDef false "listsDirs" ((PCon "FilesOnly")) (EVar "False"))
 (DFunDef false "listsDirs" ((PCon "FilesAndDirs")) (EVar "True"))
-(DTypeSig false "walkFilesTo" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "walkFilesTo" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "root")) (EVar "e")))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "walkFilesTo" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "walkFilesTo" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e")))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names")))))
 (DTypeAlias false "WalkEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyCon "Bool")))
-(DTypeSig false "collectEntries" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "WalkEntry"))))))))))
-(DFunDef false "collectEntries" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EIf (EBinOp "||" (EApp (EVar "skip") (EVar "full")) (EBinOp "&&" (EBinOp "==" (EVar "levels") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EVar "listsDirs") (EVar "kind"))))) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "True")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))) (EIf (EFieldAccess (EVar "st") "isFile") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "False")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names0"))))
-(DTypeSig false "walkDirSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DTypeSig false "collectEntries" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "WalkEntry"))))))))))
+(DFunDef false "collectEntries" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EIf (EBinOp "||" (EApp (EVar "skip") (EVar "full")) (EBinOp "&&" (EBinOp "==" (EVar "levels") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EVar "listsDirs") (EVar "kind"))))) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "True")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))) (EIf (EFieldAccess (EVar "st") "isFile") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "False")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names0"))))
+(DTypeSig false "walkDirSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "walkDirSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names")) (EBlock (DoLet false false (PVar "collected") (EApp (EApp (EApp (EApp (EApp (EVar "collectEntries") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names"))) (DoExpr (EMatch (EVar "collected") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EApp (EApp (EVar "walkSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EVar "entries"))))))))
-(DTypeSig false "walkSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "WalkEntry")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "walkSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PTuple PWild (PVar "full") (PVar "isDirectory")) (PVar "rest"))) (EIf (EVar "isDirectory") (EIf (EBinOp "&&" (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "==" (EVar "levels") (ELit (LInt 1)))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EApp (EVar "belowLevel") (EVar "levels"))) (EVar "skip")) (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EBlock (DoLet false false (PVar "here") (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "inner")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "here") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))))) (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "walkSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "WalkEntry")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "walkSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PTuple PWild (PVar "full") (PVar "isDirectory")) (PVar "rest"))) (EIf (EVar "isDirectory") (EIf (EBinOp "&&" (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "==" (EVar "levels") (ELit (LInt 1)))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EApp (EVar "belowLevel") (EVar "levels"))) (EVar "skip")) (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EBlock (DoLet false false (PVar "here") (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "inner")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "here") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))))) (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "belowLevel" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "belowLevel" ((PVar "levels")) (EIf (EBinOp "<" (EVar "levels") (ELit (LInt 0))) (EVar "levels") (EBinOp "-" (EVar "levels") (ELit (LInt 1)))))
-(DTypeSig true "walkFilesLenient" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "walkFilesLenient" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError"))))))
 (DFunDef false "walkFilesLenient" ((PVar "root")) (EApp (EApp (EVar "walkFilesLenientSkipping") (ELam (PWild) (EVar "False"))) (EVar "root")))
-(DTypeSig true "walkFilesLenientSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "walkFilesLenientSkipping" ((PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "namePath") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "root")) (EVar "names")))))
-(DData Private "LenientKind" () ((variant "LenientFile" (ConPos)) (variant "LenientDir" (ConPos)) (variant "LenientBad" (ConPos (TyCon "String"))) (variant "LenientSkip" (ConPos))) ())
+(DTypeSig true "walkFilesLenientSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError")))))))
+(DFunDef false "walkFilesLenientSkipping" ((PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "root")) (EVar "names")))))
+(DData Private "LenientKind" () ((variant "LenientFile" (ConPos)) (variant "LenientDir" (ConPos)) (variant "LenientBad" (ConPos (TyCon "IoError"))) (variant "LenientSkip" (ConPos))) ())
 (DTypeAlias false "LenientEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyCon "LenientKind")))
 (DTypeSig false "lenientKind" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "LenientKind"))))
-(DFunDef false "lenientKind" ((PVar "full")) (EMatch (EApp (EVar "isSymlink") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "linked")) () (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isFile") (EVar "LenientFile") (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "isDir") (EApp (EVar "not") (EVar "linked"))) (EVar "LenientDir") (EVar "LenientSkip"))))))))
+(DFunDef false "lenientKind" ((PVar "full")) (EMatch (EApp (EVar "isSymlink") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "linked")) () (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isFile") (EVar "LenientFile") (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "isDir") (EApp (EVar "not") (EVar "linked"))) (EVar "LenientDir") (EVar "LenientSkip"))))))))
 (DTypeSig false "lenientCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "LenientEntry")))))))
 (DFunDef false "lenientCollect" ((PVar "skip") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "lenientKind") (EVar "full")) (arm (PCon "LenientSkip") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "LenientDir") () (EIf (EApp (EVar "skip") (EVar "full")) (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "LenientDir")) (EApp (EVar "go") (EVar "rest"))))) (arm (PVar "kind") () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "kind")) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "names"))))
-(DTypeSig false "lenientDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DTypeSig false "lenientDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError"))))))))
 (DFunDef false "lenientDir" ((PVar "skip") (PVar "root") (PVar "names")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "lenientCollect") (EVar "skip")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError")))))))
 (DFunDef false "lenientSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
-(DData Public "WalkProblem" () ((variant "WalkProblem" (ConNamed (field "path" (TyCon "String")) (field "code" (TyCon "String")) (field "detail" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "WalkProblem")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) (PRec "WalkProblem" ((rf "path" (PVar "$der$b0")) (rf "code" (PVar "$der$b1")) (rf "detail" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
-(DImpl true "Debug" ((TyCon "WalkProblem")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WalkProblem {")) (ELit (LString " path = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", code = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", detail = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
-(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "walkProblem") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "walkProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "WalkProblem"))))
-(DFunDef false "walkProblem" ((PVar "full") (PVar "e")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "msg")) (arm (PCon "Some" (PVar "detail")) () (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (ELit (LString ""))) (fa "detail" (EVar "detail"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "msg"))) (DoExpr (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (EVar "code")) (fa "detail" (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "rest")))))))))))))
-(DTypeSig false "stripAfterPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "stripAfterPath" ((PVar "full") (PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": ")))) (EVar "msg")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "Some") (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " ")))) (EVar "msg")))))
-(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "WalkProblem")) (TyCon "FileKind"))))
+(DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
+(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError")))))))
+(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "entryError") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileKind"))))
 (DTypeSig false "treeCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "TreeEntry")))))))
-(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
-(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem"))))))))
+(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
+(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError"))))))))
 (DFunDef false "treeDir" ((PVar "keep") (PVar "root") (PVar "names")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "treeCollect") (EVar "keep")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError")))))))
 (DFunDef false "treeSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
-(DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
+(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
+(DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "InvalidInput")) (EBinOp "++" (EBinOp "++" (ELit (LString "removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "treeRefusal" ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString "the path is empty"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is not an absolute path")))) (EIf (EApp (EVar "isEmpty") (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (ELit (LString "refusing the root directory"))) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "part")) (EBinOp "||" (EBinOp "==" (EVar "part") (ELit (LString "."))) (EBinOp "==" (EVar "part") (ELit (LString "..")))))) (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " has a . or .. component")))) (EVar "None"))))))
-(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))))))))
-(DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "listDir") (EVar "path")))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "removeDir") (EVar "path"))))))))))))))
-(DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "leftBehind" ((PVar "path") (PVar "names") (PVar "e")) (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "contains") (ELit (LString "�")))) (EVar "names")) (arm (PCons (PVar "name") PWild) () (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOTEMPTY"))) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "EEXIST")))) (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "path")) (EVar "name")))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it and it is left in place"))) (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PList) () (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))))
-(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))))))))
+(DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "listDir") (EVar "path")))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "removeDir") (EVar "path"))))))))))))))
+(DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "leftBehind" ((PVar "path") (PVar "names") (PVar "e")) (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "contains") (ELit (LString "�")))) (EVar "names")) (arm (PCons (PVar "name") PWild) () (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOTEMPTY"))) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "EEXIST")))) (EApp (EApp (EApp (EVar "newAt") (EApp (EApp (EVar "join") (EVar "path")) (EVar "name"))) (EVar "InvalidData")) (ELit (LString "the name of this entry is not UTF-8, so no path names it and it is left in place"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e")))) (arm (PList) () (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e")))))
+(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "removeEntries" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeEntry") (EApp (EApp (EVar "join") (EVar "dir")) (EVar "name")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))))
-(DTypeSig false "grantOwner" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "grantOwner" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "fileMode") (EVar "path")))) (ELam ((PVar "mode")) (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 448))) (ELit (LInt 448))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "setFileMode") (EVar "path")) (EApp (EApp (EVar "bitOr") (EVar "mode")) (ELit (LInt 448)))))))))
-(DTypeSig true "withTempDir" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
-(DFunDef false "withTempDir" ((PVar "prefix") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeTempDir") (EVar "prefix"))) (ELam ((PVar "dir")) (ELet false (PVar "value") (EApp (EVar "body") (EVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeTree") (EVar "dir"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EVar "value"))))))))))
-(DTypeSig true "glob" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "grantOwner" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "grantOwner" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "fileMode") (EVar "path")))) (ELam ((PVar "mode")) (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 448))) (ELit (LInt 448))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "setFileMode") (EVar "path")) (EApp (EApp (EVar "bitOr") (EVar "mode")) (ELit (LInt 448)))))))))
+(DTypeSig true "withTempDir" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
+(DFunDef false "withTempDir" ((PVar "prefix") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "makeTempDir") (EVar "prefix")))) (ELam ((PVar "dir")) (ELet false (PVar "value") (EApp (EVar "body") (EVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeTree") (EVar "dir"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EVar "value"))))))))))
+(DTypeSig true "glob" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "glob" ((PVar "pattern")) (EBlock (DoLet false false (PVar "dirs") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "pattern"))) (DoExpr (EMatch (EApp (EVar "wildcardIndex") (EVar "pattern")) (arm (PCon "None") () (EMatch (EApp (EVar "stat") (EVar "pattern")) (arm (PCon "Ok" (PVar "st")) () (EApp (EVar "Ok") (EIf (EIf (EVar "dirs") (EFieldAccess (EVar "st") "isDir") (EFieldAccess (EVar "st") "isFile")) (EListLit (EVar "pattern")) (EListLit)))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EListLit))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "prefix") (EApp (EVar "dirPrefix") (EApp (EApp (EVar "take") (EVar "i")) (EVar "pattern")))) (DoLet false false (PVar "prefixDir") (EIf (EBinOp "==" (EVar "prefix") (ELit (LString "/"))) (ELit (LString "/")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "/"))))) (DoLet false false (PVar "own") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "dirs") (EBinOp "/=" (EVar "prefix") (ELit (LString "")))) (EApp (EApp (EVar "matchGlob") (EVar "pattern")) (EVar "prefixDir"))) (EListLit (EVar "prefixDir")) (EListLit))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "paths")) (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filter") (EApp (EVar "matchGlob") (EVar "pattern"))) (EApp (EApp (EVar "map") (EApp (EVar "dropDotSlash") (EVar "prefix"))) (EVar "paths")))))) (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EIf (EVar "dirs") (EVar "FilesAndDirs") (EVar "FilesOnly"))) (EApp (EApp (EVar "globLevels") (EVar "prefix")) (EVar "pattern"))) (EApp (EApp (EApp (EVar "globSkip") (EVar "dirs")) (EVar "prefix")) (EVar "pattern"))) (EIf (EBinOp "==" (EVar "prefix") (ELit (LString ""))) (ELit (LString ".")) (EVar "prefix")))))))))))
 (DTypeSig false "globLevels" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "globLevels" ((PVar "prefix") (PVar "pattern")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "**"))))) (EApp (EVar "segments") (EVar "pattern"))) (EUnOp "-" (ELit (LInt 1))) (EBinOp "-" (EApp (EVar "length") (EApp (EVar "segments") (EVar "pattern"))) (EApp (EVar "length") (EApp (EVar "segments") (EVar "prefix"))))))
@@ -1465,20 +1432,20 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "dirPrefix" ((PVar "head")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "head")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PLit (LInt 0))) () (ELit (LString "/"))) (arm (PCon "Some" (PVar "j")) () (EApp (EApp (EVar "take") (EVar "j")) (EVar "head")))))
 (DTypeSig false "dropDotSlash" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dropDotSlash" ((PVar "prefix") (PVar "p")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "prefix") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "./"))) (EVar "p"))) (EApp (EApp (EVar "drop") (ELit (LInt 2))) (EVar "p")) (EVar "p")))
-(DTypeSig false "filesOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "filesOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "filesOnly" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "filesOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isFile") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "p")) (EVar "e")))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "filesOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "filesOnly") (EVar "rest")))))
+(DFunDef false "filesOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isFile") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "filesOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "filesOnly") (EVar "rest")))))
 (DTypeSig true "fixtureFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureFiles" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkDir") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EVar "paths")))))
+(DFunDef false "fixtureFiles" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EVar "walkDir") (EVar "root")))) (ELam ((PVar "paths")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EVar "paths")))))
 (DTypeSig false "nonEmptyFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "nonEmptyFiles" ((PVar "root") (PVar "paths")) (EMatch (EApp (EVar "filesOnly") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (arm (PCon "Ok" (PVar "fs")) () (EApp (EVar "Ok") (EVar "fs")))))
+(DFunDef false "nonEmptyFiles" ((PVar "root") (PVar "paths")) (EMatch (EApp (EVar "filesOnly") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "toHostText") (EVar "e")))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (arm (PCon "Ok" (PVar "fs")) () (EApp (EVar "Ok") (EVar "fs")))))
 (DTypeSig true "fixtureFilesIn" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureFilesIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EApp (EVar "join") (EVar "root"))) (EVar "names")))))))
-(DTypeSig false "dirsOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "fixtureFilesIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EApp (EVar "join") (EVar "root"))) (EVar "names")))))))
+(DTypeSig false "dirsOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dirsOnly" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "dirsOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isDir") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "dirsOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "dirsOnly") (EVar "rest")))))
 (DTypeSig true "fixtureDirs" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureDirs" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EMatch (EApp (EVar "dirsOnly") (EApp (EApp (EVar "map") (EApp (EVar "join") (EVar "root"))) (EVar "names"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture directories found"))))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EVar "ds")))))))
+(DFunDef false "fixtureDirs" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EMatch (EApp (EVar "dirsOnly") (EApp (EApp (EVar "map") (EApp (EVar "join") (EVar "root"))) (EVar "names"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "toHostText") (EVar "e")))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture directories found"))))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EVar "ds")))))))
 (DTypeSig true "expectUnitCount" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "expectUnitCount" ((PVar "want") (PVar "units")) (EBlock (DoLet false false (PVar "got") (EApp (EVar "length") (EVar "units"))) (DoExpr (EIf (EBinOp "==" (EVar "got") (EVar "want")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "want")))) (ELit (LString " units, found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))))))
 (DProp false "Eq FileStat is reflexive and field-discriminating" ((pp "n" (TyCon "Int")) (pp "b" (TyCon "Bool"))) (EBlock (DoLet false false (PVar "base") (ERecordCreate "FileStat" ((fa "size" (EVar "n")) (fa "isDir" (EVar "b")) (fa "isFile" (EApp (EVar "not") (EVar "b"))) (fa "mtime" (EApp (EVar "intToFloat") (EVar "n")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "base") (EVar "base")) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "size" (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "isDir" (EApp (EVar "not") (EVar "b")))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "isFile" (EVar "b"))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "mtime" (EBinOp "+" (EApp (EVar "intToFloat") (EVar "n")) (ELit (LFloat 1.0))))))) (EVar "False"))))))
@@ -1487,26 +1454,26 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Result" true))))
 (DUse false (UseGroup ("file_mode") ((mem "ownerOnlyMode" false))))
-(DUse false (UseGroup ("io_error") ((mem "fromHostText" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DData Public "FileStat" () ((variant "FileStat" (ConNamed (field "size" (TyCon "Int")) (field "isDir" (TyCon "Bool")) (field "isFile" (TyCon "Bool")) (field "mtime" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "FileStat")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) (PRec "FileStat" ((rf "size" (PVar "$der$b0")) (rf "isDir" (PVar "$der$b1")) (rf "isFile" (PVar "$der$b2")) (rf "mtime" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FileStat")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FileStat {")) (ELit (LString " size = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", isDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", isFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mtime = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
-(DTypeSig true "stat" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "FileStat")))))
-(DFunDef false "stat" ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sz") (PVar "d") (PVar "f") (PVar "m"))) (ERecordCreate "FileStat" ((fa "size" (EVar "sz")) (fa "isDir" (EVar "d")) (fa "isFile" (EVar "f")) (fa "mtime" (EVar "m")))))) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "p"))) (EApp (EVar "statFile") (EVar "p")))))
-(DTypeSig true "isDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DTypeSig true "stat" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileStat")))))
+(DFunDef false "stat" ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sz") (PVar "d") (PVar "f") (PVar "m"))) (ERecordCreate "FileStat" ((fa "size" (EVar "sz")) (fa "isDir" (EVar "d")) (fa "isFile" (EVar "f")) (fa "mtime" (EVar "m")))))) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "p"))) (EApp (EVar "statFile") (EVar "p")))))
+(DTypeSig true "isDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
 (DFunDef false "isDir" ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "isDir"))) (EApp (EVar "stat") (EVar "p"))))
-(DTypeSig true "isFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
+(DTypeSig true "isFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
 (DFunDef false "isFile" ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "isFile"))) (EApp (EVar "stat") (EVar "p"))))
-(DTypeSig true "fileSize" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DTypeSig true "fileSize" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
 (DFunDef false "fileSize" ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "st")) (EFieldAccess (EVar "st") "size"))) (EApp (EVar "stat") (EVar "p"))))
 (DData Public "FileKind" () ((variant "RegularFile" (ConPos)) (variant "Directory" (ConPos)) (variant "SymbolicLink" (ConPos)) (variant "SpecialFile" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "FileKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegularFile") (PCon "RegularFile")) () (EVar "True")) (arm (PTuple (PCon "Directory") (PCon "Directory")) () (EVar "True")) (arm (PTuple (PCon "SymbolicLink") (PCon "SymbolicLink")) () (EVar "True")) (arm (PTuple (PCon "SpecialFile") (PCon "SpecialFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FileKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegularFile") () (ELit (LString "RegularFile"))) (arm (PCon "Directory") () (ELit (LString "Directory"))) (arm (PCon "SymbolicLink") () (ELit (LString "SymbolicLink"))) (arm (PCon "SpecialFile") () (ELit (LString "SpecialFile")))))))
-(DTypeSig true "entryKind" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "FileKind")))))
-(DFunDef false "entryKind" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "isSymlink") (EVar "path")))) (ELam ((PVar "link")) (EIf (EVar "link") (EApp (EVar "Ok") (EVar "SymbolicLink")) (EApp (EApp (EMethodRef "map") (EVar "kindOfStat")) (EApp (EVar "stat") (EVar "path")))))))
+(DTypeSig true "entryKind" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileKind")))))
+(DFunDef false "entryKind" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "isSymlink") (EVar "path")))) (ELam ((PVar "link")) (EIf (EVar "link") (EApp (EVar "Ok") (EVar "SymbolicLink")) (EApp (EApp (EMethodRef "map") (EVar "kindOfStat")) (EApp (EVar "stat") (EVar "path")))))))
 (DTypeSig false "kindOfStat" (TyFun (TyCon "FileStat") (TyCon "FileKind")))
 (DFunDef false "kindOfStat" ((PVar "st")) (EIf (EFieldAccess (EVar "st") "isDir") (EVar "Directory") (EIf (EFieldAccess (EVar "st") "isFile") (EVar "RegularFile") (EIf (EVar "otherwise") (EVar "SpecialFile") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "findProgram" (TyFun (TyCon "String") (TyEffect ("Env" "FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1520,129 +1487,120 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "join") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "join") (EVar "here")) (EVar "dir"))))))))
-(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst")))
-(DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "editFile" ((PVar "path") (PVar "f")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "f") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "t")) () (EIf (EBinOp "==" (EVar "t") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "t")))))))))
-(DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "ENOENT: copyTree: empty path"))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EEXIST: ")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": already exists")))) (EMatch (EApp (EVar "stat") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "src")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dst"))) (EApp (EVar "mkdirAll") (EVar "dst")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
+(DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
+(DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited")))))))))
+(DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))
 (DFunDef false "listedInParent" ((PVar "path")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "withoutTrailingSlashes") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "listDir") (EApp (EVar "dirname") (EVar "bare"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EDictApp "elem") (EApp (EVar "basename") (EVar "bare"))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig false "withoutTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "withoutTrailingSlashes" ((PVar "path")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "withoutTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "path"))))
-(DTypeSig false "copyEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "copyEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
 (DFunDef false "copyEntries" ((PVar "prefix") (PVar "dst") (PVar "entries0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCons (PVar "entry") (PVar "rest"))) (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "optionOr") (EVar "entry")) (EApp (EApp (EVar "stripPrefix") (EVar "prefix")) (EVar "entry")))) (DoExpr (EMatch (EApp (EApp (EVar "copyEntry") (EVar "entry")) (EApp (EApp (EVar "join") (EVar "dst")) (EVar "rel"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "entries0"))))
-(DTypeSig false "copyEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "copyEntry" ((PVar "from") (PVar "to")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "from")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (EVar "to")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "to")))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dir"))) (EApp (EVar "makeDir") (EVar "dir"))))) (EApp (EApp (EVar "copyFile") (EVar "from")) (EVar "to"))))
+(DTypeSig false "copyEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "copyEntry" ((PVar "from") (PVar "to")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "from")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (EVar "to")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "to")))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "dir"))) (EApp (EVar "makeDir") (EVar "dir"))))) (EApp (EApp (EVar "copyFile") (EVar "from")) (EVar "to"))))
 (DTypeSig true "errCode" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "errCode" ((PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PVar "code") PWild) () (EVar "code"))))
-(DTypeSig false "splitCode" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "splitCode" ((PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "read") "message") (EVar "e")) (ETuple (ELit (LString "")) (EVar "e")) (ETuple (EFieldAccess (EVar "read") "code") (EFieldAccess (EVar "read") "message"))))))
-(DTypeSig false "namePath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "namePath" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PLit (LString "")) PWild) () (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e"))) (arm (PTuple (PVar "code") (PVar "rest")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "rest")))) (ELit (LString ""))))))
-(DTypeSig false "entryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "entryError" ((PVar "full") (PVar "e")) (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "�"))) (EVar "full")) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT")))) (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it"))) (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e"))))
-(DTypeSig false "namePath0" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "namePath0" ((PVar "path") (PVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EVar "e")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "e"))) (EVar "e") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))
-(DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))
-(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString ""))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))))))
-(DTypeSig false "commitStaged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "commitStaged" ((PVar "staged") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "staged"))) (EApp (EVar "fsync") (EVar "staged")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "renameError") (EVar "staged")) (EVar "target"))) (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "dir") (EApp (EVar "dirname") (EVar "target")) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "dir"))) (EApp (EVar "fsync") (EVar "dir")))))))))))))
-(DTypeSig false "renameError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "renameError" ((PVar "staged") (PVar "target") (PVar "e")) (EApp (EApp (EVar "namePath") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "staged"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EApp (EVar "unnamed") (EVar "e"))))
-(DTypeSig false "unnamed" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "unnamed" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "e"))) (DoLet false false (PVar "text") (EApp (EVar "textAfterLastColon") (EVar "rest"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (ELit (LString ""))) (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))))))
+(DFunDef false "errCode" ((PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "read") "message") (EVar "e")) (ELit (LString "")) (EFieldAccess (EVar "read") "code")))))
+(DTypeSig false "entryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "entryError" ((PVar "full") (PVar "e")) (EApp (EApp (EVar "unspeakable") (EVar "full")) (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e"))))
+(DTypeSig false "unspeakable" (TyFun (TyCon "String") (TyFun (TyCon "IoError") (TyCon "IoError"))))
+(DFunDef false "unspeakable" ((PVar "full") (PVar "e")) (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "�"))) (EVar "full")) (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound"))) (EApp (EApp (EApp (EVar "newAt") (EVar "full")) (EVar "InvalidData")) (ELit (LString "the name of this entry is not UTF-8, so no path names it"))) (EVar "e")))
+(DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))
+(DTypeSig true "replaceDurablyBytes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "replaceDurablyBytes" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EApp (EVar "keptMode") (EVar "target"))) (ELit (LString ""))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EApp (EVar "writeFileBytes") (EVar "staged")) (EVar "content")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "commitStaged") (EVar "staged")) (EVar "target")))))))))))
+(DTypeSig false "commitStaged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "commitStaged" ((PVar "staged") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "staged"))) (EApp (EVar "fsync") (EVar "staged")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "renameError") (EVar "staged")) (EVar "target"))) (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "dir") (EApp (EVar "dirname") (EVar "target")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "dir"))) (EApp (EVar "fsync") (EVar "dir")))))))))))))
+(DTypeSig false "renameError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "renameError" ((PVar "staged") (PVar "target") (PVar "e")) (EApp (EApp (EVar "about") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "staged"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "e")))
+(DTypeSig false "about" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "about" ((PVar "subject") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (ERecordUpdate (EVar "read") ((fa "subject" (EApp (EVar "Some") (EVar "subject"))) (fa "message" (EApp (EVar "textAfterLastColon") (EFieldAccess (EVar "read") "message"))))))))
 (DTypeSig false "textAfterLastColon" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "textAfterLastColon" ((PVar "rest")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString ": "))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "rest"))) (arm (PCon "None") () (EVar "rest"))))
 (DTypeSig false "keptMode" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Int"))))
 (DFunDef false "keptMode" ((PVar "target")) (EMatch (EApp (EVar "fileMode") (EVar "target")) (arm (PCon "Ok" (PVar "mode")) () (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 511)))) (arm (PCon "Err" PWild) () (EVar "ownerOnlyMode"))))
-(DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "mkdirAll" ((PVar "path")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EApp (EVar "namePath") (EVar "path")) (EApp (EVar "unnamed") (EVar "e"))))) (EApp (EVar "makeDirs") (EVar "path"))))
+(DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "mkdirAll" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "about") (EVar "path"))) (EApp (EVar "makeDirs") (EVar "path"))))
 (DTypeSig false "makeDirs" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "makeDirs" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "EEXIST")) () (EApp (EApp (EVar "existingDir") (EVar "path")) (EVar "e"))) (arm (PLit (LString "ENOENT")) () (EMatch (EApp (EVar "makeDirs") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e2")) (ELit (LString "EEXIST"))) (EApp (EApp (EVar "existingDir") (EVar "path")) (EVar "e2")) (EApp (EVar "Err") (EVar "e2")))))) (arm (PCon "Err" (PVar "pe")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "pe")) (ELit (LString "EEXIST"))) (EApp (EVar "Err") (EVar "e")) (EApp (EVar "Err") (EVar "pe")))))) (arm PWild () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "existingDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "existingDir" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "isDir") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "Ok") (ELit LUnit))) (arm PWild () (EApp (EVar "Err") (EVar "e")))))
-(DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "mkdirAllDurably" ((PVar "path")) (EMatch (EApp (EVar "durableWalk") (EVar "path")) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PCon "Unmade" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EVar "e")))))
-(DData Private "DurableErr" () ((variant "Unmade" (ConPos (TyCon "String"))) (variant "Unflushed" (ConPos (TyCon "String")))) ())
+(DData Private "DurableErr" () ((variant "Unmade" (ConPos (TyCon "IoError"))) (variant "Unflushed" (ConPos (TyCon "IoError")))) ())
 (DTypeSig false "durableWalk" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "DurableErr")) (TyCon "Unit")))))
-(DFunDef false "durableWalk" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EBinOp "==" (EApp (EVar "isDir") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "durableWalk") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EApp (EApp (EVar "namePath") (EApp (EVar "dirname") (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))))))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EVar "e")))) (arm (PCon "Err" (PCon "Unmade" (PVar "pe"))) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "pe")))))))))
-(DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "walkDir" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "entries")) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "entries")))))
-(DTypeSig false "walkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "durableWalk" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EBinOp "==" (EApp (EVar "isDir") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "durableWalk") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EApp (EApp (EVar "fromHostTextAt") (EApp (EVar "dirname") (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Ok") (ELit LUnit))))))) (arm (PCon "Err" (PCon "Unflushed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unflushed") (EVar "e")))) (arm (PCon "Err" (PCon "Unmade" (PVar "pe"))) () (EMatch (EApp (EVar "mkdirAll") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "Err") (EApp (EVar "Unmade") (EVar "pe")))))))))
+(DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "walkDir" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "entries")) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "entries")))))
+(DTypeSig false "walkEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "walkEntries" (PWild (PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "walkEntries" ((PVar "root") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EVar "walkEntries") (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "after")) (EBinOp "::" (EVar "full") (EBinOp "++" (EVar "inner") (EVar "after"))))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest"))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest")))))))))
-(DTypeSig true "walkFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "walkEntries" ((PVar "root") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EVar "walkEntries") (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "after")) (EBinOp "::" (EVar "full") (EBinOp "++" (EVar "inner") (EVar "after"))))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest"))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EApp (EVar "walkEntries") (EVar "root")) (EVar "rest")))))))))
+(DTypeSig true "walkFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "walkFiles" ((PVar "root")) (EApp (EApp (EVar "walkFilesSkipping") (ELam (PWild) (EVar "False"))) (EVar "root")))
-(DTypeSig true "walkFilesSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig true "walkFilesSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "walkFilesSkipping" ((PVar "skip") (PVar "root")) (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesOnly")) (EUnOp "-" (ELit (LInt 1)))) (EVar "skip")) (EVar "root")))
 (DData Private "WalkKind" () ((variant "FilesOnly" (ConPos)) (variant "FilesAndDirs" (ConPos))) ())
 (DTypeSig false "listsDirs" (TyFun (TyCon "WalkKind") (TyCon "Bool")))
 (DFunDef false "listsDirs" ((PCon "FilesOnly")) (EVar "False"))
 (DFunDef false "listsDirs" ((PCon "FilesAndDirs")) (EVar "True"))
-(DTypeSig false "walkFilesTo" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "walkFilesTo" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "root")) (EVar "e")))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names")))))
+(DTypeSig false "walkFilesTo" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "walkFilesTo" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e")))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names")))))
 (DTypeAlias false "WalkEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyCon "Bool")))
-(DTypeSig false "collectEntries" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "WalkEntry"))))))))))
-(DFunDef false "collectEntries" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EIf (EBinOp "||" (EApp (EVar "skip") (EVar "full")) (EBinOp "&&" (EBinOp "==" (EVar "levels") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EVar "listsDirs") (EVar "kind"))))) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "True")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))) (EIf (EFieldAccess (EVar "st") "isFile") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "False")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names0"))))
-(DTypeSig false "walkDirSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DTypeSig false "collectEntries" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "WalkEntry"))))))))))
+(DFunDef false "collectEntries" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EIf (EBinOp "||" (EApp (EVar "skip") (EVar "full")) (EBinOp "&&" (EBinOp "==" (EVar "levels") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EVar "listsDirs") (EVar "kind"))))) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "True")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))) (EIf (EFieldAccess (EVar "st") "isFile") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "False")) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names0"))))
+(DTypeSig false "walkDirSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "walkDirSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "root") (PVar "names")) (EBlock (DoLet false false (PVar "collected") (EApp (EApp (EApp (EApp (EApp (EVar "collectEntries") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EVar "root")) (EVar "names"))) (DoExpr (EMatch (EVar "collected") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EApp (EApp (EVar "walkSorted") (EVar "kind")) (EVar "levels")) (EVar "skip")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EVar "entries"))))))))
-(DTypeSig false "walkSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "WalkEntry")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "walkSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PTuple PWild (PVar "full") (PVar "isDirectory")) (PVar "rest"))) (EIf (EVar "isDirectory") (EIf (EBinOp "&&" (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "==" (EVar "levels") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EApp (EVar "belowLevel") (EVar "levels"))) (EVar "skip")) (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EBlock (DoLet false false (PVar "here") (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "inner")) (EVar "inner"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "here") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))))) (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "walkSorted" (TyFun (TyCon "WalkKind") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "WalkEntry")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "walkSorted" ((PVar "kind") (PVar "levels") (PVar "skip") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PTuple PWild (PVar "full") (PVar "isDirectory")) (PVar "rest"))) (EIf (EVar "isDirectory") (EIf (EBinOp "&&" (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "==" (EVar "levels") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "subs")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "walkDirSorted") (EVar "kind")) (EApp (EVar "belowLevel") (EVar "levels"))) (EVar "skip")) (EVar "full")) (EVar "subs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "inner")) () (EBlock (DoLet false false (PVar "here") (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString "/"))) (EVar "inner")) (EVar "inner"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "here") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))))) (EIf (EApp (EVar "listsDirs") (EVar "kind")) (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "full") (EVar "$sec$s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "belowLevel" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "belowLevel" ((PVar "levels")) (EIf (EBinOp "<" (EVar "levels") (ELit (LInt 0))) (EVar "levels") (EBinOp "-" (EVar "levels") (ELit (LInt 1)))))
-(DTypeSig true "walkFilesLenient" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "walkFilesLenient" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError"))))))
 (DFunDef false "walkFilesLenient" ((PVar "root")) (EApp (EApp (EVar "walkFilesLenientSkipping") (ELam (PWild) (EVar "False"))) (EVar "root")))
-(DTypeSig true "walkFilesLenientSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "walkFilesLenientSkipping" ((PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "namePath") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "root")) (EVar "names")))))
-(DData Private "LenientKind" () ((variant "LenientFile" (ConPos)) (variant "LenientDir" (ConPos)) (variant "LenientBad" (ConPos (TyCon "String"))) (variant "LenientSkip" (ConPos))) ())
+(DTypeSig true "walkFilesLenientSkipping" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError")))))))
+(DFunDef false "walkFilesLenientSkipping" ((PVar "skip") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "root")) (EVar "names")))))
+(DData Private "LenientKind" () ((variant "LenientFile" (ConPos)) (variant "LenientDir" (ConPos)) (variant "LenientBad" (ConPos (TyCon "IoError"))) (variant "LenientSkip" (ConPos))) ())
 (DTypeAlias false "LenientEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyCon "LenientKind")))
 (DTypeSig false "lenientKind" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "LenientKind"))))
-(DFunDef false "lenientKind" ((PVar "full")) (EMatch (EApp (EVar "isSymlink") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "linked")) () (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isFile") (EVar "LenientFile") (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "isDir") (EApp (EVar "not") (EVar "linked"))) (EVar "LenientDir") (EVar "LenientSkip"))))))))
+(DFunDef false "lenientKind" ((PVar "full")) (EMatch (EApp (EVar "isSymlink") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "linked")) () (EMatch (EApp (EVar "stat") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "LenientBad") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isFile") (EVar "LenientFile") (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "isDir") (EApp (EVar "not") (EVar "linked"))) (EVar "LenientDir") (EVar "LenientSkip"))))))))
 (DTypeSig false "lenientCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "LenientEntry")))))))
 (DFunDef false "lenientCollect" ((PVar "skip") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "lenientKind") (EVar "full")) (arm (PCon "LenientSkip") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "LenientDir") () (EIf (EApp (EVar "skip") (EVar "full")) (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EVar "LenientDir")) (EApp (EVar "go") (EVar "rest"))))) (arm (PVar "kind") () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EVar "kind")) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "names"))))
-(DTypeSig false "lenientDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DTypeSig false "lenientDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError"))))))))
 (DFunDef false "lenientDir" ((PVar "skip") (PVar "root") (PVar "names")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "lenientCollect") (EVar "skip")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig false "lenientSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LenientEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IoError")))))))
 (DFunDef false "lenientSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "namePath") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
-(DData Public "WalkProblem" () ((variant "WalkProblem" (ConNamed (field "path" (TyCon "String")) (field "code" (TyCon "String")) (field "detail" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "WalkProblem")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) (PRec "WalkProblem" ((rf "path" (PVar "$der$b0")) (rf "code" (PVar "$der$b1")) (rf "detail" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
-(DImpl true "Debug" ((TyCon "WalkProblem")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "WalkProblem" ((rf "path" (PVar "$der$a0")) (rf "code" (PVar "$der$a1")) (rf "detail" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WalkProblem {")) (ELit (LString " path = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", code = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", detail = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
-(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
-(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "walkProblem") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "walkProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "WalkProblem"))))
-(DFunDef false "walkProblem" ((PVar "full") (PVar "e")) (EBlock (DoLet false false (PVar "msg") (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "msg")) (arm (PCon "Some" (PVar "detail")) () (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (ELit (LString ""))) (fa "detail" (EVar "detail"))))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "code") (PVar "rest")) (EApp (EVar "splitCode") (EVar "msg"))) (DoExpr (ERecordCreate "WalkProblem" ((fa "path" (EVar "full")) (fa "code" (EVar "code")) (fa "detail" (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripAfterPath") (EVar "full")) (EVar "rest")))))))))))))
-(DTypeSig false "stripAfterPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "stripAfterPath" ((PVar "full") (PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString ": ")))) (EVar "msg")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "Some") (EVar "rest"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " ")))) (EVar "msg")))))
-(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "WalkProblem")) (TyCon "FileKind"))))
+(DFunDef false "lenientSorted" ((PVar "skip") (PCons (PTuple PWild (PVar "full") (PVar "kind")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "notes")) (EApp (EApp (EVar "lenientSorted") (EVar "skip")) (EVar "rest"))) (DoExpr (EMatch (EVar "kind") (arm (PCon "LenientFile") () (ETuple (EBinOp "::" (EVar "full") (EVar "files")) (EVar "notes"))) (arm (PCon "LenientBad" (PVar "note")) () (ETuple (EVar "files") (EBinOp "::" (EVar "note") (EVar "notes")))) (arm (PCon "LenientSkip") () (ETuple (EVar "files") (EVar "notes"))) (arm (PCon "LenientDir") () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "files") (EBinOp "::" (EApp (EApp (EVar "fromHostTextAt") (EVar "full")) (EVar "e")) (EVar "notes")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerFiles") (PVar "innerNotes")) (EApp (EApp (EApp (EVar "lenientDir") (EVar "skip")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "++" (EVar "innerFiles") (EVar "files")) (EBinOp "++" (EVar "innerNotes") (EVar "notes"))))))))))))
+(DTypeSig true "walkTree" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError")))))))
+(DFunDef false "walkTree" ((PVar "keep") (PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "e")) () (ETuple (EListLit) (EListLit (EApp (EApp (EVar "entryError") (EVar "root")) (EVar "e"))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "root")) (EVar "names")))))
+(DTypeAlias false "TreeEntry" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "FileKind"))))
 (DTypeSig false "treeCollect" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "TreeEntry")))))))
-(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
-(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem"))))))))
+(DFunDef false "treeCollect" ((PVar "keep") (PVar "root") (PVar "names")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "join") (EVar "root")) (EVar "name"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "keep") (EVar "full"))) (EApp (EVar "go") (EVar "rest")) (EMatch (EApp (EVar "entryKind") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Err") (EApp (EApp (EVar "unspeakable") (EVar "full")) (EVar "e")))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PCon "Directory")) () (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/"))) (EVar "full") (EApp (EVar "Ok") (EVar "Directory"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PVar "kind")) () (EBinOp "::" (ETuple (EVar "name") (EVar "full") (EApp (EVar "Ok") (EVar "kind"))) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "names"))))
+(DTypeSig false "treeDir" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError"))))))))
 (DFunDef false "treeDir" ((PVar "keep") (PVar "root") (PVar "names")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "key") PWild PWild)) (EVar "key"))) (EApp (EApp (EApp (EVar "treeCollect") (EVar "keep")) (EVar "root")) (EVar "names")))))
-(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "WalkProblem")))))))
+(DTypeSig false "treeSorted" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TreeEntry")) (TyEffect ("FileRead") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKind"))) (TyApp (TyCon "List") (TyCon "IoError")))))))
 (DFunDef false "treeSorted" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "walkProblem") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
-(DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
+(DFunDef false "treeSorted" ((PVar "keep") (PCons (PTuple PWild (PVar "full") (PVar "item")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "problems")) (EApp (EApp (EVar "treeSorted") (EVar "keep")) (EVar "rest"))) (DoExpr (EMatch (EVar "item") (arm (PCon "Err" (PVar "problem")) () (ETuple (EVar "entries") (EBinOp "::" (EVar "problem") (EVar "problems")))) (arm (PCon "Ok" (PCon "Directory")) () (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Err" (PVar "e")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EVar "entries")) (EBinOp "::" (EApp (EApp (EVar "entryError") (EVar "full")) (EVar "e")) (EVar "problems")))) (arm (PCon "Ok" (PVar "subs")) () (EBlock (DoLet false false (PTuple (PVar "innerEntries") (PVar "innerProblems")) (EApp (EApp (EApp (EVar "treeDir") (EVar "keep")) (EVar "full")) (EVar "subs"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "Directory")) (EBinOp "++" (EVar "innerEntries") (EVar "entries"))) (EBinOp "++" (EVar "innerProblems") (EVar "problems")))))))) (arm (PCon "Ok" (PVar "kind")) () (ETuple (EBinOp "::" (ETuple (EVar "full") (EVar "kind")) (EVar "entries")) (EVar "problems")))))))
+(DTypeSig true "removeTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeTree" ((PVar "path")) (EMatch (EApp (EVar "treeRefusal") (EVar "path")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "InvalidInput")) (EBinOp "++" (EBinOp "++" (ELit (LString "removeTree: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (arm (PCon "None") () (EApp (EVar "removeEntry") (EVar "path")))))
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "treeRefusal" ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString "the path is empty"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is not an absolute path")))) (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (ELit (LString "refusing the root directory"))) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "part")) (EBinOp "||" (EBinOp "==" (EVar "part") (ELit (LString "."))) (EBinOp "==" (EVar "part") (ELit (LString "..")))))) (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " has a . or .. component")))) (EVar "None"))))))
-(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))))))))
-(DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "listDir") (EVar "path")))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "removeDir") (EVar "path"))))))))))))))
-(DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "leftBehind" ((PVar "path") (PVar "names") (PVar "e")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "contains") (ELit (LString "�")))) (EVar "names")) (arm (PCons (PVar "name") PWild) () (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOTEMPTY"))) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "EEXIST")))) (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "path")) (EVar "name")))) (ELit (LString ": the name of this entry is not UTF-8, so no path names it and it is left in place"))) (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))) (arm (PList) () (EApp (EApp (EVar "namePath") (EVar "path")) (EVar "e")))))
-(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))))))))
+(DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "listDir") (EVar "path")))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "removeDir") (EVar "path"))))))))))))))
+(DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "leftBehind" ((PVar "path") (PVar "names") (PVar "e")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "contains") (ELit (LString "�")))) (EVar "names")) (arm (PCons (PVar "name") PWild) () (EIf (EBinOp "||" (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOTEMPTY"))) (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "EEXIST")))) (EApp (EApp (EApp (EVar "newAt") (EApp (EApp (EVar "join") (EVar "path")) (EVar "name"))) (EVar "InvalidData")) (ELit (LString "the name of this entry is not UTF-8, so no path names it and it is left in place"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e")))) (arm (PList) () (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e")))))
+(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "removeEntries" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeEntry") (EApp (EApp (EVar "join") (EVar "dir")) (EVar "name")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))))
-(DTypeSig false "grantOwner" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "grantOwner" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EVar "fileMode") (EVar "path")))) (ELam ((PVar "mode")) (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 448))) (ELit (LInt 448))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "path"))) (EApp (EApp (EVar "setFileMode") (EVar "path")) (EApp (EApp (EVar "bitOr") (EVar "mode")) (ELit (LInt 448)))))))))
-(DTypeSig true "withTempDir" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
-(DFunDef false "withTempDir" ((PVar "prefix") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeTempDir") (EVar "prefix"))) (ELam ((PVar "dir")) (ELet false (PVar "value") (EApp (EVar "body") (EVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeTree") (EVar "dir"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EVar "value"))))))))))
-(DTypeSig true "glob" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "grantOwner" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "grantOwner" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "fileMode") (EVar "path")))) (ELam ((PVar "mode")) (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "mode")) (ELit (LInt 448))) (ELit (LInt 448))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "setFileMode") (EVar "path")) (EApp (EApp (EVar "bitOr") (EVar "mode")) (ELit (LInt 448)))))))))
+(DTypeSig true "withTempDir" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
+(DFunDef false "withTempDir" ((PVar "prefix") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "makeTempDir") (EVar "prefix")))) (ELam ((PVar "dir")) (ELet false (PVar "value") (EApp (EVar "body") (EVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeTree") (EVar "dir"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EVar "value"))))))))))
+(DTypeSig true "glob" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "glob" ((PVar "pattern")) (EBlock (DoLet false false (PVar "dirs") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "pattern"))) (DoExpr (EMatch (EApp (EVar "wildcardIndex") (EVar "pattern")) (arm (PCon "None") () (EMatch (EApp (EVar "stat") (EVar "pattern")) (arm (PCon "Ok" (PVar "st")) () (EApp (EVar "Ok") (EIf (EIf (EVar "dirs") (EFieldAccess (EVar "st") "isDir") (EFieldAccess (EVar "st") "isFile")) (EListLit (EVar "pattern")) (EListLit)))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EListLit))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "prefix") (EApp (EVar "dirPrefix") (EApp (EApp (EVar "take") (EVar "i")) (EVar "pattern")))) (DoLet false false (PVar "prefixDir") (EIf (EBinOp "==" (EVar "prefix") (ELit (LString "/"))) (ELit (LString "/")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "/"))))) (DoLet false false (PVar "own") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "dirs") (EBinOp "/=" (EVar "prefix") (ELit (LString "")))) (EApp (EApp (EVar "matchGlob") (EVar "pattern")) (EVar "prefixDir"))) (EListLit (EVar "prefixDir")) (EListLit))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "paths")) (EBinOp "++" (EVar "own") (EApp (EApp (EMethodRef "filter") (EApp (EVar "matchGlob") (EVar "pattern"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dropDotSlash") (EVar "prefix"))) (EVar "paths")))))) (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EIf (EVar "dirs") (EVar "FilesAndDirs") (EVar "FilesOnly"))) (EApp (EApp (EVar "globLevels") (EVar "prefix")) (EVar "pattern"))) (EApp (EApp (EApp (EVar "globSkip") (EVar "dirs")) (EVar "prefix")) (EVar "pattern"))) (EIf (EBinOp "==" (EVar "prefix") (ELit (LString ""))) (ELit (LString ".")) (EVar "prefix")))))))))))
 (DTypeSig false "globLevels" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "globLevels" ((PVar "prefix") (PVar "pattern")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "**"))))) (EApp (EVar "segments") (EVar "pattern"))) (EUnOp "-" (ELit (LInt 1))) (EBinOp "-" (EApp (EMethodRef "length") (EApp (EVar "segments") (EVar "pattern"))) (EApp (EMethodRef "length") (EApp (EVar "segments") (EVar "prefix"))))))
@@ -1664,20 +1622,20 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "dirPrefix" ((PVar "head")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "head")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PLit (LInt 0))) () (ELit (LString "/"))) (arm (PCon "Some" (PVar "j")) () (EApp (EApp (EVar "take") (EVar "j")) (EVar "head")))))
 (DTypeSig false "dropDotSlash" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dropDotSlash" ((PVar "prefix") (PVar "p")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "prefix") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "./"))) (EVar "p"))) (EApp (EApp (EVar "drop") (ELit (LInt 2))) (EVar "p")) (EVar "p")))
-(DTypeSig false "filesOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "filesOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "filesOnly" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "filesOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isFile") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "namePath") (EVar "p")) (EVar "e")))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "filesOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "filesOnly") (EVar "rest")))))
+(DFunDef false "filesOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isFile") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "filesOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "filesOnly") (EVar "rest")))))
 (DTypeSig true "fixtureFiles" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureFiles" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkDir") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EVar "paths")))))
+(DFunDef false "fixtureFiles" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EVar "walkDir") (EVar "root")))) (ELam ((PVar "paths")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EVar "paths")))))
 (DTypeSig false "nonEmptyFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "nonEmptyFiles" ((PVar "root") (PVar "paths")) (EMatch (EApp (EVar "filesOnly") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (arm (PCon "Ok" (PVar "fs")) () (EApp (EVar "Ok") (EVar "fs")))))
+(DFunDef false "nonEmptyFiles" ((PVar "root") (PVar "paths")) (EMatch (EApp (EVar "filesOnly") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "toHostText") (EVar "e")))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture files found"))))) (arm (PCon "Ok" (PVar "fs")) () (EApp (EVar "Ok") (EVar "fs")))))
 (DTypeSig true "fixtureFilesIn" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureFilesIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (EVar "root"))) (EVar "names")))))))
-(DTypeSig false "dirsOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "fixtureFilesIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EApp (EApp (EVar "nonEmptyFiles") (EVar "root")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (EVar "root"))) (EVar "names")))))))
+(DTypeSig false "dirsOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "dirsOnly" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "dirsOnly" ((PCons (PVar "p") (PVar "rest"))) (EMatch (EApp (EVar "isDir") (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "p") (EVar "$sec$s")))) (EApp (EVar "dirsOnly") (EVar "rest")))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "dirsOnly") (EVar "rest")))))
 (DTypeSig true "fixtureDirs" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "fixtureDirs" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "namePath") (EVar "root"))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EMatch (EApp (EVar "dirsOnly") (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (EVar "root"))) (EVar "names"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture directories found"))))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EVar "ds")))))))
+(DFunDef false "fixtureDirs" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EApp (EVar "toHostText") (EApp (EApp (EVar "fromHostTextAt") (EVar "root")) (EVar "e"))))) (EApp (EVar "listDir") (EVar "root")))) (ELam ((PVar "names")) (EMatch (EApp (EVar "dirsOnly") (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (EVar "root"))) (EVar "names"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "toHostText") (EVar "e")))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": no fixture directories found"))))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EVar "Ok") (EVar "ds")))))))
 (DTypeSig true "expectUnitCount" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "expectUnitCount" ((PVar "want") (PVar "units")) (EBlock (DoLet false false (PVar "got") (EApp (EMethodRef "length") (EVar "units"))) (DoExpr (EIf (EBinOp "==" (EVar "got") (EVar "want")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "want")))) (ELit (LString " units, found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))))))
 (DProp false "Eq FileStat is reflexive and field-discriminating" ((pp "n" (TyCon "Int")) (pp "b" (TyCon "Bool"))) (EBlock (DoLet false false (PVar "base") (ERecordCreate "FileStat" ((fa "size" (EVar "n")) (fa "isDir" (EVar "b")) (fa "isFile" (EApp (EVar "not") (EVar "b"))) (fa "mtime" (EApp (EVar "intToFloat") (EVar "n")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "base") (EVar "base")) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "size" (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "isDir" (EApp (EVar "not") (EVar "b")))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "isFile" (EVar "b"))))) (EVar "False"))) (EBinOp "==" (EBinOp "==" (EVar "base") (EVariantUpdate "FileStat" (EVar "base") ((fa "mtime" (EBinOp "+" (EApp (EVar "intToFloat") (EVar "n")) (ELit (LFloat 1.0))))))) (EVar "False"))))))

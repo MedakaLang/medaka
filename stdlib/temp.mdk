@@ -11,6 +11,7 @@
    of the entropy source panics. Filesystem errors are returned in `Err`. -}
 
 import bytes.{fromArrayAssumeByteDomain}
+import io_error.{IoError, Kind(..), fromHostTextAt, new, newAt}
 import hex as Hex
 import path.{join}
 
@@ -23,16 +24,20 @@ tempName () =
 tryNames : String ->
   (Unit -> <e> String) ->
   (String -> <e> Result String Bool) ->
-  <e> Result String String
-tryNames "" _ _ = Err "EINVAL: temporary entry requires a parent directory"
+  <e> Result IoError String
+tryNames "" _ _ =
+  Err (new InvalidInput "temporary entry requires a parent directory")
 tryNames directory next create = go 16
   where
     go 0 =
       Err
-        "could not create a temporary entry in \{directory} after 16 name collisions"
+        (newAt
+          directory
+          AlreadyExists
+          "could not create a temporary entry after 16 name collisions")
     go remaining = do
       let path = join directory (next ())
-      created <- create path
+      created <- mapErr (fromHostTextAt path) (create path)
       if created then Ok path else go (remaining - 1)
 
 {- | Creates an empty file in `directory` and returns its path.
@@ -40,10 +45,10 @@ tryNames directory next create = go 16
    If a candidate name already exists, another name is tried without
    modifying the existing entry. The caller is responsible for removal.
 
-   > andThen (createFileIn ".") removeFile
-   Ok () -}
+   > map removeFile (createFileIn ".")
+   Ok (Ok ()) -}
 export
-createFileIn : String -> <Rand, FileWrite> Result String String
+createFileIn : String -> <Rand, FileWrite> Result IoError String
 createFileIn directory =
   tryNames directory tempName (path => createPrivateEntryRaw path False)
 
@@ -51,10 +56,10 @@ createFileIn directory =
    The new directory grants at most owner read, write, and search permissions
    (`0700`). The caller removes its contents and then the directory.
 
-   > andThen (createDirIn ".") removeDir
-   Ok () -}
+   > map removeDir (createDirIn ".")
+   Ok (Ok ()) -}
 export
-createDirIn : String -> <Rand, FileWrite> Result String String
+createDirIn : String -> <Rand, FileWrite> Result IoError String
 createDirIn directory =
   tryNames directory tempName (path => createPrivateEntryRaw path True)
 
@@ -63,16 +68,16 @@ createDirIn directory =
    A callback error takes precedence over a removal error. If the callback
    succeeds and removal fails, the result is the removal error.
 
-   > withFileIn "." (path => readFile path)
-   Ok "" -}
+   > withFileIn "." (path => Ok (fileExists path))
+   Ok True -}
 export
 withFileIn : String ->
-  (String -> <e> Result String a) ->
-  <Rand, FileWrite | e> Result String a
+  (String -> <e> Result IoError a) ->
+  <Rand, FileWrite | e> Result IoError a
 withFileIn directory body = do
   path <- createFileIn directory
   let outcome = body path
-  let removed = removeFile path
+  let removed = mapErr (fromHostTextAt path) (removeFile path)
   value <- outcome
   map (_ => value) removed
 
@@ -117,7 +122,7 @@ prop "temporary entry creation stops on the first filesystem error" (number : In
       (_ =>
         calls := !calls + 1
         Err reason)
-  result == Err reason && !calls == 1
+  mapErr (e => e.message) result == Err reason && !calls == 1
 
 prop "an empty parent calls neither temporary-entry function" (number : Int) =
   let calls = Ref 0

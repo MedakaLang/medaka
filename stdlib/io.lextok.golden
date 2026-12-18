@@ -12,6 +12,14 @@ IDENT "optionOr"
 RBRACE
 NEWLINE
 IMPORT
+IDENT "io_error"
+DOT_LBRACE
+UPPER "IoError"
+COMMA
+IDENT "fromHostTextAt"
+RBRACE
+NEWLINE
+IMPORT
 IDENT "string"
 DOT_LBRACE
 IDENT "lines"
@@ -168,7 +176,7 @@ UPPER "FileRead"
 IDENT "path"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -180,8 +188,15 @@ EQUAL
 IDENT "map"
 IDENT "splitLines"
 LPAREN
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+IDENT "path"
+RPAREN
+LPAREN
 IDENT "readFile"
 IDENT "path"
+RPAREN
 RPAREN
 NEWLINE
 EXPORT

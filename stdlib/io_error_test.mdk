@@ -2,7 +2,8 @@
 -- `Err` text, and `display`.
 
 import io_error.{
-  IoError(..), Kind(..), fromHostText, fromHostTextAt, kindOf, new, newAt
+  IoError(..), Kind(..), fromHostText, fromHostTextAt, kindOf, new, newAt,
+  toHostText
 }
 import test.{expectAll, expectEach, expectEqual, expectSatisfies}
 
@@ -227,3 +228,31 @@ test "display does not repeat a subject the message opens with" =
       (fromHostTextAt
         "data.txt"
         "ENOTCAPABLE: data.txt is outside the granted authority []"))
+
+test "toHostText spells an error as a runtime extern does" = expectAll [
+  expectEqual
+    "ENOENT: a.txt: No such file or directory"
+    (toHostText
+      (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory")),
+  expectEqual
+    "ENOENT: a.txt: No such file or directory"
+    (toHostText (fromHostTextAt "a.txt" "ENOENT: No such file or directory")),
+  expectEqual "EINVAL: bad" (toHostText (new InvalidInput "bad")),
+  expectEqual
+    "EEXIST: d: already exists"
+    (toHostText (newAt "d" AlreadyExists "already exists")),
+]
+
+test "toHostText of an error with no code is its display" = expectAll [
+  expectEqual "boom" (toHostText (fromHostText "boom")),
+  expectEqual "p: boom" (toHostText (fromHostTextAt "p" "boom")),
+]
+
+test "toHostText does not name a subject the message already opens with" =
+  let refused =
+    "ENOTCAPABLE: cfg/../x is outside the granted authority [\"cfg/*\"]"
+  expectEqual refused (toHostText (fromHostTextAt "cfg/../x" refused))
+
+prop "fromHostText reads back what toHostText spells" (message : String) =
+  let e = new NotFound message
+  fromHostText (toHostText e) == e

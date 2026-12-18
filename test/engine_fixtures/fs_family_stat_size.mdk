@@ -1,8 +1,8 @@
--- statFile's size through fs.fileSize: Result String Int.  The size counts bytes (a
+-- statFile's size through fs.fileSize: Result IoError Int.  The size counts bytes (a
 -- two-byte and a three-byte character), an empty file is 0 and a missing path is an Err.
 import fs.{fileSize}
 
-size : Result String Int -> String
+size : Result e Int -> String
 size (Ok n) = "Ok \{n}"
 size (Err _) = "Err"
 

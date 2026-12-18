@@ -199,7 +199,7 @@ writeTree : String -> List (String, String) -> <IO> Result String Unit
 writeTree _ [] = Ok ()
 writeTree dir ((rel, text) :: rest) = do
   let path = "\{dir}/\{rel}"
-  _ <- mkdirAll (dirOf path)
+  _ <- mapErr display (mkdirAll (dirOf path))
   _ <- writeFile path text
   writeTree dir rest
 

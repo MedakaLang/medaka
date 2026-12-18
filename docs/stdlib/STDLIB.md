@@ -900,7 +900,7 @@ returns `Option`. No IO monad — an action runs when evaluated, so you can
 
 - `eprint` / `eprintln : Display a => a -> <IO> Unit` — stderr analogs of the
   prelude's `print`/`println` (render via `Display`).
-- `readLines : String -> <IO> (Result String (List String))` — read a file split
+- `readLines : String -> <IO> (Result IoError (List String))` — read a file split
   into lines (drops a trailing `\r` and the final empty line).
 - `getEnvOr : String -> String -> <IO> String` — env var or a fallback.
 
@@ -1183,7 +1183,10 @@ recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `io_error.IoError` is the error a file or network operation fails with: a
 portable `kind` to branch on, the host's `code`, the `subject` the call named
 and the host's `message`. `io_error.fromHostText` reads one from a `runtime`
-extern's `Err` text. [I/O error reference](io_error.md)
+extern's `Err` text and `io_error.toHostText` spells it back. The functions of
+`fs` and `temp`, and `io.readLines` and `io.writeFilePrivate`, return it; the
+`runtime` primitives (`readFile`, `writeFile`, …) still return the text.
+[I/O error reference](io_error.md)
 
 ### Temporary entries
 

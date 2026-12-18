@@ -39,7 +39,7 @@ True
 ## `writeFilePrivate`
 
 ```
-writeFilePrivate : (path : String) -> String -> <FileWrite path> Result String Unit
+writeFilePrivate : (path : String) -> String -> <FileWrite path> Result IoError Unit
 writeFilePrivate path content
 ```
 

@@ -91,7 +91,7 @@ publishArchive : String -> String -> String -> <IO> String
 publishArchive directory destination archive =
   let publish = do
     _ <- runCommandOk "mkdir" ["-p", directory]
-    path <- createFileIn directory
+    path <- mapErr display (createFileIn directory)
     let moved = do
       _ <- runCommandOk "cp" [archive, path]
       _ <- runCommandOk "mv" ["-f", path, destination]

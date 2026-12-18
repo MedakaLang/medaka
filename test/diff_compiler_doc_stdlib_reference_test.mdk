@@ -423,7 +423,7 @@ stdlibRels : Unit -> <IO, FileRead> Result String (List String)
 stdlibRels () =
   map
     (paths => L.sort (keepModules (map relToStdlib paths)))
-    (walkDir (underRoot "stdlib"))
+    (mapErr display (walkDir (underRoot "stdlib")))
 
 stdlibArg : String -> String
 stdlibArg rel = "stdlib/\{rel}"

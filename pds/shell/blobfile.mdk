@@ -154,7 +154,7 @@ writeOne dir cid mimeType bytes = do
   () <- ensureShard dir cid
   let shard = "\{dir}/\{shardName cid}"
   let stagedMime = "\{dir}/\{stagingName}/\{cidKey cid}\{mimeSuffix}"
-  () <- writeFilePrivate stagedMime mimeType
+  () <- mapErr display (writeFilePrivate stagedMime mimeType)
   () <- fsync stagedMime
   () <- rename stagedMime "\{shard}/\{cidKey cid}\{mimeSuffix}"
   let staged = "\{dir}/\{stagingName}/\{cidKey cid}"

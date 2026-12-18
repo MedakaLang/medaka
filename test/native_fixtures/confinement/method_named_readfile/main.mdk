@@ -2,9 +2,10 @@
 -- extern the stdlib's `readLines` calls a file extern, granted and confined.
 import io.{readLines}
 import other.{size}
+import io_error.{toHostText}
 
 readCfg : String -> <FileRead "cfg/*"> Result String (List String)
-readCfg name = readLines ("cfg/" ++ name)
+readCfg name = mapErr toHostText (readLines ("cfg/" ++ name))
 
 said : Result String (List String) -> String
 said (Ok ls) = "Ok \{debug ls}"

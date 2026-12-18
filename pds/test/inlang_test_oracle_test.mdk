@@ -794,7 +794,8 @@ floorCallOpen : String
 floorCallOpen = "floorExpectation \""
 
 ownSourceLines : Unit -> <IO> Result String (List String)
-ownSourceLines () = readLines (underRoot "pds/test/inlang_test_oracle_test.mdk")
+ownSourceLines () =
+  mapErr display (readLines (underRoot "pds/test/inlang_test_oracle_test.mdk"))
 
 -- | Rostered, non-excluded names with no `test` block that both names them
 -- in its title and grades them in its body.

@@ -142,7 +142,7 @@ manifestWithLibrary =
 
 linkProject : String -> <Exec, IO, FileRead, FileWrite> Result String String
 linkProject p = do
-  _ <- mkdirAll "\{p}/vendor"
+  _ <- mapErr display (mkdirAll "\{p}/vendor")
   src <- readFile "\{fixDir ()}/ffi_abi_probe.mdk"
   _ <- writeFile "\{p}/main.mdk" src
   _ <- writeFile "\{p}/medaka.toml" manifestWithLibrary
@@ -177,7 +177,7 @@ absentManifest =
 
 absentProject : String -> <Exec, IO, FileRead, FileWrite> Result String String
 absentProject b = do
-  _ <- mkdirAll b
+  _ <- mapErr display (mkdirAll b)
   src <- readFile "\{fixDir ()}/ffi_abi_probe.mdk"
   _ <- writeFile "\{b}/main.mdk" src
   _ <- writeFile "\{b}/medaka.toml" absentManifest
@@ -234,7 +234,7 @@ ffiWriteProject : String ->
   List (String, String) ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 ffiWriteProject dir files = do
-  _ <- mkdirAll dir
+  _ <- mapErr display (mkdirAll dir)
   ffiWriteAll dir files
 
 ffiHasLine : String -> String -> Bool
@@ -1025,7 +1025,7 @@ graphArchiveNamed : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 graphArchiveNamed name obj dir = do
-  _ <- mkdirAll dir
+  _ <- mapErr display (mkdirAll dir)
   _ <- okOutput
     "ar rcs lib\{name}.a"
     (boundedVerb "ar" ["rcs", "\{dir}/lib\{name}.a", obj])

@@ -418,7 +418,7 @@ runOrders : String ->
 runOrders _ _ _ _ [] _ = Ok []
 runOrders cdir base entry chunks (o :: rest) k = do
   let work = "\{base}/p\{intToString k}"
-  _ <- mkdirAll work
+  _ <- mapErr display (mkdirAll work)
   files <- fixtureFiles cdir
   _ <- copyAll work files
   _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))

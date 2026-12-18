@@ -271,9 +271,9 @@ test "MCP file checks serve stdlib interfaces and scope a stale verdict to its r
       coordinateCall 2 "medaka_check" (jObject [("source", JString "main = 1")])
         ++ "\n"
     let staged = do
-      _ <- mkdirAll stdlib
+      _ <- mapErr display (mkdirAll stdlib)
       _ <- traverse
-        (name => copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}")
+        (name => mapErr display (copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}"))
         [
           "core.mdk", "runtime.mdk", "core.mdki", "core.mdkd", "u8.mdk",
           "u8.mdki", "u8.mdkd"
@@ -1129,7 +1129,7 @@ test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" = withScratchDir
         (jObject [("file", JString pinned), ("check", JBool True)]),
       coordinateCall 3 "medaka_fmt" (coordinateFile free),
     ]
-    match mkdirAll (dir ++ "/test")
+    match mapErr display (mkdirAll (dir ++ "/test"))
       Err e => fail e
       Ok () => match (
         writeOk (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
@@ -1643,7 +1643,7 @@ inlineHomeCase dir =
   let home = "\{dir}/home"
   let request = "\{dir}/inline.jsonl"
   let staged = do
-    _ <- mkdirAll home
+    _ <- mapErr display (mkdirAll home)
     _ <- writeFile "\{home}/util.mdk" """export f : String -> String
 f x = x
 """

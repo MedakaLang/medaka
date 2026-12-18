@@ -1023,7 +1023,7 @@ floorCallOpen : String
 floorCallOpen = "floorExpectation \""
 
 ownSourceLines : Unit -> <IO> Result String (List String)
-ownSourceLines () = readLines (underRoot "test/stdlib_suite_test.mdk")
+ownSourceLines () = mapErr display (readLines (underRoot "test/stdlib_suite_test.mdk"))
 
 uncheckedRows : Unit -> <IO> Result String (List String)
 uncheckedRows () =

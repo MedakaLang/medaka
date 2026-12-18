@@ -254,8 +254,8 @@ wasmCheckIn work = match prepare work
 
 prepare : String -> <FileRead, FileWrite, Exec> Result String String
 prepare work = do
-  _ <- mkdirAll "\{work}/wasm-only"
-  _ <- mkdirAll "\{work}/combined"
+  _ <- mapErr display (mkdirAll "\{work}/wasm-only")
+  _ <- mapErr display (mkdirAll "\{work}/combined")
   writeFile "\{work}/wasm_snapshot_input.mdk" wasmSource
   Ok work
 

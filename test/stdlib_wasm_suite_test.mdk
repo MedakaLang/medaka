@@ -177,23 +177,7 @@ roster = [
   ),
   (
     "fs",
-    Ledgered 20 [
-      ledger "entryKind \"stdlib/no-such-entry-doctest\"",
-      ledger
-        "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
-      ledger
-        "replaceDurably \"stdlib/no-such-doctest-dir/r.tmp\" \"stdlib/no-such-doctest-dir/r\" \"v1\"",
-      ledger
-        "replaceDurablyBytes \"stdlib/no-such-doctest-dir/r.tmp\" \"stdlib/no-such-doctest-dir/r\" [|118, 49|]",
-      ledger "mkdirAllDurably \"/dev/null\"",
-      ledger "mkdirAllDurably \"/dev/null/sub\"",
-      ledger "walkFiles \"stdlib/no-such-walk-doctest-dir\"",
-      ledger
-        "walkFilesSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
-      ledger "walkFilesLenient \"stdlib/no-such-walk-doctest-dir\"",
-      ledger
-        "walkFilesLenientSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
-      ledger "glob \"stdlib/no-such-glob-doctest-dir/*.mdk\"",
+    Ledgered 31 [
       ledger "fixtureFiles \"stdlib/no-such-fixture-doctest-dir\"",
       ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
       ledger "fixtureDirs \"stdlib/no-such-fixture-doctest-dir\"",

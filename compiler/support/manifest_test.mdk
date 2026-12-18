@@ -580,7 +580,7 @@ test "a directory holds a manifest when its listing names medaka.toml, whatever 
     (
       "a directory",
       manifestFormRow
-        (dir => mkdirAll "\{dir}/medaka.toml")
+        (dir => mapErr display (mkdirAll "\{dir}/medaka.toml"))
         (True, "unreadable"),
     ),
     (

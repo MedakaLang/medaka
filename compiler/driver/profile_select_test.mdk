@@ -104,7 +104,7 @@ selectionIn manifestText = do
 selectionUnreadable : Unit -> <IO> Result String String
 selectionUnreadable () = do
   dir <- makeTempDir ()
-  let made = mkdirAll (dir ++ "/medaka.toml")
+  let made = mapErr display (mkdirAll (dir ++ "/medaka.toml"))
   selectedIn dir (andThen made (_ => Ok (dir ++ "/main.mdk")))
 
 -- The selection for [entry] in the scratch project [dir], which is removed.

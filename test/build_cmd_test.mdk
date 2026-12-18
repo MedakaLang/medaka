@@ -58,10 +58,10 @@ probe flag p = map ((code, _, _) => code == 0) (boundedVerb "test" [flag, p])
 setup : String -> String -> <Exec, IO, FileWrite> Result String Unit
 setup old new = do
   _ <- boundedVerb "rm" ["-rf", old, new]
-  _ <- mkdirAll old
+  _ <- mapErr display (mkdirAll old)
   _ <- writeFile "\{old}/program.ll" "x\n"
   _ <- boundedVerb "touch" ["-t", "202001010000", old]
-  _ <- mkdirAll new
+  _ <- mapErr display (mkdirAll new)
   writeFile "\{new}/program.ll" "x\n"
 
 -- The two scratch dirs a sweep test plants outlive the test unless it removes
@@ -202,7 +202,7 @@ spaceSweep work =
 
 spaceSetup : String -> String -> <Exec, IO, FileWrite> Result String Unit
 spaceSetup sibling root = do
-  _ <- mkdirAll sibling
+  _ <- mapErr display (mkdirAll sibling)
   _ <- writeFile "\{sibling}/keep.txt" "keep\n"
   setup "\{root}/medaka_build_old" "\{root}/medaka_build_new"
 
@@ -247,7 +247,7 @@ linkSweep work =
 
 linkSetup : String -> String -> <Exec, IO, FileWrite> Result String Unit
 linkSetup target root = do
-  _ <- mkdirAll target
+  _ <- mapErr display (mkdirAll target)
   _ <- writeFile "\{target}/keep.txt" "keep\n"
   _ <- boundedVerb "touch" ["-t", "202001010000", target]
   _ <- setup "\{root}/medaka_build_old" "\{root}/medaka_build_new"

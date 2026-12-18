@@ -1504,7 +1504,7 @@ binderCountIn text = match sectionsReadBy fullSectionReader (mi => mi) text
 -- Every module file under the built stdlib, with its text.
 stdlibModuleFiles : Unit -> <IO, FileRead> Result String (List (String, String))
 stdlibModuleFiles () = do
-  paths <- walkFiles (underRoot "stdlib")
+  paths <- mapErr display (walkFiles (underRoot "stdlib"))
   traverse
     (p => map (text => (p, text)) (readFile p))
     (filter (S.endsWith ".mdki") paths)

@@ -724,7 +724,7 @@ main =
 test "current entry routes preserve values, physical ABIs, first traps and named baseline refusals" =
   match getEnv "MEDAKA_CUTOVER_ARTIFACT_DIR"
     None => withScratchDir runJudges
-    Some dir => match mkdirAll dir
+    Some dir => match mapErr display (mkdirAll dir)
       Err e => fail e
       Ok _ => runJudges dir
 

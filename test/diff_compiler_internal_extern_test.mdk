@@ -270,7 +270,7 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
 setupProject : String -> <FileRead, FileWrite> Result String Unit
 setupProject tmp = do
-  mkdirAll "\{tmp}/proj"
+  mapErr display (mkdirAll "\{tmp}/proj")
   writeFile
     "\{tmp}/proj/helper.mdk"
     "import array.*\n\nexport\npeek : String -> String\npeek s = charToStr (arrayGetUnsafe 0 (stringToChars s))\n"
@@ -534,7 +534,7 @@ linkRoot root nr = match runWith "sh" [
 
 setupNested : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 setupNested tmp = do
-  mkdirAll "\{tmp}/nested-root/stdlib/nest"
+  mapErr display (mkdirAll "\{tmp}/nested-root/stdlib/nest")
   linkRoot (medakaRoot ()) "\{tmp}/nested-root"
   writeFile
     "\{tmp}/nested-root/stdlib/nest/probe.mdk"
@@ -861,10 +861,10 @@ unsafeMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
 
 setupRemedies : String -> <FileRead, FileWrite> Result String Unit
 setupRemedies tmp = do
-  mkdirAll "\{tmp}/own"
-  mkdirAll "\{tmp}/loose"
-  mkdirAll "\{tmp}/app"
-  mkdirAll "\{tmp}/dep"
+  mapErr display (mkdirAll "\{tmp}/own")
+  mapErr display (mkdirAll "\{tmp}/loose")
+  mapErr display (mkdirAll "\{tmp}/app")
+  mapErr display (mkdirAll "\{tmp}/dep")
   writeFile "\{tmp}/own/medaka.toml" noGrant
   writeFile "\{tmp}/own/main.mdk" unsafeMain
   writeFile "\{tmp}/loose/main.mdk" unsafeMain

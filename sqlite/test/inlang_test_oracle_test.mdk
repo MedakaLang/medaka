@@ -405,7 +405,9 @@ libFloorCallOpen = "libFloorExpectation \""
 
 ownSourceLines : Unit -> <IO> Result String (List String)
 ownSourceLines () =
-  readLines (underRoot "sqlite/test/inlang_test_oracle_test.mdk")
+  mapErr
+    display
+    (readLines (underRoot "sqlite/test/inlang_test_oracle_test.mdk"))
 
 uncheckedLibRows : Unit -> <IO> Result String (List String)
 uncheckedLibRows () =

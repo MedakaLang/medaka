@@ -412,7 +412,7 @@ runRead (Err message) = panic "record_handlers: cannot read corpus: \{message}"
 runRead (Ok raw) = runRows (filter meaningful raw)
 
 runMain : List String -> <Env, FileRead, IO, Mint "access", Sign "commit"> Unit
-runMain [corpusPath] = runRead (readLines corpusPath)
+runMain [corpusPath] = runRead (mapErr display (readLines corpusPath))
 runMain _ = panic "usage: record_handlers_main <ledger-owned-corpus>"
 
 main : <Env, FileRead, IO, Mint "access", Sign "commit"> Unit

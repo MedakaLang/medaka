@@ -108,7 +108,9 @@ test "pds/test/route_policy_test.mdk executed >= 4 assertions" =
 
 ownSourceLines : Unit -> <IO> Result String (List String)
 ownSourceLines () =
-  readLines (underRoot "pds/nightly/inlang_eval_engine_test.mdk")
+  mapErr
+    display
+    (readLines (underRoot "pds/nightly/inlang_eval_engine_test.mdk"))
 
 uncheckedRows : Unit -> <IO> Result String (List String)
 uncheckedRows () =

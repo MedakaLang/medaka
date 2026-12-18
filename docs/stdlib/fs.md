@@ -7,34 +7,40 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
 `canonicalizePath`, and for links, permission bits and file times
 `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
-`setFileMode` and `setModifiedTime`. This module adds a `FileStat` record over
-`statFile`'s tuple, `FileKind` and `entryKind` for what an entry is, and
-the composed operations `copyFile`, `editFile`,
-`replaceDurably`, `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `walkFilesLenient`, `walkFilesLenientSkipping`,
-`walkTree` with its `WalkProblem`, `glob`, `copyTree`, `removeTree`, `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
+`setFileMode` and `setModifiedTime`. This module adds a `FileStat` record
+over `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is,
+and the composed operations `copyFile`, `editFile`, `replaceDurably`,
+`replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
+`walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
+`walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
+`withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
 (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
 
 `listDir` returns a directory's names in no particular order. `walkFiles`,
 `glob` and `fixtureFilesIn` list theirs in plain string order.
 
-Every operation returns `Result String a`, with the host's error message
-in `Err`. A message may open with an error token, `E` and then upper-case
-letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-reads it. An operation on a path names it in its message, and the token
-stays first: `"ENOENT: <path>: No such file or directory"`. That holds for
-the primitives (`readFile`, `listDir`, `rename`, …) as for the operations
-built on them. A failed `rename` names its first path, and a failed
-`copyFile` the source until it has been read and the destination after.
+Every operation of this module returns `Result IoError a`. An
+`io_error.IoError` carries a kind to branch on (`io_error.NotFound`,
+`io_error.AlreadyExists`, …), the host's code (`"ENOENT"`), the path the
+failure is about as its subject, and the host's message; `display` renders
+it as `<path>: <message>`. A failed `copyFile` is about the source until it
+has been read and the destination after.
 
-A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
-judged or any file is touched, and `fileExists` answers `False`.
+The primitives return `Result String a`, with the host's text in `Err`.
+That text opens with the error token and names the path next: `"ENOENT:
+<path>: No such file or directory"`. `errCode` reads the token, and
+`io_error.fromHostTextAt` reads the whole text as an `IoError`. A failed
+`rename` names its first path.
 
-`medaka run`, `medaka repl`, `medaka test` and a built program touch the real
-filesystem. Only `medaka test --engines eval` and `medaka repl --engine eval`
-do not bind the file primitives, so a doctest that reaches one is rejected there; see
-[ENGINES](ENGINES.md) for every engine.
+A path that holds a NUL is refused as `io_error.InvalidInput` (`"EINVAL: …"`
+from a primitive) before any grant is judged or any file is touched, and
+`fileExists` answers `False`.
+
+`medaka run`, `medaka repl`, `medaka test` and a built program touch the
+real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
+eval` do not bind the file primitives, so a doctest that reaches one is
+rejected there; see [ENGINES](ENGINES.md) for every engine.
 
 ## Metadata
 
@@ -55,7 +61,7 @@ Instances: `Eq`, `Debug`
 ### `stat`
 
 ```
-stat : (path : String) -> <FileRead path> Result String FileStat
+stat : (path : String) -> <FileRead path> Result IoError FileStat
 stat p
 ```
 
@@ -65,7 +71,7 @@ be examined, for instance because it does not exist.
 ### `isDir`
 
 ```
-isDir : (path : String) -> <FileRead path> Result String Bool
+isDir : (path : String) -> <FileRead path> Result IoError Bool
 isDir p
 ```
 
@@ -75,7 +81,7 @@ examined, for instance because it does not exist.
 ### `isFile`
 
 ```
-isFile : (path : String) -> <FileRead path> Result String Bool
+isFile : (path : String) -> <FileRead path> Result IoError Bool
 isFile p
 ```
 
@@ -85,7 +91,7 @@ examined, for instance because it does not exist.
 ### `fileSize`
 
 ```
-fileSize : (path : String) -> <FileRead path> Result String Int
+fileSize : (path : String) -> <FileRead path> Result IoError Int
 fileSize p
 ```
 
@@ -109,7 +115,7 @@ Instances: `Eq`, `Debug`
 ### `entryKind`
 
 ```
-entryKind : (path : String) -> <FileRead path> Result String FileKind
+entryKind : (path : String) -> <FileRead path> Result IoError FileKind
 entryKind path
 ```
 
@@ -117,17 +123,17 @@ The kind of the entry at a path, judged without following a symbolic
 link: a link is a `SymbolicLink` whatever it points at, a dangling one and
 a link to a directory included.
 
-A path that cannot be examined is the `Err` of the host, for a missing one
-`"ENOENT: …"`. Use it to branch on all four kinds with one call; when only
-links matter, `isSymlink` alone is enough.
+A path that cannot be examined is an `Err`, for a missing one of kind
+`io_error.NotFound`. Use it to branch on all four kinds with one call; when
+only links matter, `isSymlink` alone is enough.
 
 ```medaka
 > entryKind "stdlib"
 Ok Directory
 > entryKind "stdlib/fs.mdk"
 Ok RegularFile
-> entryKind "stdlib/no-such-entry-doctest"
-Err "ENOENT: stdlib/no-such-entry-doctest: No such file or directory"
+> mapErr (e => e.kind) (entryKind "stdlib/no-such-entry-doctest")
+Err NotFound
 ```
 
 ## Programs
@@ -158,14 +164,15 @@ A program here is a regular file with at least one execute permission bit
 set. The check does not ask whether the current user may run it, so a file
 that is executable only for another user is still found.
 
-On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
+On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
+"/bin/sh"`.
 
 ## Operations
 
 ### `copyFile`
 
 ```
-copyFile : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
+copyFile : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit
 copyFile src dst
 ```
 
@@ -184,23 +191,22 @@ Wasm reads the whole source into memory before writing.
 ### `editFile`
 
 ```
-editFile : (path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit
+editFile : (path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result IoError Unit
 editFile path f
 ```
 
 Rewrites the file at `path` with the result of `f` applied to its text.
 
-`Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`,
-whatever `e` begins with. A failure to read or to write is `Err
-"<TOKEN>: <path>: <message>"`, or `Err "<path>: <message>"` when the host
-text has no token. The file is written only when the new text differs
-from what was read, so an unchanged edit leaves the modification time
-alone. The write is a plain `writeFile`, not a durable replace.
+`Err` from `f` writes nothing and is returned as an `io_error.InvalidData`
+error about `path` whose message is `f`'s text. The file is written only
+when the new text differs from what was read, so an unchanged edit leaves
+the modification time alone. The write is a plain `writeFile`, not a durable
+replace.
 
 ### `copyTree`
 
 ```
-copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
+copyTree : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyTree src dst
 ```
 
@@ -208,27 +214,25 @@ Copies the directory `src` to a new directory `dst`, every regular file
 and every directory under it, empty ones included. Other entries (named
 pipes, sockets, devices) are left out.
 
-An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
-is written. `dst` must not exist, of any kind, a dangling symbolic link
-included: if it does the result is `Err "EEXIST: <dst>: already exists"`
-and nothing is written. A `src` that is a file is
-`Err "ENOTDIR: <src>: not a directory"`, and one that cannot be examined
-is `Err "<TOKEN>: <src>: <message>"`. The missing parents of `dst` are
-created, as by `mkdirAll`. All of `src` is listed before the first write,
-so a `src` that cannot be walked writes nothing, and a `dst` inside `src`
+An empty `src` or `dst` is a `io_error.NotFound` error and nothing is
+written. `dst` must not exist, of any kind, a dangling symbolic link
+included: if it does the result is an `io_error.AlreadyExists` error about
+`dst` and nothing is written. A `src` that is a file is a
+`io_error.NotADirectory` error about `src`. The missing parents of `dst` are
+created, as by `mkdirAll`. All of `src` is listed before the first write, so
+a `src` that cannot be walked writes nothing, and a `dst` inside `src`
 copies `src` as it was. Each file is copied by `copyFile`. The first step
-that fails stops the copy, returns its `Err` naming the path it was
-copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
-<message>"` when the host text has no token), and leaves what was already
-copied. Symbolic links are followed, as `walkFiles` does.
+that fails stops the copy, returns its error, whose subject is the path it
+was copying or creating, and leaves what was already copied. Symbolic links
+are followed, as `walkFiles` does.
 
 Each file is a new one, so it gets the permission bits of its source, as
 `copyFile` does, and an executable file stays executable. A directory takes
 the default mode, not its source's, and neither owner nor times are kept.
 
 ```medaka
-> copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
-Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory"
+> mapErr (e => e.kind) (copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst")
+Err NotFound
 ```
 
 ### `errCode`
@@ -238,11 +242,12 @@ errCode : String -> String
 errCode e
 ```
 
-The error token that opens `e`, or `""` when none does.
+The error token that opens a `runtime` extern's `Err` text, or `""`
+when none does.
 
 A token is the text before the first `": "` when it is an `E` followed by
-one or more of `A-Z`, `0-9` and `_`. A message from outside this library
-that happens to begin with such a word is read as a token too.
+one or more of `A-Z`, `0-9` and `_`. The functions of this module return an
+`IoError`, whose code and kind say the same without this.
 
 ```medaka
 > errCode "ENOENT: No such file or directory"
@@ -254,7 +259,7 @@ that happens to begin with such a word is read as a token too.
 ### `replaceDurably`
 
 ```
-replaceDurably : String -> String -> String -> <FileRead, FileWrite> Result String Unit
+replaceDurably : String -> String -> String -> <FileRead, FileWrite> Result IoError Unit
 replaceDurably staged target content
 ```
 
@@ -281,14 +286,14 @@ regular file and the file it named is left as it was. To rewrite that
 file instead, pass `canonicalizePath target` as `target`.
 
 ```medaka
-> replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
+> mapErr (e => e.kind) (replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1")
+Err NotFound
 ```
 
 ### `replaceDurablyBytes`
 
 ```
-replaceDurablyBytes : String -> String -> Array Int -> <FileRead, FileWrite> Result String Unit
+replaceDurablyBytes : String -> String -> Array Int -> <FileRead, FileWrite> Result IoError Unit
 replaceDurablyBytes staged target content
 ```
 
@@ -300,30 +305,30 @@ has or `0600` when it is new, `staged` must be on the same filesystem as
 through.
 
 ```medaka
-> replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|]
-Err "ENOENT: stdlib/no-such-doctest-dir/r.tmp: No such file or directory"
+> mapErr (e => e.kind) (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|])
+Err NotFound
 ```
 
 ### `mkdirAll`
 
 ```
-mkdirAll : String -> <FileRead, FileWrite> Result String Unit
+mkdirAll : String -> <FileRead, FileWrite> Result IoError Unit
 mkdirAll path
 ```
 
 Creates a directory and every missing parent, like `mkdir -p`.
 
-A directory that already exists, or a link to one, is not an error. A
-path that holds anything else (a regular file, a dangling link, a link to
-a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
-reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
-below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. The
-`Err` names `path`, as `"<TOKEN>: <path>: <message>"`.
+A directory that already exists, or a link to one, is not an error. A path
+that holds anything else (a regular file, a dangling link, a link to a file)
+is an `io_error.AlreadyExists` error, as `mkdir -p` reports it. A path below
+a regular file is a `io_error.NotADirectory` error. A path below a dangling
+link is a `io_error.NotFound` error, not the link's
+`io_error.AlreadyExists`. The error's subject is `path`.
 
 ### `mkdirAllDurably`
 
 ```
-mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
+mkdirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
 mkdirAllDurably path
 ```
 
@@ -340,16 +345,16 @@ and flushing its parent. A later call finds it present and skips the
 flush, so a crash after that can still lose it.
 
 ```medaka
-> mkdirAllDurably "/dev/null"
-Err "EEXIST: /dev/null: File exists"
-> mkdirAllDurably "/dev/null/sub"
-Err "ENOTDIR: /dev/null/sub: Not a directory"
+> mapErr (e => e.kind) (mkdirAllDurably "/dev/null")
+Err AlreadyExists
+> mapErr (e => e.kind) (mkdirAllDurably "/dev/null/sub")
+Err NotADirectory
 ```
 
 ### `walkDir`
 
 ```
-walkDir : String -> <FileRead> Result String (List String)
+walkDir : String -> <FileRead> Result IoError (List String)
 walkDir root
 ```
 
@@ -357,14 +362,13 @@ Every path under a directory, files and subdirectories both, depth
 first.
 
 Each result is the full path, joined onto `root`. `Err` on the first
-directory that cannot be read or entry that cannot be examined. The `Err`
-names the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token.
+directory that cannot be read or entry that cannot be examined. The
+error's subject is the path that failed.
 
 ### `walkFiles`
 
 ```
-walkFiles : String -> <FileRead> Result String (List String)
+walkFiles : String -> <FileRead> Result IoError (List String)
 walkFiles root
 ```
 
@@ -375,27 +379,26 @@ listed, and `Ok []` means there are no files. `Err` on the first
 directory that cannot be read or entry that cannot be examined. The order
 does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
-to a directory is walked and a link loop reports an `Err`. An `Err` names
-the path that failed, as `"<TOKEN>: <path>: <message>"`, or
-`"<path>: <message>"` when the host text has no token.
+to a directory is walked and a link loop reports an `Err`. An error's
+subject is the path that failed.
 
 A working tree can hold two kinds of entry that cannot be examined. A
-dangling link is one, which an editor leaves as a lock file. An entry whose name
-is not UTF-8 is the other: no `String` path names it, and its `Err` is
-`EILSEQ`, naming it as `listDir` spells it. A tree that may hold either
-needs `walkFilesLenient`, which goes on past an entry it cannot read and
-does not enter a link to a directory;
+dangling link is one, which an editor leaves as a lock file. An entry whose
+name is not UTF-8 is the other: no `String` path names it, and its error is
+`io_error.InvalidData`, about the name as `listDir` spells it. A tree that
+may hold either needs `walkFilesLenient`, which goes on past an entry it
+cannot read and does not enter a link to a directory;
 `walkFilesLenientSkipping` also skips directories.
 
 ```medaka
-> walkFiles "stdlib/no-such-walk-doctest-dir"
-Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
+> mapErr (e => e.kind) (walkFiles "stdlib/no-such-walk-doctest-dir")
+Err NotFound
 ```
 
 ### `walkFilesSkipping`
 
 ```
-walkFilesSkipping : (String -> Bool) -> String -> <FileRead> Result String (List String)
+walkFilesSkipping : (String -> Bool) -> String -> <FileRead> Result IoError (List String)
 walkFilesSkipping skip root
 ```
 
@@ -407,78 +410,62 @@ predicate that holds for it still walks it.
 An `Err` has the shape `walkFiles` gives it.
 
 ```medaka
-> walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
+> mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
+Err NotFound
 ```
 
 ### `walkFilesLenient`
 
 ```
-walkFilesLenient : String -> <FileRead> (List String, List String)
+walkFilesLenient : String -> <FileRead> (List String, List IoError)
 walkFilesLenient root
 ```
 
 `walkFiles` for a tree that may hold entries it cannot read: the regular
-files under `root`, and a message for each entry that could not be read.
+files under `root`, and an error for each entry that could not be read.
 
 The files are listed as `walkFiles` lists them, each joined onto `root` and
-in the same order. A message has the shape of a `walkFiles` `Err`,
-`"<TOKEN>: <path>: <message>"`, and the messages are in walk order. A
+in the same order. Each error is the one `walkFiles` would have stopped
+with, its subject the path that failed, and the errors are in walk order. A
 directory that cannot be read, an entry that cannot be examined and a
 symbolic link whose target cannot be examined (a dangling link) are each
 reported, and the walk goes on; so is an entry whose name is not UTF-8,
-as `EILSEQ`. A symbolic link to a file is listed as a
+as `io_error.InvalidData`. A symbolic link to a file is listed as a
 file. A symbolic link to a directory is neither listed nor entered, so a
 link that points at its own parent cannot trap the walk. A `root` that
-cannot be read gives no files and one message.
+cannot be read gives no files and one error.
 
 ```medaka
-> walkFilesLenient "stdlib/no-such-walk-doctest-dir"
-([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+> map (e => e.kind) (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
+[NotFound]
 ```
 
 ### `walkFilesLenientSkipping`
 
 ```
-walkFilesLenientSkipping : (String -> Bool) -> String -> <FileRead> (List String, List String)
+walkFilesLenientSkipping : (String -> Bool) -> String -> <FileRead> (List String, List IoError)
 walkFilesLenientSkipping skip root
 ```
 
 `walkFilesLenient`, but a directory whose path satisfies `skip` is not
 entered, as `walkFilesSkipping` skips one: the predicate sees the path
 joined onto `root`, and `root` itself is never tested. A skipped
-directory adds no files and no messages.
+directory adds no files and no errors.
 
 ```medaka
-> walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-([], ["ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"])
+> map (e => e.kind) (snd (walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"))
+[NotFound]
 ```
-
-### `WalkProblem`
-
-```
-data WalkProblem
-  = WalkProblem { path : String, code : String, detail : String }
-```
-
-One thing a `walkTree` could not read: the path, the host's error token
-and the host's message.
-
-`path` is the path as the walk joined it onto the root. `code` is the token
-`errCode` reads, or `""` when the host gave none. `detail` is the host's
-text with neither the token nor the path.
-
-Instances: `Eq`, `Debug`
 
 ### `walkTree`
 
 ```
-walkTree : (String -> Bool) -> String -> <FileRead> (List (String, FileKind), List WalkProblem)
+walkTree : (String -> Bool) -> String -> <FileRead> (List (String, FileKind), List IoError)
 walkTree keep root
 ```
 
-Every entry under `root` with its `FileKind`, and a `WalkProblem` for each
-part of the tree that could not be read.
+Every entry under `root` with its `FileKind`, and an error for each part
+of the tree that could not be read.
 
 The entries come in the order `walkFilesLenient` lists files: sorted as
 `walkFiles` sorts, a directory ahead of its contents, each path joined onto
@@ -492,22 +479,23 @@ own parent cannot trap the walk.
 `root` is never tested. An entry that `keep` refuses is not listed, not
 examined and not entered, and it adds no problem.
 
-A problem is an entry that could not be examined, a directory that could
-not be read, or a `root` that cannot be read, which gives no entries and one
-problem. An entry whose name is not UTF-8 is `EILSEQ`. The problems are in
-walk order.
+An error is an entry that could not be examined, a directory that could not
+be read, or a `root` that cannot be read, which gives no entries and one
+error. Its subject is the path as the walk joined it onto the root. An entry
+whose name is not UTF-8 is `io_error.InvalidData`. The errors are in walk
+order.
 
 ```medaka
 > fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
 []
-> map (p => (p.path, p.code)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
-[("stdlib/no-such-walk-doctest-dir", "ENOENT")]
+> map (e => (e.subject, e.kind)) (snd (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir"))
+[(Some "stdlib/no-such-walk-doctest-dir", NotFound)]
 ```
 
 ### `removeTree`
 
 ```
-removeTree : String -> <FileRead, FileWrite> Result String Unit
+removeTree : String -> <FileRead, FileWrite> Result IoError Unit
 removeTree path
 ```
 
@@ -516,24 +504,24 @@ Removes a file, a symbolic link, or a directory with everything under it.
 A symbolic link is removed and never followed, so what it points at stays.
 A directory the owner cannot read or search is given owner access first, so
 a tree that holds one is still removed. `Ok ()` when the path does not
-exist, as for `rm -rf`. An `Err` names the entry that failed, as
-`walkFiles` does, and the entries not yet reached stay. An entry whose
-name is not UTF-8 has no path a `String` can spell, so it stays, and the
-`Err` (`EILSEQ`) names it as `listDir` reads it.
+exist, as for `rm -rf`. An error is about the entry that failed, as for
+`walkFiles`, and the entries not yet reached stay. An entry whose name is
+not UTF-8 has no path a `String` can spell, so it stays, and the error
+(`io_error.InvalidData`) is about the name as `listDir` reads it.
 
 The path must be absolute and name something below `/`: `""`, `"/"`, a
-relative path and a path with a `.` or `..` component are refused with an
-`Err`, and nothing is touched.
+relative path and a path with a `.` or `..` component are refused as
+`io_error.InvalidInput`, and nothing is touched.
 
 ```medaka
-> removeTree ""
-Err "EINVAL: removeTree: the path is empty"
-> removeTree "/"
-Err "EINVAL: removeTree: refusing the root directory"
-> removeTree "tmp/x"
-Err "EINVAL: removeTree: tmp/x is not an absolute path"
-> removeTree "/tmp/../x"
-Err "EINVAL: removeTree: /tmp/../x has a . or .. component"
+> mapErr display (removeTree "")
+Err "removeTree: the path is empty"
+> mapErr display (removeTree "/")
+Err "removeTree: refusing the root directory"
+> mapErr display (removeTree "tmp/x")
+Err "removeTree: tmp/x is not an absolute path"
+> mapErr display (removeTree "/tmp/../x")
+Err "removeTree: /tmp/../x has a . or .. component"
 > removeTree "/tmp/medaka-doctest-no-such-tree"
 Ok ()
 ```
@@ -541,7 +529,7 @@ Ok ()
 ### `withTempDir`
 
 ```
-withTempDir : String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result String a
+withTempDir : String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result IoError a
 withTempDir prefix body
 ```
 
@@ -564,7 +552,7 @@ Ok True
 ### `glob`
 
 ```
-glob : String -> <FileRead> Result String (List String)
+glob : String -> <FileRead> Result IoError (List String)
 glob pattern
 ```
 
@@ -588,8 +576,8 @@ segment such as `.git` does. The result is what `path.matchGlob` accepts
 among all the files (or directories) under the prefix.
 
 ```medaka
-> glob "stdlib/no-such-glob-doctest-dir/*.mdk"
-Err "ENOENT: stdlib/no-such-glob-doctest-dir: No such file or directory"
+> mapErr (e => e.kind) (glob "stdlib/no-such-glob-doctest-dir/*.mdk")
+Err NotFound
 > glob "no-such-glob-doctest-file"
 Ok []
 ```

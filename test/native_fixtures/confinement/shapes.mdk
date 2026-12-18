@@ -6,6 +6,7 @@
 -- bare label and so holds the whole domain.
 import io.{readLines}
 import fs.{isDir}
+import io_error.{toHostText}
 
 data Handle (p : Authority FileRead) = Handle (String @p)
 
@@ -26,10 +27,10 @@ app : (a -> <e> b) -> a -> <e> b
 app f x = f x
 
 viaWrapper : String -> <FileRead "cfg/*"> Result String (List String)
-viaWrapper name = readLines ("cfg/" ++ name)
+viaWrapper name = mapErr toHostText (readLines ("cfg/" ++ name))
 
 viaIsDir : String -> <FileRead "cfg/*"> Result String Bool
-viaIsDir name = isDir ("cfg/" ++ name)
+viaIsDir name = mapErr toHostText (isDir ("cfg/" ++ name))
 
 viaApp : String -> <FileRead "cfg/*"> Result String String
 viaApp name = app readFile ("cfg/" ++ name)

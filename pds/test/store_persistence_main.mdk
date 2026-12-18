@@ -1072,7 +1072,7 @@ persistFixtureTree : String ->
 persistFixtureTree dir =
   let repo = fixtureRepo ()
   do
-    () <- mkdirAllDurably dir
+    () <- mapErr display (mkdirAllDurably dir)
     () <- persistSave
       (dataDirAt dir)
       (repoCommitCid (repoLatestCommit repo))
@@ -1113,7 +1113,7 @@ plantFile path = map (_ => path) (writeFile path strayText)
 
 plantDir : String -> <FileRead, FileWrite> Result String String
 plantDir path = do
-  () <- mkdirAll path
+  () <- mapErr display (mkdirAll path)
   _ <- plantFile "\{path}/inner"
   Ok path
 
