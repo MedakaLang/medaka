@@ -1,5 +1,5 @@
 # META
-source_lines=355
+source_lines=362
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -91,6 +91,13 @@ derivedQualifier (UseAlias _ _) = None
 derivedQualifier path = match importedModule path
   [] => None
   ns => Some (moduleQualifier (joinDot ns))
+
+-- The `import m as Q` that binds the module at [ns] under its own qualifier,
+-- placed at [site].
+export
+qualifierImport : List String -> Loc -> Decl
+qualifierImport ns site =
+  DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
 
 -- The qualifiers the top-level imports of [prog] derive.  An attributed import
 -- is inert in the loader and in resolve, so it derives none.
@@ -379,6 +386,8 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig true "derivedQualifier" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "derivedQualifier" ((PCon "UseAlias" PWild PWild)) (EVar "None"))
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))
+(DTypeSig true "qualifierImport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Decl"))))
+(DFunDef false "qualifierImport" ((PVar "ns") (PVar "site")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns"))))) (EVar "site")))
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PList)) (EListLit))
 (DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
@@ -515,6 +524,8 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig true "derivedQualifier" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "derivedQualifier" ((PCon "UseAlias" PWild PWild)) (EVar "None"))
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))
+(DTypeSig true "qualifierImport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Decl"))))
+(DFunDef false "qualifierImport" ((PVar "ns") (PVar "site")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns"))))) (EVar "site")))
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PList)) (EListLit))
 (DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
