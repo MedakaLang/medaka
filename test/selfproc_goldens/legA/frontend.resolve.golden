@@ -164,7 +164,10 @@ foreignKeywordNotes : List (String, String)
 foreignTypeAliases : List (String, String)
 foreignValueAliases : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
+hasCtor : Env -> String -> Bool
 hasNullaryClause : List FunClause -> Bool
+hasType : Env -> String -> Bool
+hasValue : Env -> String -> Bool
 haskellCtorAliases : List (String, String)
 haskellNote : String -> String -> String
 haskellTypeAliases : List (String, String)
@@ -220,6 +223,7 @@ keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
 lastOf : List String -> String
+layerKeys : Map String Unit -> Map String Unit -> List String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError

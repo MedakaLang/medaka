@@ -77,11 +77,18 @@ which takes its own settings:
   uses the group's probe only when the group compiled exactly the source the
   child would. The members of a group start in one process, so a file whose
   tests do not all pass in the group's probe is built and run again on its
-  own, and reports from that run. A value under 2 turns grouping off. Grouping applies to the
-  native engine alone and not under `--filter`.
+  own, and reports from that run. The files of one directory with nothing to
+  run (no doctest, no property, no test) make a group of their own, of up to
+  eight times as many files: nothing in it is run, and its build stands for
+  the typecheck each of those files' children would do. A value under 2 turns
+  grouping off. Grouping applies to the native engine alone and not under
+  `--filter`.
 - `MEDAKA_TEST_GROUP_NOTES=1` prints a note, with the build's report, for each
   group probe that did not build. Without it such a group is silent: its files
   build their own probes, as they do with grouping off.
+- `MEDAKA_PERF=1` on a run over several files also prints the timing rows of
+  each child that passed, after that child's output. A child whose group
+  stands for its typecheck prints no `test-gate … elaborate` row.
 
 ## The run cache
 

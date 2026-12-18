@@ -17,7 +17,10 @@ import ir.core_ir.{
   CallMode(..), CallSite(..), mkApp, noDeclFacts
 }
 import ir.core_walk.{foldExpr}
-import ir.core_ir_lower.{noInlineFnNames}
+import ir.core_ir_lower.{
+  lowerProgramEmitChecked, noInlineFnNames, wholeProgramConfig
+}
+import ir.core_pass.{asJitted}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
@@ -1024,3 +1027,51 @@ test "inlining inherits missing calls only in the current activation" =
   expectEqual
     ["user.mdk", "", "user.mdk", "", "lib.mdk", "user.mdk"]
     (foldExpr collect [] (inheritCalls outer body))
+
+-- [useBig]'s body after the whole pipeline, lowered jitted when [jitted] holds.
+-- [big] is over the node budget until the first round's `simplify` settles its
+-- branch, so only the second round can inline its call.
+loweredUseBig : Bool -> String
+loweredUseBig jitted =
+  let (_, body, _, _) =
+    passCaseWith
+      ""
+      (_ _ p => p)
+      (facts decls _ =>
+        lowerProgramEmitChecked
+          (if jitted then asJitted wholeProgramConfig else wholeProgramConfig)
+          facts
+          []
+          decls)
+      "useBig"
+      shrinkingCalleeSrc
+  body
+
+shrinkingCalleeSrc : String
+shrinkingCalleeSrc =
+  """
+data Box = Box Int | NoBox
+
+mode : Int
+mode = 1
+
+big : Int -> Box
+big x =
+  if mode == 1 then
+    Box x
+  else
+    Box (x * x + x * 3 + x * 5 + x * 7 + x * 9 + x * 11 + x * 13 + x * 15 + x * 17 + x * 19 + x * 21 + x * 23 + x * 25 + x * 27)
+
+useBig : Int -> Int
+useBig y = match big y
+  Box n => n + 1
+  NoBox => 0
+
+main = useBig 4
+"""
+
+test "the second round inlines a callee the first round shrank, unless jitted" = expectAll
+  [
+    expectFalse (contains "big" (loweredUseBig False)),
+    expectTrue (contains "big" (loweredUseBig True)),
+  ]

@@ -104,13 +104,12 @@ INLANG_MAKEFILE := $(lastword $(MAKEFILE_LIST))
 INLANG_STEPS := $(shell awk '/^. inlang-steps: begin/{f=1;next} /^. inlang-steps: end/{exit} f&&/^inlang-[^ :]*:/{sub(/:.*/,""); print}' $(INLANG_MAKEFILE))
 ## CI splits the suite across runners with INLANG_SHARD=k/N; unset, every step runs.
 ## Each step named in INLANG_SOLO has a shard of its own, the first ones in order:
-## `inlang-types` is a directory of ~80 probes, and `inlang-stdlib-suite-test`
-## spawns every stdlib module as a `medaka test` of its own, on two engines, in one
-## batch that uses every core it is given.  The other steps are dealt round-robin over the
+## `inlang-types` is a directory of ~180 files and costs about as much as a third
+## of the other steps together.  The other steps are dealt round-robin over the
 ## remaining shards, each `-o2` rerun with its base step, because an order-only
 ## prerequisite is still built and would otherwise run in two shards.  A shard
 ## that selects no step is an error, never a green run of nothing.
-INLANG_SOLO ?= inlang-types inlang-stdlib-suite-test
+INLANG_SOLO ?= inlang-types
 INLANG_SHARD ?=
 INLANG_SELECTED := $(if $(INLANG_SHARD),$(shell printf '%s\n' $(INLANG_STEPS) | awk -v spec='$(INLANG_SHARD)' -v solo='$(INLANG_SOLO)' ' \
   BEGIN { split(spec, p, "/"); k = p[1] + 0; n = p[2] + 0; ns = split(solo, s, " "); \

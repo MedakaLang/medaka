@@ -11,14 +11,18 @@
 -- ── which files share a probe ──────────────────────────────────────────────
 -- A member is a file whose only compiled arm is its batch of `test "…"`
 -- declarations: it parses, declares a test, and has no doctest and no
--- property, each of which builds a probe of another shape.  Members of one
--- group have one home directory (`entryDirOf`), so one set of search roots
--- and one package graph serve them all, as `groupBuildArgs` assumes.
+-- property, each of which builds a probe of another shape.  A file that
+-- declares none of the three is a member too: it builds no probe, and a group
+-- that compiled it stands for the typecheck its child would run.  Members of
+-- one group have one home directory (`entryDirOf`), so one set of search roots
+-- and one package graph serve them all, as `groupBuildArgs` assumes.  A group
+-- holds files with tests or files without, never both: the first kind's tests
+-- run in the group's process, where nothing else should start with them.
 
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.path.{joinPath, canonicalOrSelf}
-import support.util.{envOr, joinNl, listLen}
-import list.{indexed, reverse, splitAt, zip}
+import support.util.{envOr, isNonEmptyL, joinNl, listLen}
+import list.{indexed, partition, reverse, splitAt, zip}
 import string.{toInt}
 import fs.{mkdirAll}
 import frontend.ast.{Expr}
@@ -26,7 +30,7 @@ import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
 import tools.doctest.{Engine(..)}
 import tools.target_parse.{parseTargetResult, targetExamples}
-import tools.test_runner.{collectTests, hasTests}
+import tools.test_runner.{collectTests}
 import tools.prop_runner.{hasProps}
 import tools.native_test_decls.{groupMemberSource, testProbePrefixes}
 import tools.probe_group.{
@@ -121,7 +125,7 @@ candidateOf stdlibDir file = match readFile file
   Ok tsrc => match parseTargetResult tsrc
     Err _ => None
     Ok decls =>
-      if hasTests decls && not (hasProps decls) && noExamples tsrc then
+      if not (hasProps decls) && noExamples tsrc then
         Some Candidate {
           cdHome = canonicalOrSelf (entryDirOf stdlibDir file),
           cdReal = canonicalOrSelf file,
@@ -144,7 +148,19 @@ groupedMembers : Int -> List Candidate -> List (List Candidate)
 groupedMembers size candidates =
   filter
     (part => listLen part >= 2)
-    (flatMap (evenParts size) (byHome candidates))
+    (flatMap (homeParts size) (byHome candidates))
+
+-- One home's parts: its files with tests, then its files with nothing to run.
+homeParts : Int -> List Candidate -> List (List Candidate)
+homeParts size home =
+  let (tested, bare) = partition (c => isNonEmptyL c.cdTests) home
+  evenParts size tested ++ evenParts (size * bareShare) bare
+
+-- How many times the files a part of files with nothing to run holds, against
+-- a part of files with tests: nothing of theirs is called, so the build
+-- compiles none of their code past the typechecker's lowering.
+bareShare : Int
+bareShare = 8
 
 -- [xs] in the fewest parts of at most [size], no part more than one longer
 -- than another.
@@ -218,6 +234,7 @@ memberOf nonce (number, c) = GroupMember {
   gmNumber = number,
   gmTarget = c.cdTarget,
   gmSource = groupMemberSource nonce number c.cdSource c.cdTests,
+  gmEntered = isNonEmptyL c.cdTests,
 }
 
 -- Build [groups], each in a process of its own.  A build that fails leaves no

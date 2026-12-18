@@ -1,0 +1,16 @@
+base17                       instr=67712158210 cpu_ms=17442.09
+polished-frolicking-finch    instr=68837269029 cpu_ms=19798.00
+base17                       instr=67713045408 cpu_ms=18518.78
+polished-frolicking-finch    instr=68834011143 cpu_ms=20684.40
+base17                       instr=67712709499 cpu_ms=20839.66
+polished-frolicking-finch    instr=68842266062 cpu_ms=21334.36
+base17                       instr=67712786812 cpu_ms=22944.63
+polished-frolicking-finch    instr=68829205877 cpu_ms=21122.38
+base17                       instr=67711765212 cpu_ms=19719.99
+polished-frolicking-finch    instr=67307202940 cpu_ms=20212.86
+base17                       instr=67716439282 cpu_ms=18297.87
+polished-frolicking-finch    instr=68836442172 cpu_ms=20442.39
+base17                       instr=67711174506 cpu_ms=20861.18
+polished-frolicking-finch    instr=68842101140 cpu_ms=21467.05
+base17                       instr=67714182436 cpu_ms=18546.41
+polished-frolicking-finch    instr=68837381879 cpu_ms=19720.35

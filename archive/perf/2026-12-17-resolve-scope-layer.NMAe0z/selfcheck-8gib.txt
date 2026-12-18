@@ -1,0 +1,8 @@
+base17                       instr=57235966849 cpu_ms=15436.06
+polished-frolicking-finch    instr=57098613858 cpu_ms=17421.30
+base17                       instr=57236012176 cpu_ms=15538.47
+polished-frolicking-finch    instr=57098854163 cpu_ms=15828.69
+base17                       instr=57236049666 cpu_ms=15610.39
+polished-frolicking-finch    instr=57098659624 cpu_ms=15235.05
+base17                       instr=57236224130 cpu_ms=17417.81
+polished-frolicking-finch    instr=57098824414 cpu_ms=15496.10

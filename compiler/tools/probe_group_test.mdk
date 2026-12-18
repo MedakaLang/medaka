@@ -16,8 +16,8 @@ import tools.probe_group.{
 
 members : List GroupMember
 members = [
-  GroupMember 0 "/src/tools/a_test.mdk" "",
-  GroupMember 1 "/src/tools/b.mdk" "",
+  GroupMember 0 "/src/tools/a_test.mdk" "" True,
+  GroupMember 1 "/src/tools/b.mdk" "" True,
 ]
 
 group : Group
@@ -33,6 +33,23 @@ test "the dispatcher imports each member's entry and enters it by number" =
       "    _ => ()",
     ]
     (dispatcherSource "7-7" members)
+
+test "a member with no entry is imported and has no arm" =
+  expectEqual
+    """
+    import np_runtime_dep_7_7.rt as NpRuntime_7_7
+    import tsm_0_test.{__tsg_7_7_0__}
+    import tsm_1
+
+    main =
+      match NpRuntime_7_7.args ()
+        "0" :: rest => __tsg_7_7_0__ rest
+        _ => ()
+    """
+    (dispatcherSource "7-7" [
+      GroupMember 0 "/src/tools/a_test.mdk" "" True,
+      GroupMember 1 "/src/tools/b.mdk" "" False,
+    ])
 
 test "a member's entry is named by the group's nonce and the member's number" =
   expectEqual "__tsg_12_034_3__" (groupEntryName "12-034" 3)
