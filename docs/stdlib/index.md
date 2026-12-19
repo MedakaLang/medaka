@@ -478,6 +478,25 @@ Differences between two sequences, and between two texts in the unified format t
 - [`editScript`](diff.md#editscript): `Eq a => List a -> List a -> List (Edit a)`
 - [`unified`](diff.md#unified): `Int -> (String, String) -> (String, String) -> String`
 
+## [`env`](env.md)
+
+The process's environment: its variables, arguments, working directory and executable.
+
+- [`get`](env.md#get): `(name : String) -> <Env name> Option String`
+- [`getOr`](env.md#getor): `(name : String) -> String -> <Env name> String`
+- [`vars`](env.md#vars): `Unit -> <Env> List (String, String)`
+- [`args`](env.md#args): `Unit -> List String`
+- [`currentDir`](env.md#currentdir): `Unit -> <Env> Result IoError String`
+- [`executablePath`](env.md#executablepath): `Unit -> <Env> String`
+
+## [`env_host`](env_host.md)
+
+The environment primitives under a second name, for `env` to call.
+
+- [`argsRaw`](env_host.md#argsraw): `Unit -> List String`
+- [`currentDirRaw`](env_host.md#currentdirraw): `Unit -> <Env> Result String String`
+- [`executablePathRaw`](env_host.md#executablepathraw): `Unit -> <Env> String`
+
 ## [`file`](file.md)
 
 Scoped binary file access with explicit read and write failures.
@@ -803,7 +822,7 @@ Signed 64-bit integers, the `I64` type.
 
 ## [`io`](io.md)
 
-Output to standard error, debug printing, running programs, and the environment.
+Output to standard error, debug printing, and running programs.
 
 - [`ownerOnlyMode`](io.md#owneronlymode): `Int`
 - [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
@@ -812,7 +831,6 @@ Output to standard error, debug printing, running programs, and the environment.
 - [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
 - [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
-- [`getEnvOr`](io.md#getenvor): `(name : String) -> String -> <Env name> String`
 
 ## [`io_error`](io_error.md)
 

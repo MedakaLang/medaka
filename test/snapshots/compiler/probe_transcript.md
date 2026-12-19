@@ -116,8 +116,8 @@ probeBuildWords _ = match !testPolicyRef
   None => ["build"]
 
 export
-seedEnvArgs : Unit -> List String
-seedEnvArgs _ = match !testSeedRef
+seedAssignments : Unit -> List String
+seedAssignments _ = match !testSeedRef
   Some n => ["MEDAKA_SEED=\{intToString n}"]
   None => []
 
@@ -125,7 +125,7 @@ seedEnvArgs _ = match !testSeedRef
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand "env" (seedEnvArgs () ++ assignmentsAndCommand)
+  runCommand "env" (seedAssignments () ++ assignmentsAndCommand)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -155,12 +155,12 @@ export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
 
--- The alias a probe reaches the stdlib's `io` under (`ioShimModule`): the
+-- The alias a probe reaches the stdlib's `env` under (`envShimModule`): the
 -- runtime catalog does not export `getEnv`, and through the generated
--- dependency a target module named `io` cannot stand in for the stdlib's.
+-- dependency a target module named `env` cannot stand in for the stdlib's.
 export
-ioAlias : String -> String
-ioAlias nonce = "NpIo_\{probeNameNonce nonce}"
+envAlias : String -> String
+envAlias nonce = "NpEnv_\{probeNameNonce nonce}"
 
 -- Tag of the start chunk for test index `i`.  It is printed BEFORE the body is
 -- forced, so a panicking body is named rather than blamed on its predecessor.
@@ -168,7 +168,7 @@ export
 startTag : Int -> String
 startTag i = "\{intToString i}.start"
 
--- A scratch probe imports the stdlib's `runtime` and `io` through a generated
+-- A scratch probe imports the stdlib's `runtime` and `env` through a generated
 -- package of this name, written beside the scratch manifest by
 -- `scratchProbeManifest`.  It is deliberately separate from the probe's
 -- aliases: dependency resolution happens before ordinary module search roots,
@@ -185,15 +185,15 @@ runtimeDependencyName nonce =
 
 -- The generated package's two modules, as an import names them.  Their files
 -- (`rt.mdk`, `sys.mdk`) are written by `scratchProbeManifest`, whose names
--- these must match.  They cannot be called `runtime` or `io`: the package's own
+-- these must match.  They cannot be called `runtime` or `env`: the package's own
 -- root is searched before the stdlib, so such a module would import itself.
 export
 runtimeShimModule : String -> String
 runtimeShimModule nonce = runtimeDependencyName nonce ++ ".rt"
 
 export
-ioShimModule : String -> String
-ioShimModule nonce = runtimeDependencyName nonce ++ ".sys"
+envShimModule : String -> String
+envShimModule nonce = runtimeDependencyName nonce ++ ".sys"
 
 -- A fresh per-invocation token, drawn at driver time.
 -- OS entropy keeps protocol tags independent of the program's deterministic
@@ -625,10 +625,10 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
-(DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedEnvArgs") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -639,8 +639,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
-(DTypeSig true "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "envAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "envAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpEnv_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "startTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".start"))))
 (DTypeSig true "runtimeDependencyPrefix" (TyCon "String"))
@@ -649,8 +649,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
 (DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
-(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
+(DTypeSig true "envShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "envShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
@@ -784,10 +784,10 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
-(DTypeSig true "seedEnvArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "seedEnvArgs" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedEnvArgs") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -798,8 +798,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
-(DTypeSig true "ioAlias" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpIo_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "envAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "envAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpEnv_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "startTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".start"))))
 (DTypeSig true "runtimeDependencyPrefix" (TyCon "String"))
@@ -808,8 +808,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
 (DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
-(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
+(DTypeSig true "envShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "envShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))

@@ -190,7 +190,8 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    file primitive that returns `Result String`: its typed peer has the
    primitive's own name in `fs` and returns `io_error.IoError`
    (`Fs.readFile` over `readFile`). A module that defines a primitive's name
-   cannot write the primitive, so `fs` reaches each one through `fs_host`.
+   cannot write the primitive, so `fs` reaches each one through `fs_host`,
+   and `env` through `env_host`.
 5. **Hash containers carry only the order-independent operations of their
    ordered peers.** `hash_map` has `union`/`unionWith`/`difference`/
    `intersectionWith`/`filterWithKey`/`mapWithKey`/`singleton`, and

@@ -1,5 +1,5 @@
 # META
-source_lines=707
+source_lines=708
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -25,7 +25,8 @@ stages=DESUGAR,MARK
    spawn, `FileRead` and `FileWrite` for a scratch directory. -}
 
 import fs.{removeTree}
-import io.{getEnvOr, runVerb}
+import env as Env
+import io.{runVerb}
 import json.{asInt, get, parse}
 import list.{findMap, zipWith3}
 import string.{
@@ -53,7 +54,7 @@ import test.{Expectation(..), expectTrue, pass}
    directory, which a test does not control. -}
 export
 medakaRoot : Unit -> <Env "MEDAKA_ROOT"> String
-medakaRoot () = getEnvOr "MEDAKA_ROOT" "."
+medakaRoot () = Env.getOr "MEDAKA_ROOT" "."
 
 -- | The path `rel`, relative to the tree root, resolved under `medakaRoot`.
 export
@@ -67,7 +68,7 @@ underRoot rel = "\{medakaRoot ()}/\{rel}"
    build on `PATH`. -}
 export
 medakaBin : Unit -> <Env "MEDAKA_ROOT", Env "MEDAKA"> String
-medakaBin () = getEnvOr "MEDAKA" "\{medakaRoot ()}/medaka"
+medakaBin () = Env.getOr "MEDAKA" "\{medakaRoot ()}/medaka"
 
 -- # Spawning
 
@@ -712,17 +713,18 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "removeTree" false))))
-(DUse false (UseGroup ("io") ((mem "getEnvOr" false) (mem "runVerb" false))))
+(DUse false (UseAlias ("env") "Env"))
+(DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
-(DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
+(DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
 (DTypeSig true "underRoot" (TyFun (TyCon "String") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "underRoot" ((PVar "rel")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))
 (DTypeSig true "medakaBin" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyCon "String"))))
-(DFunDef false "medakaBin" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/medaka")))))
+(DFunDef false "medakaBin" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/medaka")))))
 (DTypeSig true "spawnTimeoutSeconds" (TyCon "Int"))
 (DFunDef false "spawnTimeoutSeconds" () (ELit (LInt 60)))
 (DTypeSig true "boundedVerb" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
@@ -806,17 +808,18 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "removeTree" false))))
-(DUse false (UseGroup ("io") ((mem "getEnvOr" false) (mem "runVerb" false))))
+(DUse false (UseAlias ("env") "Env"))
+(DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
-(DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
+(DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
 (DTypeSig true "underRoot" (TyFun (TyCon "String") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "underRoot" ((PVar "rel")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))
 (DTypeSig true "medakaBin" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyCon "String"))))
-(DFunDef false "medakaBin" ((PLit LUnit)) (EApp (EApp (EVar "getEnvOr") (ELit (LString "MEDAKA"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/medaka")))))
+(DFunDef false "medakaBin" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "medakaRoot") (ELit LUnit)))) (ELit (LString "/medaka")))))
 (DTypeSig true "spawnTimeoutSeconds" (TyCon "Int"))
 (DFunDef false "spawnTimeoutSeconds" () (ELit (LInt 60)))
 (DTypeSig true "boundedVerb" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))

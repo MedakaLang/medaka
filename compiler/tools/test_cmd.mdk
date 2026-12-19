@@ -234,7 +234,7 @@ import tools.eval_props.{
   takeEvalPropBootstrap,
 }
 import tools.probe_transcript.{
-  abortLine, testSeedRef, testPolicyRef, policyFlagArgs, seedEnvArgs,
+  abortLine, testSeedRef, testPolicyRef, policyFlagArgs, seedAssignments,
   runUnderSeed
 }
 import tools.run_policy.{readPolicy}
@@ -5814,7 +5814,7 @@ engineOfName _ = None
 -- One seed per `medaka test` invocation: MEDAKA_SEED when set, else OS entropy.
 -- The in-process eval engine draws from it (`seedRunRng`) and every spawned
 -- native probe, props worker and per-file child gets it as MEDAKA_SEED
--- (`seedEnvArgs`). Entropy seeds are 56-bit so the printed value is a plain
+-- (`seedAssignments`). Entropy seeds are 56-bit so the printed value is a plain
 -- decimal Int on every engine.
 export
 initTestSeed : Unit -> <IO> Result String Unit
@@ -6288,7 +6288,7 @@ testFilesGo engines report _ _ stdlibDir cases filterOpt seedOpt files acc =
   let argvs =
     zipWith
       (f argv =>
-        seedEnvArgs () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
+        seedAssignments () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
       files
       childArgvs
   let (failedSoFar, seenSoFar) = acc

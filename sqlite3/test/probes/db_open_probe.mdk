@@ -8,7 +8,7 @@
    shell reads from them. A probe is a program because it runs under valgrind
    and strace, which a test body cannot be wrapped in. -}
 
-import io.{getEnvOr}
+import env
 import lib.db.{
   Db, close, execScript, libVersion, open, openReadOnly, setBusyTimeout, vacuum,
   withDb
@@ -289,4 +289,4 @@ runCase "trailingok" = caseTrailingOk ()
 runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE"> Unit
-main = runCase (getEnvOr "PROBE_CASE" "")
+main = runCase (Env.getOr "PROBE_CASE" "")

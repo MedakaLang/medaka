@@ -23,7 +23,7 @@
    refusals (21, 25, 69) are graded by kind and code. The expected values are
    never a first run of the binding. -}
 
-import io.{getEnvOr}
+import env
 import lib.value.{Value(..)}
 import list.{drop, filter, filterMap, take, zip}
 import probe_support.{
@@ -519,7 +519,7 @@ bulkRow mode n = withBuilt
 -- set: a passing row prints nothing, and the times are for a person to read.
 recordTiming : String -> <IO> Unit
 recordTiming line =
-  let file = getEnvOr "SQLITE3_TIMING_FILE" ""
+  let file = Env.getOr "SQLITE3_TIMING_FILE" ""
   if file == "" then
     ()
   else match appendFile file "\{line}\n"

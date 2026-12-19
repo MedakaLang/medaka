@@ -1,5 +1,5 @@
-import io.{getEnvOr}
+import env
 
-home = getEnvOr "HOME" "/"
+home = Env.getOr "HOME" "/"
 
 main = println home

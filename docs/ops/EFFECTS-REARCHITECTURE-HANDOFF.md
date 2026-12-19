@@ -784,7 +784,7 @@ return needs no new representation. What landed, each a general rule:
   aliases of the socket heads; every operation carries the index, the
   callbacks of `withConnection`, `withListener`, `serveLoop` and `serve` open
   their row (`<Net host | e>`), and a parked `net_async` operation performs
-  `<Clock, Net h | e>`. `io.getEnvOr` is `(name : String) -> String -> <Env
+  `<Clock, Net h | e>`. `env.getOr` is `(name : String) -> String -> <Env
   name> String`.
 - **Holes closed:** a public `Connection Int` constructor let any importer wrap
   any descriptor (`close (Connection 1)` closed stdout under `<Net>`); a

@@ -112,8 +112,8 @@ probeBuildWords _ = match !testPolicyRef
   None => ["build"]
 
 export
-seedEnvArgs : Unit -> List String
-seedEnvArgs _ = match !testSeedRef
+seedAssignments : Unit -> List String
+seedAssignments _ = match !testSeedRef
   Some n => ["MEDAKA_SEED=\{intToString n}"]
   None => []
 
@@ -121,7 +121,7 @@ seedEnvArgs _ = match !testSeedRef
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand "env" (seedEnvArgs () ++ assignmentsAndCommand)
+  runCommand "env" (seedAssignments () ++ assignmentsAndCommand)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -151,12 +151,12 @@ export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
 
--- The alias a probe reaches the stdlib's `io` under (`ioShimModule`): the
+-- The alias a probe reaches the stdlib's `env` under (`envShimModule`): the
 -- runtime catalog does not export `getEnv`, and through the generated
--- dependency a target module named `io` cannot stand in for the stdlib's.
+-- dependency a target module named `env` cannot stand in for the stdlib's.
 export
-ioAlias : String -> String
-ioAlias nonce = "NpIo_\{probeNameNonce nonce}"
+envAlias : String -> String
+envAlias nonce = "NpEnv_\{probeNameNonce nonce}"
 
 -- Tag of the start chunk for test index `i`.  It is printed BEFORE the body is
 -- forced, so a panicking body is named rather than blamed on its predecessor.
@@ -164,7 +164,7 @@ export
 startTag : Int -> String
 startTag i = "\{intToString i}.start"
 
--- A scratch probe imports the stdlib's `runtime` and `io` through a generated
+-- A scratch probe imports the stdlib's `runtime` and `env` through a generated
 -- package of this name, written beside the scratch manifest by
 -- `scratchProbeManifest`.  It is deliberately separate from the probe's
 -- aliases: dependency resolution happens before ordinary module search roots,
@@ -181,15 +181,15 @@ runtimeDependencyName nonce =
 
 -- The generated package's two modules, as an import names them.  Their files
 -- (`rt.mdk`, `sys.mdk`) are written by `scratchProbeManifest`, whose names
--- these must match.  They cannot be called `runtime` or `io`: the package's own
+-- these must match.  They cannot be called `runtime` or `env`: the package's own
 -- root is searched before the stdlib, so such a module would import itself.
 export
 runtimeShimModule : String -> String
 runtimeShimModule nonce = runtimeDependencyName nonce ++ ".rt"
 
 export
-ioShimModule : String -> String
-ioShimModule nonce = runtimeDependencyName nonce ++ ".sys"
+envShimModule : String -> String
+envShimModule nonce = runtimeDependencyName nonce ++ ".sys"
 
 -- A fresh per-invocation token, drawn at driver time.
 -- OS entropy keeps protocol tags independent of the program's deterministic

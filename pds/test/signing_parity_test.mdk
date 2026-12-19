@@ -30,7 +30,7 @@ import test.vector_runner.{
   spawnFindings,
   wasmBuildEnv,
 }
-import io.{getEnvOr}
+import env
 import test.{expectNoFindings}
 import test_process.{medakaBin, medakaRoot}
 
@@ -53,7 +53,7 @@ corpus = [
 ]
 
 deep : Unit -> <IO> Bool
-deep () = getEnvOr "SIGNING_DEEP" "0" == "1"
+deep () = Env.getOr "SIGNING_DEEP" "0" == "1"
 
 -- # Spawning
 

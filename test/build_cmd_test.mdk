@@ -15,7 +15,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqualText, fail, pass
 }
 import fs.{makeDirAll}
-import io.{getEnvOr}
+import env
 import string.{replaceAll, trimRight}
 
 fixtures : Unit -> <IO> String
@@ -146,8 +146,8 @@ test "build_cmd: a real build sweeps stale build dirs under the scratch root" =
 -- /tmp wins, else a non-empty MEDAKA_SCRATCH, else the default.
 scratchRootOf : Unit -> <IO> String
 scratchRootOf () =
-  let t = getEnvOr "TMPDIR" ""
-  let s = getEnvOr "MEDAKA_SCRATCH" ""
+  let t = Env.getOr "TMPDIR" ""
+  let s = Env.getOr "MEDAKA_SCRATCH" ""
   if t /= "" && t /= "/tmp" && t /= "/tmp/" then
     t
   else if s /= "" then

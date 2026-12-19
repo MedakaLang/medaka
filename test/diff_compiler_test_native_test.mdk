@@ -794,7 +794,7 @@ smokeSideEffectRow dir =
 test "merged native probe: a smoke example's side effect runs once" =
   withScratchDir smokeSideEffectRow
 
--- A project root that holds its own `runtime.mdk` and `io.mdk`.  The probe's
+-- A project root that holds its own `runtime.mdk` and `env.mdk`.  The probe's
 -- imports of the stdlib's two modules go through the generated package, so the
 -- target's modules neither shadow them nor are imported by mistake.
 shadowRootSrc : String
@@ -836,10 +836,10 @@ writeShadowRoot dir = do
   _ <- writeFile
     "\{dir}/runtime.mdk"
     "export\nputStrLn : String -> Int\nputStrLn _ = 0\n"
-  _ <- writeFile "\{dir}/io.mdk" "export\ngetEnvOr : Int\ngetEnvOr = 0\n"
+  _ <- writeFile "\{dir}/env.mdk" "export\ngetOr : Int\ngetOr = 0\n"
   writeFile "\{dir}/shadow_target.mdk" shadowRootSrc
 
-test "native probe: a project root holding its own runtime.mdk and io.mdk still reaches the stdlib's" =
+test "native probe: a project root holding its own runtime.mdk and env.mdk still reaches the stdlib's" =
   withScratchDir shadowRootRow
 
 -- Runs medaka with MEDAKA_ROOT and TMPDIR, the one scratch root a native probe

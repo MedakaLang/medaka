@@ -204,7 +204,7 @@ test "the scratch manifest's runtime dependency is a generated package, never th
         expectEqual
           (Ok "export import runtime.*\n")
           (readFile "\{shimDir}/rt.mdk"),
-        expectEqual (Ok "export import io.*\n") (readFile "\{shimDir}/sys.mdk"),
+        expectEqual (Ok "export import env.*\n") (readFile "\{shimDir}/sys.mdk"),
       ])
 
 -- A scratch directory holding a flat file, a subdirectory two levels deep with

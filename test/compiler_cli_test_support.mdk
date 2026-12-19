@@ -6,7 +6,8 @@
 
 import fs.{expectUnitCount, fixtureFiles, makeDirAll}
 import array as A
-import io.{getEnvOr, runVerb}
+import env
+import io.{runVerb}
 import json.{Json(..), get, parse}
 import list.{
   chunks, dropWhile, group, head, lookup, unique, reverse, somes, sort, splitAt,
@@ -156,7 +157,7 @@ subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
    emitter binary itself rather than a `medaka` verb. -}
 export
 emitterBin : Unit -> <IO> String
-emitterBin () = getEnvOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
+emitterBin () = Env.getOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
 
 {- | The wasm emitter binary the CLI's `--target wasm` path execs, from
    `MEDAKA_WASM_EMITTER`, defaulting to the one in `medakaRoot ()`; a gate shard
@@ -164,7 +165,7 @@ emitterBin () = getEnvOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
 export
 wasmEmitter : Unit -> <IO> String
 wasmEmitter () =
-  getEnvOr
+  Env.getOr
     "MEDAKA_WASM_EMITTER"
     "\{medakaRoot ()}/test/bin/wasm_emit_modules_main"
 
@@ -1355,7 +1356,7 @@ public export data Selection = Everything | Only String (List String)
 export
 selection : Unit -> <Env "STDLIB_SUITE_ONLY"> Selection
 selection () =
-  let raw = getEnvOr "STDLIB_SUITE_ONLY" ""
+  let raw = Env.getOr "STDLIB_SUITE_ONLY" ""
   if trim raw == "" then
     Everything
   else
