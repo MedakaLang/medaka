@@ -1,25 +1,24 @@
 # META
-source_lines=121
+source_lines=112
 stages=DESUGAR,MARK
 # SOURCE
-{- | Output to standard error, debug printing, running programs, and the
-   environment.
+{- | Output to standard error, debug printing, and running programs.
 
    The primitive operations are in scope without an import: `readFile`,
    `writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
    `getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
    `ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
    This module adds the convenience layer on top of them: `eprint`,
-   `eprintln`, `inspect`, `runCommandOk`, `runVerb`, and `getEnvOr`, and it
-   re-exports `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file
-   operations with a typed error, `fs.readLines` and `fs.writeFilePrivate`
-   among them, are in `fs`.
+   `eprintln`, `inspect`, `runCommandOk` and `runVerb`, and it re-exports
+   `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file operations
+   with a typed error, `fs.readLines` and `fs.writeFilePrivate` among them,
+   are in `fs`, and the environment, `env.getOr` among it, is in `env`.
 
    The file primitives return `Result String a`, with the host's error
    message in `Err`. An action runs where it is written, so `match readFile
    path` works directly. -}
 
-import core.{Debug, Display, Result, optionOr}
+import core.{Debug, Display, Result}
 
 -- # File permissions
 
@@ -115,17 +114,9 @@ runVerb : (cmd : String) ->
 runVerb cmd args = match runCommand cmd args
   Err e => Err "\{cmd}: \{e}"
   Ok (code, out, err) => Ok (code, out, err)
-
--- # Environment
-
--- | The value of the environment variable `name`, or `fallback` when it is
--- unset.
-export
-getEnvOr : (name : String) -> String -> <Env name> String
-getEnvOr name fallback = optionOr fallback (getEnv name)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false) (mem "optionOr" false))))
+(DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false))))
 (DUse true (UseGroup ("file_mode") ((mem "ownerOnlyMode" false) (mem "isPrivateMode" false))))
 (DTypeSig true "eprint" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
 (DFunDef false "eprint" ((PVar "x")) (EApp (EVar "ePutStr") (EApp (EVar "display") (EVar "x"))))
@@ -137,11 +128,9 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 (DFunDef false "runCommandOk" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "out") (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EIf (EBinOp "==" (EVar "err") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))))
 (DTypeSig true "runVerb" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "runVerb" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "code") (EVar "out") (EVar "err"))))))
-(DTypeSig true "getEnvOr" (TyFun (TyNamed "name" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Env" (name "name"))) None (TyCon "String")))))
-(DFunDef false "getEnvOr" ((PVar "name") (PVar "fallback")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EVar "getEnv") (EVar "name"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false) (mem "optionOr" false))))
+(DUse false (UseGroup ("core") ((mem "Debug" false) (mem "Display" false) (mem "Result" false))))
 (DUse true (UseGroup ("file_mode") ((mem "ownerOnlyMode" false) (mem "isPrivateMode" false))))
 (DTypeSig true "eprint" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyVar "a") (TyEffect ("Stderr") None (TyCon "Unit")))))
 (DFunDef false "eprint" ((PVar "x")) (EApp (EVar "ePutStr") (EApp (EMethodRef "display") (EVar "x"))))
@@ -153,5 +142,3 @@ getEnvOr name fallback = optionOr fallback (getEnv name)
 (DFunDef false "runCommandOk" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "out") (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EVar "Err") (EIf (EBinOp "==" (EVar "err") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString " exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))))
 (DTypeSig true "runVerb" (TyFun (TyNamed "cmd" (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Exec" (name "cmd"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "runVerb" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cmd")) (EVar "args")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EApp (EVar "Ok") (ETuple (EVar "code") (EVar "out") (EVar "err"))))))
-(DTypeSig true "getEnvOr" (TyFun (TyNamed "name" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Env" (name "name"))) None (TyCon "String")))))
-(DFunDef false "getEnvOr" ((PVar "name") (PVar "fallback")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EVar "getEnv") (EVar "name"))))
