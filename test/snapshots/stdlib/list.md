@@ -1,5 +1,5 @@
 # META
-source_lines=1708
+source_lines=1927
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `List a`.
@@ -348,6 +348,40 @@ selections : List a -> List (a, List a)
 selections [] = []
 selections (x :: xs) = (x, xs) :: map ((y, ys) => (y, x :: ys)) (selections xs)
 
+{- | Every way to choose `k` elements of the list, each keeping the order the
+   elements have in the list.
+
+   `[[]]` when `k` is `0`. Empty when `k` is negative or exceeds the length.
+   A list of `n` elements has `n` choose `k` combinations.
+
+   > combinations 2 [1, 2, 3]
+   [[1, 2], [1, 3], [2, 3]]
+   > combinations 0 [1, 2, 3]
+   [[]] -}
+export
+combinations : Int -> List a -> List (List a)
+combinations k xs = combinationsGo k (length xs) xs
+
+-- `n` is the length of the list; a request for more than remains is empty at once.
+combinationsGo : Int -> Int -> List a -> List (List a)
+combinationsGo k n xs
+  | k < 0 || k > n = []
+  | k == 0 = [[]]
+  | otherwise = match xs
+    [] => []
+    x :: rest =>
+      map (x :: _) (combinationsGo (k - 1) (n - 1) rest)
+        ++ combinationsGo k (n - 1) rest
+
+-- > combinations 3 [1, 2]
+-- []
+-- > combinations (-1) [1, 2]
+-- []
+-- > combinations 1 ([] : List Int)
+-- []
+-- > combinations 0 ([] : List Int)
+-- [[]]
+
 -- # Folds and scans
 
 {- | Every intermediate value of a left fold, starting with the seed.
@@ -431,6 +465,38 @@ minimumBy cmp xs = reduce pick xs
 -- > minimumBy compare ([] : List Int)
 -- None
 
+{- | The element with the largest `key`, or `None` when the list is empty.
+
+   When several elements have the same largest key, the first one wins, as in
+   `maximumBy`. `key` is computed once per element.
+
+   > maximumOn (w => stringLength w) ["a", "ccc", "bb", "ddd"]
+   Some "ccc" -}
+export
+maximumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+maximumOn key xs =
+  let keyed = map (x => (key x, x)) xs
+  map snd (maximumBy ((k1, _) (k2, _) => compare k1 k2) keyed)
+
+-- > maximumOn (x => x) ([] : List Int)
+-- None
+
+{- | The element with the smallest `key`, or `None` when the list is empty.
+
+   When several elements have the same smallest key, the first one wins, as in
+   `minimumBy`. `key` is computed once per element.
+
+   > minimumOn (w => stringLength w) ["ccc", "a", "bb", "d"]
+   Some "a" -}
+export
+minimumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+minimumOn key xs =
+  let keyed = map (x => (key x, x)) xs
+  map snd (minimumBy ((k1, _) (k2, _) => compare k1 k2) keyed)
+
+-- > minimumOn (x => x) ([] : List Int)
+-- None
+
 -- # Search
 
 {- | The index of the first element satisfying `p`, or `None`.
@@ -458,6 +524,18 @@ findIndices p xs = go 0 xs []
     go i (x :: rest) acc
       | p x = go (i + 1) rest (i :: acc)
       | otherwise = go (i + 1) rest acc
+
+{- | The last element satisfying `p`, or `None`.
+
+   `p` is tried from the last element backwards and not again after a match.
+
+   > findLast (x => x < 3) [1, 2, 3, 4]
+   Some 2
+   > findLast (x => x > 9) [1, 2, 3, 4]
+   None -}
+export
+findLast : (a -> <e> Bool) -> List a -> <e> Option a
+findLast p xs = find p (reverse xs)
 
 {- | The index of the first element equal to `x`, or `None`.
 
@@ -607,6 +685,25 @@ updateAt i x (y :: rest)
   | otherwise = y :: updateAt (i - 1) x rest
 
 -- > updateAt 7 9 [1, 2]
+-- [1, 2]
+
+{- | The list with the element at index `i` replaced by `f` applied to it.
+
+   Unchanged when `i` is out of range, and then `f` is not called.
+
+   > adjustAt (x => x * 10) 1 [1, 2, 3]
+   [1, 20, 3] -}
+export
+adjustAt : (a -> <e> a) -> Int -> List a -> <e> List a
+adjustAt _ _ [] = []
+adjustAt f i (y :: rest)
+  | i < 0 = y :: rest
+  | i == 0 = f y :: rest
+  | otherwise = y :: adjustAt f (i - 1) rest
+
+-- > adjustAt (x => x * 10) 7 [1, 2]
+-- [1, 2]
+-- > adjustAt (x => x * 10) (-1) [1, 2]
 -- [1, 2]
 
 {- | The list without the element at index `i`.
@@ -770,6 +867,66 @@ chunks n (xs@(_ :: _))
 -- > chunks 0 [1, 2]
 -- []
 
+{- | The last `n` elements, or the whole list when it has fewer.
+
+   Empty when `n <= 0`.
+
+   > takeEnd 2 [1, 2, 3, 4]
+   [3, 4] -}
+export
+takeEnd : Int -> List a -> List a
+takeEnd n xs
+  | n <= 0 = []
+  | otherwise = drop (length xs - n) xs
+
+-- > takeEnd 9 [1, 2]
+-- [1, 2]
+-- > takeEnd 0 [1, 2]
+-- []
+
+{- | Everything except the last `n` elements.
+
+   Empty when `n` is at least the length, and the whole list when `n <= 0`.
+
+   > dropEnd 2 [1, 2, 3, 4]
+   [1, 2] -}
+export
+dropEnd : Int -> List a -> List a
+dropEnd n xs
+  | n <= 0 = xs
+  | otherwise = take (length xs - n) xs
+
+-- > dropEnd 9 [1, 2]
+-- []
+-- > dropEnd 0 [1, 2]
+-- [1, 2]
+
+{- | Every run of `n` neighbouring elements, in order.
+
+   Empty when the list has fewer than `n` elements or when `n <= 0`.
+
+   > windows 2 [1, 2, 3, 4]
+   [[1, 2], [2, 3], [3, 4]]
+   > windows 5 [1, 2, 3]
+   [] -}
+export
+windows : Int -> List a -> List (List a)
+windows n xs
+  | n <= 0 = []
+  | otherwise = windowsGo n xs
+
+windowsGo : Int -> List a -> List (List a)
+windowsGo n xs =
+  let w = take n xs
+  if length w < n then [] else w :: windowsGo n (drop 1 xs)
+
+-- > windows 1 [1, 2]
+-- [[1], [2]]
+-- > windows 0 [1, 2]
+-- []
+-- > windows 2 ([] : List Int)
+-- []
+
 {- | The list without its longest suffix of elements satisfying `p`.
 
    > dropWhileEnd (x => x == 0) [1, 2, 0, 0]
@@ -861,6 +1018,47 @@ startsWith (p :: ps) (x :: xs) = p == x && startsWith ps xs
 export
 endsWith : Eq a => List a -> List a -> Bool
 endsWith suffix xs = startsWith (reverse suffix) (reverse xs)
+
+{- | The second list after the first is removed from its front, or `None` when
+   it does not begin with the first.
+
+   Every list begins with the empty list, so an empty prefix returns the list
+   unchanged. `string.stripPrefix` is the string form.
+
+   > stripPrefix [1, 2] [1, 2, 3]
+   Some [3]
+   > stripPrefix [2] [1, 2, 3]
+   None -}
+export
+stripPrefix : Eq a => List a -> List a -> Option (List a)
+stripPrefix [] xs = Some xs
+stripPrefix _prefix [] = None
+stripPrefix (p :: ps) (x :: xs)
+  | p == x = stripPrefix ps xs
+  | otherwise = None
+
+-- > stripPrefix [1, 2, 3] [1, 2]
+-- None
+-- > stripPrefix [1, 2] [1, 2]
+-- Some []
+
+{- | The list after `suffix` is removed from its end, or `None` when it does
+   not end with `suffix`.
+
+   An empty `suffix` returns the list unchanged.
+
+   > stripSuffix [2, 3] [1, 2, 3]
+   Some [1]
+   > stripSuffix [2] [1, 2, 3]
+   None -}
+export
+stripSuffix : Eq a => List a -> List a -> Option (List a)
+stripSuffix suffix xs = map reverse (stripPrefix (reverse suffix) (reverse xs))
+
+-- > stripSuffix [1, 2, 3] [2, 3]
+-- None
+-- > stripSuffix [1, 2] [1, 2]
+-- Some []
 
 {- | Whether `sub` occurs as a contiguous run anywhere in the list.
 
@@ -1415,6 +1613,27 @@ zip (x :: xs) (y :: ys) = (x, y) :: zip xs ys
 -- > zip ([] : List Int) [1, 2]
 -- []
 
+{- | The elements of two lists paired up by position, as long as the longer
+   list.
+
+   Where one list runs out, `a` stands in for its missing elements if it is the
+   first list, and `b` if it is the second.
+
+   > zipLongest 0 "-" [1, 2, 3] ["a"]
+   [(1, "a"), (2, "-"), (3, "-")]
+   > zipLongest 0 "-" [1] ["a", "b"]
+   [(1, "a"), (0, "b")] -}
+export
+zipLongest : a -> b -> List a -> List b -> List (a, b)
+zipLongest a b xs ys = go xs ys
+  where
+    go [] rest = map (y => (a, y)) rest
+    go rest [] = map (x => (x, b)) rest
+    go (x :: xs2) (y :: ys2) = (x, y) :: go xs2 ys2
+
+-- > zipLongest 0 "-" ([] : List Int) ([] : List String)
+-- []
+
 {- | The elements of three lists grouped into triples by position.
 
    The result is as long as the shortest input.
@@ -1789,6 +2008,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig false "selections" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "selections" ((PList)) (EListLit))
 (DFunDef false "selections" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "x") (EVar "xs")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "y") (PVar "ys"))) (ETuple (EVar "y") (EBinOp "::" (EVar "x") (EVar "ys"))))) (EApp (EVar "selections") (EVar "xs")))))
+(DTypeSig true "combinations" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "combinations" ((PVar "k") (PVar "xs")) (EApp (EApp (EApp (EVar "combinationsGo") (EVar "k")) (EApp (EVar "length") (EVar "xs"))) (EVar "xs")))
+(DTypeSig false "combinationsGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "combinationsGo" ((PVar "k") (PVar "n") (PVar "xs")) (EIf (EBinOp "||" (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp ">" (EVar "k") (EVar "n"))) (EListLit) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EListLit (EListLit)) (EIf (EVar "otherwise") (EMatch (EVar "xs") (arm (PList) () (EListLit)) (arm (PCons (PVar "x") (PVar "rest")) () (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "combinationsGo") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EApp (EApp (EVar "combinationsGo") (EVar "k")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "scan" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "b")))))))
 (DFunDef false "scan" (PWild (PVar "z") (PList)) (EListLit (EVar "z")))
 (DFunDef false "scan" ((PVar "f") (PVar "z") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "z") (EApp (EApp (EApp (EVar "scan") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "xs"))))
@@ -1801,10 +2024,16 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "maximumBy" ((PVar "cmp") (PVar "xs")) (ELetGroup ((lgb "pick" (clause ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "cmp") (EVar "b")) (EVar "a")) (arm (PCon "Gt") () (EVar "b")) (arm PWild () (EVar "a")))))) (EApp (EApp (EVar "reduce") (EVar "pick")) (EVar "xs"))))
 (DTypeSig true "minimumBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "minimumBy" ((PVar "cmp") (PVar "xs")) (ELetGroup ((lgb "pick" (clause ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "cmp") (EVar "b")) (EVar "a")) (arm (PCon "Lt") () (EVar "b")) (arm PWild () (EVar "a")))))) (EApp (EApp (EVar "reduce") (EVar "pick")) (EVar "xs"))))
+(DTypeSig true "maximumOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
+(DFunDef false "maximumOn" ((PVar "key") (PVar "xs")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EApp (EVar "key") (EVar "x")) (EVar "x")))) (EVar "xs"))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "maximumBy") (ELam ((PTuple (PVar "k1") PWild) (PTuple (PVar "k2") PWild)) (EApp (EApp (EVar "compare") (EVar "k1")) (EVar "k2")))) (EVar "keyed"))))))
+(DTypeSig true "minimumOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
+(DFunDef false "minimumOn" ((PVar "key") (PVar "xs")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EApp (EVar "key") (EVar "x")) (EVar "x")))) (EVar "xs"))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "minimumBy") (ELam ((PTuple (PVar "k1") PWild) (PTuple (PVar "k2") PWild)) (EApp (EApp (EVar "compare") (EVar "k1")) (EVar "k2")))) (EVar "keyed"))))))
 (DTypeSig true "findIndex" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "findIndex" ((PVar "p") (PVar "xs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "i") (PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs"))))
 (DTypeSig true "findIndices" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "findIndices" ((PVar "p") (PVar "xs")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverse") (EVar "acc"))) (clause ((PVar "i") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs")) (EListLit))))
+(DTypeSig true "findLast" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "findLast" ((PVar "p") (PVar "xs")) (EApp (EApp (EVar "find") (EVar "p")) (EApp (EVar "reverse") (EVar "xs"))))
 (DTypeSig true "elemIndex" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "elemIndex" ((PVar "x") (PVar "xs")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "xs")))
 (DTypeSig true "elemIndices" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -1830,6 +2059,9 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "updateAt" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "updateAt" (PWild PWild (PList)) (EListLit))
 (DFunDef false "updateAt" ((PVar "i") (PVar "x") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "x") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "updateAt") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "x")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "adjustAt" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "adjustAt" (PWild PWild (PList)) (EListLit))
+(DFunDef false "adjustAt" ((PVar "f") (PVar "i") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "f") (EVar "y")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "removeAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "removeAt" (PWild (PList)) (EListLit))
 (DFunDef false "removeAt" ((PVar "i") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "removeAt") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
@@ -1857,6 +2089,14 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "chunks" (PWild (PList)) (EListLit))
 (DFunDef false "chunks" ((PVar "n") (PAs "xs" (PCons PWild PWild))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "chunks") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "takeEnd" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "takeEnd" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (EVar "n"))) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "dropEnd" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "dropEnd" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "xs") (EIf (EVar "otherwise") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (EVar "n"))) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "windows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "windows" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "windowsGo") (EVar "n")) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "windowsGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "windowsGo" ((PVar "n") (PVar "xs")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "length") (EVar "w")) (EVar "n")) (EListLit) (EBinOp "::" (EVar "w") (EApp (EApp (EVar "windowsGo") (EVar "n")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "xs"))))))))
 (DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "dropWhileEnd" ((PVar "p") (PVar "xs")) (EApp (EVar "reverse") (EApp (EApp (EVar "dropWhile") (EVar "p")) (EApp (EVar "reverse") (EVar "xs")))))
 (DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a"))))))
@@ -1870,6 +2110,12 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "startsWith" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "x") (PVar "xs"))) (EBinOp "&&" (EBinOp "==" (EVar "p") (EVar "x")) (EApp (EApp (EVar "startsWith") (EVar "ps")) (EVar "xs"))))
 (DTypeSig true "endsWith" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "endsWith" ((PVar "suffix") (PVar "xs")) (EApp (EApp (EVar "startsWith") (EApp (EVar "reverse") (EVar "suffix"))) (EApp (EVar "reverse") (EVar "xs"))))
+(DTypeSig true "stripPrefix" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "stripPrefix" ((PList) (PVar "xs")) (EApp (EVar "Some") (EVar "xs")))
+(DFunDef false "stripPrefix" ((PVar "_prefix") (PList)) (EVar "None"))
+(DFunDef false "stripPrefix" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "==" (EVar "p") (EVar "x")) (EApp (EApp (EVar "stripPrefix") (EVar "ps")) (EVar "xs")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "stripSuffix" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "stripSuffix" ((PVar "suffix") (PVar "xs")) (EApp (EApp (EVar "map") (EVar "reverse")) (EApp (EApp (EVar "stripPrefix") (EApp (EVar "reverse") (EVar "suffix"))) (EApp (EVar "reverse") (EVar "xs")))))
 (DTypeSig true "containsSub" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "containsSub" ((PVar "sub") (PList)) (EApp (EApp (EVar "startsWith") (EVar "sub")) (EListLit)))
 (DFunDef false "containsSub" ((PVar "sub") (PAs "xs" (PCons PWild (PVar "rest")))) (EIf (EApp (EApp (EVar "startsWith") (EVar "sub")) (EVar "xs")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "containsSub") (EVar "sub")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -1971,6 +2217,8 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "zip" ((PList) PWild) (EListLit))
 (DFunDef false "zip" (PWild (PList)) (EListLit))
 (DFunDef false "zip" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "zipLongest" (TyFun (TyVar "a") (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))))))))
+(DFunDef false "zipLongest" ((PVar "a") (PVar "b") (PVar "xs") (PVar "ys")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y")))) (EVar "rest"))) (clause ((PVar "rest") (PList)) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b")))) (EVar "rest"))) (clause ((PCons (PVar "x") (PVar "xs2")) (PCons (PVar "y") (PVar "ys2"))) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "go") (EVar "xs2")) (EVar "ys2")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EVar "ys"))))
 (DTypeSig true "zip3" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyFun (TyApp (TyCon "List") (TyVar "c")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")))))))
 (DFunDef false "zip3" ((PList) PWild PWild) (EListLit))
 (DFunDef false "zip3" (PWild (PList) PWild) (EListLit))
@@ -2130,6 +2378,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig false "selections" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "selections" ((PList)) (EListLit))
 (DFunDef false "selections" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "x") (EVar "xs")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "y") (PVar "ys"))) (ETuple (EVar "y") (EBinOp "::" (EVar "x") (EVar "ys"))))) (EApp (EVar "selections") (EVar "xs")))))
+(DTypeSig true "combinations" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "combinations" ((PVar "k") (PVar "xs")) (EApp (EApp (EApp (EVar "combinationsGo") (EVar "k")) (EApp (EMethodRef "length") (EVar "xs"))) (EVar "xs")))
+(DTypeSig false "combinationsGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "combinationsGo" ((PVar "k") (PVar "n") (PVar "xs")) (EIf (EBinOp "||" (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp ">" (EVar "k") (EVar "n"))) (EListLit) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EListLit (EListLit)) (EIf (EVar "otherwise") (EMatch (EVar "xs") (arm (PList) () (EListLit)) (arm (PCons (PVar "x") (PVar "rest")) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "combinationsGo") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EApp (EApp (EVar "combinationsGo") (EVar "k")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "scan" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "b")))))))
 (DFunDef false "scan" (PWild (PVar "z") (PList)) (EListLit (EVar "z")))
 (DFunDef false "scan" ((PVar "f") (PVar "z") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "z") (EApp (EApp (EApp (EVar "scan") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "xs"))))
@@ -2142,10 +2394,16 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "maximumBy" ((PVar "cmp") (PVar "xs")) (ELetGroup ((lgb "pick" (clause ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "cmp") (EVar "b")) (EVar "a")) (arm (PCon "Gt") () (EVar "b")) (arm PWild () (EVar "a")))))) (EApp (EApp (EVar "reduce") (EVar "pick")) (EVar "xs"))))
 (DTypeSig true "minimumBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "minimumBy" ((PVar "cmp") (PVar "xs")) (ELetGroup ((lgb "pick" (clause ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "cmp") (EVar "b")) (EVar "a")) (arm (PCon "Lt") () (EVar "b")) (arm PWild () (EVar "a")))))) (EApp (EApp (EVar "reduce") (EVar "pick")) (EVar "xs"))))
+(DTypeSig true "maximumOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
+(DFunDef false "maximumOn" ((PVar "key") (PVar "xs")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EApp (EVar "key") (EVar "x")) (EVar "x")))) (EVar "xs"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "maximumBy") (ELam ((PTuple (PVar "k1") PWild) (PTuple (PVar "k2") PWild)) (EApp (EApp (EMethodRef "compare") (EVar "k1")) (EVar "k2")))) (EVar "keyed"))))))
+(DTypeSig true "minimumOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
+(DFunDef false "minimumOn" ((PVar "key") (PVar "xs")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EApp (EVar "key") (EVar "x")) (EVar "x")))) (EVar "xs"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "minimumBy") (ELam ((PTuple (PVar "k1") PWild) (PTuple (PVar "k2") PWild)) (EApp (EApp (EMethodRef "compare") (EVar "k1")) (EVar "k2")))) (EVar "keyed"))))))
 (DTypeSig true "findIndex" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "findIndex" ((PVar "p") (PVar "xs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "i") (PCons (PVar "x") (PVar "rest"))) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs"))))
 (DTypeSig true "findIndices" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "findIndices" ((PVar "p") (PVar "xs")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverse") (EVar "acc"))) (clause ((PVar "i") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs")) (EListLit))))
+(DTypeSig true "findLast" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "findLast" ((PVar "p") (PVar "xs")) (EApp (EApp (EDictApp "find") (EVar "p")) (EApp (EVar "reverse") (EVar "xs"))))
 (DTypeSig true "elemIndex" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "elemIndex" ((PVar "x") (PVar "xs")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "xs")))
 (DTypeSig true "elemIndices" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -2171,6 +2429,9 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "updateAt" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "updateAt" (PWild PWild (PList)) (EListLit))
 (DFunDef false "updateAt" ((PVar "i") (PVar "x") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "x") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "updateAt") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "x")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "adjustAt" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "adjustAt" (PWild PWild (PList)) (EListLit))
+(DFunDef false "adjustAt" ((PVar "f") (PVar "i") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "f") (EVar "y")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "removeAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "removeAt" (PWild (PList)) (EListLit))
 (DFunDef false "removeAt" ((PVar "i") (PCons (PVar "y") (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "y") (EVar "rest")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "rest") (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "removeAt") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
@@ -2198,6 +2459,14 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "chunks" (PWild (PList)) (EListLit))
 (DFunDef false "chunks" ((PVar "n") (PAs "xs" (PCons PWild PWild))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "chunks") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "takeEnd" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "takeEnd" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (EVar "n"))) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "dropEnd" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "dropEnd" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "xs") (EIf (EVar "otherwise") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (EVar "n"))) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "windows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "windows" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "windowsGo") (EVar "n")) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "windowsGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "windowsGo" ((PVar "n") (PVar "xs")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (DoExpr (EIf (EBinOp "<" (EApp (EMethodRef "length") (EVar "w")) (EVar "n")) (EListLit) (EBinOp "::" (EVar "w") (EApp (EApp (EVar "windowsGo") (EVar "n")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "xs"))))))))
 (DTypeSig true "dropWhileEnd" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "dropWhileEnd" ((PVar "p") (PVar "xs")) (EApp (EVar "reverse") (EApp (EApp (EVar "dropWhile") (EVar "p")) (EApp (EVar "reverse") (EVar "xs")))))
 (DTypeSig true "takeWhileEnd" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a"))))))
@@ -2211,6 +2480,12 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "startsWith" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "x") (PVar "xs"))) (EBinOp "&&" (EBinOp "==" (EVar "p") (EVar "x")) (EApp (EApp (EDictApp "startsWith") (EVar "ps")) (EVar "xs"))))
 (DTypeSig true "endsWith" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "endsWith" ((PVar "suffix") (PVar "xs")) (EApp (EApp (EDictApp "startsWith") (EApp (EVar "reverse") (EVar "suffix"))) (EApp (EVar "reverse") (EVar "xs"))))
+(DTypeSig true "stripPrefix" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "stripPrefix" ((PList) (PVar "xs")) (EApp (EVar "Some") (EVar "xs")))
+(DFunDef false "stripPrefix" ((PVar "_prefix") (PList)) (EVar "None"))
+(DFunDef false "stripPrefix" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "==" (EVar "p") (EVar "x")) (EApp (EApp (EDictApp "stripPrefix") (EVar "ps")) (EVar "xs")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "stripSuffix" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "stripSuffix" ((PVar "suffix") (PVar "xs")) (EApp (EApp (EMethodRef "map") (EVar "reverse")) (EApp (EApp (EDictApp "stripPrefix") (EApp (EVar "reverse") (EVar "suffix"))) (EApp (EVar "reverse") (EVar "xs")))))
 (DTypeSig true "containsSub" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "containsSub" ((PVar "sub") (PList)) (EApp (EApp (EDictApp "startsWith") (EMethodRef "sub")) (EListLit)))
 (DFunDef false "containsSub" ((PVar "sub") (PAs "xs" (PCons PWild (PVar "rest")))) (EIf (EApp (EApp (EDictApp "startsWith") (EMethodRef "sub")) (EVar "xs")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EDictApp "containsSub") (EMethodRef "sub")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -2312,6 +2587,8 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "zip" ((PList) PWild) (EListLit))
 (DFunDef false "zip" (PWild (PList)) (EListLit))
 (DFunDef false "zip" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "zipLongest" (TyFun (TyVar "a") (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))))))))
+(DFunDef false "zipLongest" ((PVar "a") (PVar "b") (PVar "xs") (PVar "ys")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y")))) (EVar "rest"))) (clause ((PVar "rest") (PList)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b")))) (EVar "rest"))) (clause ((PCons (PVar "x") (PVar "xs2")) (PCons (PVar "y") (PVar "ys2"))) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "go") (EVar "xs2")) (EVar "ys2")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EVar "ys"))))
 (DTypeSig true "zip3" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyFun (TyApp (TyCon "List") (TyVar "c")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")))))))
 (DFunDef false "zip3" ((PList) PWild PWild) (EListLit))
 (DFunDef false "zip3" (PWild (PList) PWild) (EListLit))

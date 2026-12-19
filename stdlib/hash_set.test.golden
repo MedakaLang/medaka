@@ -6,21 +6,24 @@ running doctests in stdlib/hash_set.mdk
   ok   stdlib/hash_set.mdk:91: size (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:105: has 2 (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:107: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:213: display (union (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:226: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:236: toList (difference (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:244: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:246: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:307: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:317: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:329: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:353: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:355: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:223: display (union (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:236: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:246: toList (difference (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:256: display (symmetricDifference (fromList [1, 2, 3]) (fromList [3, 4]))
+  ok   stdlib/hash_set.mdk:267: isDisjoint (fromList [1, 2]) (fromList [3, 4])
+  ok   stdlib/hash_set.mdk:269: isDisjoint (fromList [1, 2]) (fromList [2, 3])
+  ok   stdlib/hash_set.mdk:278: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:280: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:341: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:351: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:369: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:393: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:395: display (new () : HashSet Int)
 
-stdlib/hash_set.mdk: 17/17 passed
+stdlib/hash_set.mdk: 20/20 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashSet agrees with Eq and lists elements ascending" [eval] ... OK (100 tests passed)
 
 stdlib/hash_set.mdk: properties 2/2 passed
 
-stdlib/hash_set.mdk: total 19/19 passed
+stdlib/hash_set.mdk: total 22/22 passed

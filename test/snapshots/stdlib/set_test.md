@@ -1,5 +1,5 @@
 # META
-source_lines=272
+source_lines=457
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `Hashable (Set a)`, `Eq (Set a)` and `Ord (Set a)` impls and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
@@ -274,6 +274,191 @@ prop "set Eq and Ord agree with the element lists after one insert" (xs : List I
 prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (n : Int) =
   let a = S.fromList xs
   agreesAfter a (S.fromList (take n (toList a)))
+
+-- # partition
+
+test "partition of an empty set is two empty sets" =
+  let (yes, no) = S.partition (> 0) (S.fromList [] : S.Set Int)
+  expectEqual ([], []) (toList yes, toList no)
+
+test "partition of a single element puts it on the side the predicate names" =
+  let (yes, no) = S.partition (> 0) (S.fromList [1])
+  let (yes2, no2) = S.partition (> 9) (S.fromList [1])
+  expectEqual
+    ([1], [], [], [1])
+    (toList yes, toList no, toList yes2, toList no2)
+
+test "partition calls its predicate once per element, in ascending order" =
+  let seen : Ref (List Int) = Ref []
+  let p n =
+    sleepMs 0
+    seen := n :: !seen
+    isEven n
+  let (yes, no) = S.partition p (S.fromList [4, 1, 3, 2])
+  expectEqual
+    ([2, 4], [1, 3], [1, 2, 3, 4])
+    (toList yes, toList no, reverse !seen)
+
+prop "partition halves are well formed, disjoint and cover the set" (xs : List Int) =
+  let s = S.fromList xs
+  let (yes, no) = S.partition (> 0) s
+  S.wellFormed yes
+    && S.wellFormed no
+    && toList yes == toList (S.filter (> 0) s)
+    && S.size yes + S.size no == S.size s
+
+-- # isDisjoint
+
+test "isDisjoint holds with an empty set on either side" =
+  let e : S.Set Int = S.fromList []
+  expectEqual
+    (True, True, True)
+    (
+      S.isDisjoint e (S.fromList [1]),
+      S.isDisjoint (S.fromList [1]) e,
+      S.isDisjoint e e,
+    )
+
+test "isDisjoint is false on a shared element and true otherwise" =
+  expectEqual
+    (False, True, False)
+    (
+      S.isDisjoint (S.fromList [1, 2]) (S.fromList [2, 3]),
+      S.isDisjoint (S.fromList [1, 2]) (S.fromList [3, 4]),
+      S.isDisjoint (S.fromList [5]) (S.fromList [5]),
+    )
+
+prop "isDisjoint agrees with an empty intersection" (xs : List Int) (ys : List Int) =
+  let a = S.fromList xs
+  let b = S.fromList ys
+  S.isDisjoint a b == (S.size (S.intersection a b) == 0)
+
+-- # unions
+
+test "unions of no sets is empty and of one set is that set" =
+  expectEqual
+    ([], [1, 2])
+    (
+      toList (S.unions ([] : List (S.Set Int))),
+      toList (S.unions [S.fromList [2, 1]]),
+    )
+
+test "unions collects the elements of every set" =
+  expectEqual
+    [1, 2, 3, 5]
+    (toList (S.unions [S.fromList [1, 2], S.fromList [2, 3], S.fromList [5]]))
+
+test "unions of 3,000 sets crosses the chunk boundary" =
+  let got = S.unions (map (i => S.fromList [i, i + 1]) [1..=3000])
+  expectEqual (3001, True) (S.size got, S.wellFormed got)
+
+prop "unions agrees with folding union" (xs : List Int) (ys : List Int) (zs : List Int) =
+  let sets = [S.fromList xs, S.fromList ys, S.fromList zs]
+  let got = S.unions sets
+  S.wellFormed got && toList got == toList (fold S.union (S.fromList []) sets)
+
+-- # symmetricDifference
+
+test "symmetricDifference with an empty set is the other set" =
+  let e : S.Set Int = S.fromList []
+  expectEqual
+    ([1, 2], [1, 2], [])
+    (
+      toList (S.symmetricDifference e (S.fromList [1, 2])),
+      toList (S.symmetricDifference (S.fromList [1, 2]) e),
+      toList (S.symmetricDifference e e),
+    )
+
+test "symmetricDifference keeps the elements in exactly one set" =
+  expectEqual
+    [1, 4]
+    (toList
+      (S.symmetricDifference (S.fromList [1, 2, 3]) (S.fromList [2, 3, 4])))
+
+test "symmetricDifference of a set with itself is empty" =
+  expectEqual
+    []
+    (toList
+      (S.symmetricDifference (S.fromList [1, 2, 3]) (S.fromList [3, 2, 1])))
+
+prop "symmetricDifference is the union of the two differences and stays well formed" (xs : List Int) (ys : List Int) =
+  let a = S.fromList xs
+  let b = S.fromList ys
+  let got = S.symmetricDifference a b
+  S.wellFormed got
+    && toList got == toList (S.union (S.difference a b) (S.difference b a))
+
+-- # Neighbours
+
+test "neighbour lookups on an empty set are None" =
+  let s : S.Set Int = S.fromList []
+  expectEqual
+    (None, None, None, None)
+    (S.getBelow 1 s, S.getAtMost 1 s, S.getAtLeast 1 s, S.getAbove 1 s)
+
+test "neighbour lookups on a single element" =
+  let s = S.fromList [5]
+  expectEqual
+    ([None, None, Some 5, Some 5], [Some 5, Some 5, Some 5, None])
+    (
+      [S.getBelow 5 s, S.getBelow 1 s, S.getAtMost 5 s, S.getAtMost 9 s],
+      [S.getAtLeast 5 s, S.getAtLeast 1 s, S.getAbove 1 s, S.getAbove 5 s],
+    )
+
+test "neighbour lookups distinguish a present element from an absent one" =
+  let s = S.fromList [1, 3, 5]
+  expectEqual
+    [Some 1, Some 3, Some 3, Some 3, Some 3, Some 5, Some 5, Some 5]
+    [
+      S.getBelow 3 s,
+      S.getBelow 4 s,
+      S.getAtMost 3 s,
+      S.getAtMost 4 s,
+      S.getAtLeast 3 s,
+      S.getAtLeast 4 s,
+      S.getAbove 3 s,
+      S.getAbove 4 s,
+    ]
+
+prop "neighbour lookups agree with the element list" (x : Int) (xs : List Int) =
+  let s = S.fromList xs
+  let es = toList s
+  let lastOf =
+    ys => match reverse ys
+      [] => None
+      y :: _ => Some y
+  let firstOf =
+    ys => match ys
+      [] => None
+      y :: _ => Some y
+  eq (S.getBelow x s) (lastOf (filter (< x) es))
+    && eq (S.getAtMost x s) (lastOf (filter (<= x) es))
+    && eq (S.getAtLeast x s) (firstOf (filter (>= x) es))
+    && eq (S.getAbove x s) (firstOf (filter (> x) es))
+
+-- # split
+
+test "split of an empty set is two empty sets and False" =
+  let (below, found, above) = S.split 1 (S.fromList [] : S.Set Int)
+  expectEqual ([], False, []) (toList below, found, toList above)
+
+test "split around a member reports it and drops it from both halves" =
+  let (below, found, above) = S.split 2 (S.fromList [1, 2, 3])
+  expectEqual ([1], True, [3]) (toList below, found, toList above)
+
+test "split around a non-member keeps every element" =
+  let (below, found, above) = S.split 2 (S.fromList [1, 3])
+  expectEqual ([1], False, [3]) (toList below, found, toList above)
+
+prop "split halves are well formed and partition around the element" (x : Int) (xs : List Int) =
+  let s = S.fromList xs
+  let (below, found, above) = S.split x s
+  S.wellFormed below
+    && S.wellFormed above
+    && found == S.has x s
+    && all (< x) (toList below)
+    && all (> x) (toList above)
+    && S.size below + S.size above + (if found then 1 else 0) == S.size s
 # DESUGAR
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -329,6 +514,29 @@ prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (
 (DFunDef false "agreesAfter" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EVar "toList") (EVar "a")) (EApp (EVar "toList") (EVar "b")))) (EBinOp "==" (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "toList") (EVar "a"))) (EApp (EVar "toList") (EVar "b"))))) (EBinOp "==" (EApp (EApp (EVar "compare") (EVar "b")) (EVar "a")) (EApp (EApp (EVar "compare") (EApp (EVar "toList") (EVar "b"))) (EApp (EVar "toList") (EVar "a"))))))
 (DProp false "set Eq and Ord agree with the element lists after one insert" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EApp (EVar "S.insert") (EVar "k")) (EVar "a"))))))
 (DProp false "set Eq and Ord agree with the element lists on a prefix" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EVar "S.fromList") (EApp (EApp (EVar "take") (EVar "n")) (EApp (EVar "toList") (EVar "a"))))))))
+(DTest false "partition of an empty set is two empty sets" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EVar "toList") (EVar "yes")) (EApp (EVar "toList") (EVar "no")))))))
+(DTest false "partition of a single element puts it on the side the predicate names" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)))))) (DoLet false false (PTuple (PVar "yes2") (PVar "no2")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EListLit) (EListLit) (EListLit (ELit (LInt 1))))) (ETuple (EApp (EVar "toList") (EVar "yes")) (EApp (EVar "toList") (EVar "no")) (EApp (EVar "toList") (EVar "yes2")) (EApp (EVar "toList") (EVar "no2")))))))
+(DTest false "partition calls its predicate once per element, in ascending order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "n") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "isEven") (EVar "n")))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (EVar "p")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 2)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EVar "toList") (EVar "yes")) (EApp (EVar "toList") (EVar "no")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "partition halves are well formed, disjoint and cover the set" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "yes")) (EApp (EVar "S.wellFormed") (EVar "no"))) (EBinOp "==" (EApp (EVar "toList") (EVar "yes")) (EApp (EVar "toList") (EApp (EApp (EVar "S.filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "s"))))) (EBinOp "==" (EBinOp "+" (EApp (EVar "S.size") (EVar "yes")) (EApp (EVar "S.size") (EVar "no"))) (EApp (EVar "S.size") (EVar "s")))))))
+(DTest false "isDisjoint holds with an empty set on either side" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "S.isDisjoint") (EVar "e")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EVar "e")) (EApp (EApp (EVar "S.isDisjoint") (EVar "e")) (EVar "e")))))))
+(DTest false "isDisjoint is false on a shared element and true otherwise" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True") (EVar "False"))) (ETuple (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 4))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))))))
+(DProp false "isDisjoint agrees with an empty intersection" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "S.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "S.isDisjoint") (EVar "a")) (EVar "b")) (EBinOp "==" (EApp (EVar "S.size") (EApp (EApp (EVar "S.intersection") (EVar "a")) (EVar "b"))) (ELit (LInt 0)))))))
+(DTest false "unions of no sets is empty and of one set is that set" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EVar "toList") (EApp (EVar "S.unions") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "S.Set") (TyCon "Int")))))) (EApp (EVar "toList") (EApp (EVar "S.unions") (EListLit (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))))))))
+(DTest false "unions collects the elements of every set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EVar "toList") (EApp (EVar "S.unions") (EListLit (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5)))))))))
+(DTest false "unions of 3,000 sets crosses the chunk boundary" (EBlock (DoLet false false (PVar "got") (EApp (EVar "S.unions") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EVar "S.fromList") (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 3000)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3001)) (EVar "True"))) (ETuple (EApp (EVar "S.size") (EVar "got")) (EApp (EVar "S.wellFormed") (EVar "got")))))))
+(DProp false "unions agrees with folding union" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int"))) (pp "zs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "sets") (EListLit (EApp (EVar "S.fromList") (EVar "xs")) (EApp (EVar "S.fromList") (EVar "ys")) (EApp (EVar "S.fromList") (EVar "zs")))) (DoLet false false (PVar "got") (EApp (EVar "S.unions") (EVar "sets"))) (DoExpr (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EVar "toList") (EVar "got")) (EApp (EVar "toList") (EApp (EApp (EApp (EVar "fold") (EVar "S.union")) (EApp (EVar "S.fromList") (EListLit))) (EVar "sets"))))))))
+(DTest false "symmetricDifference with an empty set is the other set" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EVar "e")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "e"))) (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EVar "e")) (EVar "e"))))))))
+(DTest false "symmetricDifference keeps the elements in exactly one set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 4)))) (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))))
+(DTest false "symmetricDifference of a set with itself is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))))))
+(DProp false "symmetricDifference is the union of the two differences and stays well formed" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "S.fromList") (EVar "ys"))) (DoLet false false (PVar "got") (EApp (EApp (EVar "S.symmetricDifference") (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EVar "toList") (EVar "got")) (EApp (EVar "toList") (EApp (EApp (EVar "S.union") (EApp (EApp (EVar "S.difference") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "S.difference") (EVar "b")) (EVar "a")))))))))
+(DTest false "neighbour lookups on an empty set are None" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "S.getBelow") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 1))) (EVar "s")))))))
+(DTest false "neighbour lookups on a single element" (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5)))) (EListLit (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EVar "None")))) (ETuple (EListLit (EApp (EApp (EVar "S.getBelow") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getBelow") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 9))) (EVar "s"))) (EListLit (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 5))) (EVar "s"))))))))
+(DTest false "neighbour lookups distinguish a present element from an absent one" (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))))) (EListLit (EApp (EApp (EVar "S.getBelow") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getBelow") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 4))) (EVar "s")))))))
+(DProp false "neighbour lookups agree with the element list" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "es") (EApp (EVar "toList") (EVar "s"))) (DoLet false false (PVar "lastOf") (ELam ((PVar "ys")) (EMatch (EApp (EVar "reverse") (EVar "ys")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoLet false false (PVar "firstOf") (ELam ((PVar "ys")) (EMatch (EVar "ys") (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EApp (EVar "S.getBelow") (EVar "x")) (EVar "s"))) (EApp (EVar "lastOf") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EVar "es")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "S.getAtMost") (EVar "x")) (EVar "s"))) (EApp (EVar "lastOf") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "S.getAtLeast") (EVar "x")) (EVar "s"))) (EApp (EVar "firstOf") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "S.getAbove") (EVar "x")) (EVar "s"))) (EApp (EVar "firstOf") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))))))
+(DTest false "split of an empty set is two empty sets and False" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 1))) (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EVar "False") (EListLit))) (ETuple (EApp (EVar "toList") (EVar "below")) (EVar "found") (EApp (EVar "toList") (EVar "above")))))))
+(DTest false "split around a member reports it and drops it from both halves" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 2))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EVar "True") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EVar "toList") (EVar "below")) (EVar "found") (EApp (EVar "toList") (EVar "above")))))))
+(DTest false "split around a non-member keeps every element" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 2))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EVar "False") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EVar "toList") (EVar "below")) (EVar "found") (EApp (EVar "toList") (EVar "above")))))))
+(DProp false "split halves are well formed and partition around the element" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (EVar "x")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "below")) (EApp (EVar "S.wellFormed") (EVar "above"))) (EBinOp "==" (EVar "found") (EApp (EApp (EVar "S.has") (EVar "x")) (EVar "s")))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EApp (EVar "toList") (EVar "below")))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EApp (EVar "toList") (EVar "above")))) (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "S.size") (EVar "below")) (EApp (EVar "S.size") (EVar "above"))) (EIf (EVar "found") (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "S.size") (EVar "s")))))))
 # MARK
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -384,3 +592,26 @@ prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (
 (DFunDef false "agreesAfter" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EMethodRef "toList") (EVar "a")) (EApp (EMethodRef "toList") (EVar "b")))) (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EMethodRef "toList") (EVar "a"))) (EApp (EMethodRef "toList") (EVar "b"))))) (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EVar "b")) (EVar "a")) (EApp (EApp (EMethodRef "compare") (EApp (EMethodRef "toList") (EVar "b"))) (EApp (EMethodRef "toList") (EVar "a"))))))
 (DProp false "set Eq and Ord agree with the element lists after one insert" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EApp (EVar "S.insert") (EVar "k")) (EVar "a"))))))
 (DProp false "set Eq and Ord agree with the element lists on a prefix" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EVar "S.fromList") (EApp (EApp (EVar "take") (EVar "n")) (EApp (EMethodRef "toList") (EVar "a"))))))))
+(DTest false "partition of an empty set is two empty sets" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EMethodRef "toList") (EVar "yes")) (EApp (EMethodRef "toList") (EVar "no")))))))
+(DTest false "partition of a single element puts it on the side the predicate names" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)))))) (DoLet false false (PTuple (PVar "yes2") (PVar "no2")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EListLit) (EListLit) (EListLit (ELit (LInt 1))))) (ETuple (EApp (EMethodRef "toList") (EVar "yes")) (EApp (EMethodRef "toList") (EVar "no")) (EApp (EMethodRef "toList") (EVar "yes2")) (EApp (EMethodRef "toList") (EVar "no2")))))))
+(DTest false "partition calls its predicate once per element, in ascending order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "n") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "isEven") (EVar "n")))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (EVar "p")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 2)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EMethodRef "toList") (EVar "yes")) (EApp (EMethodRef "toList") (EVar "no")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "partition halves are well formed, disjoint and cover the set" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "S.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "yes")) (EApp (EVar "S.wellFormed") (EVar "no"))) (EBinOp "==" (EApp (EMethodRef "toList") (EVar "yes")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "s"))))) (EBinOp "==" (EBinOp "+" (EApp (EVar "S.size") (EVar "yes")) (EApp (EVar "S.size") (EVar "no"))) (EApp (EVar "S.size") (EVar "s")))))))
+(DTest false "isDisjoint holds with an empty set on either side" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "S.isDisjoint") (EVar "e")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EVar "e")) (EApp (EApp (EVar "S.isDisjoint") (EVar "e")) (EVar "e")))))))
+(DTest false "isDisjoint is false on a shared element and true otherwise" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True") (EVar "False"))) (ETuple (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 4))))) (EApp (EApp (EVar "S.isDisjoint") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))))))
+(DProp false "isDisjoint agrees with an empty intersection" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "S.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "S.isDisjoint") (EVar "a")) (EVar "b")) (EBinOp "==" (EApp (EVar "S.size") (EApp (EApp (EVar "S.intersection") (EVar "a")) (EVar "b"))) (ELit (LInt 0)))))))
+(DTest false "unions of no sets is empty and of one set is that set" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EMethodRef "toList") (EApp (EVar "S.unions") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "S.Set") (TyCon "Int")))))) (EApp (EMethodRef "toList") (EApp (EVar "S.unions") (EListLit (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))))))))
+(DTest false "unions collects the elements of every set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EApp (EVar "S.unions") (EListLit (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5)))))))))
+(DTest false "unions of 3,000 sets crosses the chunk boundary" (EBlock (DoLet false false (PVar "got") (EApp (EVar "S.unions") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EVar "S.fromList") (EListLit (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 3000)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3001)) (EVar "True"))) (ETuple (EApp (EVar "S.size") (EVar "got")) (EApp (EVar "S.wellFormed") (EVar "got")))))))
+(DProp false "unions agrees with folding union" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int"))) (pp "zs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "sets") (EListLit (EApp (EVar "S.fromList") (EVar "xs")) (EApp (EVar "S.fromList") (EVar "ys")) (EApp (EVar "S.fromList") (EVar "zs")))) (DoLet false false (PVar "got") (EApp (EVar "S.unions") (EVar "sets"))) (DoExpr (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EMethodRef "toList") (EVar "got")) (EApp (EMethodRef "toList") (EApp (EApp (EApp (EMethodRef "fold") (EVar "S.union")) (EApp (EVar "S.fromList") (EListLit))) (EVar "sets"))))))))
+(DTest false "symmetricDifference with an empty set is the other set" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EVar "e")) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "e"))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EVar "e")) (EVar "e"))))))))
+(DTest false "symmetricDifference keeps the elements in exactly one set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 4)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))))
+(DTest false "symmetricDifference of a set with itself is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))))))
+(DProp false "symmetricDifference is the union of the two differences and stays well formed" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "S.fromList") (EVar "ys"))) (DoLet false false (PVar "got") (EApp (EApp (EVar "S.symmetricDifference") (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EMethodRef "toList") (EVar "got")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.union") (EApp (EApp (EVar "S.difference") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "S.difference") (EVar "b")) (EVar "a")))))))))
+(DTest false "neighbour lookups on an empty set are None" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "S.getBelow") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 1))) (EVar "s")))))))
+(DTest false "neighbour lookups on a single element" (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5)))) (EListLit (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EVar "None")))) (ETuple (EListLit (EApp (EApp (EVar "S.getBelow") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getBelow") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 9))) (EVar "s"))) (EListLit (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 5))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 1))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 5))) (EVar "s"))))))))
+(DTest false "neighbour lookups distinguish a present element from an absent one" (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 3))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))) (EApp (EVar "Some") (ELit (LInt 5))))) (EListLit (EApp (EApp (EVar "S.getBelow") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getBelow") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAtMost") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAtLeast") (ELit (LInt 4))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 3))) (EVar "s")) (EApp (EApp (EVar "S.getAbove") (ELit (LInt 4))) (EVar "s")))))))
+(DProp false "neighbour lookups agree with the element list" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PVar "es") (EApp (EMethodRef "toList") (EVar "s"))) (DoLet false false (PVar "lastOf") (ELam ((PVar "ys")) (EMatch (EApp (EVar "reverse") (EVar "ys")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoLet false false (PVar "firstOf") (ELam ((PVar "ys")) (EMatch (EVar "ys") (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "S.getBelow") (EVar "x")) (EVar "s"))) (EApp (EVar "lastOf") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EVar "es")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "S.getAtMost") (EVar "x")) (EVar "s"))) (EApp (EVar "lastOf") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "S.getAtLeast") (EVar "x")) (EVar "s"))) (EApp (EVar "firstOf") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "S.getAbove") (EVar "x")) (EVar "s"))) (EApp (EVar "firstOf") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EVar "es"))))))))
+(DTest false "split of an empty set is two empty sets and False" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 1))) (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EVar "False") (EListLit))) (ETuple (EApp (EMethodRef "toList") (EVar "below")) (EVar "found") (EApp (EMethodRef "toList") (EVar "above")))))))
+(DTest false "split around a member reports it and drops it from both halves" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 2))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EVar "True") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EMethodRef "toList") (EVar "below")) (EVar "found") (EApp (EMethodRef "toList") (EVar "above")))))))
+(DTest false "split around a non-member keeps every element" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (ELit (LInt 2))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1))) (EVar "False") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EMethodRef "toList") (EVar "below")) (EVar "found") (EApp (EMethodRef "toList") (EVar "above")))))))
+(DProp false "split halves are well formed and partition around the element" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "S.split") (EVar "x")) (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "S.wellFormed") (EVar "below")) (EApp (EVar "S.wellFormed") (EVar "above"))) (EBinOp "==" (EVar "found") (EApp (EApp (EVar "S.has") (EVar "x")) (EVar "s")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EApp (EMethodRef "toList") (EVar "below")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EApp (EMethodRef "toList") (EVar "above")))) (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "S.size") (EVar "below")) (EApp (EVar "S.size") (EVar "above"))) (EIf (EVar "found") (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "S.size") (EVar "s")))))))

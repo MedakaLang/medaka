@@ -57,6 +57,24 @@ When a key appears more than once, the later pair wins.
 2
 ```
 
+### `fromListWith`
+
+```
+fromListWith : (Eq k, Hashable k) => (v -> v -> <e> v) -> List (k, v) -> <e> HashMap k v
+fromListWith f pairs
+```
+
+A table holding the pairs of an association list, combining the values of
+a repeated key.
+
+When a key appears more than once, the pairs are combined from the first to
+the last, each step storing `f new old` as `insertWithInPlace` does.
+
+```medaka
+> entries (fromListWith (n o => n + o) [(1, 10), (1, 5)])
+[(1, 15)]
+```
+
 ### `singleton`
 
 ```
@@ -184,6 +202,20 @@ Replaces the value at `key` with `f` of it, in place.
 Nothing happens when the key is absent. With `m` holding `1 => 10`, after
 `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`.
 
+### `alterInPlace`
+
+```
+alterInPlace : (Eq k, Hashable k) => (Option v -> <e> Option v) -> k -> HashMap k v -> <e> Unit
+alterInPlace f key m
+```
+
+Inserts, changes or removes the entry at `key` with `f`, in place.
+
+`f` receives `Some old` when `key` is present and `None` when it is absent.
+A result of `Some v` stores `v` at `key` and a result of `None` removes the
+entry, or leaves the key absent. With `m` holding `1 => 10`, after
+`alterInPlace (_ => None) 1 m` the call `get 1 m` answers `None`.
+
 ## Deletion
 
 ### `deleteInPlace`
@@ -196,6 +228,17 @@ deleteInPlace key _
 Removes the entry at `key` from the table, in place.
 
 Nothing happens when the key is absent.
+
+### `clearInPlace`
+
+```
+clearInPlace : HashMap k v -> Unit
+```
+
+Removes every entry from the table, in place.
+
+The table keeps working afterwards: a later `insertInPlace` adds to an empty
+table.
 
 ## Combining
 

@@ -5,4 +5,4 @@ error: test/error_quality_fixtures/resolve/unbound_exported_elsewhere_too.mdk:3:
   |
 3 | main = println (debug (reverse [1, 2, 3]), make 1 0)
   |                        ^
-  help: add `import array.{reverse}`, `import list.{reverse}` or `import string.{reverse}`
+  help: add `import array.{reverse}`, `import list.{reverse}`, `import non_empty.{reverse}` or `import string.{reverse}`

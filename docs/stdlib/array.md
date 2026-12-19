@@ -215,6 +215,85 @@ A new array of everything after the first `n` elements.
 [3, 4]
 ```
 
+### `splitAt`
+
+```
+splitAt : Int -> Array a -> (Array a, Array a)
+splitAt n arr
+```
+
+The first `n` elements and the rest, as two new arrays.
+
+Clamps like `take` and `drop`: all of the array goes to the first part when
+`n` is at least the length, and to the second when `n <= 0`.
+
+```medaka
+> let (a, b) = splitAt 2 (fromList [1, 2, 3, 4]) in (toList a, toList b)
+([1, 2], [3, 4])
+```
+
+### `takeWhile`
+
+```
+takeWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+takeWhile p arr
+```
+
+A new array of the longest prefix whose elements all satisfy `p`.
+
+```medaka
+> toList (takeWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+[1, 2]
+```
+
+### `dropWhile`
+
+```
+dropWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+dropWhile p arr
+```
+
+A new array without the longest prefix whose elements all satisfy `p`.
+
+```medaka
+> toList (dropWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+[3, 1]
+```
+
+### `chunks`
+
+```
+chunks : Int -> Array a -> Array (Array a)
+chunks n arr
+```
+
+The array split into consecutive arrays of `n` elements.
+
+The last one holds whatever remains, so it may be shorter. Empty when
+`n <= 0`.
+
+```medaka
+> toList (map toList (chunks 2 (fromList [1, 2, 3, 4, 5])))
+[[1, 2], [3, 4], [5]]
+```
+
+### `partition`
+
+```
+partition : (a -> <e> Bool) -> Array a -> <e> (Array a, Array a)
+partition p arr
+```
+
+The elements satisfying `p` and the elements that do not, as two new
+arrays.
+
+Both keep the input's order, and `p` is called once per element.
+
+```medaka
+> let (a, b) = partition (x => x > 2) (fromList [1, 2, 3, 4]) in (toList a, toList b)
+([3, 4], [1, 2])
+```
+
 ### `concat`
 
 ```
@@ -323,6 +402,50 @@ Replaces every element with `x`.
 ```medaka
 > let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
 [0, 0, 0]
+```
+
+### `reverseInPlace`
+
+```
+reverseInPlace : Array a -> Unit
+reverseInPlace arr
+```
+
+Reverses the order of the elements in place.
+
+```medaka
+> let arr = fromList [1, 2, 3] in let _ = reverseInPlace arr in toList arr
+[3, 2, 1]
+```
+
+### `mapInPlace`
+
+```
+mapInPlace : (a -> <e> a) -> Array a -> <e> Unit
+mapInPlace f arr
+```
+
+Replaces every element with `f` applied to it.
+
+```medaka
+> let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
+[10, 20, 30]
+```
+
+### `adjustInPlace`
+
+```
+adjustInPlace : (a -> <e> a) -> Int -> Array a -> <e> Unit
+adjustInPlace f i arr
+```
+
+Replaces the element at index `i` with `f` applied to it.
+
+Panics when `i` is out of range, as `setInPlace` does.
+
+```medaka
+> let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
+[1, 20, 3]
 ```
 
 ### `blitInPlace`
@@ -457,6 +580,22 @@ The index of the first element satisfying `pred`, or `None`.
 Some 2
 ```
 
+### `elemIndex`
+
+```
+elemIndex : Eq a => a -> Array a -> Option Int
+elemIndex x arr
+```
+
+The index of the first element equal to `x`, or `None`.
+
+```medaka
+> elemIndex 3 (fromList [1, 3, 2, 3])
+Some 1
+> elemIndex 9 (fromList [1, 3, 2, 3])
+None
+```
+
 ### `partitionPoint`
 
 ```
@@ -478,6 +617,43 @@ result is some index from `0` to `length arr`, and not a particular one.
 2
 > partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
 4
+```
+
+### `binarySearch`
+
+```
+binarySearch : Ord a => a -> Array a -> Option Int
+binarySearch x arr
+```
+
+The index of an element equal to `x` in an array sorted in ascending
+order, or `None` when there is none.
+
+With several equal elements, the first of them is found. The array must
+already be sorted; on an unsorted array the answer is not defined.
+
+```medaka
+> binarySearch 3 (fromList [1, 3, 5, 7])
+Some 1
+> binarySearch 4 (fromList [1, 3, 5, 7])
+None
+```
+
+### `binarySearchOn`
+
+```
+binarySearchOn : Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int
+binarySearchOn key k arr
+```
+
+The index of an element whose `key` equals `k` in an array sorted in
+ascending order of `key`, or `None` when there is none.
+
+With several such elements, the first of them is found.
+
+```medaka
+> binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
+Some 1
 ```
 
 ## Indexed iteration
@@ -522,6 +698,20 @@ Like `map`, with `f` also receiving each element's index.
 ```medaka
 > toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
 [0, 2, 6]
+```
+
+### `indexed`
+
+```
+indexed : Array a -> Array (Int, a)
+indexed arr
+```
+
+A new array of each element paired with its index, counting from `0`.
+
+```medaka
+> toList (indexed (fromList ["a", "b", "c"]))
+[(0, "a"), (1, "b"), (2, "c")]
 ```
 
 ## Instances

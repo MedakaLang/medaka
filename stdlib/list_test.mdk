@@ -1,9 +1,14 @@
 -- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `unique`,
--- `uniqueBy`, `uniqueOn`, `zipExact` and `zipWithExact` in `stdlib/list.mdk`.
+-- `uniqueBy`, `uniqueOn`, `zipExact`, `zipWithExact`, `windows`, `zipLongest`,
+-- `maximumOn`, `minimumOn`, `takeEnd`, `dropEnd`, `findLast`, `stripPrefix`,
+-- `stripSuffix`, `combinations` and `adjustAt` in `stdlib/list.mdk`.
 
 import list.{
-  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unique,
-  uniqueBy, uniqueOn, unsnoc, unzip, zip, zipExact, zipWithExact
+  Down(..), adjustAt, combinations, drop, dropEnd, endsWith, findLast, head,
+  isSorted, isSortedBy, last, mapWithIndex, maximumBy, maximumOn, minimumBy,
+  minimumOn, reverse, sort, sortBy, sortOn, startsWith, stripPrefix,
+  stripSuffix, subsequences, take, takeEnd, unique, uniqueBy, uniqueOn, unsnoc,
+  unzip, windows, zip, zipExact, zipLongest, zipWithExact
 }
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
@@ -345,3 +350,321 @@ test "zipWithExact calls nothing when the lengths differ" =
     expectEqual (Some [11, 22]) combined,
     expectEqual 2 !calls,
   ]
+
+-- # windows
+
+test "windows of every size over a four-element list" =
+  expectEqual
+    (
+      [[1], [2], [3], [4]],
+      [[1, 2], [2, 3], [3, 4]],
+      [[1, 2, 3, 4]],
+      [] : List (List Int),
+    )
+    (
+      windows 1 [1, 2, 3, 4],
+      windows 2 [1, 2, 3, 4],
+      windows 4 [1, 2, 3, 4],
+      windows 5 [1, 2, 3, 4],
+    )
+
+test "windows with n of zero or below is empty" =
+  expectEqual
+    ([] : List (List Int), [] : List (List Int))
+    (windows 0 [1, 2, 3], windows (0 - 3) [1, 2, 3])
+
+test "windows of an empty list is empty" =
+  expectEqual ([] : List (List Int)) (windows 1 [])
+
+prop "windows has length - n + 1 runs, each of n neighbours" (n : Int) (xs : List Int) =
+  let k = abs n % 6 + 1
+  let ws = windows k xs
+  length ws == max 0 (length xs - k + 1) && all (w => length w == k) ws
+
+prop "windows are the slices starting at each index" (n : Int) (xs : List Int) =
+  let k = abs n % 6 + 1
+  eq
+    (windows k xs)
+    (map (i => take k (drop i xs)) [0..max 0 (length xs - k + 1)])
+
+-- # zipLongest
+
+test "zipLongest fills in for the shorter list on either side" =
+  expectEqual
+    ([(1, "a"), (2, "-"), (3, "-")], [(1, "a"), (0, "b")])
+    (zipLongest 0 "-" [1, 2, 3] ["a"], zipLongest 0 "-" [1] ["a", "b"])
+
+test "zipLongest of two empty lists is empty" =
+  expectEqual ([] : List (Int, String)) (zipLongest 0 "-" [] [])
+
+test "zipLongest with one empty list fills every pair" =
+  expectEqual
+    ([(0, "a"), (0, "b")], [(1, "-"), (2, "-")])
+    (zipLongest 0 "-" [] ["a", "b"], zipLongest 0 "-" [1, 2] [])
+
+prop "zipLongest is as long as the longer list and agrees with zip on the shared part" (xs : List Int) (ys : List Int) =
+  let both = zipLongest 0 0 xs ys
+  length both == max (length xs) (length ys)
+    && eq (take (min (length xs) (length ys)) both) (zip xs ys)
+
+-- # maximumOn and minimumOn
+
+test "maximumOn and minimumOn pick by key" =
+  expectEqual
+    (Some "ccc", Some "a")
+    (
+      maximumOn (w => stringLength w) ["a", "ccc", "bb"],
+      minimumOn (w => stringLength w) ["bb", "a", "ccc"],
+    )
+
+test "maximumOn and minimumOn of an empty list are None" =
+  expectEqual
+    (None, None)
+    (maximumOn (x => x) ([] : List Int), minimumOn (x => x) ([] : List Int))
+
+test "maximumOn and minimumOn of one element return it" =
+  expectEqual (Some 7, Some 7) (maximumOn (x => x) [7], minimumOn (x => x) [7])
+
+test "a tie goes to the first element, as in maximumBy and minimumBy" =
+  let pairs = [(1, "x"), (1, "y")]
+  expectEqual
+    (maximumBy byFst pairs, minimumBy byFst pairs)
+    (maximumOn fst pairs, minimumOn fst pairs)
+
+byFst : (Int, String) -> (Int, String) -> Ordering
+byFst (a, _) (b, _) = compare a b
+
+test "maximumOn keeps the first of several tied maxima in a longer list" =
+  expectEqual
+    (Some (3, 0), Some (1, 1))
+    (
+      maximumOn fst [(1, 9), (3, 0), (2, 5), (3, 1)],
+      minimumOn fst [(2, 0), (1, 1), (3, 2), (1, 3)],
+    )
+
+test "maximumOn computes the key once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    seen := x :: !seen
+    x % 5
+  let result = maximumOn key [3, 9, 4, 1]
+  expectEqual (Some 9, [3, 9, 4, 1]) (result, reverse !seen)
+
+test "minimumOn computes the key once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    seen := x :: !seen
+    x % 5
+  let result = minimumOn key [3, 9, 4, 1]
+  expectEqual (Some 1, [3, 9, 4, 1]) (result, reverse !seen)
+
+prop "maximumOn returns the first element holding the largest key" (xs : List Int) =
+  let key = x => x % 7
+  match maximum (map key xs)
+    None => isNone (maximumOn key xs)
+    Some m => eq (maximumOn key xs) (find (x => key x == m) xs)
+
+prop "minimumOn returns the first element holding the smallest key" (xs : List Int) =
+  let key = x => x % 7
+  match minimum (map key xs)
+    None => isNone (minimumOn key xs)
+    Some m => eq (minimumOn key xs) (find (x => key x == m) xs)
+
+-- # takeEnd and dropEnd
+
+test "takeEnd and dropEnd split off the last n elements" =
+  expectEqual ([3, 4], [1, 2]) (takeEnd 2 [1, 2, 3, 4], dropEnd 2 [1, 2, 3, 4])
+
+test "takeEnd and dropEnd clamp when n is at least the length" =
+  expectEqual
+    ([1, 2], [], [1, 2], [])
+    (takeEnd 2 [1, 2], dropEnd 2 [1, 2], takeEnd 9 [1, 2], dropEnd 9 [1, 2])
+
+test "takeEnd and dropEnd with n of zero or below" =
+  expectEqual
+    ([], [1, 2], [], [1, 2])
+    (
+      takeEnd 0 [1, 2],
+      dropEnd 0 [1, 2],
+      takeEnd (0 - 5) [1, 2],
+      dropEnd (0 - 5) [1, 2],
+    )
+
+test "takeEnd and dropEnd clamp at the extremes of Int" =
+  expectEqual
+    ([] : List Int, [1, 2], [1, 2], [] : List Int)
+    (
+      takeEnd minBound [1, 2],
+      dropEnd minBound [1, 2],
+      takeEnd maxBound [1, 2],
+      dropEnd maxBound [1, 2],
+    )
+
+test "takeEnd and dropEnd of an empty list are empty" =
+  expectEqual ([] : List Int, [] : List Int) (takeEnd 3 [], dropEnd 3 [])
+
+prop "dropEnd n ++ takeEnd n recovers the list" (n : Int) (xs : List Int) =
+  eq (dropEnd n xs ++ takeEnd n xs) xs
+
+prop "takeEnd n has min n length elements and is a suffix" (n : Int) (xs : List Int) =
+  let t = takeEnd n xs
+  length t == max 0 (min n (length xs))
+    && eq (reverse (take (length t) (reverse xs))) t
+
+-- # findLast
+
+test "findLast returns the last match" =
+  expectEqual
+    (Some 2, None, Some 5)
+    (
+      findLast (< 3) [1, 2, 3, 4],
+      findLast (> 9) [1, 2, 3, 4],
+      findLast (> 4) [5],
+    )
+
+test "findLast of an empty list is None" =
+  expectEqual None (findLast (> 0) ([] : List Int))
+
+test "findLast tries elements from the end and stops at the first match" =
+  let seen : Ref (List Int) = Ref []
+  let p x =
+    seen := x :: !seen
+    isEven x
+  let result = findLast p [1, 2, 3, 4, 5]
+  expectEqual (Some 4, [5, 4]) (result, reverse !seen)
+
+prop "findLast agrees with the last of the matches" (xs : List Int) =
+  eq (findLast (x => x % 3 == 0) xs) (last (filter (x => x % 3 == 0) xs))
+
+-- # stripPrefix and stripSuffix
+
+test "stripPrefix removes a matching prefix and refuses any other" =
+  expectEqual
+    (Some [3], None, Some [1, 2, 3], Some ([] : List Int), None)
+    (
+      stripPrefix [1, 2] [1, 2, 3],
+      stripPrefix [2] [1, 2, 3],
+      stripPrefix [] [1, 2, 3],
+      stripPrefix [1, 2] [1, 2],
+      stripPrefix [1, 2, 3] [1, 2],
+    )
+
+test "stripSuffix removes a matching suffix and refuses any other" =
+  expectEqual
+    (Some [1], None, Some [1, 2, 3], Some ([] : List Int), None)
+    (
+      stripSuffix [2, 3] [1, 2, 3],
+      stripSuffix [2] [1, 2, 3],
+      stripSuffix [] [1, 2, 3],
+      stripSuffix [1, 2] [1, 2],
+      stripSuffix [1, 2, 3] [2, 3],
+    )
+
+test "stripPrefix and stripSuffix of an empty list" =
+  expectEqual
+    (Some ([] : List Int), None, Some ([] : List Int), None)
+    (
+      stripPrefix [] [],
+      stripPrefix [1] [],
+      stripSuffix [] [],
+      stripSuffix [1] [],
+    )
+
+prop "stripPrefix of the first n elements leaves the rest" (n : Int) (xs : List Int) =
+  eq (stripPrefix (take n xs) xs) (Some (drop n xs))
+
+prop "stripSuffix of the last n elements leaves the rest" (n : Int) (xs : List Int) =
+  eq (stripSuffix (takeEnd n xs) xs) (Some (dropEnd n xs))
+
+prop "stripPrefix succeeds exactly when startsWith holds" (xs : List Int) (ys : List Int) =
+  isSome (stripPrefix xs ys) == startsWith xs ys
+
+prop "stripSuffix succeeds exactly when endsWith holds" (xs : List Int) (ys : List Int) =
+  isSome (stripSuffix xs ys) == endsWith xs ys
+
+-- # combinations
+
+test "combinations lists the choices in order" =
+  expectEqual
+    (
+      [[1, 2], [1, 3], [2, 3]],
+      [[1], [2], [3]],
+      [[1, 2, 3]],
+      [[]],
+      [] : List (List Int),
+    )
+    (
+      combinations 2 [1, 2, 3],
+      combinations 1 [1, 2, 3],
+      combinations 3 [1, 2, 3],
+      combinations 0 [1, 2, 3],
+      combinations 4 [1, 2, 3],
+    )
+
+test "combinations of an empty list" =
+  expectEqual
+    ([[]], [] : List (List Int))
+    (combinations 0 ([] : List Int), combinations 1 ([] : List Int))
+
+test "combinations with a negative k is empty" =
+  expectEqual ([] : List (List Int)) (combinations (0 - 1) [1, 2])
+
+test "combinations with k beyond the length returns at once on a long list" =
+  expectEqual ([] : List (List Int)) (combinations 50 (take 40 [0..100]))
+
+-- The binomial coefficient by Pascal's rule, for the counting law.
+choose : Int -> Int -> Int
+choose n k
+  | k < 0 || k > n = 0
+  | k == 0 = 1
+  | otherwise = choose (n - 1) (k - 1) + choose (n - 1) k
+
+prop "combinations counts n choose k and each has k elements" (n : Int) (xs : List Int) =
+  let ys = take 8 xs
+  let k = abs n % 10
+  let cs = combinations k ys
+  length cs == choose (length ys) k && all (c => length c == k) cs
+
+prop "combinations are the subsequences of length k, in order" (n : Int) (xs : List Int) =
+  let ys = take 7 xs
+  let k = abs n % 9
+  eq
+    (sort (combinations k ys))
+    (sort (filter (s => length s == k) (subsequences ys)))
+
+-- # adjustAt
+
+test "adjustAt applies the function at an index in range" =
+  expectEqual
+    ([10, 2, 3], [1, 20, 3], [1, 2, 30])
+    (
+      adjustAt (* 10) 0 [1, 2, 3],
+      adjustAt (* 10) 1 [1, 2, 3],
+      adjustAt (* 10) 2 [1, 2, 3],
+    )
+
+test "adjustAt leaves the list as it is for an index out of range" =
+  expectEqual
+    ([1, 2], [1, 2], [] : List Int)
+    (
+      adjustAt (* 10) 2 [1, 2],
+      adjustAt (* 10) (0 - 1) [1, 2],
+      adjustAt (* 10) 0 [],
+    )
+
+test "adjustAt calls the function once in range and not at all out of range" =
+  let calls : Ref Int = Ref 0
+  let f x =
+    calls := !calls + 1
+    x + 1
+  let inRange = adjustAt f 1 [1, 2, 3]
+  let afterIn = !calls
+  let outOfRange = adjustAt f 9 [1, 2, 3]
+  expectEqual
+    ([1, 3, 3], 1, [1, 2, 3], 1)
+    (inRange, afterIn, outOfRange, !calls)
+
+prop "adjustAt agrees with mapping over the index" (i : Int) (xs : List Int) =
+  eq
+    (adjustAt (+ 7) i xs)
+    (mapWithIndex (j x => if j == i then x + 7 else x) xs)

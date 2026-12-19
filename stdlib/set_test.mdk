@@ -270,3 +270,188 @@ prop "set Eq and Ord agree with the element lists after one insert" (xs : List I
 prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (n : Int) =
   let a = S.fromList xs
   agreesAfter a (S.fromList (take n (toList a)))
+
+-- # partition
+
+test "partition of an empty set is two empty sets" =
+  let (yes, no) = S.partition (> 0) (S.fromList [] : S.Set Int)
+  expectEqual ([], []) (toList yes, toList no)
+
+test "partition of a single element puts it on the side the predicate names" =
+  let (yes, no) = S.partition (> 0) (S.fromList [1])
+  let (yes2, no2) = S.partition (> 9) (S.fromList [1])
+  expectEqual
+    ([1], [], [], [1])
+    (toList yes, toList no, toList yes2, toList no2)
+
+test "partition calls its predicate once per element, in ascending order" =
+  let seen : Ref (List Int) = Ref []
+  let p n =
+    sleepMs 0
+    seen := n :: !seen
+    isEven n
+  let (yes, no) = S.partition p (S.fromList [4, 1, 3, 2])
+  expectEqual
+    ([2, 4], [1, 3], [1, 2, 3, 4])
+    (toList yes, toList no, reverse !seen)
+
+prop "partition halves are well formed, disjoint and cover the set" (xs : List Int) =
+  let s = S.fromList xs
+  let (yes, no) = S.partition (> 0) s
+  S.wellFormed yes
+    && S.wellFormed no
+    && toList yes == toList (S.filter (> 0) s)
+    && S.size yes + S.size no == S.size s
+
+-- # isDisjoint
+
+test "isDisjoint holds with an empty set on either side" =
+  let e : S.Set Int = S.fromList []
+  expectEqual
+    (True, True, True)
+    (
+      S.isDisjoint e (S.fromList [1]),
+      S.isDisjoint (S.fromList [1]) e,
+      S.isDisjoint e e,
+    )
+
+test "isDisjoint is false on a shared element and true otherwise" =
+  expectEqual
+    (False, True, False)
+    (
+      S.isDisjoint (S.fromList [1, 2]) (S.fromList [2, 3]),
+      S.isDisjoint (S.fromList [1, 2]) (S.fromList [3, 4]),
+      S.isDisjoint (S.fromList [5]) (S.fromList [5]),
+    )
+
+prop "isDisjoint agrees with an empty intersection" (xs : List Int) (ys : List Int) =
+  let a = S.fromList xs
+  let b = S.fromList ys
+  S.isDisjoint a b == (S.size (S.intersection a b) == 0)
+
+-- # unions
+
+test "unions of no sets is empty and of one set is that set" =
+  expectEqual
+    ([], [1, 2])
+    (
+      toList (S.unions ([] : List (S.Set Int))),
+      toList (S.unions [S.fromList [2, 1]]),
+    )
+
+test "unions collects the elements of every set" =
+  expectEqual
+    [1, 2, 3, 5]
+    (toList (S.unions [S.fromList [1, 2], S.fromList [2, 3], S.fromList [5]]))
+
+test "unions of 3,000 sets crosses the chunk boundary" =
+  let got = S.unions (map (i => S.fromList [i, i + 1]) [1..=3000])
+  expectEqual (3001, True) (S.size got, S.wellFormed got)
+
+prop "unions agrees with folding union" (xs : List Int) (ys : List Int) (zs : List Int) =
+  let sets = [S.fromList xs, S.fromList ys, S.fromList zs]
+  let got = S.unions sets
+  S.wellFormed got && toList got == toList (fold S.union (S.fromList []) sets)
+
+-- # symmetricDifference
+
+test "symmetricDifference with an empty set is the other set" =
+  let e : S.Set Int = S.fromList []
+  expectEqual
+    ([1, 2], [1, 2], [])
+    (
+      toList (S.symmetricDifference e (S.fromList [1, 2])),
+      toList (S.symmetricDifference (S.fromList [1, 2]) e),
+      toList (S.symmetricDifference e e),
+    )
+
+test "symmetricDifference keeps the elements in exactly one set" =
+  expectEqual
+    [1, 4]
+    (toList
+      (S.symmetricDifference (S.fromList [1, 2, 3]) (S.fromList [2, 3, 4])))
+
+test "symmetricDifference of a set with itself is empty" =
+  expectEqual
+    []
+    (toList
+      (S.symmetricDifference (S.fromList [1, 2, 3]) (S.fromList [3, 2, 1])))
+
+prop "symmetricDifference is the union of the two differences and stays well formed" (xs : List Int) (ys : List Int) =
+  let a = S.fromList xs
+  let b = S.fromList ys
+  let got = S.symmetricDifference a b
+  S.wellFormed got
+    && toList got == toList (S.union (S.difference a b) (S.difference b a))
+
+-- # Neighbours
+
+test "neighbour lookups on an empty set are None" =
+  let s : S.Set Int = S.fromList []
+  expectEqual
+    (None, None, None, None)
+    (S.getBelow 1 s, S.getAtMost 1 s, S.getAtLeast 1 s, S.getAbove 1 s)
+
+test "neighbour lookups on a single element" =
+  let s = S.fromList [5]
+  expectEqual
+    ([None, None, Some 5, Some 5], [Some 5, Some 5, Some 5, None])
+    (
+      [S.getBelow 5 s, S.getBelow 1 s, S.getAtMost 5 s, S.getAtMost 9 s],
+      [S.getAtLeast 5 s, S.getAtLeast 1 s, S.getAbove 1 s, S.getAbove 5 s],
+    )
+
+test "neighbour lookups distinguish a present element from an absent one" =
+  let s = S.fromList [1, 3, 5]
+  expectEqual
+    [Some 1, Some 3, Some 3, Some 3, Some 3, Some 5, Some 5, Some 5]
+    [
+      S.getBelow 3 s,
+      S.getBelow 4 s,
+      S.getAtMost 3 s,
+      S.getAtMost 4 s,
+      S.getAtLeast 3 s,
+      S.getAtLeast 4 s,
+      S.getAbove 3 s,
+      S.getAbove 4 s,
+    ]
+
+prop "neighbour lookups agree with the element list" (x : Int) (xs : List Int) =
+  let s = S.fromList xs
+  let es = toList s
+  let lastOf =
+    ys => match reverse ys
+      [] => None
+      y :: _ => Some y
+  let firstOf =
+    ys => match ys
+      [] => None
+      y :: _ => Some y
+  eq (S.getBelow x s) (lastOf (filter (< x) es))
+    && eq (S.getAtMost x s) (lastOf (filter (<= x) es))
+    && eq (S.getAtLeast x s) (firstOf (filter (>= x) es))
+    && eq (S.getAbove x s) (firstOf (filter (> x) es))
+
+-- # split
+
+test "split of an empty set is two empty sets and False" =
+  let (below, found, above) = S.split 1 (S.fromList [] : S.Set Int)
+  expectEqual ([], False, []) (toList below, found, toList above)
+
+test "split around a member reports it and drops it from both halves" =
+  let (below, found, above) = S.split 2 (S.fromList [1, 2, 3])
+  expectEqual ([1], True, [3]) (toList below, found, toList above)
+
+test "split around a non-member keeps every element" =
+  let (below, found, above) = S.split 2 (S.fromList [1, 3])
+  expectEqual ([1], False, [3]) (toList below, found, toList above)
+
+prop "split halves are well formed and partition around the element" (x : Int) (xs : List Int) =
+  let s = S.fromList xs
+  let (below, found, above) = S.split x s
+  S.wellFormed below
+    && S.wellFormed above
+    && found == S.has x s
+    && all (< x) (toList below)
+    && all (> x) (toList above)
+    && S.size below + S.size above + (if found then 1 else 0) == S.size s

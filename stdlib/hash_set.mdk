@@ -204,6 +204,16 @@ deleteAt x arr idx count =
     arraySetUnsafe idx (bucketRemove x (arrayGetUnsafe idx arr)) arr
     count := !count - 1
 
+{- | Removes every element from the set, in place.
+
+   The set keeps working afterwards: a later `insertInPlace` adds to an empty
+   set. -}
+export
+clearInPlace : HashSet a -> Unit
+clearInPlace (HashSet buckets count) =
+  buckets := arrayMake initialCapacity []
+  count := 0
+
 -- # Combining
 
 {- | A new set holding the elements of both.
@@ -238,6 +248,30 @@ intersection a b = fromList (filter (x => has x b) (elemList a))
 export
 difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
 difference a b = fromList (filter (x => not (has x b)) (elemList a))
+
+{- | A new set holding the elements of `a` or `b` that are not in both.
+
+   The result shares nothing mutable with either argument.
+
+   > display (symmetricDifference (fromList [1, 2, 3]) (fromList [3, 4]))
+   "HashSet { 1, 2, 4 }" -}
+export
+symmetricDifference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+symmetricDifference a b =
+  let s = difference a b
+  insertAll (elemList (difference b a)) s
+  s
+
+{- | Whether `a` and `b` have no element in common.
+
+   > isDisjoint (fromList [1, 2]) (fromList [3, 4])
+   True
+   > isDisjoint (fromList [1, 2]) (fromList [2, 3])
+   False -}
+export
+isDisjoint : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
+isDisjoint a b =
+  if size a <= size b then noneIn (elemList a) b else noneIn (elemList b) a
 
 {- | Whether every element of `a` is in `b`.
 
@@ -316,6 +350,12 @@ export impl Foldable HashSet where
 
 -- > toList (fromList [1, 1, 2]) /= []
 -- True
+
+noneIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
+noneIn [] _ = True
+noneIn (x :: rest) s
+  | has x s = False
+  | otherwise = noneIn rest s
 
 allIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
 allIn [] _ = True

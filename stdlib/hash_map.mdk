@@ -76,6 +76,24 @@ fromList pairs =
 -- > size (fromList [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8)])
 -- 8
 
+{- | A table holding the pairs of an association list, combining the values of
+   a repeated key.
+
+   When a key appears more than once, the pairs are combined from the first to
+   the last, each step storing `f new old` as `insertWithInPlace` does.
+
+   > entries (fromListWith (n o => n + o) [(1, 10), (1, 5)])
+   [(1, 15)] -}
+export
+fromListWith : (Eq k, Hashable k) =>
+  (v -> v -> <e> v) ->
+  List (k, v) ->
+  <e> HashMap k v
+fromListWith f pairs =
+  let m = new ()
+  insertAllWith f pairs m
+  m
+
 insertAll : (Eq k, Hashable k) => List (k, v) -> HashMap k v -> Unit
 insertAll [] _ = ()
 insertAll ((k, v) :: rest) m =
@@ -267,6 +285,22 @@ adjustInPlace f key m = match get key m
   Some old => insertInPlace key (f old) m
   None => ()
 
+{- | Inserts, changes or removes the entry at `key` with `f`, in place.
+
+   `f` receives `Some old` when `key` is present and `None` when it is absent.
+   A result of `Some v` stores `v` at `key` and a result of `None` removes the
+   entry, or leaves the key absent. With `m` holding `1 => 10`, after
+   `alterInPlace (_ => None) 1 m` the call `get 1 m` answers `None`. -}
+export
+alterInPlace : (Eq k, Hashable k) =>
+  (Option v -> <e> Option v) ->
+  k ->
+  HashMap k v ->
+  <e> Unit
+alterInPlace f key m = match f (get key m)
+  Some v => insertInPlace key v m
+  None => deleteInPlace key m
+
 -- # Deletion
 
 {- | Removes the entry at `key` from the table, in place.
@@ -289,6 +323,16 @@ deleteAt key arr idx count =
   if bucketHas key (arrayGetUnsafe idx arr) then
     arraySetUnsafe idx (bucketRemove key (arrayGetUnsafe idx arr)) arr
     count := !count - 1
+
+{- | Removes every entry from the table, in place.
+
+   The table keeps working afterwards: a later `insertInPlace` adds to an empty
+   table. -}
+export
+clearInPlace : HashMap k v -> Unit
+clearInPlace (HashMap buckets count) =
+  buckets := arrayMake initialCapacity []
+  count := 0
 
 -- # Combining
 

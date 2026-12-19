@@ -1,5 +1,6 @@
--- Tests for `insertAtInPlace`, `removeAtInPlace`, the `Foldable` `foldUntil`
--- and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
+-- Tests for `insertAtInPlace`, `removeAtInPlace`, `copy`, `truncateInPlace`,
+-- `filterInPlace`, `adjustInPlace`, `reverseInPlace`, the `Foldable`
+-- `foldUntil` and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
 --
 -- The reference answers are written on lists, apart from the vector, so the
 -- shifts are checked element for element rather than only by round trip.
@@ -8,6 +9,7 @@ import test.{expectEach, expectEqual, expectFalse, expectTrue}
 import vector as V
 import map as M
 import hash_map as HM
+import list as L
 
 -- # The reference reading
 
@@ -224,3 +226,170 @@ test "mapInPlace runs an effectful function once per element, in index order" =
     x * 10
   V.mapInPlace noting v
   expectEqual ([30, 10, 20], [2, 1, 3]) (toList v, !seen)
+
+-- # copy
+
+test "copy holds the same elements and is independent of the original" =
+  let v = V.fromList [1, 2, 3]
+  let w = V.copy v
+  V.pushInPlace 4 w
+  V.setInPlace 0 9 w
+  V.setInPlace 1 8 v
+  expectEqual ([1, 8, 3], [9, 2, 3, 4]) (toList v, toList w)
+
+test "copy of an empty vector is an empty vector that can grow" =
+  let v : V.Vector Int = V.new ()
+  let w = V.copy v
+  V.pushInPlace 1 w
+  expectEqual ([], [1]) (toList v, toList w)
+
+test "copy of a vector with spare capacity copies only the live elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  let _ = V.popInPlace v
+  let _ = V.popInPlace v
+  let w = V.copy v
+  expectEqual
+    ([1, 2], 2, True)
+    (toList w, length w, V.capacity v >= V.capacity w)
+
+prop "copy equals the original" (xs : List Int) =
+  V.copy (V.fromList xs) == V.fromList xs
+
+-- # truncateInPlace
+
+test "truncateInPlace keeps the first n elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 2 v
+  expectEqual [1, 2] (toList v)
+
+test "truncateInPlace at or past the length changes nothing" =
+  let v = V.fromList [1, 2, 3]
+  V.truncateInPlace 3 v
+  let atLength = toList v
+  V.truncateInPlace 99 v
+  V.truncateInPlace maxBound v
+  expectEqual ([1, 2, 3], [1, 2, 3]) (atLength, toList v)
+
+test "truncateInPlace of zero or below empties the vector" =
+  let v = V.fromList [1, 2, 3]
+  V.truncateInPlace 0 v
+  let w = V.fromList [1, 2, 3]
+  V.truncateInPlace minBound w
+  expectEqual ([] : List Int, [] : List Int) (toList v, toList w)
+
+test "truncateInPlace keeps the capacity and the vector can grow again" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 1 v
+  V.pushInPlace 9 v
+  expectEqual ([1, 9], 4) (toList v, V.capacity v)
+
+test "truncateInPlace of an empty vector is a no-op" =
+  let v : V.Vector Int = V.new ()
+  V.truncateInPlace 3 v
+  expectEqual [] (toList v)
+
+prop "truncateInPlace n agrees with list take" (n : Int) (xs : List Int) =
+  let v = V.fromList xs
+  V.truncateInPlace n v
+  eq (toList v) (L.take n xs)
+
+-- # filterInPlace
+
+test "filterInPlace keeps the accepted elements in order" =
+  let v = V.fromList [1, 2, 3, 4, 5, 6]
+  V.filterInPlace isEven v
+  expectEqual ([2, 4, 6], 3) (toList v, length v)
+
+test "filterInPlace of an empty vector, and of all or none accepted" =
+  let empty : V.Vector Int = V.new ()
+  V.filterInPlace isEven empty
+  let all = V.fromList [2, 4]
+  V.filterInPlace isEven all
+  let none = V.fromList [1, 3]
+  V.filterInPlace isEven none
+  expectEqual ([], [2, 4], []) (toList empty, toList all, toList none)
+
+test "filterInPlace keeps the capacity and later pushes land after the kept elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.filterInPlace (> 2) v
+  V.pushInPlace 9 v
+  expectEqual ([3, 4, 9], 4) (toList v, V.capacity v)
+
+test "filterInPlace runs an effectful predicate once per element, in index order" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [3, 1, 2]
+  -- Sleeping for no time gives the predicate an effect its type shows.
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x > 1
+  V.filterInPlace noting v
+  expectEqual ([3, 2], [2, 1, 3]) (toList v, !seen)
+
+prop "filterInPlace agrees with filter on the list" (xs : List Int) =
+  let v = V.fromList xs
+  V.filterInPlace (x => x % 3 == 0) v
+  eq (toList v) (filter (x => x % 3 == 0) xs)
+
+-- # adjustInPlace
+
+test "adjustInPlace changes only the element at the index" =
+  let v = V.fromList [1, 2, 3]
+  V.adjustInPlace (* 10) 0 v
+  V.adjustInPlace (* 10) 2 v
+  expectEqual [10, 2, 30] (toList v)
+
+test "adjustInPlace sees the live range after a truncate" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 2 v
+  V.adjustInPlace (+ 1) 1 v
+  expectEqual [1, 3] (toList v)
+
+test "adjustInPlace runs an effectful function once" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [5, 6, 7]
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x + 1
+  V.adjustInPlace noting 1 v
+  expectEqual ([5, 7, 7], [6]) (toList v, !seen)
+
+prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (xs : List Int) =
+  match xs
+    [] => True
+    _ =>
+      let k = abs i % length xs
+      let v = V.fromList xs
+      V.adjustInPlace (+ 7) k v
+      eq (toList v) (L.adjustAt (+ 7) k xs)
+
+-- # reverseInPlace
+
+test "reverseInPlace reverses even, odd, empty and one-element vectors" =
+  let reversed xs =
+    let v = V.fromList xs
+    V.reverseInPlace v
+    toList v
+  expectEqual
+    [[4, 3, 2, 1], [3, 2, 1], [], [7]]
+    [
+      reversed [1, 2, 3, 4],
+      reversed [1, 2, 3],
+      reversed ([] : List Int),
+      reversed [7],
+    ]
+
+test "reverseInPlace touches only the live range" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 3 v
+  V.reverseInPlace v
+  V.pushInPlace 9 v
+  expectEqual [3, 2, 1, 9] (toList v)
+
+prop "reverseInPlace agrees with reverse and twice is the identity" (xs : List Int) =
+  let v = V.fromList xs
+  V.reverseInPlace v
+  let once = toList v
+  V.reverseInPlace v
+  eq once (L.reverse xs) && eq (toList v) xs

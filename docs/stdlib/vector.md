@@ -73,6 +73,22 @@ Later changes to the vector do not affect the array.
 [1, 2]
 ```
 
+### `copy`
+
+```
+copy : Vector a -> Vector a
+copy v
+```
+
+A new vector with the same elements.
+
+Later changes to either vector do not affect the other.
+
+```medaka
+> let v = fromList [1, 2, 3] in let w = copy v in let _ = pushInPlace 4 w in (toList v, toList w)
+([1, 2, 3], [1, 2, 3, 4])
+```
+
 ## Reading
 
 ### `capacity`
@@ -228,6 +244,23 @@ The capacity is kept.
 0
 ```
 
+### `truncateInPlace`
+
+```
+truncateInPlace : Int -> Vector a -> Unit
+truncateInPlace n _
+```
+
+Keeps the first `n` elements and removes the rest.
+
+Nothing happens when `n` is at least the length, and `n <= 0` removes every
+element. The capacity is kept.
+
+```medaka
+> let v = fromList [1, 2, 3, 4] in let _ = truncateInPlace 2 v in toList v
+[1, 2]
+```
+
 ### `mapInPlace`
 
 ```
@@ -240,6 +273,51 @@ Replaces every element with `f` applied to it.
 ```medaka
 > let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
 [10, 20, 30]
+```
+
+### `filterInPlace`
+
+```
+filterInPlace : (a -> <e> Bool) -> Vector a -> <e> Unit
+filterInPlace p _
+```
+
+Removes every element the predicate rejects, keeping the others in order.
+
+The capacity is kept.
+
+```medaka
+> let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
+[2, 4]
+```
+
+### `adjustInPlace`
+
+```
+adjustInPlace : (a -> <e> a) -> Int -> Vector a -> <e> Unit
+adjustInPlace f i _
+```
+
+Replaces the element at index `i` with `f` applied to it.
+
+Panics when `i` is out of range, as `setInPlace` does.
+
+```medaka
+> let v = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 v in toList v
+[1, 20, 3]
+```
+
+### `reverseInPlace`
+
+```
+reverseInPlace : Vector a -> Unit
+```
+
+Reverses the order of the elements in place.
+
+```medaka
+> let v = fromList [1, 2, 3] in let _ = reverseInPlace v in toList v
+[3, 2, 1]
 ```
 
 ## Editing and sorting

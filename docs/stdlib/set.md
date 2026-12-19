@@ -247,6 +247,92 @@ The elements that are at least `from`, in ascending order.
 [2, 3]
 ```
 
+### `split`
+
+```
+split : Ord a => a -> Set a -> (Set a, Bool, Set a)
+split _x _
+```
+
+The elements below `x`, whether `x` is a member, and the elements above `x`.
+
+```medaka
+> split 2 (fromList [1, 2, 3])
+(fromList [1], True, fromList [3])
+> split 5 (fromList [1, 3])
+(fromList [1, 3], False, fromList [])
+```
+
+## Neighbours
+
+### `getBelow`
+
+```
+getBelow : Ord a => a -> Set a -> Option a
+getBelow x s
+```
+
+The greatest element below `x`, or `None` when there is none.
+
+`x` itself does not count.
+
+```medaka
+> getBelow 3 (fromList [1, 3, 5])
+Some 1
+> getBelow 1 (fromList [1, 3, 5])
+None
+```
+
+### `getAtMost`
+
+```
+getAtMost : Ord a => a -> Set a -> Option a
+getAtMost x s
+```
+
+The greatest element at or below `x`, or `None` when there is none.
+
+```medaka
+> getAtMost 3 (fromList [1, 3, 5])
+Some 3
+> getAtMost 4 (fromList [1, 3, 5])
+Some 3
+```
+
+### `getAtLeast`
+
+```
+getAtLeast : Ord a => a -> Set a -> Option a
+getAtLeast x s
+```
+
+The least element at or above `x`, or `None` when there is none.
+
+```medaka
+> getAtLeast 3 (fromList [1, 3, 5])
+Some 3
+> getAtLeast 4 (fromList [1, 3, 5])
+Some 5
+```
+
+### `getAbove`
+
+```
+getAbove : Ord a => a -> Set a -> Option a
+getAbove x s
+```
+
+The least element above `x`, or `None` when there is none.
+
+`x` itself does not count.
+
+```medaka
+> getAbove 3 (fromList [1, 3, 5])
+Some 5
+> getAbove 5 (fromList [1, 3, 5])
+None
+```
+
 ## Filtering
 
 ### `filter`
@@ -268,6 +354,22 @@ This `filter` shadows the prelude's `filter` under `import set.*` and
 ```medaka
 > toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
 [2, 4]
+```
+
+### `partition`
+
+```
+partition : Ord a => (a -> <e> Bool) -> Set a -> <e> (Set a, Set a)
+partition _p _
+```
+
+The elements that satisfy the predicate, and the elements that do not, as
+`(accepted, rejected)`. The predicate is called once per element, in
+ascending order.
+
+```medaka
+> partition (n => n % 2 == 0) (fromList [1, 2, 3, 4])
+(fromList [2, 4], fromList [1, 3])
 ```
 
 ## Set algebra
@@ -302,6 +404,20 @@ The elements in both sets.
 [2, 3]
 ```
 
+### `unions`
+
+```
+unions : Ord a => List (Set a) -> Set a
+unions ss
+```
+
+The elements of every set in the list.
+
+```medaka
+> toList (unions [fromList [1, 2], fromList [2, 3], fromList [5]])
+[1, 2, 3, 5]
+```
+
 ### `difference`
 
 ```
@@ -314,6 +430,36 @@ The elements of the first set that are not in the second.
 ```medaka
 > toList (difference (fromList [1, 2, 3]) (fromList [2]))
 [1, 3]
+```
+
+### `symmetricDifference`
+
+```
+symmetricDifference : Ord a => Set a -> Set a -> Set a
+symmetricDifference a b
+```
+
+The elements that are in exactly one of the two sets.
+
+```medaka
+> toList (symmetricDifference (fromList [1, 2, 3]) (fromList [2, 3, 4]))
+[1, 4]
+```
+
+### `isDisjoint`
+
+```
+isDisjoint : Ord a => Set a -> Set a -> Bool
+isDisjoint _a _b
+```
+
+Whether the two sets have no element in common.
+
+```medaka
+> isDisjoint (fromList [1, 2]) (fromList [3, 4])
+True
+> isDisjoint (fromList [1, 2]) (fromList [2, 3])
+False
 ```
 
 ### `isSubsetOf`

@@ -10,6 +10,7 @@ import test.{
 import map as M
 import hash_map as HM
 import seq as Q
+import set as S
 
 test "countOn of an empty list is empty" =
   expectEqual [] (entries (countOn (x => x) ([] : List Int)))
@@ -501,3 +502,285 @@ test "countOn and groupOn call the key function once per element, in list order"
   expectEqual
     ([(0, 1), (1, 2)], [(0, [2]), (1, [3])], [5, 4, 1, 2, 3])
     (entries counted, entries grouped, reverse !seen)
+
+-- # alter
+
+test "alter inserts, changes and deletes through one function" =
+  let m = M.fromList [(1, 10), (2, 20)]
+  expectEqual
+    ([(1, 10), (2, 20), (3, 0)], [(1, 11), (2, 20)], [(2, 20)])
+    (
+      entries (M.alter (_ => Some 0) 3 m),
+      entries (M.alter (o => map (+ 1) o) 1 m),
+      entries (M.alter (_ => None) 1 m),
+    )
+
+test "alter on an empty map and on an absent key with None leaves the map alone" =
+  expectEqual
+    ([(5, 1)], [(1, 10)])
+    (
+      entries (M.alter (_ => Some 1) 5 (M.fromList [])),
+      entries (M.alter (_ => None) 9 (M.fromList [(1, 10)])),
+    )
+
+test "alter calls the function once, with the old value or None" =
+  let seen : Ref (List (Option Int)) = Ref []
+  let step o =
+    sleepMs 0
+    seen := o :: !seen
+    o
+  let m = M.fromList [(1, 10)]
+  let a = M.alter step 1 m
+  let b = M.alter step 2 m
+  expectEqual
+    ([(1, 10)], [(1, 10)], [None, Some 10])
+    (entries a, entries b, !seen)
+
+prop "alter keeps the map well formed and agrees with insert and delete" (k : Int) (v : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let ins = M.alter (_ => Some v) k m
+  let del = M.alter (_ => None) k m
+  M.wellFormed ins
+    && M.wellFormed del
+    && entries ins == entries (M.insert k v m)
+    && entries del == entries (M.delete k m)
+
+-- # mapKeys
+
+test "mapKeys of an empty map is empty" =
+  expectEqual [] (entries (M.mapKeys (+ 1) (M.fromList [] : M.Map Int Int)))
+
+test "mapKeys renames every key" =
+  expectEqual
+    [(11, "a"), (12, "b")]
+    (entries (M.mapKeys (+ 10) (M.fromList [(1, "a"), (2, "b")])))
+
+test "mapKeys keeps the value of the greater original key when two keys collide" =
+  expectEqual
+    [(0, "b"), (1, "d")]
+    (entries
+      (M.mapKeys (/ 2) (M.fromList [(0, "a"), (1, "b"), (2, "c"), (3, "d")])))
+
+test "mapKeys with a decreasing function still yields an ordered map" =
+  let got = M.mapKeys (0 - _) (M.fromList (map (i => (i, i)) [1..=40]))
+  expectEqual (True, [-40, -39, -38]) (M.wellFormed got, take 3 (M.keys got))
+
+test "mapKeys runs its function once per entry, in ascending key order" =
+  let seen : Ref (List Int) = Ref []
+  let rename k =
+    sleepMs 0
+    seen := k :: !seen
+    k % 2
+  let got = M.mapKeys rename (M.fromList [(3, "c"), (1, "a"), (2, "b")])
+  expectEqual ([(0, "b"), (1, "c")], [1, 2, 3]) (entries got, reverse !seen)
+
+prop "mapKeys keeps the map well formed and sorted" (xs : List (Int, Int)) =
+  let got = M.mapKeys (k => k % 5) (M.fromList xs)
+  M.wellFormed got && M.size got <= 9
+
+-- # partition and partitionWithKey
+
+test "partition of an empty map is two empty maps" =
+  let (a, b) = M.partition (> 0) (M.fromList [] : M.Map Int Int)
+  expectEqual ([], []) (entries a, entries b)
+
+test "partition of a single entry puts it on the side the predicate names" =
+  let one = M.fromList [(1, 5)]
+  let (yes, no) = M.partition (> 0) one
+  let (yes2, no2) = M.partition (> 9) one
+  expectEqual
+    ([(1, 5)], [], [], [(1, 5)])
+    (entries yes, entries no, entries yes2, entries no2)
+
+test "partition splits the entries by value" =
+  let (yes, no) = M.partition isEven (M.fromList [(1, 10), (2, 11), (3, 12)])
+  expectEqual ([(1, 10), (3, 12)], [(2, 11)]) (entries yes, entries no)
+
+test "partitionWithKey splits the entries by key and value" =
+  let (yes, no) =
+    M.partitionWithKey
+      (k v => k + v > 12)
+      (M.fromList [(1, 10), (2, 11), (3, 12)])
+  expectEqual ([(2, 11), (3, 12)], [(1, 10)]) (entries yes, entries no)
+
+test "partitionWithKey runs its predicate once per entry, in ascending key order" =
+  let seen : Ref (List Int) = Ref []
+  let p k _ =
+    sleepMs 0
+    seen := k :: !seen
+    k > 2
+  let (yes, no) =
+    M.partitionWithKey p (M.fromList (map (i => (i, i)) [4, 1, 3, 2]))
+  expectEqual
+    ([3, 4], [1, 2], [1, 2, 3, 4])
+    (M.keys yes, M.keys no, reverse !seen)
+
+prop "partition halves are well formed and agree with filter" (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let (yes, no) = M.partition (> 0) m
+  M.wellFormed yes
+    && M.wellFormed no
+    && entries yes == entries (M.filterWithKey (_ v => v > 0) m)
+    && entries no == entries (M.filterWithKey (_ v => not (v > 0)) m)
+    && M.size yes + M.size no == M.size m
+
+-- # fromListWith
+
+test "fromListWith of an empty list is empty" =
+  expectEqual [] (entries (M.fromListWith (+) ([] : List (Int, Int))))
+
+test "fromListWith of a single pair is that pair" =
+  expectEqual [(1, 7)] (entries (M.fromListWith (+) [(1, 7)]))
+
+test "fromListWith gives the function the later value first, as insertWith does" =
+  expectEqual
+    [("a", "zyx"), ("b", "w")]
+    (entries
+      (M.fromListWith (++) [("a", "x"), ("b", "w"), ("a", "y"), ("a", "z")]))
+
+prop "fromListWith agrees with a fold of insertWith and stays well formed" (xs : List (Int, Int)) =
+  let got = M.fromListWith (n o => n * 3 - o) xs
+  let model =
+    fold (m (k, v) => M.insertWith (n o => n * 3 - o) k v m) M.empty xs
+  M.wellFormed got && entries got == entries model
+
+-- # split
+
+test "split of an empty map is two empty maps and None" =
+  let (below, found, above) = M.split 1 (M.fromList [] : M.Map Int Int)
+  expectEqual ([], None, []) (entries below, found, entries above)
+
+test "split around a present key returns its value" =
+  let (below, found, above) =
+    M.split 2 (M.fromList [(1, "a"), (2, "b"), (3, "c")])
+  expectEqual
+    ([(1, "a")], Some "b", [(3, "c")])
+    (entries below, found, entries above)
+
+test "split around an absent key keeps every entry" =
+  let (below, found, above) = M.split 2 (M.fromList [(1, "a"), (3, "c")])
+  expectEqual
+    ([(1, "a")], None, [(3, "c")])
+    (entries below, found, entries above)
+
+prop "split halves are well formed and partition around the key" (k : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let (below, found, above) = M.split k m
+  M.wellFormed below
+    && M.wellFormed above
+    && eq found (M.get k m)
+    && all (< k) (M.keys below)
+    && all (> k) (M.keys above)
+    && M.size below + M.size above + (if isSome found then 1 else 0) == M.size m
+
+-- # Neighbours
+
+test "neighbour lookups on an empty map are None" =
+  let m : M.Map Int Int = M.fromList []
+  expectEqual
+    (None, None, None, None)
+    (M.getBelow 1 m, M.getAtMost 1 m, M.getAtLeast 1 m, M.getAbove 1 m)
+
+test "neighbour lookups on a single entry" =
+  let m = M.fromList [(5, "e")]
+  expectEqual
+    (
+      [None, None, Some (5, "e"), Some (5, "e")],
+      [Some (5, "e"), Some (5, "e"), Some (5, "e"), None],
+    )
+    (
+      [M.getBelow 5 m, M.getBelow 1 m, M.getAtMost 5 m, M.getAtMost 9 m],
+      [M.getAtLeast 5 m, M.getAtLeast 1 m, M.getAbove 1 m, M.getAbove 5 m],
+    )
+
+test "neighbour lookups distinguish a present key from an absent one" =
+  let m = M.fromList [(1, "a"), (3, "c"), (5, "e")]
+  expectEqual
+    [
+      Some (1, "a"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (5, "e"),
+      Some (5, "e"),
+      Some (5, "e"),
+    ]
+    [
+      M.getBelow 3 m,
+      M.getBelow 4 m,
+      M.getAtMost 3 m,
+      M.getAtMost 4 m,
+      M.getAtLeast 3 m,
+      M.getAtLeast 4 m,
+      M.getAbove 3 m,
+      M.getAbove 4 m,
+    ]
+
+test "neighbour lookups past either end are None or the extreme entry" =
+  let m = M.fromList [(1, "a"), (3, "c")]
+  expectEqual
+    (None, Some (3, "c"), Some (1, "a"), None)
+    (M.getBelow 1 m, M.getBelow 9 m, M.getAbove 0 m, M.getAbove 3 m)
+
+prop "neighbour lookups agree with the entry list" (k : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let es = entries m
+  let lastOf =
+    ys => match reverse ys
+      [] => None
+      y :: _ => Some y
+  let firstOf =
+    ys => match ys
+      [] => None
+      y :: _ => Some y
+  eq (M.getBelow k m) (lastOf (filter ((a, _) => a < k) es))
+    && eq (M.getAtMost k m) (lastOf (filter ((a, _) => a <= k) es))
+    && eq (M.getAtLeast k m) (firstOf (filter ((a, _) => a >= k) es))
+    && eq (M.getAbove k m) (firstOf (filter ((a, _) => a > k) es))
+
+-- # restrictKeys and withoutKeys
+
+test "restrictKeys and withoutKeys on an empty map are empty" =
+  let m : M.Map Int Int = M.fromList []
+  expectEqual
+    ([], [])
+    (
+      entries (M.restrictKeys (S.fromList [1, 2]) m),
+      entries (M.withoutKeys (S.fromList [1, 2]) m),
+    )
+
+test "restrictKeys with an empty set is empty and withoutKeys with an empty set is the map" =
+  let m = M.fromList [(1, "a"), (2, "b")]
+  expectEqual
+    ([], [(1, "a"), (2, "b")])
+    (
+      entries (M.restrictKeys (S.fromList [] : S.Set Int) m),
+      entries (M.withoutKeys (S.fromList [] : S.Set Int) m),
+    )
+
+test "restrictKeys keeps only the keys in the set, ignoring set elements the map lacks" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual
+    [(1, "a"), (3, "c")]
+    (entries (M.restrictKeys (S.fromList [3, 9, 1]) m))
+
+test "withoutKeys drops the keys in the set, ignoring set elements the map lacks" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual [(2, "b")] (entries (M.withoutKeys (S.fromList [3, 9, 1]) m))
+
+test "restrictKeys and withoutKeys take a list, repeated keys included" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual
+    ([(1, "a"), (3, "c")], [(2, "b")])
+    (entries (M.restrictKeys [3, 1, 3] m), entries (M.withoutKeys [3, 1, 3] m))
+
+prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List (Int, Int)) (ks : List Int) =
+  let m = M.fromList xs
+  let s = S.fromList ks
+  let kept = M.restrictKeys s m
+  let dropped = M.withoutKeys s m
+  M.wellFormed kept
+    && M.wellFormed dropped
+    && entries kept == filter ((k, _) => S.has k s) (entries m)
+    && entries dropped == filter ((k, _) => not (S.has k s)) (entries m)

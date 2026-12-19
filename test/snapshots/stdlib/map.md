@@ -1,5 +1,5 @@
 # META
-source_lines=1599
+source_lines=1788
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -166,6 +166,20 @@ fromList : Ord k => List (k, v) -> Map k v
 fromList xs =
   let n = ascendingRunLength xs
   if n == length xs then fst (buildAscending n xs) else fromUnsorted xs
+
+{- | A map holding the pairs of an association list, combining the values of a
+   repeated key.
+
+   When a key appears more than once, the pairs are combined from the first to
+   the last, each step storing `f new old` as `insertWith` does.
+
+   > toList (fromListWith (n o => n + o) [(1, 10), (2, 20), (1, 5)])
+   [15, 20]
+   > toList (fromListWith (n o => n ++ o) [("a", "x"), ("a", "y")])
+   ["yx"] -}
+export
+fromListWith : Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v
+fromListWith f xs = fold (m (k, v) => insertWith f k v m) Tip xs
 
 -- Stable-sorts by key, keeps the last pair of each run of keys that `compare`
 -- calls equal (the later pair wins, as `insert` decides it), and builds the tree
@@ -339,6 +353,31 @@ adjust f k m = go m
       Lt => Bin s k2 v2 (go l) r
       Gt => Bin s k2 v2 l (go r)
       Eq => Bin s k2 (f v2) l r
+
+{- | The map with the value at `k` inserted, changed or removed by `f`.
+
+   `f` receives `Some old` when `k` is present and `None` when it is absent. A
+   result of `Some v` stores `v` at `k` and a result of `None` leaves `k` out.
+
+   > entries (alter (_ => Some 0) 3 (fromList [(1, 10)]))
+   [(1, 10), (3, 0)]
+   > entries (alter (o => map (n => n + 1) o) 1 (fromList [(1, 10)]))
+   [(1, 11)]
+   > entries (alter (_ => None) 1 (fromList [(1, 10), (2, 20)]))
+   [(2, 20)] -}
+export
+alter : Ord k => (Option v -> <e> Option v) -> k -> Map k v -> <e> Map k v
+alter f k m = go m
+  where
+    go Tip = match f None
+      None => Tip
+      Some v => singleton k v
+    go (Bin s k2 v2 l r) = match compare k k2
+      Lt => balance k2 v2 (go l) r
+      Gt => balance k2 v2 l (go r)
+      Eq => match f (Some v2)
+        None => glue l r
+        Some v => Bin s k2 v l r
 
 -- # Deletion
 
@@ -645,6 +684,19 @@ mapWithKey f (Bin s k v l r) =
   let r2 = mapWithKey f r
   Bin s k w l2 r2
 
+{- | The map with the function applied to every key.
+
+   When two keys map to the same new key, the entry of the greater original key
+   stays. The function runs once per entry, in ascending key order.
+
+   > entries (mapKeys (k => k * 10) (fromList [(1, "a"), (2, "b")]))
+   [(10, "a"), (20, "b")]
+   > entries (mapKeys (k => k / 10) (fromList [(11, "a"), (12, "b"), (25, "c")]))
+   [(1, "b"), (2, "c")] -}
+export
+mapKeys : Ord j => (k -> <e> j) -> Map k v -> <e> Map j v
+mapKeys f m = fromList (reverse (foldWithKey (acc k v => (f k, v) :: acc) [] m))
+
 -- ── Split / join ────────────────────────────────────────────────────────
 
 {- The join-based kit (Adams 1992; Blelloch, Ferizovic & Sun 2016).  `balance`
@@ -663,7 +715,7 @@ mapWithKey f (Bin s k v l r) =
    over the *structure* instead of a re-insert of every element, which is what
    turns O(m·log(n+m)) into O(m·log(n/m + 1)).
 
-   None of these need `Ord` except `splitAt`/`splitLookup`, which compare keys. -}
+   None of these need `Ord` except `splitAt`/`split`, which compare keys. -}
 
 -- Insert at the far left / far right.  Used when one side of a `link` is empty:
 -- the key still has to be pushed down to its extreme and rebalanced.
@@ -705,7 +757,7 @@ link2 (l@(Bin sl kl vl ll rl)) (r@(Bin sr kr vr lr rr))
   | otherwise = glue l r
 
 {- Split a map around a key: every entry below `k`, and every entry above it.
-   The entry *at* `k` (if any) is dropped -- `splitLookup` hands it back. -}
+   The entry *at* `k` (if any) is dropped -- `split` hands it back. -}
 splitAt : Ord k => k -> Map k v -> (Map k v, Map k v)
 splitAt _k Tip = (Tip, Tip)
 splitAt k (Bin _ k2 v2 l r) = match compare k k2
@@ -717,15 +769,23 @@ splitAt k (Bin _ k2 v2 l r) = match compare k k2
     (link k2 v2 l below, above)
   Eq => (l, r)
 
--- `splitAt` that also reports the value that sat at the split key.
-splitLookup : Ord k => k -> Map k v -> (Map k v, Option v, Map k v)
-splitLookup _k Tip = (Tip, None, Tip)
-splitLookup k (Bin _ k2 v2 l r) = match compare k k2
+{- | The entries below `k`, the value at `k`, and the entries above `k`.
+
+   The middle part is `None` when `k` is absent.
+
+   > split 2 (fromList [(1, "a"), (2, "b"), (3, "c")])
+   (fromList [(1, "a")], Some "b", fromList [(3, "c")])
+   > split 5 (fromList [(1, "a"), (3, "c")])
+   (fromList [(1, "a"), (3, "c")], None, fromList []) -}
+export
+split : Ord k => k -> Map k v -> (Map k v, Option v, Map k v)
+split _k Tip = (Tip, None, Tip)
+split k (Bin _ k2 v2 l r) = match compare k k2
   Lt =>
-    let (below, found, above) = splitLookup k l
+    let (below, found, above) = split k l
     (below, found, link k2 v2 above r)
   Gt =>
-    let (below, found, above) = splitLookup k r
+    let (below, found, above) = split k r
     (link k2 v2 l below, found, above)
   Eq => (l, Some v2, r)
 
@@ -747,6 +807,135 @@ filterWithKey p (Bin _ k v l r) =
   let keep = p k v
   let r2 = filterWithKey p r
   if keep then link k v l2 r2 else link2 l2 r2
+
+{- | The entries whose value satisfies the predicate, and the entries that do
+   not, as `(accepted, rejected)`. The predicate runs once per entry, in
+   ascending key order.
+
+   > partition (v => v > 15) (fromList [(1, 10), (2, 20), (3, 30)])
+   (fromList [(2, 20), (3, 30)], fromList [(1, 10)]) -}
+export
+partition : Ord k => (v -> <e> Bool) -> Map k v -> <e> (Map k v, Map k v)
+partition p m = partitionWithKey (_ v => p v) m
+
+{- | The entries whose key and value satisfy the predicate, and the entries that
+   do not, as `(accepted, rejected)`. The predicate runs once per entry, in
+   ascending key order.
+
+   `partition` is the form whose predicate sees only the value.
+
+   > partitionWithKey (k _ => k > 1) (fromList [(1, "a"), (2, "b"), (3, "c")])
+   (fromList [(2, "b"), (3, "c")], fromList [(1, "a")]) -}
+export
+partitionWithKey : Ord k =>
+  (k -> v -> <e> Bool) ->
+  Map k v ->
+  <e> (Map k v, Map k v)
+-- Same order, same reason as `mapWithKey`: left, this entry, right.
+partitionWithKey _p Tip = (Tip, Tip)
+partitionWithKey p (Bin _ k v l r) =
+  let (lyes, lno) = partitionWithKey p l
+  let keep = p k v
+  let (ryes, rno) = partitionWithKey p r
+  if keep then
+    (link k v lyes ryes, link2 lno rno)
+  else
+    (link2 lyes ryes, link k v lno rno)
+
+{- | The entries whose key is among `keys`.
+
+   `keys` is any container of keys: a list, a set, an array. A key with no
+   entry is passed over.
+
+   > entries (restrictKeys [1, 3, 9] (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(1, "a"), (3, "c")] -}
+export
+restrictKeys : (Foldable t, Ord k) => t k -> Map k v -> Map k v
+restrictKeys keys m = fold keep Tip keys
+  where
+    keep acc k = match get k m
+      Some v => insert k v acc
+      None => acc
+
+{- | The entries whose key is not among `keys`.
+
+   `keys` is any container of keys: a list, a set, an array.
+
+   > entries (withoutKeys [1, 3, 9] (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(2, "b")] -}
+export
+withoutKeys : (Foldable t, Ord k) => t k -> Map k v -> Map k v
+withoutKeys keys m = fold (acc k => delete k acc) m keys
+
+-- # Neighbours
+
+{- | The entry with the greatest key below `k`, or `None` when there is none.
+
+   `k` itself does not count.
+
+   > getBelow 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (1, "a")
+   > getBelow 1 (fromList [(1, "a"), (3, "c")])
+   None -}
+export
+getBelow : Ord k => k -> Map k v -> Option (k, v)
+getBelow k m = go None m
+  where
+    go best Tip = best
+    go best (Bin _ k2 v l r) = match compare k k2
+      Gt => go (Some (k2, v)) r
+      _ => go best l
+
+{- | The entry with the greatest key at or below `k`, or `None` when there is
+   none.
+
+   > getAtMost 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (3, "c")
+   > getAtMost 4 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (3, "c") -}
+export
+getAtMost : Ord k => k -> Map k v -> Option (k, v)
+getAtMost k m = go None m
+  where
+    go best Tip = best
+    go best (Bin _ k2 v l r) = match compare k k2
+      Lt => go best l
+      Eq => Some (k2, v)
+      Gt => go (Some (k2, v)) r
+
+{- | The entry with the least key at or above `k`, or `None` when there is
+   none.
+
+   > getAtLeast 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (3, "c")
+   > getAtLeast 4 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (5, "e") -}
+export
+getAtLeast : Ord k => k -> Map k v -> Option (k, v)
+getAtLeast k m = go None m
+  where
+    go best Tip = best
+    go best (Bin _ k2 v l r) = match compare k k2
+      Lt => go (Some (k2, v)) l
+      Eq => Some (k2, v)
+      Gt => go best r
+
+{- | The entry with the least key above `k`, or `None` when there is none.
+
+   `k` itself does not count.
+
+   > getAbove 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   Some (5, "e")
+   > getAbove 5 (fromList [(1, "a"), (3, "c"), (5, "e")])
+   None -}
+export
+getAbove : Ord k => k -> Map k v -> Option (k, v)
+getAbove k m = go None m
+  where
+    go best Tip = best
+    go best (Bin _ k2 v l r) = match compare k k2
+      Lt => go (Some (k2, v)) l
+      _ => go best r
 
 -- # Combining
 
@@ -846,7 +1035,7 @@ unionWithSplit : Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v
 unionWithSplit _f Tip b = b
 unionWithSplit _f a Tip = a
 unionWithSplit f (Bin _ k v l r) b =
-  let (bl, found, br) = splitLookup k b
+  let (bl, found, br) = split k b
   -- The `let` chain runs `f` in ascending key order: left subtree, this
   -- entry, right subtree.
   let l2 = unionWithSplit f l bl
@@ -884,7 +1073,7 @@ intersectionWith : Ord k =>
 intersectionWith _f Tip _b = Tip
 intersectionWith _f _a Tip = Tip
 intersectionWith f (Bin _ k v l r) b =
-  let (bl, found, br) = splitLookup k b
+  let (bl, found, br) = split k b
   -- `f` runs in ascending key order: left subtree, this entry, right subtree.
   let l2 = intersectionWith f l bl
   match found
@@ -1641,6 +1830,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "singleton" ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "k")) (EVar "v")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "fromList" ((PVar "xs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "ascendingRunLength") (EVar "xs"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EApp (EVar "length") (EVar "xs"))) (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EVar "n")) (EVar "xs"))) (EApp (EVar "fromUnsorted") (EVar "xs"))))))
+(DTypeSig true "fromListWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "fromListWith" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EVar "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
 (DTypeSig false "fromUnsorted" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "dedupeLast") (EApp (EApp (EVar "sortBy") (ELam ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")))) (EVar "xs")))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EApp (EVar "length") (EVar "ys"))) (EVar "ys"))))))
 (DTypeSig false "dedupeLast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))
@@ -1680,6 +1871,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "insertWith" ((PVar "f") (PVar "k") (PVar "v") (PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EApp (EApp (EApp (EVar "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EApp (EApp (EVar "f") (EVar "v")) (EVar "v2"))) (EVar "l")) (EVar "r")))))
 (DTypeSig true "adjust" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "adjust" ((PVar "f") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "Tip")) (clause ((PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EVar "go") (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EApp (EVar "f") (EVar "v2"))) (EVar "l")) (EVar "r"))))))) (EApp (EVar "go") (EVar "m"))))
+(DTypeSig true "alter" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "v")))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "alter" ((PVar "f") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EMatch (EApp (EVar "f") (EVar "None")) (arm (PCon "None") () (EVar "Tip")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v"))))) (clause ((PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balance") (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balance") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EVar "go") (EVar "r")))) (arm (PCon "Eq") () (EMatch (EApp (EVar "f") (EApp (EVar "Some") (EVar "v2"))) (arm (PCon "None") () (EApp (EApp (EVar "glue") (EVar "l")) (EVar "r"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v")) (EVar "l")) (EVar "r"))))))))) (EApp (EVar "go") (EVar "m"))))
 (DTypeSig true "delete" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "delete" ((PVar "_k") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "delete" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EApp (EApp (EVar "delete") (EVar "k")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EVar "delete") (EVar "k")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EVar "glue") (EVar "l")) (EVar "r")))))
@@ -1766,6 +1959,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "mapWithKey" (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "w")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w"))))))
 (DFunDef false "mapWithKey" ((PVar "_f") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "mapWithKey" ((PVar "f") (PCon "Bin" (PVar "s") (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "mapWithKey") (EVar "f")) (EVar "l"))) (DoLet false false (PVar "w") (EApp (EApp (EVar "f") (EVar "k")) (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "mapWithKey") (EVar "f")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "w")) (EVar "l2")) (EVar "r2")))))
+(DTypeSig true "mapKeys" (TyConstrained ((cstr "Ord" (TyVar "j"))) (TyFun (TyFun (TyVar "k") (TyEffect () (Some "e") (TyVar "j"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "j")) (TyVar "v")))))))
+(DFunDef false "mapKeys" ((PVar "f") (PVar "m")) (EApp (EVar "fromList") (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldWithKey") (ELam ((PVar "acc") (PVar "k") (PVar "v")) (EBinOp "::" (ETuple (EApp (EVar "f") (EVar "k")) (EVar "v")) (EVar "acc")))) (EListLit)) (EVar "m")))))
 (DTypeSig false "insertMin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "insertMin" ((PVar "k") (PVar "v") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v"))) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "insertMax" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
@@ -1779,12 +1974,29 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "splitAt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "splitAt" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
 (DFunDef false "splitAt" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "above")) (EApp (EApp (EVar "splitAt") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "above")) (EApp (EApp (EVar "splitAt") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EVar "r")))))
-(DTypeSig false "splitLookup" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
-(DFunDef false "splitLookup" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "None") (EVar "Tip")))
-(DFunDef false "splitLookup" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "splitLookup") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "splitLookup") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EApp (EVar "Some") (EVar "v2")) (EVar "r")))))
+(DTypeSig true "split" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "split" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "None") (EVar "Tip")))
+(DFunDef false "split" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "split") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "split") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EApp (EVar "Some") (EVar "v2")) (EVar "r")))))
 (DTypeSig true "filterWithKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "filterWithKey" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "filterWithKey" ((PVar "p") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "filterWithKey") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "p") (EVar "k")) (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "filterWithKey") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
+(DTypeSig true "partition" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "partition" ((PVar "p") (PVar "m")) (EApp (EApp (EVar "partitionWithKey") (ELam (PWild (PVar "v")) (EApp (EVar "p") (EVar "v")))) (EVar "m")))
+(DTypeSig true "partitionWithKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "partitionWithKey" ((PVar "_p") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
+(DFunDef false "partitionWithKey" ((PVar "p") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PTuple (PVar "lyes") (PVar "lno")) (EApp (EApp (EVar "partitionWithKey") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "p") (EVar "k")) (EVar "v"))) (DoLet false false (PTuple (PVar "ryes") (PVar "rno")) (EApp (EApp (EVar "partitionWithKey") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EVar "link2") (EVar "lno")) (EVar "rno"))) (ETuple (EApp (EApp (EVar "link2") (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "lno")) (EVar "rno")))))))
+(DTypeSig true "restrictKeys" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyVar "t") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "restrictKeys" ((PVar "keys") (PVar "m")) (ELetGroup ((lgb "keep" (clause ((PVar "acc") (PVar "k")) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "v")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))))) (EApp (EApp (EApp (EVar "fold") (EVar "keep")) (EVar "Tip")) (EVar "keys"))))
+(DTypeSig true "withoutKeys" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyVar "t") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "withoutKeys" ((PVar "keys") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EVar "delete") (EVar "k")) (EVar "acc")))) (EVar "m")) (EVar "keys")))
+(DTypeSig true "getBelow" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getBelow" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "r"))) (arm PWild () (EApp (EApp (EVar "go") (EVar "best")) (EVar "l"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAtMost" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAtMost" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EVar "best")) (EVar "l"))) (arm (PCon "Eq") () (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAtLeast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAtLeast" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "l"))) (arm (PCon "Eq") () (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EVar "best")) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAbove" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAbove" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "l"))) (arm PWild () (EApp (EApp (EVar "go") (EVar "best")) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
 (DTypeSig true "union" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "union" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "union" ((PVar "a") (PCon "Tip")) (EVar "a"))
@@ -1813,7 +2025,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "unionWithSplit" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "unionWithSplit" ((PVar "_f") (PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionWithSplit" ((PVar "_f") (PVar "a") (PCon "Tip")) (EVar "a"))
-(DFunDef false "unionWithSplit" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EVar "splitLookup") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EVar "unionWithSplit") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoLet false false (PVar "v2") (EMatch (EVar "found") (arm (PCon "None") () (EVar "v")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (DoLet false false (PVar "r2") (EApp (EApp (EApp (EVar "unionWithSplit") (EVar "f")) (EVar "r")) (EVar "br"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))
+(DFunDef false "unionWithSplit" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EVar "split") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EVar "unionWithSplit") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoLet false false (PVar "v2") (EMatch (EVar "found") (arm (PCon "None") () (EVar "v")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (DoLet false false (PVar "r2") (EApp (EApp (EApp (EVar "unionWithSplit") (EVar "f")) (EVar "r")) (EVar "br"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))
 (DTypeSig true "difference" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "difference" ((PCon "Tip") (PVar "_b")) (EVar "Tip"))
 (DFunDef false "difference" ((PVar "a") (PCon "Tip")) (EVar "a"))
@@ -1821,7 +2033,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "intersectionWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "x"))))))))
 (DFunDef false "intersectionWith" ((PVar "_f") (PCon "Tip") (PVar "_b")) (EVar "Tip"))
 (DFunDef false "intersectionWith" ((PVar "_f") (PVar "_a") (PCon "Tip")) (EVar "Tip"))
-(DFunDef false "intersectionWith" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EVar "splitLookup") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EApp (EApp (EVar "link2") (EVar "l2")) (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br")))) (arm (PCon "Some" (PVar "w")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "x")) (EVar "l2")) (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br"))))))))))
+(DFunDef false "intersectionWith" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EVar "split") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EApp (EApp (EVar "link2") (EVar "l2")) (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br")))) (arm (PCon "Some" (PVar "w")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "x")) (EVar "l2")) (EApp (EApp (EApp (EVar "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br"))))))))))
 (DTypeSig true "intersection" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "intersectionWith") (ELam ((PVar "x") PWild) (EVar "x"))) (EVar "a")) (EVar "b")))
 (DImpl true "Mappable" ((TyApp (TyCon "Map") (TyVar "k"))) () ((im "map" ((PVar "_f") (PCon "Tip")) (EVar "Tip")) (im "map" ((PVar "f") (PCon "Bin" (PVar "s") (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "map") (EVar "f")) (EVar "l"))) (DoLet false false (PVar "v2") (EApp (EVar "f") (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "map") (EVar "f")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))))
@@ -2035,6 +2247,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "singleton" ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "k")) (EVar "v")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "fromList" ((PVar "xs")) (EBlock (DoLet false false (PVar "n") (EApp (EDictApp "ascendingRunLength") (EVar "xs"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EVar "n")) (EVar "xs"))) (EApp (EDictApp "fromUnsorted") (EVar "xs"))))))
+(DTypeSig true "fromListWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "fromListWith" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
 (DTypeSig false "fromUnsorted" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "ys") (EApp (EDictApp "dedupeLast") (EApp (EApp (EVar "sortBy") (ELam ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")))) (EVar "xs")))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EApp (EMethodRef "length") (EVar "ys"))) (EVar "ys"))))))
 (DTypeSig false "dedupeLast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))
@@ -2074,6 +2288,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "insertWith" ((PVar "f") (PVar "k") (PVar "v") (PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EApp (EApp (EVar "f") (EVar "v")) (EVar "v2"))) (EVar "l")) (EVar "r")))))
 (DTypeSig true "adjust" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "adjust" ((PVar "f") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EVar "Tip")) (clause ((PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EVar "go") (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EApp (EVar "f") (EVar "v2"))) (EVar "l")) (EVar "r"))))))) (EApp (EVar "go") (EVar "m"))))
+(DTypeSig true "alter" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "v")))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "alter" ((PVar "f") (PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EMatch (EApp (EVar "f") (EVar "None")) (arm (PCon "None") () (EVar "Tip")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v"))))) (clause ((PCon "Bin" (PVar "s") (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balance") (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balance") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EVar "go") (EVar "r")))) (arm (PCon "Eq") () (EMatch (EApp (EVar "f") (EApp (EVar "Some") (EVar "v2"))) (arm (PCon "None") () (EApp (EApp (EVar "glue") (EVar "l")) (EVar "r"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k2")) (EVar "v")) (EVar "l")) (EVar "r"))))))))) (EApp (EVar "go") (EVar "m"))))
 (DTypeSig true "delete" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "delete" ((PVar "_k") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "delete" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EApp (EApp (EVar "balanceR") (EVar "k2")) (EVar "v2")) (EApp (EApp (EDictApp "delete") (EVar "k")) (EVar "l"))) (EVar "r"))) (arm (PCon "Gt") () (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EVar "l")) (EApp (EApp (EDictApp "delete") (EVar "k")) (EVar "r")))) (arm (PCon "Eq") () (EApp (EApp (EVar "glue") (EVar "l")) (EVar "r")))))
@@ -2160,6 +2376,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "mapWithKey" (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "w")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w"))))))
 (DFunDef false "mapWithKey" ((PVar "_f") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "mapWithKey" ((PVar "f") (PCon "Bin" (PVar "s") (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "mapWithKey") (EVar "f")) (EVar "l"))) (DoLet false false (PVar "w") (EApp (EApp (EVar "f") (EVar "k")) (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "mapWithKey") (EVar "f")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "w")) (EVar "l2")) (EVar "r2")))))
+(DTypeSig true "mapKeys" (TyConstrained ((cstr "Ord" (TyVar "j"))) (TyFun (TyFun (TyVar "k") (TyEffect () (Some "e") (TyVar "j"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "j")) (TyVar "v")))))))
+(DFunDef false "mapKeys" ((PVar "f") (PVar "m")) (EApp (EDictApp "fromList") (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldWithKey") (ELam ((PVar "acc") (PVar "k") (PVar "v")) (EBinOp "::" (ETuple (EApp (EVar "f") (EVar "k")) (EVar "v")) (EVar "acc")))) (EListLit)) (EVar "m")))))
 (DTypeSig false "insertMin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "insertMin" ((PVar "k") (PVar "v") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "Tip")) (EApp (EApp (EVar "singleton") (EVar "k")) (EVar "v"))) (clause ((PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "balanceL") (EVar "k2")) (EVar "v2")) (EApp (EVar "go") (EVar "l"))) (EVar "r"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "insertMax" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
@@ -2173,12 +2391,29 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "splitAt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "splitAt" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
 (DFunDef false "splitAt" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "above")) (EApp (EApp (EDictApp "splitAt") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "above")) (EApp (EApp (EDictApp "splitAt") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EVar "r")))))
-(DTypeSig false "splitLookup" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
-(DFunDef false "splitLookup" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "None") (EVar "Tip")))
-(DFunDef false "splitLookup" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "splitLookup") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "splitLookup") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EApp (EVar "Some") (EVar "v2")) (EVar "r")))))
+(DTypeSig true "split" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "split" ((PVar "_k") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "None") (EVar "Tip")))
+(DFunDef false "split" ((PVar "k") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "split") (EVar "k")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "split") (EVar "k")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k2")) (EVar "v2")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EApp (EVar "Some") (EVar "v2")) (EVar "r")))))
 (DTypeSig true "filterWithKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "filterWithKey" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "filterWithKey" ((PVar "p") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EDictApp "filterWithKey") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "p") (EVar "k")) (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EDictApp "filterWithKey") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
+(DTypeSig true "partition" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "partition" ((PVar "p") (PVar "m")) (EApp (EApp (EDictApp "partitionWithKey") (ELam (PWild (PVar "v")) (EApp (EVar "p") (EVar "v")))) (EVar "m")))
+(DTypeSig true "partitionWithKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
+(DFunDef false "partitionWithKey" ((PVar "_p") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
+(DFunDef false "partitionWithKey" ((PVar "p") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PTuple (PVar "lyes") (PVar "lno")) (EApp (EApp (EDictApp "partitionWithKey") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EApp (EVar "p") (EVar "k")) (EVar "v"))) (DoLet false false (PTuple (PVar "ryes") (PVar "rno")) (EApp (EApp (EDictApp "partitionWithKey") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (ETuple (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EVar "link2") (EVar "lno")) (EVar "rno"))) (ETuple (EApp (EApp (EVar "link2") (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EVar "lno")) (EVar "rno")))))))
+(DTypeSig true "restrictKeys" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyVar "t") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "restrictKeys" ((PVar "keys") (PVar "m")) (ELetGroup ((lgb "keep" (clause ((PVar "acc") (PVar "k")) (EMatch (EApp (EApp (EDictApp "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EApp (EDictApp "insert") (EVar "k")) (EVar "v")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "keep")) (EVar "Tip")) (EVar "keys"))))
+(DTypeSig true "withoutKeys" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyVar "t") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "withoutKeys" ((PVar "keys") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EDictApp "delete") (EVar "k")) (EVar "acc")))) (EVar "m")) (EVar "keys")))
+(DTypeSig true "getBelow" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getBelow" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "r"))) (arm PWild () (EApp (EApp (EVar "go") (EVar "best")) (EVar "l"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAtMost" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAtMost" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EVar "best")) (EVar "l"))) (arm (PCon "Eq") () (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAtLeast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAtLeast" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "l"))) (arm (PCon "Eq") () (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (arm (PCon "Gt") () (EApp (EApp (EVar "go") (EVar "best")) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
+(DTypeSig true "getAbove" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "getAbove" ((PVar "k") (PVar "m")) (ELetGroup ((lgb "go" (clause ((PVar "best") (PCon "Tip")) (EVar "best")) (clause ((PVar "best") (PCon "Bin" PWild (PVar "k2") (PVar "v") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k")) (EVar "k2")) (arm (PCon "Lt") () (EApp (EApp (EVar "go") (EApp (EVar "Some") (ETuple (EVar "k2") (EVar "v")))) (EVar "l"))) (arm PWild () (EApp (EApp (EVar "go") (EVar "best")) (EVar "r"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "m"))))
 (DTypeSig true "union" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "union" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "union" ((PVar "a") (PCon "Tip")) (EVar "a"))
@@ -2207,7 +2442,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "unionWithSplit" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
 (DFunDef false "unionWithSplit" ((PVar "_f") (PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionWithSplit" ((PVar "_f") (PVar "a") (PCon "Tip")) (EVar "a"))
-(DFunDef false "unionWithSplit" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EDictApp "splitLookup") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EDictApp "unionWithSplit") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoLet false false (PVar "v2") (EMatch (EVar "found") (arm (PCon "None") () (EVar "v")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (DoLet false false (PVar "r2") (EApp (EApp (EApp (EDictApp "unionWithSplit") (EVar "f")) (EVar "r")) (EVar "br"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))
+(DFunDef false "unionWithSplit" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EDictApp "split") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EDictApp "unionWithSplit") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoLet false false (PVar "v2") (EMatch (EVar "found") (arm (PCon "None") () (EVar "v")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))))) (DoLet false false (PVar "r2") (EApp (EApp (EApp (EDictApp "unionWithSplit") (EVar "f")) (EVar "r")) (EVar "br"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))
 (DTypeSig true "difference" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "difference" ((PCon "Tip") (PVar "_b")) (EVar "Tip"))
 (DFunDef false "difference" ((PVar "a") (PCon "Tip")) (EVar "a"))
@@ -2215,7 +2450,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "intersectionWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "w") (TyEffect () (Some "e") (TyVar "x")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "x"))))))))
 (DFunDef false "intersectionWith" ((PVar "_f") (PCon "Tip") (PVar "_b")) (EVar "Tip"))
 (DFunDef false "intersectionWith" ((PVar "_f") (PVar "_a") (PCon "Tip")) (EVar "Tip"))
-(DFunDef false "intersectionWith" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EDictApp "splitLookup") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EApp (EApp (EVar "link2") (EVar "l2")) (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br")))) (arm (PCon "Some" (PVar "w")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "x")) (EVar "l2")) (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br"))))))))))
+(DFunDef false "intersectionWith" ((PVar "f") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "found") (PVar "br")) (EApp (EApp (EDictApp "split") (EVar "k")) (EVar "b"))) (DoLet false false (PVar "l2") (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "l")) (EVar "bl"))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EApp (EApp (EVar "link2") (EVar "l2")) (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br")))) (arm (PCon "Some" (PVar "w")) () (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "f") (EVar "v")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "x")) (EVar "l2")) (EApp (EApp (EApp (EDictApp "intersectionWith") (EVar "f")) (EVar "r")) (EVar "br"))))))))))
 (DTypeSig true "intersection" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "w")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
 (DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EDictApp "intersectionWith") (ELam ((PVar "x") PWild) (EVar "x"))) (EVar "a")) (EVar "b")))
 (DImpl true "Mappable" ((TyApp (TyCon "Map") (TyVar "k"))) () ((im "map" ((PVar "_f") (PCon "Tip")) (EVar "Tip")) (im "map" ((PVar "f") (PCon "Bin" (PVar "s") (PVar "k") (PVar "v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "l"))) (DoLet false false (PVar "v2") (EApp (EVar "f") (EVar "v"))) (DoLet false false (PVar "r2") (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EVar "s")) (EVar "k")) (EVar "v2")) (EVar "l2")) (EVar "r2")))))))

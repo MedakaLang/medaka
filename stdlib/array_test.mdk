@@ -1,12 +1,17 @@
 -- Tests for the array primitives under `stdlib/array.mdk`: the literal and
 -- range forms, `arrayMake`, `arrayFromList`, `arrayCopy`, and the
--- internal-only `arrayGetUnsafe` and `arraySetUnsafe`.
+-- internal-only `arrayGetUnsafe` and `arraySetUnsafe`; and for `binarySearch`,
+-- `binarySearchOn`, `elemIndex`, `chunks`, `partition`, `splitAt`,
+-- `takeWhile`, `dropWhile`, `indexed`, `reverseInPlace`, `mapInPlace` and
+-- `adjustInPlace`.
 --
 -- The internal-only primitives are tested here, under the stdlib, because only
 -- a trusted module may name them: `medaka test` refuses them elsewhere, as
 -- `medaka check` does. Array has no `Eq` instance, so results are compared as
 -- lists.
 
+import array as A
+import list as L
 import test.{expectEqual}
 
 test "array length" = expectEqual 3 (arrayLength [|10, 20, 30|])
@@ -44,3 +49,275 @@ test "array from list" =
 
 test "array from list empty" =
   expectEqual ([] : List Int) (toList (arrayFromList []))
+
+-- # binarySearch and binarySearchOn
+
+test "binarySearch finds an element and misses an absent one" =
+  let arr = A.fromList [1, 3, 5, 7]
+  expectEqual
+    [Some 0, Some 1, Some 3, None, None, None]
+    (map (x => A.binarySearch x arr) [1, 3, 7, 4, 0, 9])
+
+test "binarySearch of an empty and a one-element array" =
+  expectEqual
+    (None, Some 0, None)
+    (
+      A.binarySearch 1 (A.fromList []),
+      A.binarySearch 1 (A.fromList [1]),
+      A.binarySearch 2 (A.fromList [1]),
+    )
+
+test "binarySearch returns the first of several equal elements" =
+  expectEqual
+    (Some 1, Some 0, Some 2)
+    (
+      A.binarySearch 2 (A.fromList [1, 2, 2, 2, 3]),
+      A.binarySearch 4 (A.fromList [4, 4, 4]),
+      A.binarySearch 5 (A.fromList [1, 3, 5, 5]),
+    )
+
+prop "binarySearch finds the first index of x in a sorted array, or None" (xs : List Int) (x : Int) =
+  let arr = A.sort (A.fromList xs)
+  eq (A.binarySearch x arr) (A.elemIndex x arr)
+
+prop "binarySearchOn a key agrees with binarySearch on the keys" (xs : List Int) (k : Int) =
+  let arr = A.sort (A.fromList xs)
+  eq
+    (A.binarySearchOn (/ 2) (k / 2) arr)
+    (A.findIndex (x => x / 2 == k / 2) arr)
+
+test "binarySearchOn finds by a key and misses an absent key" =
+  let words = A.fromList ["a", "bb", "ccc", "dd"]
+  expectEqual
+    (Some 0, Some 1, Some 2, None, None)
+    (
+      A.binarySearchOn stringLength 1 words,
+      A.binarySearchOn stringLength 2 (A.fromList ["a", "bb", "ccc"]),
+      A.binarySearchOn stringLength 3 (A.fromList ["a", "bb", "ccc"]),
+      A.binarySearchOn stringLength 4 (A.fromList ["a", "bb", "ccc"]),
+      A.binarySearchOn stringLength 0 (A.fromList ["a", "bb", "ccc"]),
+    )
+
+test "binarySearchOn of an empty array is None" =
+  expectEqual None (A.binarySearchOn (x => x) 1 (A.fromList ([] : List Int)))
+
+test "binarySearchOn calls the key a handful of times, not once per element" =
+  let calls : Ref Int = Ref 0
+  let key x =
+    calls := !calls + 1
+    x
+  let found = A.binarySearchOn key 500 (A.range 0 1000)
+  expectEqual (Some 500, True) (found, !calls <= 12)
+
+-- # elemIndex
+
+test "elemIndex gives the first index or None" =
+  expectEqual
+    (Some 1, None, None)
+    (
+      A.elemIndex 3 (A.fromList [1, 3, 2, 3]),
+      A.elemIndex 9 (A.fromList [1, 3, 2, 3]),
+      A.elemIndex 1 (A.fromList []),
+    )
+
+prop "elemIndex agrees with list.elemIndex" (x : Int) (xs : List Int) =
+  eq (A.elemIndex x (A.fromList xs)) (L.elemIndex x xs)
+
+-- # chunks
+
+test "chunks splits into arrays of n with a shorter last one" =
+  expectEqual
+    ([[1, 2], [3, 4], [5]], [[1, 2, 3, 4]], [[1], [2], [3]], [[1, 2]])
+    (
+      toList (map toList (A.chunks 2 (A.fromList [1, 2, 3, 4, 5]))),
+      toList (map toList (A.chunks 4 (A.fromList [1, 2, 3, 4]))),
+      toList (map toList (A.chunks 1 (A.fromList [1, 2, 3]))),
+      toList (map toList (A.chunks 9 (A.fromList [1, 2]))),
+    )
+
+test "chunks with n of zero or below, or of an empty array, is empty" =
+  expectEqual
+    (0, 0, 0)
+    (
+      length (A.chunks 0 (A.fromList [1, 2])),
+      length (A.chunks (0 - 2) (A.fromList [1, 2])),
+      length (A.chunks 3 (A.fromList ([] : List Int))),
+    )
+
+test "chunks with the largest Int does not overflow" =
+  expectEqual
+    [[1, 2]]
+    (toList (map toList (A.chunks maxBound (A.fromList [1, 2]))))
+
+prop "chunks agrees with list.chunks" (n : Int) (xs : List Int) =
+  let k = n % 7
+  eq (toList (map toList (A.chunks k (A.fromList xs)))) (L.chunks k xs)
+
+-- # partition
+
+-- Both parts of a pair of arrays, as lists.
+bothLists : (Array a, Array a) -> (List a, List a)
+bothLists (a, b) = (toList a, toList b)
+
+test "partition keeps both parts in order" =
+  expectEqual
+    ([3, 4], [1, 2])
+    (bothLists (A.partition (> 2) (A.fromList [1, 3, 2, 4])))
+
+test "partition of an empty array and of all-or-none matches" =
+  expectEqual
+    (([], []), ([1, 2], []), ([], [1, 2]))
+    (
+      bothLists (A.partition (> 0) (A.fromList ([] : List Int))),
+      bothLists (A.partition (> 0) (A.fromList [1, 2])),
+      bothLists (A.partition (> 5) (A.fromList [1, 2])),
+    )
+
+test "partition calls the predicate once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let p x =
+    seen := x :: !seen
+    isEven x
+  let (a, b) = A.partition p (A.fromList [1, 2, 3, 4])
+  expectEqual
+    ([2, 4], [1, 3], [1, 2, 3, 4])
+    (toList a, toList b, L.reverse !seen)
+
+prop "partition agrees with list.partition" (xs : List Int) =
+  eq
+    (bothLists (A.partition (x => x % 3 == 0) (A.fromList xs)))
+    (L.partition (x => x % 3 == 0) xs)
+
+-- # splitAt
+
+test "splitAt splits at an index and clamps outside the array" =
+  expectEqual
+    (([1, 2], [3, 4]), ([1, 2], []), ([], [1, 2]), ([], []))
+    (
+      bothLists (A.splitAt 2 (A.fromList [1, 2, 3, 4])),
+      bothLists (A.splitAt 9 (A.fromList [1, 2])),
+      bothLists (A.splitAt (0 - 1) (A.fromList [1, 2])),
+      bothLists (A.splitAt 1 (A.fromList ([] : List Int))),
+    )
+
+prop "splitAt agrees with list.splitAt" (n : Int) (xs : List Int) =
+  eq (bothLists (A.splitAt n (A.fromList xs))) (L.splitAt n xs)
+
+-- # takeWhile and dropWhile
+
+test "takeWhile and dropWhile split at the first failing element" =
+  expectEqual
+    ([1, 2], [3, 1])
+    (
+      toList (A.takeWhile (< 3) (A.fromList [1, 2, 3, 1])),
+      toList (A.dropWhile (< 3) (A.fromList [1, 2, 3, 1])),
+    )
+
+test "takeWhile and dropWhile when all, none or no elements match" =
+  let arr = A.fromList [1, 2]
+  let none = A.fromList ([] : List Int)
+  expectEqual
+    [[1, 2], [], [], [1, 2], [], []]
+    [
+      toList (A.takeWhile (< 9) arr),
+      toList (A.dropWhile (< 9) arr),
+      toList (A.takeWhile (< 0) arr),
+      toList (A.dropWhile (< 0) arr),
+      toList (A.takeWhile (< 0) none),
+      toList (A.dropWhile (< 0) none),
+    ]
+
+test "takeWhile stops calling the predicate at the first failure" =
+  let calls : Ref Int = Ref 0
+  let p x =
+    calls := !calls + 1
+    x < 3
+  let taken = A.takeWhile p (A.fromList [1, 2, 3, 4, 5])
+  expectEqual ([1, 2], 3) (toList taken, !calls)
+
+prop "takeWhile and dropWhile agree with the list versions" (xs : List Int) =
+  let arr = A.fromList xs
+  eq (toList (A.takeWhile (< 5) arr)) (L.takeWhile (< 5) xs)
+    && eq (toList (A.dropWhile (< 5) arr)) (L.dropWhile (< 5) xs)
+
+-- # indexed
+
+test "indexed pairs each element with its index" =
+  expectEqual
+    ([(0, "a"), (1, "b"), (2, "c")], [] : List (Int, String))
+    (
+      toList (A.indexed (A.fromList ["a", "b", "c"])),
+      toList (A.indexed (A.fromList [])),
+    )
+
+prop "indexed agrees with list.indexed" (xs : List Int) =
+  eq (toList (A.indexed (A.fromList xs))) (L.indexed xs)
+
+-- # reverseInPlace, mapInPlace and adjustInPlace
+
+test "reverseInPlace reverses even, odd, empty and one-element arrays" =
+  let reversed xs =
+    let arr = A.fromList xs
+    A.reverseInPlace arr
+    toList arr
+  expectEqual
+    ([4, 3, 2, 1], [3, 2, 1], [], [7])
+    (
+      reversed [1, 2, 3, 4],
+      reversed [1, 2, 3],
+      reversed ([] : List Int),
+      reversed [7],
+    )
+
+prop "reverseInPlace agrees with reverse and twice is the identity" (xs : List Int) =
+  let arr = A.fromList xs
+  let copy = A.copy arr
+  A.reverseInPlace arr
+  let once = toList arr
+  A.reverseInPlace arr
+  eq once (toList (A.reverse copy)) && eq (toList arr) xs
+
+test "mapInPlace changes every element and leaves an empty array alone" =
+  let arr = A.fromList [1, 2, 3]
+  A.mapInPlace (* 10) arr
+  let none = A.fromList ([] : List Int)
+  A.mapInPlace (+ 1) none
+  expectEqual ([10, 20, 30], []) (toList arr, toList none)
+
+test "mapInPlace calls the function once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let f x =
+    seen := x :: !seen
+    x + 1
+  let arr = A.fromList [5, 6, 7]
+  A.mapInPlace f arr
+  expectEqual ([6, 7, 8], [5, 6, 7]) (toList arr, L.reverse !seen)
+
+prop "mapInPlace agrees with map" (xs : List Int) =
+  let arr = A.fromList xs
+  A.mapInPlace (+ 3) arr
+  eq (toList arr) (map (+ 3) xs)
+
+test "adjustInPlace changes only the element at the index" =
+  let arr = A.fromList [1, 2, 3]
+  A.adjustInPlace (* 10) 0 arr
+  A.adjustInPlace (* 10) 2 arr
+  expectEqual [10, 2, 30] (toList arr)
+
+test "adjustInPlace calls the function once" =
+  let calls : Ref Int = Ref 0
+  let f x =
+    calls := !calls + 1
+    x + 1
+  let arr = A.fromList [1, 2, 3]
+  A.adjustInPlace f 1 arr
+  expectEqual ([1, 3, 3], 1) (toList arr, !calls)
+
+prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (xs : List Int) =
+  match xs
+    [] => True
+    _ =>
+      let k = abs i % length xs
+      let arr = A.fromList xs
+      A.adjustInPlace (+ 7) k arr
+      eq (toList arr) (L.adjustAt (+ 7) k xs)

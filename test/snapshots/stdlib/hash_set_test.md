@@ -1,5 +1,5 @@
 # META
-source_lines=195
+source_lines=272
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/hash_set.mdk`: the `Foldable` `foldUntil`, and the
@@ -197,6 +197,83 @@ test "isSubsetOf of two sets of 12,000 elements" = expectAll [
   expectFalse (HS.isSubsetOf (bigSet 1 big) (bigSet 1 (big / 2))),
   expectTrue (HS.isSubsetOf (bigSet 1 big) (bigSet 1 big)),
 ]
+
+-- # clearInPlace, isDisjoint and symmetricDifference
+
+test "clearInPlace empties a set" =
+  let s = HS.fromList [1, 2, 3]
+  HS.clearInPlace s
+  expectEqual (0, False, True) (HS.size s, HS.has 1 s, isEmpty s)
+
+test "clearInPlace on an empty set changes nothing" =
+  let s : HS.HashSet Int = HS.new ()
+  HS.clearInPlace s
+  expectEqual 0 (HS.size s)
+
+test "a set grows past its starting capacity after clearInPlace" =
+  let s = HS.fromList [1..=100]
+  HS.clearInPlace s
+  each (i => HS.insertInPlace i s) [1..=200]
+  expectEqual (200, True) (HS.size s, HS.has 150 s)
+
+test "clearInPlace leaves a union's result untouched" =
+  let a = HS.fromList [1]
+  let u = HS.union a (HS.fromList [2])
+  HS.clearInPlace a
+  expectEqual [1, 2] (sortedElems u)
+
+test "isDisjoint holds with an empty set on either side" =
+  let e : HS.HashSet Int = HS.new ()
+  expectEqual
+    (True, True, True)
+    (
+      HS.isDisjoint e (HS.fromList [1]),
+      HS.isDisjoint (HS.fromList [1]) e,
+      HS.isDisjoint e e,
+    )
+
+test "isDisjoint is false on a shared element and true otherwise, whichever set is larger" =
+  expectEqual
+    (False, False, True, True)
+    (
+      HS.isDisjoint (HS.fromList [1, 2, 3]) (HS.fromList [3]),
+      HS.isDisjoint (HS.fromList [3]) (HS.fromList [1, 2, 3]),
+      HS.isDisjoint (HS.fromList [1, 2, 3]) (HS.fromList [4]),
+      HS.isDisjoint (HS.fromList [4]) (HS.fromList [1, 2, 3]),
+    )
+
+prop "isDisjoint agrees with an empty intersection" (xs : List Int) (ys : List Int) =
+  let a = HS.fromList xs
+  let b = HS.fromList ys
+  HS.isDisjoint a b == (HS.size (HS.intersection a b) == 0)
+
+test "symmetricDifference with an empty set is a copy of the other" =
+  let e : HS.HashSet Int = HS.new ()
+  expectEqual
+    ([1, 2], [1, 2], [])
+    (
+      sortedElems (HS.symmetricDifference e (HS.fromList [1, 2])),
+      sortedElems (HS.symmetricDifference (HS.fromList [1, 2]) e),
+      sortedElems (HS.symmetricDifference e e),
+    )
+
+test "symmetricDifference keeps the elements in exactly one set" =
+  expectEqual
+    [1, 4]
+    (sortedElems
+      (HS.symmetricDifference (HS.fromList [1, 2, 3]) (HS.fromList [2, 3, 4])))
+
+test "symmetricDifference is a new set sharing nothing with either argument" =
+  let a = HS.fromList [1, 2]
+  let b = HS.fromList [2, 3]
+  let d = HS.symmetricDifference a b
+  HS.insertInPlace 100 d
+  HS.deleteInPlace 1 d
+  expectEqual ([1, 2], [2, 3]) (sortedElems a, sortedElems b)
+
+prop "symmetricDifference agrees with set.symmetricDifference" (xs : List Int) (ys : List Int) =
+  sortedElems (HS.symmetricDifference (HS.fromList xs) (HS.fromList ys))
+    == toList (S.symmetricDifference (S.fromList xs) (S.fromList ys))
 # DESUGAR
 (DUse false (UseAlias ("hash_set") "HS"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
@@ -241,6 +318,17 @@ test "isSubsetOf of two sets of 12,000 elements" = expectAll [
 (DTest false "intersection of two sets of 12,000 elements overlapping on half of them" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "HS.intersection") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "+" (EVar "big") (EBinOp "/" (EVar "big") (ELit (LInt 2))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "r")) (EApp (EApp (EVar "HS.has") (EVar "big")) (EVar "r")))))))
 (DTest false "difference of a set of 12,000 elements by half of them" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "HS.difference") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "r")) (EApp (EApp (EVar "HS.has") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))) (EVar "r")))))))
 (DTest false "isSubsetOf of two sets of 12,000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2))))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2)))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big")))))))
+(DTest false "clearInPlace empties a set" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "False") (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "s")) (EApp (EApp (EVar "HS.has") (ELit (LInt 1))) (EVar "s")) (EApp (EVar "isEmpty") (EVar "s")))))))
+(DTest false "clearInPlace on an empty set changes nothing" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HS.size") (EVar "s"))))))
+(DTest false "a set grows past its starting capacity after clearInPlace" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 1)) (ELit (LInt 100)) true))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "i")) (EApp (EApp (EVar "HS.insertInPlace") (EVar "i")) (EVar "s")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 200)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200)) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "s")) (EApp (EApp (EVar "HS.has") (ELit (LInt 150))) (EVar "s")))))))
+(DTest false "clearInPlace leaves a union's result untouched" (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (DoLet false false (PVar "u") (EApp (EApp (EVar "HS.union") (EVar "a")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)))))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "sortedElems") (EVar "u"))))))
+(DTest false "isDisjoint holds with an empty set on either side" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "HS.isDisjoint") (EVar "e")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (EVar "e")) (EApp (EApp (EVar "HS.isDisjoint") (EVar "e")) (EVar "e")))))))
+(DTest false "isDisjoint is false on a shared element and true otherwise, whichever set is larger" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "False") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 3))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 4))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 4))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))))))
+(DProp false "isDisjoint agrees with an empty intersection" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "HS.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "HS.isDisjoint") (EVar "a")) (EVar "b")) (EBinOp "==" (EApp (EVar "HS.size") (EApp (EApp (EVar "HS.intersection") (EVar "a")) (EVar "b"))) (ELit (LInt 0)))))))
+(DTest false "symmetricDifference with an empty set is a copy of the other" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "e")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "e"))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "e")) (EVar "e"))))))))
+(DTest false "symmetricDifference keeps the elements in exactly one set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 4)))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))))
+(DTest false "symmetricDifference is a new set sharing nothing with either argument" (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false false (PVar "b") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "d") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (ELit (LInt 100))) (EVar "d"))) (DoExpr (EApp (EApp (EVar "HS.deleteInPlace") (ELit (LInt 1))) (EVar "d"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "sortedElems") (EVar "a")) (EApp (EVar "sortedElems") (EVar "b")))))))
+(DProp false "symmetricDifference agrees with set.symmetricDifference" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EVar "xs"))) (EApp (EVar "HS.fromList") (EVar "ys")))) (EApp (EVar "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EVar "S.fromList") (EVar "ys"))))))
 # MARK
 (DUse false (UseAlias ("hash_set") "HS"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
@@ -285,3 +373,14 @@ test "isSubsetOf of two sets of 12,000 elements" = expectAll [
 (DTest false "intersection of two sets of 12,000 elements overlapping on half of them" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "HS.intersection") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))) (EBinOp "+" (EVar "big") (EBinOp "/" (EVar "big") (ELit (LInt 2))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "r")) (EApp (EApp (EVar "HS.has") (EVar "big")) (EVar "r")))))))
 (DTest false "difference of a set of 12,000 elements by half of them" (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "HS.difference") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EBinOp "/" (EVar "big") (ELit (LInt 2))) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "r")) (EApp (EApp (EVar "HS.has") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))) (EVar "r")))))))
 (DTest false "isSubsetOf of two sets of 12,000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2))))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EBinOp "/" (EVar "big") (ELit (LInt 2)))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "HS.isSubsetOf") (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big"))) (EApp (EApp (EVar "bigSet") (ELit (LInt 1))) (EVar "big")))))))
+(DTest false "clearInPlace empties a set" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "False") (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "s")) (EApp (EApp (EVar "HS.has") (ELit (LInt 1))) (EVar "s")) (EApp (EMethodRef "isEmpty") (EVar "s")))))))
+(DTest false "clearInPlace on an empty set changes nothing" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HS.size") (EVar "s"))))))
+(DTest false "a set grows past its starting capacity after clearInPlace" (EBlock (DoLet false false (PVar "s") (EApp (EVar "HS.fromList") (ERangeList (ELit (LInt 1)) (ELit (LInt 100)) true))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "s"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "i")) (EApp (EApp (EVar "HS.insertInPlace") (EVar "i")) (EVar "s")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 200)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200)) (EVar "True"))) (ETuple (EApp (EVar "HS.size") (EVar "s")) (EApp (EApp (EVar "HS.has") (ELit (LInt 150))) (EVar "s")))))))
+(DTest false "clearInPlace leaves a union's result untouched" (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (DoLet false false (PVar "u") (EApp (EApp (EVar "HS.union") (EVar "a")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)))))) (DoExpr (EApp (EVar "HS.clearInPlace") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "sortedElems") (EVar "u"))))))
+(DTest false "isDisjoint holds with an empty set on either side" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "HS.isDisjoint") (EVar "e")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1))))) (EVar "e")) (EApp (EApp (EVar "HS.isDisjoint") (EVar "e")) (EVar "e")))))))
+(DTest false "isDisjoint is false on a shared element and true otherwise, whichever set is larger" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "False") (EVar "True") (EVar "True"))) (ETuple (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 3))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 4))))) (EApp (EApp (EVar "HS.isDisjoint") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 4))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))))))
+(DProp false "isDisjoint agrees with an empty intersection" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "HS.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "HS.isDisjoint") (EVar "a")) (EVar "b")) (EBinOp "==" (EApp (EVar "HS.size") (EApp (EApp (EVar "HS.intersection") (EVar "a")) (EVar "b"))) (ELit (LInt 0)))))))
+(DTest false "symmetricDifference with an empty set is a copy of the other" (EBlock (DoLet false false (PVar "e") (EAnnot (EApp (EVar "HS.new") (ELit LUnit)) (TyApp (TyCon "HS.HashSet") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "e")) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "e"))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "e")) (EVar "e"))))))))
+(DTest false "symmetricDifference keeps the elements in exactly one set" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 4)))) (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))))
+(DTest false "symmetricDifference is a new set sharing nothing with either argument" (EBlock (DoLet false false (PVar "a") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false false (PVar "b") (EApp (EVar "HS.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "d") (EApp (EApp (EVar "HS.symmetricDifference") (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (ELit (LInt 100))) (EVar "d"))) (DoExpr (EApp (EApp (EVar "HS.deleteInPlace") (ELit (LInt 1))) (EVar "d"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "sortedElems") (EVar "a")) (EApp (EVar "sortedElems") (EVar "b")))))))
+(DProp false "symmetricDifference agrees with set.symmetricDifference" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "sortedElems") (EApp (EApp (EVar "HS.symmetricDifference") (EApp (EVar "HS.fromList") (EVar "xs"))) (EApp (EVar "HS.fromList") (EVar "ys")))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.symmetricDifference") (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EVar "S.fromList") (EVar "ys"))))))

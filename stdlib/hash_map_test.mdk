@@ -472,3 +472,93 @@ test "unionWith and intersectionWith run an effectful function once per shared k
       sort (HM.entries either),
       sort !seen,
     )
+
+-- # alterInPlace, clearInPlace and fromListWith
+
+test "alterInPlace on an absent key can insert" =
+  let m = HM.fromList [(1, 10)]
+  HM.alterInPlace (_ => Some 5) 2 m
+  expectEqual [(1, 10), (2, 5)] (sortedEntries m)
+
+test "alterInPlace on an absent key with None leaves the table alone" =
+  let m = HM.fromList [(1, 10)]
+  HM.alterInPlace (_ => None) 2 m
+  expectEqual [(1, 10)] (sortedEntries m)
+
+test "alterInPlace on a present key can change or delete" =
+  let changed = HM.fromList [(1, 10), (2, 20)]
+  let deleted = HM.fromList [(1, 10), (2, 20)]
+  HM.alterInPlace (o => map (+ 1) o) 1 changed
+  HM.alterInPlace (_ => None) 1 deleted
+  expectEqual
+    ([(1, 11), (2, 20)], [(2, 20)], 1)
+    (sortedEntries changed, sortedEntries deleted, HM.size deleted)
+
+test "alterInPlace on an empty table with None keeps it empty" =
+  let m : HM.HashMap Int Int = HM.new ()
+  HM.alterInPlace (_ => None) 1 m
+  expectEqual 0 (HM.size m)
+
+test "alterInPlace calls the function once, with the old value or None" =
+  let seen : Ref (List (Option Int)) = Ref []
+  let step o =
+    sleepMs 0
+    seen := o :: !seen
+    o
+  let m = HM.fromList [(1, 10)]
+  HM.alterInPlace step 1 m
+  HM.alterInPlace step 2 m
+  expectEqual ([(1, 10)], [None, Some 10]) (sortedEntries m, !seen)
+
+prop "alterInPlace agrees with map.alter" (xs : List (Int, Int)) (k : Int) (v : Int) =
+  let m = HM.fromList xs
+  HM.alterInPlace (o => if isSome o then None else Some v) k m
+  sortedEntries m
+    == M.entries
+      (M.alter (o => if isSome o then None else Some v) k (M.fromList xs))
+
+test "clearInPlace empties a table" =
+  let m = HM.fromList [(1, 10), (2, 20)]
+  HM.clearInPlace m
+  expectEqual (0, True, None : Option Int) (HM.size m, HM.isEmpty m, HM.get 1 m)
+
+test "clearInPlace on an empty table changes nothing" =
+  let m : HM.HashMap Int Int = HM.new ()
+  HM.clearInPlace m
+  expectEqual 0 (HM.size m)
+
+test "a table works again after clearInPlace" =
+  let m = HM.fromList (map (i => (i, i)) [1..=100])
+  HM.clearInPlace m
+  HM.insertInPlace 1 5 m
+  HM.insertInPlace 2 6 m
+  expectEqual [(1, 5), (2, 6)] (sortedEntries m)
+
+test "a table grows past its starting capacity after clearInPlace" =
+  let m = HM.fromList (map (i => (i, i)) [1..=100])
+  HM.clearInPlace m
+  each (i => HM.insertInPlace i i m) [1..=200]
+  expectEqual (200, Some 150) (HM.size m, HM.get 150 m)
+
+test "clearInPlace leaves a union's result untouched" =
+  let a = HM.fromList [(1, 10)]
+  let u = HM.union a (HM.fromList [(2, 20)])
+  HM.clearInPlace a
+  expectEqual [(1, 10), (2, 20)] (sortedEntries u)
+
+test "fromListWith of an empty list is an empty table" =
+  expectEqual 0 (HM.size (HM.fromListWith (+) ([] : List (Int, Int))))
+
+test "fromListWith of one pair is that pair" =
+  expectEqual [(1, 7)] (sortedEntries (HM.fromListWith (+) [(1, 7)]))
+
+test "fromListWith gives the function the later value first, as insertWithInPlace does" =
+  let m =
+    HM.fromListWith
+      (new old => new * 100 + old)
+      [(1, 1), (2, 5), (1, 2), (1, 3)]
+  expectEqual [(1, 501), (2, 5)] (sortedEntries m)
+
+prop "fromListWith agrees with map.fromListWith" (xs : List (Int, Int)) =
+  sortedEntries (HM.fromListWith (n o => n * 3 - o) xs)
+    == M.entries (M.fromListWith (n o => n * 3 - o) xs)

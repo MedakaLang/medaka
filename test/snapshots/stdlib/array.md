@@ -1,5 +1,5 @@
 # META
-source_lines=999
+source_lines=1221
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -191,6 +191,119 @@ take n arr = sliceClamped 0 n arr
 export
 drop : Int -> Array a -> Array a
 drop n arr = sliceClamped n (arrayLength arr) arr
+
+{- | The first `n` elements and the rest, as two new arrays.
+
+   Clamps like `take` and `drop`: all of the array goes to the first part when
+   `n` is at least the length, and to the second when `n <= 0`.
+
+   > let (a, b) = splitAt 2 (fromList [1, 2, 3, 4]) in (toList a, toList b)
+   ([1, 2], [3, 4]) -}
+export
+splitAt : Int -> Array a -> (Array a, Array a)
+splitAt n arr = (take n arr, drop n arr)
+
+-- > let (a, b) = splitAt 9 (fromList [1, 2]) in (toList a, toList b)
+-- ([1, 2], [])
+-- > let (a, b) = splitAt (-1) (fromList [1, 2]) in (toList a, toList b)
+-- ([], [1, 2])
+
+{- | A new array of the longest prefix whose elements all satisfy `p`.
+
+   > toList (takeWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+   [1, 2] -}
+export
+takeWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+takeWhile p arr = match findIndex (x => not (p x)) arr
+  Some i => take i arr
+  None => copy arr
+
+-- > toList (takeWhile (x => x < 9) (fromList [1, 2]))
+-- [1, 2]
+-- > toList (takeWhile (x => x < 0) (fromList [1, 2]))
+-- []
+
+{- | A new array without the longest prefix whose elements all satisfy `p`.
+
+   > toList (dropWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+   [3, 1] -}
+export
+dropWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+dropWhile p arr = match findIndex (x => not (p x)) arr
+  Some i => drop i arr
+  None => [||]
+
+-- > toList (dropWhile (x => x < 9) (fromList [1, 2]))
+-- []
+-- > toList (dropWhile (x => x < 0) (fromList [1, 2]))
+-- [1, 2]
+
+{- | The array split into consecutive arrays of `n` elements.
+
+   The last one holds whatever remains, so it may be shorter. Empty when
+   `n <= 0`.
+
+   > toList (map toList (chunks 2 (fromList [1, 2, 3, 4, 5])))
+   [[1, 2], [3, 4], [5]] -}
+export
+chunks : Int -> Array a -> Array (Array a)
+chunks n arr =
+  let len = arrayLength arr
+  if n <= 0 || len == 0 then
+    [||]
+  else
+    let count = len / n + (if len % n == 0 then 0 else 1)
+    arrayMakeWith count (i => sliceClamped (i * n) (i * n + n) arr)
+
+-- > length (chunks 0 (fromList [1, 2]))
+-- 0
+-- > length (chunks 3 (fromList ([] : List Int)))
+-- 0
+-- > toList (map toList (chunks 9 (fromList [1, 2])))
+-- [[1, 2]]
+
+{- | The elements satisfying `p` and the elements that do not, as two new
+   arrays.
+
+   Both keep the input's order, and `p` is called once per element.
+
+   > let (a, b) = partition (x => x > 2) (fromList [1, 2, 3, 4]) in (toList a, toList b)
+   ([3, 4], [1, 2]) -}
+export
+partition : (a -> <e> Bool) -> Array a -> <e> (Array a, Array a)
+partition p arr =
+  let n = arrayLength arr
+  if n == 0 then
+    ([||], [||])
+  else
+    let yes = arrayMake n (arrayGetUnsafe 0 arr)
+    let no = arrayMake n (arrayGetUnsafe 0 arr)
+    let k = partitionGo p arr yes no n
+    (filterFinish yes k n, filterFinish no (n - k) n)
+
+-- Writes each element into `yes` or `no`, front to back, and returns how many
+-- went into `yes`.
+partitionGo : (a -> <e> Bool) -> Array a -> Array a -> Array a -> Int -> <e> Int
+partitionGo p arr yes no n = go 0 0
+  where
+    go i k =
+      if i >= n then
+        k
+      else
+        let x = arrayGetUnsafe i arr
+        if p x then
+          arraySetUnsafe k x yes
+          go (i + 1) (k + 1)
+        else
+          arraySetUnsafe (i - k) x no
+          go (i + 1) k
+
+-- > let (a, b) = partition (x => x > 0) (fromList ([] : List Int)) in (toList a, toList b)
+-- ([], [])
+-- > let (a, b) = partition (x => x > 0) (fromList [1, 2]) in (toList a, toList b)
+-- ([1, 2], [])
+-- > let (a, b) = partition (x => x > 5) (fromList [1, 2]) in (toList a, toList b)
+-- ([], [1, 2])
 
 -- `append` comes from `impl Semigroup (Array a)` (also the `++` operator).
 
@@ -400,6 +513,58 @@ swapInPlace i j arr =
 export
 fillInPlace : a -> Array a -> Unit
 fillInPlace x arr = arrayFill x arr
+
+{- | Reverses the order of the elements in place.
+
+   > let arr = fromList [1, 2, 3] in let _ = reverseInPlace arr in toList arr
+   [3, 2, 1] -}
+export
+reverseInPlace : Array a -> Unit
+reverseInPlace arr = go 0 (arrayLength arr - 1)
+  where
+    go i j =
+      if i >= j then
+        ()
+      else
+        swapInPlace i j arr
+        go (i + 1) (j - 1)
+
+-- > let arr = fromList ([] : List Int) in let _ = reverseInPlace arr in toList arr
+-- []
+-- > let arr = fromList [1, 2, 3, 4] in let _ = reverseInPlace arr in toList arr
+-- [4, 3, 2, 1]
+
+{- | Replaces every element with `f` applied to it.
+
+   > let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
+   [10, 20, 30] -}
+export
+mapInPlace : (a -> <e> a) -> Array a -> <e> Unit
+mapInPlace f arr = go 0 (arrayLength arr)
+  where
+    go i n =
+      if i >= n then
+        ()
+      else
+        arraySetUnsafe i (f (arrayGetUnsafe i arr)) arr
+        go (i + 1) n
+
+-- > let arr = fromList ([] : List Int) in let _ = mapInPlace (x => x + 1) arr in toList arr
+-- []
+
+{- | Replaces the element at index `i` with `f` applied to it.
+
+   Panics when `i` is out of range, as `setInPlace` does.
+
+   > let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
+   [1, 20, 3] -}
+export
+adjustInPlace : (a -> <e> a) -> Int -> Array a -> <e> Unit
+adjustInPlace f i arr =
+  if i < 0 || i >= arrayLength arr then
+    indexErrorAt i
+  else
+    arraySetUnsafe i (f (arrayGetUnsafe i arr)) arr
 
 {- | Copies `len` elements from `src`, starting at `srcOff`, into `dst`,
    starting at `dstOff`.
@@ -703,6 +868,16 @@ findIndexGo pred arr i0 n = go i0
       else
         go (i + 1)
 
+{- | The index of the first element equal to `x`, or `None`.
+
+   > elemIndex 3 (fromList [1, 3, 2, 3])
+   Some 1
+   > elemIndex 9 (fromList [1, 3, 2, 3])
+   None -}
+export
+elemIndex : Eq a => a -> Array a -> Option Int
+elemIndex x arr = findIndex (== x) arr
+
 {- | The index of the first element for which `pred` is false.
 
    When `pred` holds for a prefix of the array and fails for the rest, this is
@@ -729,6 +904,45 @@ partitionPointGo pred arr lo0 hi0 = go lo0 hi0
       else
         let mid = lo + (hi - lo) / 2
         if pred (arrayGetUnsafe mid arr) then go (mid + 1) hi else go lo mid
+
+{- | The index of an element equal to `x` in an array sorted in ascending
+   order, or `None` when there is none.
+
+   With several equal elements, the first of them is found. The array must
+   already be sorted; on an unsorted array the answer is not defined.
+
+   > binarySearch 3 (fromList [1, 3, 5, 7])
+   Some 1
+   > binarySearch 4 (fromList [1, 3, 5, 7])
+   None -}
+export
+binarySearch : Ord a => a -> Array a -> Option Int
+binarySearch x arr = binarySearchOn identity x arr
+
+-- > binarySearch 1 (fromList ([] : List Int))
+-- None
+-- > binarySearch 2 (fromList [1, 2, 2, 2, 3])
+-- Some 1
+
+{- | The index of an element whose `key` equals `k` in an array sorted in
+   ascending order of `key`, or `None` when there is none.
+
+   With several such elements, the first of them is found.
+
+   > binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
+   Some 1 -}
+export
+binarySearchOn : Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int
+binarySearchOn key k arr =
+  let i = partitionPoint (a => key a < k) arr
+  if i >= arrayLength arr then
+    None
+  else match compare (key (arrayGetUnsafe i arr)) k
+    Eq => Some i
+    _ => None
+
+-- > binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
+-- None
 
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
@@ -813,6 +1027,14 @@ mapWithIndex f arr =
 
 -- > toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
 -- []
+
+{- | A new array of each element paired with its index, counting from `0`.
+
+   > toList (indexed (fromList ["a", "b", "c"]))
+   [(0, "a"), (1, "b"), (2, "c")] -}
+export
+indexed : Array a -> Array (Int, a)
+indexed arr = mapWithIndex (i x => (i, x)) arr
 
 -- ── Typeclass impls ─────────────────────────────────────────────────────
 
@@ -1029,6 +1251,18 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "take" ((PVar "n") (PVar "arr")) (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "arr")))
 (DTypeSig true "drop" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a")))))
 (DFunDef false "drop" ((PVar "n") (PVar "arr")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "n")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "arr")))
+(DTypeSig true "splitAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "splitAt" ((PVar "n") (PVar "arr")) (ETuple (EApp (EApp (EVar "take") (EVar "n")) (EVar "arr")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "arr"))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "takeWhile" ((PVar "p") (PVar "arr")) (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EVar "p") (EVar "x"))))) (EVar "arr")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "take") (EVar "i")) (EVar "arr"))) (arm (PCon "None") () (EApp (EVar "copy") (EVar "arr")))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "dropWhile" ((PVar "p") (PVar "arr")) (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EVar "p") (EVar "x"))))) (EVar "arr")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "drop") (EVar "i")) (EVar "arr"))) (arm (PCon "None") () (EArrayLit))))
+(DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "chunks" ((PVar "n") (PVar "arr")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "arr"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "len") (ELit (LInt 0)))) (EArrayLit) (EBlock (DoLet false false (PVar "count") (EBinOp "+" (EBinOp "/" (EVar "len") (EVar "n")) (EIf (EBinOp "==" (EBinOp "%" (EVar "len") (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "arrayMakeWith") (EVar "count")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "sliceClamped") (EBinOp "*" (EVar "i") (EVar "n"))) (EBinOp "+" (EBinOp "*" (EVar "i") (EVar "n")) (EVar "n"))) (EVar "arr"))))))))))
+(DTypeSig true "partition" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a")))))))
+(DFunDef false "partition" ((PVar "p") (PVar "arr")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (ETuple (EArrayLit) (EArrayLit)) (EBlock (DoLet false false (PVar "yes") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "arr")))) (DoLet false false (PVar "no") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "arr")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EApp (EVar "partitionGo") (EVar "p")) (EVar "arr")) (EVar "yes")) (EVar "no")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "filterFinish") (EVar "yes")) (EVar "k")) (EVar "n")) (EApp (EApp (EApp (EVar "filterFinish") (EVar "no")) (EBinOp "-" (EVar "n") (EVar "k"))) (EVar "n")))))))))
+(DTypeSig false "partitionGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))))))
+(DFunDef false "partitionGo" ((PVar "p") (PVar "arr") (PVar "yes") (PVar "no") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "x")) (EVar "yes"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "-" (EVar "i") (EVar "k"))) (EVar "x")) (EVar "no"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "k"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Array") (TyVar "a"))))
 (DFunDef false "concat" ((PVar "arrs")) (EBlock (DoLet false false (PVar "outer") (EApp (EVar "arrayLength") (EVar "arrs"))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EApp (EVar "concatTotal") (EVar "arrs")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "outer"))) (DoExpr (EIf (EBinOp "<=" (EVar "total") (ELit (LInt 0))) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EVar "total")) (EApp (EApp (EApp (EVar "concatLookup") (EVar "arrs")) (ELit (LInt 0))) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "concatBlitAll") (EVar "arrs")) (EVar "out")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "outer"))))))))
 (DTypeSig false "concatBlitAll" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))))
@@ -1058,6 +1292,12 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "swapInPlace" ((PVar "i") (PVar "j") (PVar "arr")) (EBlock (DoLet false false (PVar "xi") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoLet false false (PVar "xj") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "xj")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "xi")) (EVar "arr")))))
 (DTypeSig true "fillInPlace" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "fillInPlace" ((PVar "x") (PVar "arr")) (EApp (EApp (EVar "arrayFill") (EVar "x")) (EVar "arr")))
+(DTypeSig true "reverseInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Unit")))
+(DFunDef false "reverseInPlace" ((PVar "arr")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "j")) (EIf (EBinOp ">=" (EVar "i") (EVar "j")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "swapInPlace") (EVar "i")) (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "j") (ELit (LInt 1)))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1))))))
+(DTypeSig true "mapInPlace" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
+(DFunDef false "mapInPlace" ((PVar "f") (PVar "arr")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr")))))
+(DTypeSig true "adjustInPlace" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "adjustInPlace" ((PVar "f") (PVar "i") (PVar "arr")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr")))) (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))))
 (DTypeSig true "blitInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "blitInPlace" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative length"))) (EIf (EBinOp "<" (EVar "srcOff") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative srcOff"))) (EIf (EBinOp "<" (EVar "dstOff") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative dstOff"))) (EIf (EBinOp ">" (EVar "len") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "src")) (EVar "srcOff"))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: source out of bounds"))) (EIf (EBinOp ">" (EVar "len") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "dst")) (EVar "dstOff"))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: destination out of bounds"))) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))))))))
 (DTypeSig true "sortInPlaceBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
@@ -1098,10 +1338,16 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "findIndex" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "findIndexGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "findIndexGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "findIndexGo" ((PVar "pred") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EVar "Some") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "elemIndex" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "elemIndex" ((PVar "x") (PVar "arr")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "arr")))
 (DTypeSig true "partitionPoint" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "partitionPoint" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "partitionPointGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "partitionPointGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int")))))))
 (DFunDef false "partitionPointGo" ((PVar "pred") (PVar "arr") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "lo") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "arr"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DTypeSig true "binarySearch" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "binarySearch" ((PVar "x") (PVar "arr")) (EApp (EApp (EApp (EVar "binarySearchOn") (EVar "identity")) (EVar "x")) (EVar "arr")))
+(DTypeSig true "binarySearchOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DFunDef false "binarySearchOn" ((PVar "key") (PVar "k") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "key") (EVar "a")) (EVar "k")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EVar "compare") (EApp (EVar "key") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "k")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))
@@ -1112,6 +1358,8 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "eachWithIndexGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EBlock (DoLet false false PWild (EApp (EApp (EVar "f") (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "mapWithIndex" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "b"))))))
 (DFunDef false "mapWithIndex" ((PVar "f") (PVar "arr")) (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "arr"))) (ELam ((PVar "i")) (EApp (EApp (EVar "f") (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))))
+(DTypeSig true "indexed" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyVar "a")))))
+(DFunDef false "indexed" ((PVar "arr")) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "x")) (ETuple (EVar "i") (EVar "x")))) (EVar "arr")))
 (DTypeSig false "isSortedArr" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "isSortedArr" ((PVar "arr")) (EApp (EApp (EApp (EVar "isSortedArrGo") (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "isSortedArrGo" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
@@ -1172,6 +1420,18 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "take" ((PVar "n") (PVar "arr")) (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (EVar "n")) (EVar "arr")))
 (DTypeSig true "drop" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a")))))
 (DFunDef false "drop" ((PVar "n") (PVar "arr")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "n")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "arr")))
+(DTypeSig true "splitAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "splitAt" ((PVar "n") (PVar "arr")) (ETuple (EApp (EApp (EVar "take") (EVar "n")) (EVar "arr")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "arr"))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "takeWhile" ((PVar "p") (PVar "arr")) (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EVar "p") (EVar "x"))))) (EVar "arr")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "take") (EVar "i")) (EVar "arr"))) (arm (PCon "None") () (EApp (EVar "copy") (EVar "arr")))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "dropWhile" ((PVar "p") (PVar "arr")) (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EVar "p") (EVar "x"))))) (EVar "arr")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "drop") (EVar "i")) (EVar "arr"))) (arm (PCon "None") () (EArrayLit))))
+(DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "chunks" ((PVar "n") (PVar "arr")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "arr"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EVar "len") (ELit (LInt 0)))) (EArrayLit) (EBlock (DoLet false false (PVar "count") (EBinOp "+" (EBinOp "/" (EVar "len") (EVar "n")) (EIf (EBinOp "==" (EBinOp "%" (EVar "len") (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "arrayMakeWith") (EDictApp "count")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "sliceClamped") (EBinOp "*" (EVar "i") (EVar "n"))) (EBinOp "+" (EBinOp "*" (EVar "i") (EVar "n")) (EVar "n"))) (EVar "arr"))))))))))
+(DTypeSig true "partition" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyVar "a")))))))
+(DFunDef false "partition" ((PVar "p") (PVar "arr")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (ETuple (EArrayLit) (EArrayLit)) (EBlock (DoLet false false (PVar "yes") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "arr")))) (DoLet false false (PVar "no") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "arr")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EApp (EVar "partitionGo") (EVar "p")) (EVar "arr")) (EVar "yes")) (EVar "no")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "filterFinish") (EVar "yes")) (EVar "k")) (EVar "n")) (EApp (EApp (EApp (EVar "filterFinish") (EVar "no")) (EBinOp "-" (EVar "n") (EVar "k"))) (EVar "n")))))))))
+(DTypeSig false "partitionGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))))))
+(DFunDef false "partitionGo" ((PVar "p") (PVar "arr") (PVar "yes") (PVar "no") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "x")) (EVar "yes"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "-" (EVar "i") (EVar "k"))) (EVar "x")) (EVar "no"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "k"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Array") (TyVar "a"))))
 (DFunDef false "concat" ((PVar "arrs")) (EBlock (DoLet false false (PVar "outer") (EApp (EVar "arrayLength") (EVar "arrs"))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EApp (EVar "concatTotal") (EVar "arrs")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "outer"))) (DoExpr (EIf (EBinOp "<=" (EVar "total") (ELit (LInt 0))) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EVar "total")) (EApp (EApp (EApp (EVar "concatLookup") (EVar "arrs")) (ELit (LInt 0))) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "concatBlitAll") (EVar "arrs")) (EVar "out")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "outer"))))))))
 (DTypeSig false "concatBlitAll" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Array") (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))))
@@ -1201,6 +1461,12 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "swapInPlace" ((PVar "i") (PVar "j") (PVar "arr")) (EBlock (DoLet false false (PVar "xi") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (DoLet false false (PVar "xj") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "xj")) (EVar "arr"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "xi")) (EVar "arr")))))
 (DTypeSig true "fillInPlace" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "fillInPlace" ((PVar "x") (PVar "arr")) (EApp (EApp (EVar "arrayFill") (EVar "x")) (EVar "arr")))
+(DTypeSig true "reverseInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Unit")))
+(DFunDef false "reverseInPlace" ((PVar "arr")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "j")) (EIf (EBinOp ">=" (EVar "i") (EVar "j")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "swapInPlace") (EVar "i")) (EVar "j")) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "j") (ELit (LInt 1)))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1))))))
+(DTypeSig true "mapInPlace" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
+(DFunDef false "mapInPlace" ((PVar "f") (PVar "arr")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr")))))
+(DTypeSig true "adjustInPlace" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "adjustInPlace" ((PVar "f") (PVar "i") (PVar "arr")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr")))) (EApp (EVar "indexErrorAt") (EVar "i")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "arr"))))
 (DTypeSig true "blitInPlace" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "blitInPlace" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative length"))) (EIf (EBinOp "<" (EVar "srcOff") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative srcOff"))) (EIf (EBinOp "<" (EVar "dstOff") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: negative dstOff"))) (EIf (EBinOp ">" (EVar "len") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "src")) (EVar "srcOff"))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: source out of bounds"))) (EIf (EBinOp ">" (EVar "len") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "dst")) (EVar "dstOff"))) (EApp (EVar "panic") (ELit (LString "Array.blitInPlace: destination out of bounds"))) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))))))))
 (DTypeSig true "sortInPlaceBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Unit")))))
@@ -1241,10 +1507,16 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "findIndex" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "findIndexGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "findIndexGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "findIndexGo" ((PVar "pred") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EVar "Some") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "elemIndex" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "elemIndex" ((PVar "x") (PVar "arr")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "arr")))
 (DTypeSig true "partitionPoint" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "partitionPoint" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "partitionPointGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "partitionPointGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int")))))))
 (DFunDef false "partitionPointGo" ((PVar "pred") (PVar "arr") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "lo") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "arr"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DTypeSig true "binarySearch" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "binarySearch" ((PVar "x") (PVar "arr")) (EApp (EApp (EApp (EDictApp "binarySearchOn") (EVar "identity")) (EVar "x")) (EVar "arr")))
+(DTypeSig true "binarySearchOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DFunDef false "binarySearchOn" ((PVar "key") (PVar "k") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "key") (EVar "a")) (EVar "k")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EMethodRef "compare") (EApp (EVar "key") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "k")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))
@@ -1255,6 +1527,8 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "eachWithIndexGo" ((PVar "f") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit LUnit) (EBlock (DoLet false false PWild (EApp (EApp (EVar "f") (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "mapWithIndex" (TyFun (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Array") (TyVar "b"))))))
 (DFunDef false "mapWithIndex" ((PVar "f") (PVar "arr")) (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "arr"))) (ELam ((PVar "i")) (EApp (EApp (EVar "f") (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))))
+(DTypeSig true "indexed" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyVar "a")))))
+(DFunDef false "indexed" ((PVar "arr")) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "x")) (ETuple (EVar "i") (EVar "x")))) (EVar "arr")))
 (DTypeSig false "isSortedArr" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "isSortedArr" ((PVar "arr")) (EApp (EApp (EApp (EDictApp "isSortedArrGo") (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "isSortedArrGo" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
