@@ -1,0 +1,29 @@
+#!/bin/sh
+# hdrcache.sh: build libgc 8.2.8 + the vendored patch with HDR_CACHE_SIZE = 8, 32, 128,
+# link the check_all_main probe IR against each, and measure.
+set -u
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+D=$S/hdrc; mkdir -p "$D"
+for n in 8 32 128; do
+  [ -f "$D/inst$n/lib/libgc.a" ] && continue
+  rm -rf "$D/src$n" "$D/b$n"; mkdir -p "$D/src$n" "$D/b$n"
+  tar xzf "$W/runtime/bdwgc/gc-8.2.8.tar.gz" -C "$D/src$n"
+  (cd "$D/src$n/gc-8.2.8" && patch -s -p1 < "$W/runtime/bdwgc/skip-empty-block-lists.patch")
+  sed -i "s/^#define HDR_CACHE_SIZE 8 /#define HDR_CACHE_SIZE $n /" "$D/src$n/gc-8.2.8/include/private/gc_hdrs.h"
+  grep -q "HDR_CACHE_SIZE $n " "$D/src$n/gc-8.2.8/include/private/gc_hdrs.h" || { echo "sed failed $n"; exit 1; }
+  (cd "$D/b$n" && CFLAGS=-O2 "$D/src$n/gc-8.2.8/configure" --prefix="$D/inst$n" --enable-static --disable-shared \
+     --with-pic --with-libatomic-ops=none --disable-docs --disable-dependency-tracking > cfg.log 2>&1 && make -j8 > mk.log 2>&1 && make install > in.log 2>&1) || { echo "build $n failed"; exit 1; }
+done
+for n in 8 32 128; do
+  [ -x "$D/check$n" ] || clang -O2 -pthread -w -I"$D/inst$n/include" -I"$W/runtime" "$S/cccheck/tail.ll" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c \
+    "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" "$D/inst$n/lib/libgc.a" -lm -o "$D/check$n" || exit 1
+done
+cd "$W" || exit 1
+for rep in 1 2 3; do
+  for n in 8 32 128; do
+    o=$(GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=134217728 perf stat -x, -e instructions:u,cycles:u,task-clock "$D/check$n" stdlib/runtime.mdk stdlib/core.mdk compiler/types/tc_infer.mdk compiler stdlib 2>&1 >"$D/out$n" | awk -F, '/instructions/{i=$1} /cycles/{c=$1} /task-clock/{t=$1} END{printf "ins %d cyc %d ms %.0f", i, c, t}')
+    echo "rep$rep size $n: $o"
+  done
+done
+cmp -s "$D/out8" "$D/out32" && cmp -s "$D/out8" "$D/out128" && echo "outputs same" || echo "outputs DIFFER"

@@ -79,7 +79,7 @@ else
   echo "retain-census: [3/4] linking the instrumented CLI (NSITES=$N)"
   # shellcheck disable=SC2086
   clang -O2 $PIE -pthread $GCF -w -DNSITES="$N" -I"$WT/runtime" \
-    "$S/medaka.app.ll" "$S/rt_copy.c" "$H/retain_count.c" $GCL -lm -o "$S/medaka_retain" 2> "$S/link.err" \
+    "$S/medaka.app.ll" "$S/rt_copy.c" "$WT"/runtime/vm/*.c "$WT/runtime/medaka_process.c" "$WT/runtime/medaka_stdio.c" "$H/retain_count.c" $GCL -lm -o "$S/medaka_retain" 2> "$S/link.err" \
     || { tail -12 "$S/link.err"; fail "instrumented link failed"; }
   stamp > "$S/built.stamp"
 fi
