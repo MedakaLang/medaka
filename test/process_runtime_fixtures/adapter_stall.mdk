@@ -5,7 +5,7 @@ import process.{
 import process_async.{
   newCancelToken, cancel, after, startUntil, StartResult(..), LaunchStop(..)
 }
-import time.{millis}
+import time.duration.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {

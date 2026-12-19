@@ -1,0 +1,77 @@
+-- Tests for the arithmetic, the conversions and the instances of `Duration`
+-- in `stdlib/time/duration.mdk`.
+
+import time.duration.{
+  add,
+  days,
+  hours,
+  millis,
+  minutes,
+  negate,
+  scale,
+  seconds,
+  toDays,
+  toHours,
+  toMillis,
+  toMinutes,
+  toSeconds,
+}
+
+-- # Conversions
+
+-- LAW: the five `Duration` constructors and the five projections are inverse
+-- at their own unit, and each projection truncates toward zero.
+prop "Duration projections invert their constructors" (n : Int) =
+  let k = (if n < 0 then 0 - n else n) % 100000
+  toMillis (millis k) == k
+    && toSeconds (seconds k) == k
+    && toMinutes (minutes k) == k
+    && toHours (hours k) == k
+    && toDays (days k) == k
+
+prop "Duration projections are the coarser unit's floor" (n : Int) =
+  let k = (if n < 0 then 0 - n else n) % 100000000
+  let d = millis k
+  toSeconds d == toMillis d / 1000
+    && toMinutes d == toSeconds d / 60
+    && toHours d == toMinutes d / 60
+    && toDays d == toHours d / 24
+
+-- # Order and display
+
+-- LAW: derived `Ord Duration` must agree with `toMillis` ordering, and must
+-- be consistent with `Eq`.
+prop "Ord Duration agrees with toMillis" (a : Int) (b : Int) =
+  compare (millis a) (millis b) == compare a b
+    && millis a == millis b == (a == b)
+
+-- LAW: `Display Duration` renders the millisecond count, so it round-trips
+-- through `toMillis`.
+prop "Display Duration renders the millisecond count" (n : Int) =
+  display (millis n) == intToString n ++ "ms"
+
+-- # Arithmetic
+
+prop "negate is an involution" (n : Int) =
+  negate (negate (millis n)) == millis n
+
+prop "a duration plus its negation is zero" (n : Int) =
+  add (millis n) (negate (millis n)) == millis 0
+
+prop "scale 1 is the identity" (n : Int) = scale 1 (millis n) == millis n
+
+prop "scale (0 - 1) is negate" (n : Int) =
+  scale (0 - 1) (millis n) == negate (millis n)
+
+-- # Semigroup and Monoid
+
+-- LAW: `Semigroup`/`Monoid Duration`: associativity plus a two-sided
+-- identity.  These are the laws that license the instances at all.
+prop "Semigroup Duration is associative" (a : Int) (b : Int) (c : Int) =
+  let l = append (append (millis a) (millis b)) (millis c)
+  let r = append (millis a) (append (millis b) (millis c))
+  l == r
+
+prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
+  let d = millis n
+  append d empty == d && append empty d == d

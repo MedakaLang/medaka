@@ -51,7 +51,7 @@ import net_async as A
 import shell.eventlog.{eventLogLast, eventLogRead}
 import shell.datadir.{DataDir}
 import shell.rows.{Streaming}
-import time.{Duration, millis}
+import time.duration.{Duration, millis}
 
 {- | How long a subscriber's socket may be silent before the log is polled.
 

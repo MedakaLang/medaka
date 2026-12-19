@@ -29,7 +29,7 @@
      after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
      DrainResult, WaitResult
    }
-   import time.{seconds}
+   import time.duration.{seconds}
 
    capture : String ->
      <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
@@ -75,7 +75,7 @@ import process.{
   LaunchProgress(..), submit, checkStart, abortStart, ProcessSignal(..), signal,
   launchPaths
 }
-import time.{Duration, millis, toMillis}
+import time.duration.{Duration, millis, toMillis}
 
 -- # Deadlines and cancellation
 

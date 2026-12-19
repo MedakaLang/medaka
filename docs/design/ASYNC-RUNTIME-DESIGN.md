@@ -42,7 +42,7 @@ API relied on.
 | **M3** | Per-operation deadlines on the net surface (`recvWithin`, `sendAllWithin`: `Err` on expiry, the shape the blocking `setTimeout` produced). **General cancellation, `race`, and `timeout` of an arbitrary task stay out**: dropping a parked task needs a cleanup story (the language has no catchable exit) and gets its own design. | R4, unchanged in spirit |
 | **M4** | `main : Async _` dispatch goes through the driver on **every** engine (#2506: `medaka build` used to force the inert value and print a heap pointer). The rewrite is `main_autoprint.asyncWrapModules`: the `async` module's driver is pinned under an unspellable name and imported into the entry module. Every target applies the same name, `runAsyncMain` — including the WasmGC target, which has no clock host-imports and no longer needs a driver of its own, because the scheduler names no clock extern (R6, #3320). | §4.4's interpreter-only dispatch |
 
-Also: `sleep` takes a `Duration` (`time.mdk`), matching `net.setTimeout`;
+Also: `sleep` takes a `Duration` (`time/duration.mdk`), matching `net.setTimeout`;
 `concurrent : List (Async e a) -> Async e (List a)` has a pure arrow; the async net
 surface lives in a sibling stdlib module named `net_async` (A3) over `net.mdk`'s handles, whose
 constructors become `public export` (handles stay mutually unconfusable, become

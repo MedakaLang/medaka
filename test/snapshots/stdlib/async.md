@@ -52,7 +52,7 @@ stages=DESUGAR,MARK
 import array.{fromList}
 import deque as D
 import list.{partition, replicate, reverse}
-import time.{Duration, millis, toMillis}
+import time.duration.{Duration, millis, toMillis}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
 -- the row of the code that built the deadline.
@@ -714,7 +714,7 @@ isWriteOf _ _ = False
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
-(DUse false (UseGroup ("time") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Float"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))))))) ())
 (DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlag" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
@@ -901,7 +901,7 @@ isWriteOf _ _ = False
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
-(DUse false (UseGroup ("time") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Float"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))))))) ())
 (DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlag" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())

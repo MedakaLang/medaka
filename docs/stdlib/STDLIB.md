@@ -1177,7 +1177,8 @@ callback returns. [Temporary file and directory reference](temp.md)
 
 ## Module 18 — `time` ✅ implemented (P1, 2026-07-01)
 
-`stdlib/time.mdk` — durations + a UTC civil calendar. `import time`. Unlike `fs`,
+`stdlib/time.mdk` (the clock), `stdlib/time/duration.mdk` and
+`stdlib/time/date_time.mdk` (a UTC civil calendar). Unlike `fs`,
 these run on BOTH `medaka run` and `build` (`<Clock>` externs are interpreted).
 
 **New externs (in `runtime.mdk`):** `monotonicSec : Unit -> <Clock> Float`
@@ -1185,11 +1186,11 @@ these run on BOTH `medaka run` and `build` (`<Clock>` externs are interpreted).
 Unit` (`nanosleep`). Mirror `wallTimeSec`'s `<Clock>` wiring (eval `prim1M` →
 `medaka_rt.c` → `emitPerfExtern`). `<Clock>` is atomic (no capability hole).
 
-**Module API:** `Duration` (ms-backed) with `millis`/`seconds`/`minutes`/`hours`/
-`days`, `toMillis`/`toSeconds`, `addDuration`/`subDuration`; `DateTime` record;
-`fromEpochSeconds`/`toEpochSeconds` (Hinnant days-from-civil — leap-year &
-pre-epoch correct, negatives via floorDiv) + `formatIso` (ISO 8601 `…Z`);
-effectful `now`/`nowDateTime`/`monotonic`/`elapsedSince`/`sleep`/`sleepSeconds`.
+**Module API:** in `time.duration`, `Duration` (ms-backed) with `millis`/`seconds`/
+`minutes`/`hours`/`days`, `toMillis`/`toSeconds`, `add`/`sub`; in `time.date_time`,
+the `DateTime` record, `fromEpochSeconds`/`toEpochSeconds` (Hinnant days-from-civil,
+leap-year and pre-epoch correct, negatives via floorDiv), `formatIso` (ISO 8601 `…Z`)
+and `now`; in `time`, the effectful `now`/`monotonic`/`elapsedSince`/`sleep`.
 UTC-only; **timezones = P2**. 15 doctests (cross-checked vs `date -u`) + a
 round-trip prop.
 

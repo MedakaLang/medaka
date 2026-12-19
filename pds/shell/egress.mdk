@@ -74,7 +74,7 @@ import shell.service_signer.{ServiceSigner, signServiceAuth}
 import net.{Connection}
 import net_async as A
 import shell.rows.{Wire, WireDeadline}
-import time.{Duration, seconds}
+import time.duration.{Duration, seconds}
 
 {- | The loopback address every outbound call this shell makes is reached at.
    See the module header for why this is a constant and not a flag — it holds

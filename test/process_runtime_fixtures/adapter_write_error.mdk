@@ -9,7 +9,7 @@ import process_async.{
   WaitResult(..)
 }
 import string.{repeat}
-import time.{millis}
+import time.duration.{millis}
 
 options : SpawnOptions
 options = SpawnOptions {

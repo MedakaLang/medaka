@@ -99,7 +99,7 @@ import process_async.{
   ReadResult(..), WaitResult(..), WriteResult(..), after, newCancelToken,
   readUntil, waitUntil, writeUntil
 }
-import time.{seconds}
+import time.duration.{seconds}
 
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)
@@ -213,7 +213,7 @@ import process.{
   start
 }
 import process_async.{StopResult(..), after, terminateUntil}
-import time.{millis, seconds}
+import time.duration.{millis, seconds}
 
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)
@@ -303,7 +303,7 @@ import process.{
 import process_async.{
   StartResult(..), WaitResult(..), after, newCancelToken, startUntil, waitUntil
 }
-import time.{seconds}
+import time.duration.{seconds}
 
 shell : String -> SpawnOptions
 shell script = SpawnOptions {

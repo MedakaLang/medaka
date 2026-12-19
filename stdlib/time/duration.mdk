@@ -1,0 +1,140 @@
+{- | Spans of time, in whole milliseconds.
+
+   A `Duration` is built from a count of a unit with `millis`, `seconds`,
+   `minutes`, `hours` or `days`, and read back in a unit with `toMillis`,
+   `toSeconds`, `toMinutes`, `toHours` or `toDays`, which round towards
+   zero. `add`, `sub`, `scale` and `negate` are exact, and `++` is `add`.
+   A duration may be negative.
+
+   `time.sleep` waits for a duration, and `time.date_time` moves a date
+   and time by one. -}
+
+-- | A span of time, in whole milliseconds.
+export data Duration = Duration Int deriving (Eq, Ord, Debug)
+
+{- | A duration of `n` milliseconds.
+
+   > toMillis (millis 250)
+   250 -}
+export
+millis : Int -> Duration
+millis n = Duration n
+
+{- | A duration of `n` seconds.
+
+   > toMillis (seconds 5)
+   5000 -}
+export
+seconds : Int -> Duration
+seconds n = Duration (n * 1000)
+
+{- | A duration of `n` minutes.
+
+   > toSeconds (minutes 2)
+   120 -}
+export
+minutes : Int -> Duration
+minutes n = Duration (n * 60000)
+
+{- | A duration of `n` hours.
+
+   > toSeconds (hours 1)
+   3600 -}
+export
+hours : Int -> Duration
+hours n = Duration (n * 3600000)
+
+{- | A duration of `n` days.
+
+   > toSeconds (days 1)
+   86400 -}
+export
+days : Int -> Duration
+days n = Duration (n * 86400000)
+
+-- | The duration in whole milliseconds.
+export
+toMillis : Duration -> Int
+toMillis (Duration ms) = ms
+
+{- | The duration in whole seconds, rounded towards zero.
+
+   > toSeconds (millis 2500)
+   2 -}
+export
+toSeconds : Duration -> Int
+toSeconds (Duration ms) = ms / 1000
+
+{- | The duration in whole minutes, rounded towards zero.
+
+   > toMinutes (seconds 150)
+   2 -}
+export
+toMinutes : Duration -> Int
+toMinutes (Duration ms) = ms / 60000
+
+{- | The duration in whole hours, rounded towards zero.
+
+   > toHours (minutes 150)
+   2 -}
+export
+toHours : Duration -> Int
+toHours (Duration ms) = ms / 3600000
+
+{- | The duration in whole days, rounded towards zero.
+
+   > toDays (hours 50)
+   2 -}
+export
+toDays : Duration -> Int
+toDays (Duration ms) = ms / 86400000
+
+{- | The sum of two durations.
+
+   `++` on durations is the same operation.
+
+   > toMillis (add (seconds 1) (millis 500))
+   1500 -}
+export
+add : Duration -> Duration -> Duration
+add (Duration a) (Duration b) = Duration (a + b)
+
+{- | The first duration less the second.
+
+   > toMillis (sub (seconds 2) (millis 500))
+   1500 -}
+export
+sub : Duration -> Duration -> Duration
+sub (Duration a) (Duration b) = Duration (a - b)
+
+{- | The duration multiplied by `k`.
+
+   > toMillis (scale 3 (millis 250))
+   750 -}
+export
+scale : Int -> Duration -> Duration
+scale k (Duration ms) = Duration (k * ms)
+
+{- | The duration with its sign flipped.
+
+   > toMillis (negate (seconds 2))
+   -2000 -}
+export
+negate : Duration -> Duration
+negate (Duration ms) = Duration (0 - ms)
+
+-- Derived `Ord Duration` compares the stored millisecond count, so it agrees
+-- with `toMillis`.
+
+-- | `display` renders a duration as its millisecond count with an `"ms"`
+-- suffix.
+export impl Display Duration where
+  display (Duration ms) = "\{intToString ms}ms"
+
+-- | `++` on durations is `add`.
+export impl Semigroup Duration where
+  append a b = add a b
+
+-- | The zero duration.
+export impl Monoid Duration where
+  empty = Duration 0

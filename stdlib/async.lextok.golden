@@ -22,6 +22,8 @@ RBRACE
 NEWLINE
 IMPORT
 IDENT "time"
+DOT
+IDENT "duration"
 DOT_LBRACE
 UPPER "Duration"
 COMMA

@@ -52,7 +52,7 @@ import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
 import net.{Connection, Listener, joinHostPort}
 import net as N
-import time.{Duration}
+import time.duration.{Duration}
 
 -- What every `*Within` gives up with.
 timedOutError : IoError

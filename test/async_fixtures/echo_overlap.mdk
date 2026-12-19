@@ -11,7 +11,7 @@ import net.{Listener, Connection, listen, listenPort, connect}
 import net as N
 import net_async as A
 import list.{reverse}
-import time.{millis}
+import time.duration.{millis}
 import string.{fromUtf8, join}
 import bytes.{Bytes, isEmpty as bytesEmpty, toArray}
 

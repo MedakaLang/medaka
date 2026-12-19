@@ -18,7 +18,8 @@ import process_async.{
 import bytes.{encodeUtf8, decodeUtf8}
 import bytes as B
 import string.{repeat, trim}
-import time.{millis, monotonic}
+import time.{monotonic}
+import time.duration.{millis}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions

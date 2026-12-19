@@ -30,7 +30,8 @@ import shell.dirlock.{
 }
 import shell.datadir.{dataDirAt}
 import int
-import time.{millis, sleep}
+import time.{sleep}
+import time.duration.{millis}
 
 -- Beat until the deadline, and report whether the lock survived to it.
 beatUntil : DataLock d -> Int -> <Clock, FileRead d, FileWrite d> LockBeat

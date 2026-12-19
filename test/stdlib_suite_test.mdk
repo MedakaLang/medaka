@@ -314,8 +314,11 @@ suites = [
   ("test", (77, NativeCapability)),
   ("test_test", (5, EvalAndNative)),
   ("test_process", (31, NativeCapability)),
-  ("time", (49, EvalAndNative)),
-  ("time_test", (48, EvalAndNative)),
+  ("time/date_time", (34, EvalAndNative)),
+  ("time/date_time_test", (55, EvalAndNative)),
+  ("time/duration", (13, EvalAndNative)),
+  ("time/duration_test", (10, EvalAndNative)),
+  ("time_test", (1, EvalAndNative)),
   ("toml", (56, EvalAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
   ("toml_test", (9, EvalAndNative)),
@@ -355,6 +358,7 @@ zeroAssertionModules = [
   ("net_async", Eval),
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
+  ("time", Eval),
 ]
 
 zeroAssertionNames : List String
@@ -847,9 +851,19 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time.mdk executed >= 44 assertions" = floorExpectation "time"
+test "stdlib/time/date_time.mdk executed >= 34 assertions" =
+  floorExpectation "time/date_time"
 
-test "stdlib/time_test.mdk executed >= 18 assertions" =
+test "stdlib/time/date_time_test.mdk executed >= 55 assertions" =
+  floorExpectation "time/date_time_test"
+
+test "stdlib/time/duration.mdk executed >= 13 assertions" =
+  floorExpectation "time/duration"
+
+test "stdlib/time/duration_test.mdk executed >= 10 assertions" =
+  floorExpectation "time/duration_test"
+
+test "stdlib/time_test.mdk executed >= 1 assertions" =
   floorExpectation "time_test"
 
 test "stdlib/toml.mdk executed >= 56 assertions" = floorExpectation "toml"
@@ -922,6 +936,8 @@ test "stdlib/process_async.mdk runs 0 assertions" =
   zeroExpectation "process_async"
 
 test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
+
+test "stdlib/time.mdk runs 0 assertions" = zeroExpectation "time"
 
 -- # Non-vacuity
 

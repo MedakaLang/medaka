@@ -230,6 +230,13 @@ families = [
     floor = 2,
   },
   Family {
+    sub = "stdlib_time",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/time",
+    corpus = Dir "stdlib/time",
+    floor = 2,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",

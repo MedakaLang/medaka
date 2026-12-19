@@ -3,7 +3,8 @@
 -- no wall-clock arithmetic: the margin is a factor of two and a half, which
 -- is an order-of-magnitude claim, not a tight one.
 import async.{Async, liftIO, sleep, concurrent}
-import time.{millis, monotonic}
+import time.{monotonic}
+import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer

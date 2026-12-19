@@ -520,7 +520,7 @@ spawnIn root args =
 linkRoot : String -> String -> <Exec, IO, FileRead> Result String Unit
 linkRoot root nr = match runWith "sh" [
   "-c",
-  "ln -s \"$1/compiler\" \"$2/compiler\" && for f in \"$1\"/stdlib/*.mdk; do ln -s \"$f\" \"$2/stdlib/\" || exit 1; done",
+  "ln -s \"$1/compiler\" \"$2/compiler\" && for f in \"$1\"/stdlib/*.mdk \"$1\"/stdlib/*/; do ln -s \"${f%/}\" \"$2/stdlib/\" || exit 1; done",
   "sh",
   root,
   nr,

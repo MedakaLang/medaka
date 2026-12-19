@@ -18,7 +18,7 @@ import async.{
 }
 import list.{findIndex, reverse, sort, take}
 import map as M
-import time.{millis}
+import time.duration.{millis}
 import test.{
   expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
 }

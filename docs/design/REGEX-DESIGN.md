@@ -17,7 +17,7 @@ shapes:
   `compiler/tools/lsp.mdk`, plus a copy in
   `compiler/entries/playground_main.mdk`), each with its own boundary
   predicate, and they disagree on whether `'` is a word character.
-- **Capture by hard-coded offset.** `stdlib/time.mdk` `parseIso` checks six
+- **Capture by hard-coded offset.** `stdlib/time/date_time.mdk` `parseIso` checks six
   separator positions by `sliceClamped` and then slices six fields by number.
   `pds/test/serve_client_main.mdk` reads a header value with `drop 15`
   where 15 is the length of `content-length:`.
@@ -316,7 +316,7 @@ of these runs once per CLI invocation.
 
 | Site | Today | Becomes |
 |---|---|---|
-| `stdlib/time.mdk` `parseIso` | six separator slices, six field slices | `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$`, six groups |
+| `stdlib/time/date_time.mdk` `parseIso` | six separator slices, six field slices | `^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$`, six groups |
 | `stdlib/toml.mdk` `parseHeader` | four edge slices | `^\[\[(.+)\]\]$`, `^\[(.+)\]$` |
 | `sqlite/lib/select.mdk` `likeMatch` | exponential backtracker in the per-row loop | `LIKE`-to-regex translation; measure before and after on a `WHERE … LIKE` benchmark, since the current code is fast on benign patterns |
 | `sqlite/lib/select.mdk` numeric-prefix cast | seven helper predicates | `^[ \t\n\r]*[+-]?\d*(\.\d*)?([eE][+-]?\d+)?` |

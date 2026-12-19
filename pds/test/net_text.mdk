@@ -8,7 +8,7 @@ import bytes.{Bytes}
 import io_error.{toHostText}
 import net as N
 import net.{Connection, Listener}
-import time.{Duration}
+import time.duration.{Duration}
 
 export
 connect : (host : String) -> Int -> <Net host> Result String (Connection host)

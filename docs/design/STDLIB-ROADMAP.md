@@ -29,7 +29,7 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | New modules | `deque`, `heap`, `random`, `crypto.sha1` |
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
-| Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
+| Time | `DateTime.shift`, `durationBetween`, `Duration.scale`, `Duration.negate`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
 | Text and bytes | `int.toStringRadix`, `int.parseRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`; the `base64` encoders and `base32Encode` build their text without a list and return at 100,000 bytes under `medaka run` (`MedakaLang/medaka#5440`); `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.makeDirAll` (now `<FileRead, FileWrite>`) and `makeDirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
@@ -124,7 +124,7 @@ add when a caller appears.
   name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
 - `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpperAscii` and `isLowerAscii` test ASCII letters only.
 - `string.isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`. The first four behave as before; `isPunctAscii` is now true for all 32 ASCII punctuation characters, where `isPunct` was false for ``$ + < = > ^ ` | ~``. The old names are gone, so a program that uses one no longer compiles; the error does not name the new one. `isDigit` and `isSpace` are unchanged.
-- `time` exports `Weekday`, its constructors `Monday` to `Sunday`, `weekday` and `dayOfYear`. A program's own definition of one of those names still wins over `import time.*`, but beside another wildcard import that brings one of those names (a `Monday` constructor, a `weekday` or `dayOfYear` function, a `Weekday` type) the bare name is ambiguous and the program no longer compiles.
+- `time.date_time` exports `Weekday`, its constructors `Monday` to `Sunday`, `weekday` and `dayOfYear`. A program's own definition of one of those names still wins over `import time.date_time.*`, but beside another wildcard import that brings one of those names (a `Monday` constructor, a `weekday` or `dayOfYear` function, a `Weekday` type) the bare name is ambiguous and the program no longer compiles.
 
 ## 1. Summary
 
@@ -312,7 +312,7 @@ Approved or already filed. No placement question remains; only signatures. State
 | # | Unit | Source | Notes |
 |---|---|---|---|
 | A1 | `crypto.sha1`, `deque`, radix formatting for `Int`, `equalsIgnoreCaseAscii`, unpadded URL-safe base64, uvarint read and write | `MedakaLang/medaka#3149` (approved additions), shortlist of 2026-09-16 | **Built.** All over `Bytes`. The radix pair is `string.fromIntRadix` and `toIntRadix` |
-| A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, `nowEpochSeconds`, `nowEpochMillis` |
+| A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `DateTime.shift`, `durationBetween`, `Duration.scale`, `Duration.negate`, `nowEpochSeconds`, `nowEpochMillis` |
 | A3 | Working directory, symlink read and create, permission read and set, recursive remove, `copyTree` | `MedakaLang/medaka#430` (fs batteries), `MedakaLang/medaka#4635` (fs traversal) | `copyTree` is built. The rest are new externs on three engines; do after A5 so they are born with the typed error |
 | A4 | Instance holes; `Enum` | `MedakaLang/medaka#425` (instance matrix), `MedakaLang/medaka#83` (Enum for ranges) | The instances are **built** and `MedakaLang/medaka#425` is closed. `Enum` is open |
 | A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`), `fs`, `temp`, `net`, `net_async` and `file` return it, and `fs` has a typed form of each file primitive; `process` does not return it yet. Every I/O function added before it lands is one more signature to migrate |
@@ -445,7 +445,7 @@ Adopted under decision triage. Each can be overturned in one line.
 | F | `IoError` is one flat kind type, in its own module, applied in one sweep at the library layer; `ProcessError` stays and carries it | Rust `io::ErrorKind`, OCaml `Unix.error` and Haskell `IOErrorType` are flat and not regretted; stdlib convention 4 keeps the extern primitive and types the library form. Names and signatures still go to Val as a surface table |
 | H | On a hash container a bare name never mutates: a two-container operation returns a fresh container | Stdlib convention 10 puts every mutation behind an `InPlace` name |
 | J | The JSON nesting ceiling is 2048 | A record nested 2003 deep that the atproto reference accepts is in the tree, and the interpreter fails between 2500 and 3000 |
-| T | `time.durationBetween` keeps its name (the 2026-10-03 approval on `MedakaLang/medaka#428` said `diff`) | No reference library exports the bare word; `diff` is also a stdlib module; every sibling in `time` carries its type. A one-name rename if overturned |
+| T | `time.date_time.durationBetween` keeps its name (the 2026-10-03 approval on `MedakaLang/medaka#428` said `diff`) | No reference library exports the bare word; `diff` is also a stdlib module; every sibling in `time` carries its type. A one-name rename if overturned |
 
 Ruled by Val, 2026-11-25: **the order in section 7 stands** (optimize for not
 building anything twice). The design notes D1 and D2 run alongside phase A as
@@ -479,8 +479,9 @@ Adopted under decision triage in the audit of 2026-12-17, each overturnable in o
 Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,
 and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `core.mapErr` and `fs` (`editFile` and the predicates of `walkFilesSkipping`,
-`walkFilesLenientSkipping` and `walkTree`), and the `int`, `float` and `char` modules.
-Not built: the abstract containers.
+`walkFilesLenientSkipping` and `walkTree`), the `int`, `float` and `char` modules, and
+the first module per type: `time.duration` and `time.date_time`.
+Not built: the abstract containers, and the other modules per type.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.
@@ -527,6 +528,13 @@ Not built: the abstract containers.
   because the prelude's `round`, `floor`, `ceil` and `trunc` return a `Float`. The bit
   operations, `minBound`, `maxBound`, `abs` and `rem` have prelude names already and get
   no second one.
+- `time` is split (2026-12-19, adopted while building and overturnable). `time.duration`
+  holds `Duration`, its unit constructors and readers, and `add`, `sub`, `scale` and
+  `negate` (were `addDuration` and the rest); the `Duration` constructor is no longer
+  exported. `time.date_time` holds `DateTime`, `Weekday`, the epoch and text conversions,
+  `shift` (was `shiftDateTime`), `durationBetween` and `now` (was `nowDateTime`).
+  `Weekday` has one function, so it has no module of its own. `time` keeps the clock:
+  `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince` and `sleep`.
 - In `file` (2026-12-18): `FileError` and `FileErrorKind` are gone and every operation
   returns `IoError`, with the path as its subject. `WrongKind` had no one counterpart: a
   directory where a file was wanted is `IsADirectory`, a path that runs through a file is

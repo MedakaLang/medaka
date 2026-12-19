@@ -1,0 +1,418 @@
+{- | A civil date and time in UTC, to the millisecond.
+
+   `fromEpochSeconds` and `toEpochSeconds` convert a `DateTime` to and from
+   Unix time, `formatIso` and `parseIso` to and from ISO 8601 text, and
+   `parseRfc3339` reads the RFC 3339 timestamps other tools write (an
+   offset, any fraction). `shift` and `durationBetween` do exact arithmetic
+   with a `Duration` of `time.duration`, and `weekday` and `dayOfYear` read
+   the calendar. `now` reads the host clock.
+
+   There is no time zone support: every `DateTime` is UTC. -}
+
+-- The calendar core (`fromEpochSeconds` / `toEpochSeconds`) uses Howard
+-- Hinnant's days-from-civil / civil-from-days algorithm: pure Int
+-- arithmetic, correct across leap years and for negative (pre-1970) epochs.
+-- Medaka's `/` truncates toward zero, so the seconds→days split uses
+-- `int.floorDiv`; Hinnant's own `era` adjustments already assume truncating
+-- division, so they are used verbatim.
+
+import int.{floorDiv, floorMod}
+import int as Int
+import string.{padLeft, sliceClamped}
+import regex.{Group, Regex, compileOrPanic, find as reFind}
+import time.duration.{Duration, days, millis, toMillis}
+
+{- | A civil date and time in UTC.
+
+   `month` runs from 1 to 12, `day` from 1 to 31 and `millisecond` from 0
+   to 999. Values compare in field order, which is chronological order for
+   valid dates. -}
+public export data DateTime = DateTime {
+  year : Int,
+  month : Int,
+  day : Int,
+  hour : Int,
+  minute : Int,
+  second : Int,
+  millisecond : Int,
+} deriving (Eq, Ord, Debug)
+
+-- Days since 1970-01-01 for a civil (y, m, d).  Hinnant's days_from_civil.
+daysFromCivil : Int -> Int -> Int -> Int
+daysFromCivil y0 m d =
+  let y = if m <= 2 then y0 - 1 else y0
+  let era = (if y >= 0 then y else y - 399) / 400
+  let yoe = y - era * 400
+  let mp = if m > 2 then m - 3 else m + 9
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+
+-- Civil (year, month, day) for a day count since 1970-01-01.
+-- Hinnant's civil_from_days.
+civilFromDays : Int -> (Int, Int, Int)
+civilFromDays z0 =
+  let z = z0 + 719468
+  let era = (if z >= 0 then z else z - 146096) / 146097
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let y = yoe + era * 400
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let d = doy - (153 * mp + 2) / 5 + 1
+  let m = if mp < 10 then mp + 3 else mp - 9
+  (if m <= 2 then y + 1 else y, m, d)
+
+{- | The UTC date and time at a number of seconds since the Unix epoch, with
+   `millisecond` 0.
+
+   Negative values, before 1970, work too.
+
+   > formatIso (fromEpochSeconds 0)
+   "1970-01-01T00:00:00Z"
+   > formatIso (fromEpochSeconds 1000000000)
+   "2001-09-09T01:46:40Z" -}
+export
+fromEpochSeconds : Int -> DateTime
+fromEpochSeconds secs =
+  let ds = floorDiv secs 86400
+  let sod = secs - ds * 86400
+  match civilFromDays ds
+    (y, m, d) => DateTime {
+      year = y,
+      month = m,
+      day = d,
+      hour = sod / 3600,
+      minute = sod / 60 % 60,
+      second = sod % 60,
+      millisecond = 0,
+    }
+
+-- > formatIso (fromEpochSeconds 951782400)
+-- "2000-02-29T00:00:00Z"
+-- > formatIso (fromEpochSeconds 1709164800)
+-- "2024-02-29T00:00:00Z"
+-- > formatIso (fromEpochSeconds (0 - 1))
+-- "1969-12-31T23:59:59Z"
+
+{- | The number of whole seconds since the Unix epoch at a UTC date and time.
+   The inverse of `fromEpochSeconds`.
+
+   `millisecond` is ignored, so the count is rounded down to the second.
+
+   > toEpochSeconds (fromEpochSeconds 1000000000)
+   1000000000 -}
+export
+toEpochSeconds : DateTime -> Int
+toEpochSeconds dt =
+  daysFromCivil dt.year dt.month dt.day * 86400
+    + dt.hour * 3600
+    + dt.minute * 60
+    + dt.second
+
+-- Milliseconds since the Unix epoch, and back. `floorDiv` keeps the split
+-- into seconds and milliseconds exact before 1970.
+toEpochMillis : DateTime -> Int
+toEpochMillis dt = toEpochSeconds dt * 1000 + dt.millisecond
+
+fromEpochMillis : Int -> DateTime
+fromEpochMillis ms =
+  let secs = floorDiv ms 1000
+  { fromEpochSeconds secs | millisecond = floorMod ms 1000 }
+
+{- | The date and time a duration later, or earlier when the duration is
+   negative.
+
+   Exact to the millisecond, across month, year and leap-day boundaries.
+
+   > formatIso (shift (millis 1500) (fromEpochSeconds 0))
+   "1970-01-01T00:00:01.500Z"
+   > formatIso (shift (days (0 - 1)) (fromEpochSeconds 0))
+   "1969-12-31T00:00:00Z" -}
+export
+shift : Duration -> DateTime -> DateTime
+shift d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
+
+{- | The duration from `start` to `end`, negative when `end` is earlier.
+
+   For valid dates, `shift (durationBetween start end) start` is
+   `end`.
+
+   > durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
+   Duration 90000 -}
+export
+durationBetween : DateTime -> DateTime -> Duration
+durationBetween start end = millis (toEpochMillis end - toEpochMillis start)
+
+-- | A day of the week, in ISO 8601 order: Monday first, Sunday last.
+public export data Weekday =
+  | Monday
+  | Tuesday
+  | Wednesday
+  | Thursday
+  | Friday
+  | Saturday
+  | Sunday
+  deriving (Eq, Ord, Debug)
+
+{- | The day of the week of the date, by the proleptic Gregorian calendar.
+
+   The time of day does not matter.
+
+   > weekday (fromEpochSeconds 0)
+   Thursday
+   > weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
+   Tuesday -}
+export
+weekday : DateTime -> Weekday
+weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
+  0 => Thursday
+  1 => Friday
+  2 => Saturday
+  3 => Sunday
+  4 => Monday
+  5 => Tuesday
+  _ => Wednesday
+
+{- | The day of the year of the date, from 1 for January 1st to 365, or 366
+   on December 31st of a leap year.
+
+   > dayOfYear (fromEpochSeconds 0)
+   1
+   > dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
+   366 -}
+export
+dayOfYear : DateTime -> Int
+dayOfYear dt =
+  daysFromCivil dt.year dt.month dt.day - daysFromCivil dt.year 1 1 + 1
+
+-- Zero-pad a non-negative Int to two digits.
+pad2 : Int -> String
+pad2 n = if n < 10 then "0" ++ intToString n else intToString n
+
+-- Zero-pad a non-negative Int to (at least) four digits.
+pad4 : Int -> String
+pad4 n =
+  if n < 10 then
+    "000" ++ intToString n
+  else if n < 100 then
+    "00" ++ intToString n
+  else if n < 1000 then
+    "0" ++ intToString n
+  else
+    intToString n
+
+-- An ISO 8601 year: four digits from 0 to 9999, and outside that range the
+-- expanded form, a sign and at least four digits.
+isoYear : Int -> String
+isoYear y =
+  if y < 0 then
+    "-" ++ pad4 (0 - y)
+  else if y > 9999 then
+    "+" ++ intToString y
+  else
+    pad4 y
+
+{- | The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
+   `YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
+
+   The fraction, when present, is always three digits. A year from 0 to 9999
+   is four digits; any other year is written with its sign and at least four
+   digits. Year 0 is the year before year 1.
+
+   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   "2024-03-05T07:08:09Z"
+   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
+   "2024-03-05T07:08:09.050Z"
+   > formatIso (fromEpochSeconds (0 - 63555753600))
+   "-0044-01-01T00:00:00Z"
+   > formatIso (fromEpochSeconds 253402300800)
+   "+10000-01-01T00:00:00Z" -}
+export
+formatIso : DateTime -> String
+formatIso dt =
+  let frac =
+    if dt.millisecond == 0 then
+      ""
+    else
+      ".\{padLeft 3 '0' (intToString dt.millisecond)}"
+  "\{isoYear dt.year}-\{pad2 dt.month}-\{pad2 dt.day}T\{pad2 dt.hour}:\{pad2 dt.minute}:\{pad2 dt.second}\{frac}Z"
+
+{- Assemble a `DateTime` from seven already-parsed fields, rejecting any that
+   is out of civil range.  Split out of `parseIso` so the seven `Option`s are
+   destructured by ONE pattern match rather than nested `match`es. -}
+isoFields : Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option DateTime
+isoFields (Some y) (Some mo) (Some d) (Some h) (Some mi) (Some sec) (Some ms) =
+  if mo >= 1
+    && mo <= 12
+    && d >= 1
+    && d <= 31
+    && civilFromDays (daysFromCivil y mo d) == (y, mo, d)
+    && h <= 23
+    && mi <= 59
+    && sec <= 59
+    && ms <= 999 then
+    Some DateTime {
+      year = y,
+      month = mo,
+      day = d,
+      hour = h,
+      minute = mi,
+      second = sec,
+      millisecond = ms,
+    }
+  else
+    None
+isoFields _ _ _ _ _ _ _ = None
+
+isoRe : Regex
+isoRe =
+  compileOrPanic
+    "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
+
+{- | The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
+   `YYYY-MM-DDThh:mm:ss.mmmZ`, or `None`.
+
+   Exactly the form `formatIso` produces is accepted, and nothing else: no
+   other time zone, no missing zero padding, no lowercase `'t'` or `'z'`, no
+   extra trailing characters, a sign on the year only where the year is
+   below 0 or above 9999, and a fraction of a second only as three
+   digits that are not all zero. A day the month does not have is refused,
+   with leap years by the proleptic Gregorian calendar.
+
+   > map toEpochSeconds (parseIso "1970-01-01T00:00:00Z")
+   Some 0
+   > parseIso "2024-13-05T07:08:09Z"
+   None
+   > parseIso "2024-03-05T07:08:09z"
+   None
+   > parseIso "2024-03-05T07:08:09Z1"
+   None
+   > parseIso "2024-03-05T07:08:09.123Z"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+   > parseIso "2024-03-05T07:08:09.000Z"
+   None
+   > parseIso "2023-02-29T00:00:00Z"
+   None
+   > map toEpochSeconds (parseIso "-0044-01-01T00:00:00Z")
+   Some (-63555753600)
+   > parseIso "+2024-03-05T07:08:09Z"
+   None -}
+export
+parseIso : String -> Option DateTime
+parseIso s = do
+  m <- reFind isoRe s
+  match m.groups
+    (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gms :: [] =>
+      let y = Int.parse gy.text
+      let mo = Int.parse gmo.text
+      let d = Int.parse gd.text
+      let h = Int.parse gh.text
+      let mi = Int.parse gmi.text
+      let sec = Int.parse gs.text
+      let ms = match gms
+        Some g => Int.parse g.text
+        None => Some 0
+      do
+        dt <- isoFields y mo d h mi sec ms
+        if formatIso dt == s then Some dt else None
+    _ => None
+
+-- > parseIso "2024-03-05T07:08:09Z"
+-- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+-- > parseIso "2024-03-05 07:08:09Z"
+-- None
+-- > parseIso "not a date"
+-- None
+
+rfc3339Re : Regex
+rfc3339Re =
+  compileOrPanic
+    "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"
+
+-- Minutes east of UTC from the sign, hour and minute groups of the offset;
+-- all three are absent for `Z`. A group is digits, so `Int.parse` always answers.
+rfc3339Offset : Option Group -> Option Group -> Option Group -> Option Int
+rfc3339Offset (Some gsign) (Some goh) (Some gom) = do
+  oh <- Int.parse goh.text
+  om <- Int.parse gom.text
+  if oh <= 23 && om <= 59 then
+    Some (if gsign.text == "-" then 0 - (oh * 60 + om) else oh * 60 + om)
+  else
+    None
+rfc3339Offset _ _ _ = Some 0
+
+{- | The instant written in an RFC 3339 timestamp, as a UTC date and time, or
+   `None`.
+
+   The text is `YYYY-MM-DD`, a separator that is `T` or one space,
+   `hh:mm:ss`, an optional fraction of a second (a `.` and one or more
+   digits), and the offset from UTC: `Z`, or a sign with `hh:mm`. The two
+   letters are read in either case. The offset is applied, so the result is
+   the same instant in UTC and can fall on another day, month or year than
+   the text; `-00:00` is UTC. The fraction
+   is cut to the millisecond, never rounded up. This is the form that logs,
+   `git log --date=iso-strict` and JSON from other tools write; where
+   `parseIso` reads only what `formatIso` writes, this reads any year from
+   0000 to 9999 and every timestamp `parseIso` reads for such a year, with
+   the same answer.
+
+   Three refusals are worth knowing. A timestamp with no offset is `None`,
+   because it names no instant. A leap second, `23:59:60`, is `None`:
+   `DateTime` has no second 60. Text around the timestamp, blanks and a
+   trailing newline included, is `None`; trim it first. A date the calendar
+   does not have, an offset hour above 23 or minute above 59, and an offset
+   written without its colon or its leading zero are `None` too.
+
+   > parseRfc3339 "2024-03-05T09:08:09+02:00"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   > parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
+   Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
+   > parseRfc3339 "2024-03-05t07:08:09.5z"
+   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+   > parseRfc3339 "2024-03-05T07:08:09"
+   None
+   > parseRfc3339 "2016-12-31T23:59:60Z"
+   None -}
+export
+parseRfc3339 : String -> Option DateTime
+parseRfc3339 s = do
+  m <- reFind rfc3339Re s
+  match m.groups
+    (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gfrac :: gsign :: goh :: gom :: [] =>
+      let ms = match gfrac
+        Some g => Int.parse (sliceClamped 0 3 (g.text ++ "000"))
+        None => Some 0
+      do
+        dt <- isoFields
+          (Int.parse gy.text)
+          (Int.parse gmo.text)
+          (Int.parse gd.text)
+          (Int.parse gh.text)
+          (Int.parse gmi.text)
+          (Int.parse gs.text)
+          ms
+        off <- rfc3339Offset gsign goh gom
+        Some (shift (millis (0 - off * 60000)) dt)
+    _ => None
+
+-- Derived `Ord DateTime` is lexicographic in field order (year, month, day,
+-- hour, minute, second, millisecond), so `millisecond` must stay the last
+-- field: for civil-range values the order then agrees with epoch
+-- milliseconds.
+
+-- | `display` renders a date and time in ISO 8601 form, like `formatIso`.
+export impl Display DateTime where
+  display dt = formatIso dt
+
+-- | The current UTC date and time, to the second: `millisecond` is 0.
+export
+now : Unit -> <Clock> DateTime
+now u = fromEpochSeconds (floatToInt (wallTimeSec u))

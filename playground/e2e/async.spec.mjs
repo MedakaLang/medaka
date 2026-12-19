@@ -26,7 +26,7 @@ const ISOLATION_MSG = '`sleep` needs cross-origin isolation, which this deployme
 const PROBE_TIMEOUT_MS = 4000;
 
 const prog = (sleeps, ms) => `import async.{Async, liftIO, sleep, concurrent}
-import time.{millis}
+import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer
@@ -36,7 +36,7 @@ main = defer
 `;
 
 const burstProg = (n, ms) => `import async.{Async, liftIO, sleep}
-import time.{millis}
+import time.duration.{millis}
 
 burst : Int -> <Stdout> Unit
 burst n =
@@ -52,7 +52,7 @@ main = defer
 `;
 
 const partialProg = (ms) => `import async.{Async, liftIO, sleep}
-import time.{millis}
+import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer
