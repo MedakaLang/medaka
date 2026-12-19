@@ -218,8 +218,8 @@ digestBytes (h0, h1, h2, h3, h4) = B.concat [
 
 {- | The 20-byte SHA-1 digest of `msg`. -}
 export
-sha1 : Bytes -> Bytes
-sha1 msg =
+digest : Bytes -> Bytes
+digest msg =
   let len = B.length msg
   let numFull = len / 64
   let tailLen = len - numFull * 64

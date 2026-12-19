@@ -422,30 +422,30 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 HMAC-SHA-256 (RFC 2104) over byte strings.
 
 - [`ctEq`](crypto.hmac.md#cteq): `Bytes -> Bytes -> Bool`
-- [`hmacSha256`](crypto.hmac.md#hmacsha256): `Bytes -> Bytes -> Bytes`
+- [`sha256`](crypto.hmac.md#sha256): `Bytes -> Bytes -> Bytes`
 - [`HmacSha256Key`](crypto.hmac.md#hmacsha256key): `data HmacSha256Key  -- abstract: the constructors are not exported`
-- [`hmacSha256Key`](crypto.hmac.md#hmacsha256key-1): `Bytes -> HmacSha256Key`
-- [`hmacSha256WithKey`](crypto.hmac.md#hmacsha256withkey): `HmacSha256Key -> Bytes -> Bytes`
+- [`sha256Key`](crypto.hmac.md#sha256key): `Bytes -> HmacSha256Key`
+- [`sha256WithKey`](crypto.hmac.md#sha256withkey): `HmacSha256Key -> Bytes -> Bytes`
 
 ## [`crypto.sha1`](crypto.sha1.md)
 
 SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
 
-- [`sha1`](crypto.sha1.md#sha1): `Bytes -> Bytes`
+- [`digest`](crypto.sha1.md#digest): `Bytes -> Bytes`
 
 ## [`crypto.sha256`](crypto.sha256.md)
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
-- [`sha256ResumeFrom`](crypto.sha256.md#sha256resumefrom): `(U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes`
-- [`sha256FoldKeyBlock`](crypto.sha256.md#sha256foldkeyblock): `Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)`
-- [`sha256`](crypto.sha256.md#sha256): `Bytes -> Bytes`
+- [`resumeFrom`](crypto.sha256.md#resumefrom): `(U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes`
+- [`foldKeyBlock`](crypto.sha256.md#foldkeyblock): `Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)`
+- [`digest`](crypto.sha256.md#digest): `Bytes -> Bytes`
 
 ## [`crypto.sha256_fast`](crypto.sha256_fast.md)
 
 SHA-256 of non-secret data, computed in the runtime.
 
-- [`sha256Fast`](crypto.sha256_fast.md#sha256fast): `Bytes -> Bytes`
+- [`digest`](crypto.sha256_fast.md#digest): `Bytes -> Bytes`
 
 ## [`csv`](csv.md)
 
@@ -1042,8 +1042,8 @@ A mutable string of bytes, fixed at its allocated length.
 - [`length`](mut_bytes.md#length): `MutBytes -> Int`
 - [`get`](mut_bytes.md#get): `Int -> MutBytes -> Option U8`
 - [`setInPlace`](mut_bytes.md#setinplace): `Int -> U8 -> MutBytes -> Unit`
-- [`fill`](mut_bytes.md#fill): `U8 -> MutBytes -> Unit`
-- [`blit`](mut_bytes.md#blit): `MutBytes -> Int -> MutBytes -> Int -> Int -> Unit`
+- [`fillInPlace`](mut_bytes.md#fillinplace): `U8 -> MutBytes -> Unit`
+- [`blitInPlace`](mut_bytes.md#blitinplace): `MutBytes -> Int -> MutBytes -> Int -> Int -> Unit`
 - [`freeze`](mut_bytes.md#freeze): `MutBytes -> Bytes`
 - [`thaw`](mut_bytes.md#thaw): `Bytes -> MutBytes`
 - [`adoptByteBlockUnsafe`](mut_bytes.md#adoptbyteblockunsafe): `ByteBlock -> MutBytes`

@@ -1,5 +1,5 @@
 import bytes as B
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast
 import hex as H
 
 main =
@@ -8,4 +8,4 @@ main =
     Err e => println e
     Ok ints => match B.fromArray ints
       None => println "not bytes"
-      Some bytes => println (H.encode (sha256Fast bytes))
+      Some bytes => println (H.encode (Sha256Fast.digest bytes))

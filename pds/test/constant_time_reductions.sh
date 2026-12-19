@@ -869,7 +869,7 @@ fieldRoundsWitness =
 fieldProducerWitness : Bool
 fieldProducerWitness =
   let scratch = MB.make 32
-  let () = MB.fill 0xff scratch
+  let () = MB.fillInPlace 0xff scratch
   let () = MB.setInPlace 27 0xfe scratch
   let () = MB.setInPlace 30 0xfc scratch
   let () = MB.setInPlace 31 0x2e scratch

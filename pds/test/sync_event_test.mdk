@@ -32,7 +32,7 @@
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array, sliceClamped}
-import crypto.sha256.{sha256}
+import crypto.sha256
 import hex.{encode}
 import list.{lookup, unique, range, sort}
 import string.{padLeft}
@@ -367,7 +367,7 @@ rebuiltRepo revN rows =
     ("prev", DcNull),
   ]
   let unsigned = must (dagCborEncode (DcMap fields))
-  let signature = must (signCommitDigest sampleSecret (sha256 unsigned))
+  let signature = must (signCommitDigest sampleSecret (Sha256.digest unsigned))
   let signed =
     must
       (dagCborEncode

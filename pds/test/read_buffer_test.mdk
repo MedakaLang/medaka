@@ -108,7 +108,7 @@ liveCount : Int
 liveCount = chunkCount * chunkSize
 
 -- Chunk `k` holds the three bytes at offsets `3k`, `3k+1`, `3k+2` of one
--- ascending byte stream, so a mis-ordered or mis-offset `blit` shows up as a
+-- ascending byte stream, so a mis-ordered or mis-offset `blitInPlace` shows up as a
 -- value mismatch rather than only as a length mismatch.
 chunkAt : Int -> Bytes
 chunkAt k =
