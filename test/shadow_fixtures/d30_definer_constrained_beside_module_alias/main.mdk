@@ -1,0 +1,8 @@
+-- L2 rung 2: `import other as O` binds no bare name, so the module's own constrained `foo`
+-- answers `foo 2 1` and `O.foo` is still the method of `other`
+import other as O
+
+foo : Ord a => a -> a -> Int
+foo x y = if x > y then 7 else 3
+
+main = println (foo 2 1 + O.foo 10)

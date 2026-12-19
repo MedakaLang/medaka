@@ -1,0 +1,26 @@
+public export data Box a = Box (List a) deriving (Debug)
+
+export
+map : Ord b => (a -> b) -> Box a -> Box b
+map f (Box xs) = Box (keepMax (listMap f xs))
+
+listMap : (a -> b) -> List a -> List b
+listMap _ [] = []
+listMap f (x :: xs) = f x :: listMap f xs
+
+keepMax : Ord b => List b -> List b
+keepMax [] = []
+keepMax [x] = [x]
+keepMax (x :: y :: rest) = if x > y then keepMax (x :: rest) else keepMax (y :: rest)
+
+export
+inside : Unit -> Box Int
+inside () = map (x => x + 1) (Box [1, 2, 3])
+
+export
+unbox : Box a -> List a
+unbox (Box xs) = xs
+
+export
+insideUnboxed : Unit -> List Int
+insideUnboxed () = unbox (map (x => x + 1) (Box [1, 2, 3]))

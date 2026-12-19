@@ -197,6 +197,18 @@ table = [
     "d27_definer_wildcard_import_own_wins/main.mdk"
     "L4 (F-R3): a wildcard import loses silently to the module's own `get`; L2 rung 2 and L5 make `get 3 1` the own function"
     "3\n",
+  accepts
+    "d29_definer_constrained_beside_prelude_alias/main.mdk"
+    "L2 rung 2 and L5: beside the prelude alias an interpolation adds, the bare `map` is the module's own constrained `map`, which is False on every list"
+    "item 1\nno\n",
+  accepts
+    "d30_definer_constrained_beside_module_alias/main.mdk"
+    "L2 rung 2 and L5: `import other as O` binds no bare name, so `foo 2 1` is the module's own constrained `foo` (7) and `O.foo 10` is the method of `other` (10)"
+    "17\n",
+  accepts
+    "d31_definer_constrained_called_in_own_module/main.mdk"
+    "L2 rung 2 and L5: inside `box`, whose `deriving` adds the prelude alias, the bare `map` is the module's own constrained `map`, as `Box.map` is from outside"
+    "Box [6]\n[4]\nBox [4]\n",
   Row {
     entry = "d28_definer_constrained_receiver_own_wins/main.mdk",
     label =

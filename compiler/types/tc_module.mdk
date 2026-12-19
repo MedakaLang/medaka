@@ -213,7 +213,9 @@ import types.tc_infer_records.{recordFieldNames}
 import types.invocation_basis.{recordInvocationView}
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import support.scc.{tarjanSCCs}
-import frontend.visibility.{useModId, pubUsePaths, exportedValueNames}
+import frontend.visibility.{
+  useModId, pubUsePaths, exportedValueNames, writtenImportsOf
+}
 import map as IdMap
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
@@ -2787,11 +2789,19 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 -- with the local spelling, MISS, and — via `hasImportDefiner` — read that miss as
 -- "genuinely unconstrained", silently dropping the callee's dict.  Both halves of the
 -- key come out of one derivation; they cannot disagree.
+--
+-- Only the imports the source wrote give rows (`writtenImportsOf`).  The method import
+-- that `deAliasMethodImports` puts beside each `import m as A` names every method `m`
+-- declares, and an alias binds no bare name (docs/spec/SHADOW-SEMANTICS.md L2).  A row
+-- for it would name `m` as the definer of this module's own function of that name, and
+-- `hasImportDefiner` would then read the function's missing entry under `m` as
+-- "unconstrained" and pass its call no dictionary.
 importDefinersOf : GraphCtx ->
   String ->
   List Decl ->
   List (String, (String, String))
-importDefinersOf gctx mid prog =
+importDefinersOf gctx mid prog0 =
+  let prog = writtenImportsOf prog0
   let defs = importerDefiners gctx mid
   let named = useAdmittedRows defs False prog
   let taken = namesToSet (map fst named ++ declTopFnNames prog) omEmpty
