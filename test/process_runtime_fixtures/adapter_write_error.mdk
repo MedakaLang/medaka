@@ -39,8 +39,8 @@ main =
       let exited = run (waitUntil p deadline (newCancelToken ()))
       let disposed = dispose p
       match (written, closed, exited, disposed)
-        (Err (StreamFailed Write 5 _, 4096), Ok _, Ok (ChildExited (Exited 0)), Ok _) =>
-          True
+        (Err (StreamFailed Write e, 4096), Ok _, Ok (ChildExited (Exited 0)), Ok _) =>
+          e.code == "EIO"
         _ => False
     _ => False
   if passed then

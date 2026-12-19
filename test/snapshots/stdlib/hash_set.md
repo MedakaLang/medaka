@@ -1,5 +1,5 @@
 # META
-source_lines=425
+source_lines=440
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -243,7 +243,7 @@ union a b =
    [2] -}
 export
 intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
-intersection a b = fromList (filter (x => has x b) (elemList a))
+intersection a b = filter (x => has x b) a
 
 {- | A new set holding the elements of `a` that are not in `b`.
 
@@ -253,7 +253,22 @@ intersection a b = fromList (filter (x => has x b) (elemList a))
    [1] -}
 export
 difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
-difference a b = fromList (filter (x => not (has x b)) (elemList a))
+difference a b = filter (x => not (has x b)) a
+
+{- | A new set holding the elements the predicate accepts.
+
+   The predicate is called once per element, in no particular order. The
+   argument is unchanged, and the result shares nothing mutable with it.
+
+   After `import hash_set.{filter}` the bare name is this function, not the
+   prelude's.
+
+   > toList (filter (n => n > 1) (fromList [1, 2]))
+   [2] -}
+export
+filter : (Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a
+filter p s =
+  fromList (filterMap (x => if p x then Some x else None) (elemList s))
 
 {- | A new set holding the elements of `a` or `b` that are not in both.
 
@@ -478,9 +493,11 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
 (DFunDef false "union" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "fromList") (EApp (EVar "elemList") (EVar "a")))) (DoExpr (EApp (EApp (EVar "insertAll") (EApp (EVar "elemList") (EVar "b"))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "intersection" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
-(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "has") (EVar "x")) (EVar "b")))) (EApp (EVar "elemList") (EVar "a")))))
+(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "has") (EVar "x")) (EVar "b")))) (EVar "a")))
 (DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
-(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "x")) (EVar "b"))))) (EApp (EVar "elemList") (EVar "a")))))
+(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "x")) (EVar "b"))))) (EVar "a")))
+(DTypeSig true "filter" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "HashSet") (TyVar "a")))))))
+(DFunDef false "filter" ((PVar "p") (PVar "s")) (EApp (EVar "fromList") (EApp (EApp (EVar "filterMap") (ELam ((PVar "x")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EVar "Some") (EVar "x")) (EVar "None")))) (EApp (EVar "elemList") (EVar "s")))))
 (DTypeSig true "symmetricDifference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
 (DFunDef false "symmetricDifference" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "difference") (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EVar "insertAll") (EApp (EVar "elemList") (EApp (EApp (EVar "difference") (EVar "b")) (EVar "a")))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "isDisjoint" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))
@@ -570,9 +587,11 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
 (DFunDef false "union" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EDictApp "fromList") (EApp (EVar "elemList") (EVar "a")))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EApp (EVar "elemList") (EVar "b"))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "intersection" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
-(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b")))) (EApp (EVar "elemList") (EVar "a")))))
+(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EApp (EDictApp "filter#shadow") (ELam ((PVar "x")) (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b")))) (EVar "a")))
 (DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
-(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b"))))) (EApp (EVar "elemList") (EVar "a")))))
+(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EApp (EDictApp "filter#shadow") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b"))))) (EVar "a")))
+(DTypeSig true "filter#shadow" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "HashSet") (TyVar "a")))))))
+(DFunDef false "filter#shadow" ((PVar "p") (PVar "s")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "x")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EVar "Some") (EVar "x")) (EVar "None")))) (EApp (EVar "elemList") (EVar "s")))))
 (DTypeSig true "symmetricDifference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
 (DFunDef false "symmetricDifference" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EDictApp "difference") (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EApp (EVar "elemList") (EApp (EApp (EDictApp "difference") (EVar "b")) (EVar "a")))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig true "isDisjoint" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))

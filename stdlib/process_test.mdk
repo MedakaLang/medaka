@@ -1,4 +1,5 @@
 import bytes as B
+import io_error
 import list.{reverse}
 import process.{
   OutputStream(..),
@@ -10,6 +11,8 @@ import process.{
   ProcessOperation(..),
   StartError(..),
   LaunchProgress(..),
+  launchPaths,
+  rawError,
   ExitStatus(..),
   RunEnd(..),
   RunOptions(..),
@@ -81,7 +84,10 @@ test "process aliases share close, exit and disposal state" =
 
 test "missing executable is a launch error" =
   match start "/medaka-no-such-image" options
-    Err (StartRejected (SpawnFailed ExecImage _ _)) => expectTrue True
+    Err (StartRejected (SpawnFailed ExecImage e)) =>
+      expectEqual
+        (IoError.NotFound, "ENOENT", Some "/medaka-no-such-image")
+        (e.kind, e.code, e.subject)
     _ => fail "missing image did not report ExecImage"
 
 -- An executable script whose `#!` line names an interpreter that does not
@@ -103,7 +109,7 @@ test "a script whose interpreter is missing says so" =
     Ok () => match start "/tmp/medaka-process-test-missing-interpreter" options
       Err (StartRejected e) =>
         expectEqual
-          "could not start the program: running it failed (execve /tmp/medaka-process-test-missing-interpreter: the file exists; the interpreter its #! line names was not found): no such file or directory"
+          "could not start the program: running it failed: /tmp/medaka-process-test-missing-interpreter: the file exists; the interpreter its #! line names was not found"
           (display e)
       _ => fail "a script with a missing interpreter started"
 
@@ -131,7 +137,7 @@ test "a failed start prints as its constructors" =
   match start "/medaka-no-such-image" options
     Err e =>
       expectEqual
-        "StartRejected (SpawnFailed ExecImage 2 \"execve /medaka-no-such-image\")"
+        "StartRejected (SpawnFailed ExecImage (IoError { kind = NotFound, code = \"ENOENT\", subject = Some \"/medaka-no-such-image\", message = \"no such file or directory\" }))"
         (debug e)
     Ok _ => fail "missing image started"
 
@@ -142,8 +148,8 @@ test "process results print as their constructors" = expectAll [
     (debug (StartCleanupPending StillRunning ())),
   expectEqual "LaunchStarted <process>" (debug (LaunchStarted ())),
   expectEqual
-    "LaunchFailed (WaitFailed 10 \"waitid\")"
-    (debug (LaunchFailed (WaitFailed 10 "waitid") : LaunchProgress Unit)),
+    "LaunchFailed (InvalidIO \"bad\")"
+    (debug (LaunchFailed (InvalidIO "bad") : LaunchProgress Unit)),
   expectEqual "Some (Signalled 9 False)" (debug (Some (Signalled 9 False))),
   expectEqual "Piped" (debug options.stdin),
   expectTrue (Exited 0 == Exited 0 && Exited 0 /= Signalled 0 False),
@@ -555,13 +561,46 @@ test "runAttached refuses an output limit, having no output to bound" = expectTr
 
 test "a process error names a host error it has no words for by its number" =
   expectEqual
-    "could not collect the exit status (waitid): host error 999"
-    (display (WaitFailed 999 "waitid"))
+    "could not collect the exit status: host error 999"
+    (display (rawError (5, 999, "waitid")))
 
-test "a process error without a host error number gives no reason" =
+test "a process error without a host error number names the step" =
   expectEqual
-    "could not close a process stream (close)"
-    (display (CloseFailed 0 "close"))
+    "could not close a process stream: close"
+    (display (rawError (6, 0, "close")))
+
+test "a host error number becomes a portable kind and the host's code" =
+  let described =
+    e => match e
+      SpawnFailed _ io => (io.kind, io.code, io.subject)
+      _ => (IoError.Other, "", None)
+  expectEqual
+    [
+      (IoError.PermissionDenied, "EACCES", None),
+      (IoError.TooManyOpenFiles, "EMFILE", None),
+      (IoError.Other, "EUNKNOWN", None),
+      (IoError.Other, "EUNKNOWN", None),
+    ]
+    [
+      described (rawError (4, 13, "child setup")),
+      described (rawError (1, 24, "pipe2")),
+      described (rawError (2, 999, "clone3")),
+      described (rawError (4, 0, "child setup")),
+    ]
+
+test "launchPaths names the directory or the program and leaves other errors alone" =
+  let subjectOf =
+    e => match e
+      SpawnFailed _ io => io.subject
+      _ => None
+  let opts = { options | workDir = "/work" }
+  expectEqual
+    [Some "/work", Some "/bin/prog", None]
+    [
+      subjectOf (launchPaths "/bin/prog" opts (rawError (3, 2, "child setup"))),
+      subjectOf (launchPaths "/bin/prog" opts (rawError (4, 2, "child setup"))),
+      subjectOf (launchPaths "/bin/prog" opts (rawError (2, 11, "clone3"))),
+    ]
 
 -- Whether the process `pid` has gone: it has no entry, or it is a zombie
 -- that only awaits its parent.
@@ -607,7 +646,7 @@ test "run ends what a finished child left running in its group" =
 
 test "run answers a program that does not exist with an error" = expectAll [
   expectTrue (match run "/medaka-no-such-image" runOptions
-    Err (SpawnFailed ExecImage _ _) => True
+    Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
     _ => False),
   expectTrue (match run "relative/path" runOptions
     Err (InvalidSpawn _) => True
@@ -615,7 +654,7 @@ test "run answers a program that does not exist with an error" = expectAll [
 ]
 
 test "run answers a missing working directory with an error that names it" = expectEqual
-  "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
+  "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"
   (match run "/bin/sh" { sh "exit 0" | workDir = "/medaka-no-such-dir" }
     Err e => display e
     Ok _ => "ran")

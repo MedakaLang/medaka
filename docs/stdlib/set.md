@@ -163,7 +163,6 @@ Some (3, fromList [1, 2])
 
 ```
 getMin : Set a -> Option a
-getMin s
 ```
 
 The smallest element, or `None` when the set is empty.
@@ -177,7 +176,6 @@ Some 1
 
 ```
 getMax : Set a -> Option a
-getMax s
 ```
 
 The largest element, or `None` when the set is empty.
@@ -354,6 +352,28 @@ This `filter` shadows the prelude's `filter` under `import set.*` and
 ```medaka
 > toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
 [2, 4]
+```
+
+### `map`
+
+```
+map : Ord b => (a -> <e> b) -> Set a -> <e> Set b
+map f s
+```
+
+The set with the function applied to every element.
+
+Elements that map to the same result become one. The function is called
+once per element, in ascending order.
+
+A `Set` is not `Mappable`, because the result needs `Ord`. After
+`import set.{map}` the bare name is this function, not the prelude's.
+
+```medaka
+> map (n => n * 10) (fromList [1, 2, 3])
+fromList [10, 20, 30]
+> map (n => n % 2) (fromList [1, 2, 3, 4])
+fromList [0, 1]
 ```
 
 ### `partition`
