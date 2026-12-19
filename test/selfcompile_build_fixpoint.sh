@@ -64,25 +64,54 @@ emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
 clang_ir() { "$CC" -pthread $GC_CFLAGS "$1" "$RT" $GC_LIBS -lm -o "$2" 2>"$WORK/$(basename "$2").cc.err"; }
 
 # ── seed bootstrap (replaces the old `$MAIN run` interpreted emission) ──────────
-SEED="$WORK/seed.ll"
-echo "step 0: gunzip committed seed ..."
-if ! gunzip -c "$SEED_GZ" > "$SEED" 2>"$WORK/gz.err"; then
-  echo "FAIL (gunzip seed): $(cat "$WORK/gz.err")"; exit 1
-fi
-SEED_EMITTER="$WORK/seed_emitter"
-echo "step 0: clang(seed) -> seed_emitter ..."
-if ! clang_ir "$SEED" "$SEED_EMITTER"; then
-  echo "FAIL (clang seed): $(cat "$WORK/seed_emitter.cc.err")"; exit 1
-fi
-SEED_IR="$WORK/SEED_IR.ll"; EMITA="$WORK/emitA"
-echo "step 0: seed_emitter -> build driver IR ..."
-if ! emit "$SEED_EMITTER" > "$SEED_IR" 2>"$WORK/seedir.err"; then
-  echo "FAIL (seed_emitter emit):"; cat "$WORK/seedir.err"; exit 1
-fi
-trim_unit "$SEED_IR"
-echo "step 0: clang(SEED_IR) -> emitA ..."
-if ! clang_ir "$SEED_IR" "$EMITA"; then
-  echo "FAIL (clang emitA): $(cat "$WORK/emitA.cc.err")"; exit 1
+# emitA is the seed's emission of D, compiled. CI's seed-health job builds that
+# same emitter (test/bootstrap_from_seed.sh: clang(seed) -> emit D -> clang -O2)
+# and shares it as the medaka-seed-emitter bundle; MEDAKA_SEED_BUNDLE names its
+# directory. It is used as emitA only when it was built at this checkout's commit
+# from this committed seed and its bytes are the ones it recorded. Emission does
+# not depend on the opt level emitA was compiled at, so REF is the same bytes
+# either way. Anything else builds emitA from the seed here.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
+}
+recorded_sha() { awk -v f="$2" '$2 == f || $2 == "*" f {print $1}' "$1"; }
+bundle_emitter() {
+  b="${MEDAKA_SEED_BUNDLE:-}"
+  [ -n "$b" ] || return 1
+  [ -f "$b/medaka_emitter" ] && [ -f "$b/inputs.sha256" ] && [ -f "$b/revision" ] || { echo "seed bundle: $b is incomplete"; return 1; }
+  head_rev="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || { echo "seed bundle: no git HEAD to match"; return 1; }
+  [ "$(cat "$b/revision")" = "$head_rev" ] || { echo "seed bundle: built at $(cat "$b/revision"), this checkout is $head_rev"; return 1; }
+  want_seed="$(recorded_sha "$b/inputs.sha256" compiler/seed/emitter.ll.gz)"
+  [ -n "$want_seed" ] && [ "$want_seed" = "$(sha256_of "$SEED_GZ")" ] || { echo "seed bundle: built from a different seed"; return 1; }
+  want_emitter="$(recorded_sha "$b/inputs.sha256" medaka_emitter)"
+  [ -n "$want_emitter" ] && [ "$want_emitter" = "$(sha256_of "$b/medaka_emitter")" ] || { echo "seed bundle: the emitter is not the one recorded"; return 1; }
+  cp "$b/medaka_emitter" "$EMITA" && chmod +x "$EMITA"
+}
+
+EMITA="$WORK/emitA"
+if bundle_emitter; then
+  echo "step 0: emitA = seed-health's seed-bootstrapped emitter ($MEDAKA_SEED_BUNDLE, verified)"
+else
+  SEED="$WORK/seed.ll"
+  echo "step 0: gunzip committed seed ..."
+  if ! gunzip -c "$SEED_GZ" > "$SEED" 2>"$WORK/gz.err"; then
+    echo "FAIL (gunzip seed): $(cat "$WORK/gz.err")"; exit 1
+  fi
+  SEED_EMITTER="$WORK/seed_emitter"
+  echo "step 0: clang(seed) -> seed_emitter ..."
+  if ! clang_ir "$SEED" "$SEED_EMITTER"; then
+    echo "FAIL (clang seed): $(cat "$WORK/seed_emitter.cc.err")"; exit 1
+  fi
+  SEED_IR="$WORK/SEED_IR.ll"
+  echo "step 0: seed_emitter -> build driver IR ..."
+  if ! emit "$SEED_EMITTER" > "$SEED_IR" 2>"$WORK/seedir.err"; then
+    echo "FAIL (seed_emitter emit):"; cat "$WORK/seedir.err"; exit 1
+  fi
+  trim_unit "$SEED_IR"
+  echo "step 0: clang(SEED_IR) -> emitA ..."
+  if ! clang_ir "$SEED_IR" "$EMITA"; then
+    echo "FAIL (clang emitA): $(cat "$WORK/emitA.cc.err")"; exit 1
+  fi
 fi
 
 # REF = the converged reference (replaces the old INTERP.ll C3a oracle).

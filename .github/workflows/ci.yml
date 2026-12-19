@@ -1351,6 +1351,19 @@ jobs:
           chmod +x test/bin/oracle_multicall
           sh test/build_oracles.sh --link-multicall
 
+      # selfcompile_build_fixpoint starts from the emitter seed-health built from
+      # the committed seed, instead of building that emitter again (~80 s). The
+      # gate uses it only after checking its commit, its seed and its own hash
+      # (MEDAKA_SEED_BUNDLE), and builds from the seed when it does not verify, so
+      # a failed download costs time, not coverage.
+      - name: Download the seed emitter for the build-driver fixpoint
+        if: steps.plan.outputs.has_work == 'true' && contains(steps.plan.outputs.pats, 'selfcompile_build_fixpoint')
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: medaka-seed-emitter
+          path: ${{ runner.temp }}/medaka-seed
+
       # Only the SINGLE oracles this shard's gates read; the multicall names are
       # skipped by ORACLE_MULTICALL_PROVIDED, never by an mtime comparison (a
       # download or cache restore sets mtimes to extraction time). Skipped only
@@ -1388,6 +1401,7 @@ jobs:
         if: steps.plan.outputs.has_work == 'true'
         env:
           ORACLE_MULTICALL_PROVIDED: '1'
+          MEDAKA_SEED_BUNDLE: ${{ runner.temp }}/medaka-seed
         run: |
           free -m
           # This shard installed wasm-tools + Node and linked the wasm oracle above, so an
