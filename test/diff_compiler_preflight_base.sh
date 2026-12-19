@@ -257,7 +257,7 @@ done
 for command in \
   '  INLANG    ./medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk' \
   '  INLANG    MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk' \
-  '  INLANG    ./medaka test --engines eval,native compiler/frontend/desugar_test.mdk' \
+  '  INLANG    ./medaka test --engines vm,native compiler/frontend/desugar_test.mdk' \
   '  UNMAPPED  unknown_component/unmapped.mdk'
 do
   printf '%s\n' "$inlang_out" | grep -Fxq "$command" ||

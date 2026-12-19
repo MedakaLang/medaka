@@ -707,7 +707,7 @@ inlang-frontend-decl-heads-test:
 ## entry's import closure ([W-MODULE-BLIND]): it pins, on both engines, that each
 ## name the sugar generates denotes the prelude's declaration.
 inlang-frontend-desugar-test:
-	./medaka test --engines eval,native compiler/frontend/desugar_test.mdk
+	./medaka test --engines vm,native compiler/frontend/desugar_test.mdk
 
 ## compiler/frontend/import_qualifier_test.mdk is a `*_test.mdk` sibling, outside
 ## every entry's import closure ([W-MODULE-BLIND]): it pins which qualifier an
@@ -723,7 +723,7 @@ inlang-frontend-visibility-test:
 ## compiler/frontend/name_scope_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the bare-name ladder's answers.
 inlang-frontend-name-scope-test:
-	./medaka test --engines eval,native compiler/frontend/name_scope_test.mdk
+	./medaka test --engines vm,native compiler/frontend/name_scope_test.mdk
 
 ## Native allocation budget for repeated prelude lookups, outside entry closures.
 inlang-frontend-name-scope-alloc-test:

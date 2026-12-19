@@ -76,63 +76,49 @@ import test_process.{
    single undifferentiated "native" list cannot say which of those to
    re-check.
 
-   `EvalAndNative` is not a third reason to prefer one engine but a pair of
-   spawns: the module runs under the interpreter and again under the native
-   backend, and the two counts must be EQUAL TO EACH OTHER before either is
-   graded against the floor at all. The arm-vs-arm rule is equality rather
-   than "both at least the floor" because the arms running different numbers
-   of assertions is itself the regression to catch; a rule that only bounds
-   them below lets one arm drop while it stays over the floor, and nothing
-   says so. The agreed count is then graded `>= floor`, the same way every
-   other row is, so adding assertions to a module never fails its row.
+   `VmAndNative` is not a third reason to prefer one engine but a pair of
+   spawns: the module runs on the bytecode VM (`--engines vm`) and again
+   under the native backend, and the two counts must be EQUAL TO EACH OTHER
+   before either is graded against the floor at all. The arm-vs-arm rule is
+   equality rather than "both at least the floor" because the arms running
+   different numbers of assertions is itself the regression to catch; a rule
+   that only bounds them below lets one arm drop while it stays over the
+   floor, and nothing says so. The agreed count is then graded `>= floor`,
+   the same way every other row is, so adding assertions to a module never
+   fails its row.
 
-   It is what a module takes whenever it can take both, because the eval
-   arm alone never typechecks the module the way a native build does — a
-   doctest that is not valid Medaka still passes under the interpreter,
-   which is how #3291's 91 unbuildable regex examples stayed green. A row
-   drains out of `EvalAndNative` the moment the two arms stop agreeing, and
-   then by moving to `Eval` with the reason written down, never by dropping
-   the second spawn. `async` is the row waiting to drain the other way: it
-   is `Eval` today only because its native doctest build fails whole-file
-   on two `sleep`-bearing examples (#3300), and it joins `EvalAndNative`
-   when that is fixed.
+   It is what a module takes whenever it can take both, because a
+   one-engine row checks less: the native arm is what typechecks the
+   generated doctest file, which is how #3291's 91 unbuildable regex
+   examples were caught. A row drains out of `VmAndNative` the moment the
+   two arms stop agreeing, and then by moving to a one-arm engine with the
+   reason written down, never by dropping the second spawn.
 
-   `VmAndNative` is the same pair of spawns and the same equality rule, with
-   the interpreter arm on the bytecode VM (`--engines vm`) in place of the
-   tree evaluator. A row takes it when the tree evaluator needs more than
-   about twenty CPU-seconds for the module, which so far is always a
-   `*_test` file with tests at scale (a structure of 100000 elements, a
-   600000-character input): those ten rows were 1423 of the eval arms' 1593
-   CPU-seconds, and the longest of them set the wall time of the whole step.
-   The VM runs the same module in a few seconds, so the row keeps two engines
-   that must agree. It drains back to `EvalAndNative` if the tree evaluator
-   gets fast enough to carry the module. -}
-data Engine =
-  | Eval
-  | NativeCapability
-  | NativeSpeed
-  | EvalAndNative
-  | VmAndNative
+   `Vm` is the VM arm alone, and `Eval` the tree evaluator alone. The tree
+   evaluator is slower than the VM by an order of magnitude on these
+   modules and the VM covers the same ground, so `Eval` is kept only for a
+   module no other runner can execute. -}
+data Engine = Eval | Vm | NativeCapability | NativeSpeed | VmAndNative
 
 -- The extra `medaka test` arguments a module is spawned with.
 --
--- `EvalAndNative` and `VmAndNative` are two spawns and so have no single
--- argument list; `engineArms` matches them before they can reach here, and
--- the arms below exist only because this function must be total.
+-- `VmAndNative` is two spawns and so has no single argument list;
+-- `engineArms` matches it before it can reach here, and its arm below
+-- exists only because this function must be total.
 engineArgs : Engine -> List String
 engineArgs Eval = ["--engines", "eval"]
+engineArgs Vm = ["--engines", "vm"]
 engineArgs NativeCapability = ["--native"]
 engineArgs NativeSpeed = ["--native"]
-engineArgs EvalAndNative = []
 engineArgs VmAndNative = []
 
 -- How a module's engine is named in this gate's own failure message, so a
 -- spawn error says which arm produced it.
 engineLabel : Engine -> String
 engineLabel Eval = "eval"
+engineLabel Vm = "vm"
 engineLabel NativeCapability = "native (capability)"
 engineLabel NativeSpeed = "native (speed)"
-engineLabel EvalAndNative = "eval+native"
 engineLabel VmAndNative = "vm+native"
 
 {- | The roster: module name, the assertion-count floor it commits, and the
@@ -150,12 +136,8 @@ engineLabel VmAndNative = "vm+native"
    assertions from 36 `prop` declarations and 119 doctest lines, and reading
    the declarations alone commits a floor four times too low.
 
-   `EvalAndNative` is the column every row carries unless something stops
-   it, and the two arms must agree before the floor is graded at all. The
-   eval arm on its own runs a module's examples without ever building it,
-   so a doctest that is not valid Medaka passes there; the native arm is
-   what typechecks the generated file, and it is the only arm that can say
-   so.
+   `VmAndNative` is the column every row carries unless something stops
+   it, and the two arms must agree before the floor is graded at all.
 
    For a `NativeCapability` module the eval arm refuses host operations
    with `E-PANIC: unbound identifier` on `listDir`, `readFile` or
@@ -166,45 +148,38 @@ engineLabel VmAndNative = "vm+native"
    eval arm reports a capability error naming it a "user-declared FFI
    extern" that `medaka run` cannot call.
 
-   `core` is `Eval` and must stay `Eval`: `medaka test --native
-   stdlib/core.mdk` skips its DOCTESTS with a loud named skip citing #1334,
-   which `test/diff_compiler_test_native.sh` asserts on. Its 36 `prop`
-   declarations do run under the native arm, and only its 119 doctest lines
-   are interpreter-only; the row is `Eval` because a native arm that ran 36
-   of the module's 155 assertions could not be compared with the eval arm's
-   count at all.
+   `core` is `Eval`: `medaka test --native stdlib/core.mdk` and `medaka
+   test --engines vm stdlib/core.mdk` both skip its DOCTESTS with a loud
+   named skip citing #1334 (the prelude cannot be built as a program), and
+   `test/diff_compiler_test_native.sh` asserts on the native one. Its 36
+   `prop` declarations run on every engine; only its 119 doctest lines need
+   the tree evaluator. The row moves to `VmAndNative` when #1334 closes.
 
-   `async` is `Eval` for a reason that is a bug rather than a policy: its
+   `async` is `Vm` for a reason that is a bug rather than a policy: its
    native doctest build fails whole-file, so the native arm runs none of its
    assertions rather than some of them. Two examples drive an `Async`
    program with `sleep`, which performs `<Clock>`, and the doctest runner's
    generated top-level binding admits only `<>` (#3300). No annotation
    inside the example fixes an effect-row rejection, so this is not #3291's
-   defect wearing a different hat. The row moves to `EvalAndNative` when
+   defect wearing a different hat. The row moves to `VmAndNative` when
    #3300 closes.
-
-   Two rows are worth knowing about when their floor moves. `regex`'s count
-   includes two linear-time step-count sentinels that fail loudly if the
-   Pike VM's sparse-set dedup or its priority cut is ever lost, so a drop
-   there is a complexity regression rather than a bookkeeping one. `hmac`'s
-   covers the RFC 4231 vectors and the boundary key lengths, which is what
-   makes a reverted variable-key schedule visible at all. -}
+-}
 suites : List (String, (Int, Engine))
 suites = [
-  ("args", (44, EvalAndNative)),
-  ("args_test", (9, EvalAndNative)),
+  ("args", (44, VmAndNative)),
+  ("args_test", (9, VmAndNative)),
   -- The Array interface impls and their doctest live in `core`, so their
   -- assertions count there.
-  ("array", (66, EvalAndNative)),
-  ("array_test", (10, EvalAndNative)),
-  ("async", (16, Eval)),
+  ("array", (66, VmAndNative)),
+  ("array_test", (10, VmAndNative)),
+  ("async", (16, Vm)),
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, NativeCapability)),
-  ("char", (31, EvalAndNative)),
+  ("char", (31, VmAndNative)),
   ("char_test", (2, VmAndNative)),
-  ("float", (38, EvalAndNative)),
+  ("float", (38, VmAndNative)),
   ("float_test", (19, VmAndNative)),
-  ("int", (54, EvalAndNative)),
+  ("int", (54, VmAndNative)),
   ("int_test", (32, VmAndNative)),
   ("process_async_test", (12, NativeCapability)),
   ("process", (1, NativeCapability)),
@@ -212,41 +187,41 @@ suites = [
   -- The RFC 4648 vectors and the canonical-rejection checks. Neither of the
   -- two vehicles named in the header reaches this module, so without this
   -- row nothing would run them.
-  ("base32", (28, EvalAndNative)),
-  ("base64", (27, EvalAndNative)),
-  ("base32_test", (1, EvalAndNative)),
-  ("base64_test", (13, EvalAndNative)),
-  ("byte_builder", (82, EvalAndNative)),
-  ("byte_parser", (51, EvalAndNative)),
-  ("byte_parser_test", (19, EvalAndNative)),
+  ("base32", (28, VmAndNative)),
+  ("base64", (27, VmAndNative)),
+  ("base32_test", (1, VmAndNative)),
+  ("base64_test", (13, VmAndNative)),
+  ("byte_builder", (82, VmAndNative)),
+  ("byte_parser", (51, VmAndNative)),
+  ("byte_parser_test", (19, VmAndNative)),
   -- The `Bytes` surface, including the out-of-range pairing (`get` answers
   -- `None` where `b[i]` panics). Staying out of the COMPILER's import
   -- closure is what keeps this module free of a seed re-mint, and neither
   -- of the two vehicles named in the header reaches it either.
-  ("bytes", (87, EvalAndNative)),
+  ("bytes", (87, VmAndNative)),
   -- `bytes`'s and `string.fromUtf8`'s UTF-8 decoding against an independent
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
   ("bytes_stack_test", (1, NativeSpeed)),
-  ("bytes_test", (7, EvalAndNative)),
-  ("container_alloc_test", (5, EvalAndNative)),
+  ("bytes_test", (7, VmAndNative)),
+  ("container_alloc_test", (5, VmAndNative)),
   ("core", (155, Eval)),
   ("core_stack_test", (8, NativeSpeed)),
-  ("core_test", (141, EvalAndNative)),
-  ("crypto/hmac", (12, EvalAndNative)),
-  ("crypto/sha1_test", (3, EvalAndNative)),
-  ("crypto/sha256_fast_test", (7, EvalAndNative)),
-  ("csv", (7, EvalAndNative)),
+  ("core_test", (141, VmAndNative)),
+  ("crypto/hmac", (12, VmAndNative)),
+  ("crypto/sha1_test", (3, VmAndNative)),
+  ("crypto/sha256_fast_test", (7, VmAndNative)),
+  ("csv", (7, VmAndNative)),
   ("csv_stack_test", (2, NativeSpeed)),
-  ("csv_test", (18, EvalAndNative)),
-  ("deque", (18, EvalAndNative)),
+  ("csv_test", (18, VmAndNative)),
+  ("deque", (18, VmAndNative)),
   ("deque_test", (28, VmAndNative)),
-  ("diff", (7, EvalAndNative)),
+  ("diff", (7, VmAndNative)),
   ("diff_stack_test", (4, NativeSpeed)),
-  ("diff_test", (18, EvalAndNative)),
+  ("diff_test", (18, VmAndNative)),
   ("env", (2, VmAndNative)),
   ("file", (1, NativeCapability)),
-  ("file_mode", (3, EvalAndNative)),
+  ("file_mode", (3, VmAndNative)),
   ("file_test", (19, NativeCapability)),
   ("fs", (30, NativeCapability)),
   ("file_content_test", (15, NativeCapability)),
@@ -255,54 +230,54 @@ suites = [
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("fs_typed_test", (15, NativeCapability)),
-  ("grapheme", (5, EvalAndNative)),
+  ("grapheme", (5, VmAndNative)),
   ("grapheme_test", (8, VmAndNative)),
-  ("hash_map", (32, EvalAndNative)),
-  ("hash_map_test", (53, EvalAndNative)),
-  ("hash_set", (19, EvalAndNative)),
-  ("hash_set_test", (25, EvalAndNative)),
-  ("heap", (14, EvalAndNative)),
+  ("hash_map", (32, VmAndNative)),
+  ("hash_map_test", (53, VmAndNative)),
+  ("hash_set", (19, VmAndNative)),
+  ("hash_set_test", (25, VmAndNative)),
+  ("heap", (14, VmAndNative)),
   ("heap_test", (36, VmAndNative)),
-  ("hex", (17, EvalAndNative)),
+  ("hex", (17, VmAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (8, EvalAndNative)),
+  ("http", (8, VmAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
-  ("i32", (32, EvalAndNative)),
-  ("i64", (31, EvalAndNative)),
+  ("i32", (32, VmAndNative)),
+  ("i64", (31, VmAndNative)),
   ("io", (5, NativeCapability)),
-  ("io_error", (11, EvalAndNative)),
-  ("io_error_test", (15, EvalAndNative)),
-  ("json", (66, EvalAndNative)),
+  ("io_error", (11, VmAndNative)),
+  ("io_error_test", (15, VmAndNative)),
+  ("json", (66, VmAndNative)),
   ("json_test", (105, VmAndNative)),
-  ("json/decoder", (1, EvalAndNative)),
-  ("json/decoder_test", (12, EvalAndNative)),
-  ("list", (191, EvalAndNative)),
+  ("json/decoder", (1, VmAndNative)),
+  ("json/decoder_test", (12, VmAndNative)),
+  ("list", (191, VmAndNative)),
   ("list_stack_test", (2, NativeSpeed)),
-  ("list_test", (12, EvalAndNative)),
+  ("list_test", (12, VmAndNative)),
   ("map_test", (33, VmAndNative)),
-  ("math", (47, EvalAndNative)),
-  ("math_test", (19, EvalAndNative)),
-  ("mut_bytes", (16, EvalAndNative)),
-  ("net", (3, EvalAndNative)),
-  ("non_empty", (18, EvalAndNative)),
-  ("non_empty_test", (8, EvalAndNative)),
-  ("path", (34, EvalAndNative)),
-  ("percent", (8, EvalAndNative)),
-  ("percent_test", (9, EvalAndNative)),
-  ("random", (16, EvalAndNative)),
+  ("math", (47, VmAndNative)),
+  ("math_test", (19, VmAndNative)),
+  ("mut_bytes", (16, VmAndNative)),
+  ("net", (3, VmAndNative)),
+  ("non_empty", (18, VmAndNative)),
+  ("non_empty_test", (8, VmAndNative)),
+  ("path", (34, VmAndNative)),
+  ("percent", (8, VmAndNative)),
+  ("percent_test", (9, VmAndNative)),
+  ("random", (16, VmAndNative)),
   -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
-  ("random_state_test", (4, EvalAndNative)),
+  ("random_state_test", (4, VmAndNative)),
   ("random_test", (26, VmAndNative)),
-  ("regex", (94, EvalAndNative)),
+  ("regex", (94, VmAndNative)),
   ("regex_test", (10, VmAndNative)),
   ("runtime", (4, NativeCapability)),
-  ("seq", (11, EvalAndNative)),
+  ("seq", (11, VmAndNative)),
   ("seq_test", (13, VmAndNative)),
-  ("set", (69, EvalAndNative)),
+  ("set", (69, VmAndNative)),
   ("set_test", (13, VmAndNative)),
   ("string_stack_test", (1, NativeSpeed)),
   ("string_test", (21, VmAndNative)),
@@ -312,26 +287,26 @@ suites = [
   ("temp", (7, NativeCapability)),
   ("temp_test", (7, NativeCapability)),
   ("test", (77, NativeCapability)),
-  ("test_test", (5, EvalAndNative)),
+  ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
-  ("time/date_time", (34, EvalAndNative)),
-  ("time/date_time_test", (55, EvalAndNative)),
-  ("time/duration", (13, EvalAndNative)),
-  ("time/duration_test", (10, EvalAndNative)),
-  ("time_test", (1, EvalAndNative)),
-  ("toml", (56, EvalAndNative)),
+  ("time/date_time", (34, VmAndNative)),
+  ("time/date_time_test", (55, VmAndNative)),
+  ("time/duration", (13, VmAndNative)),
+  ("time/duration_test", (10, VmAndNative)),
+  ("time_test", (1, VmAndNative)),
+  ("toml", (56, VmAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
-  ("toml_test", (9, EvalAndNative)),
+  ("toml_test", (9, VmAndNative)),
   -- The fixed-width types' wrapping, conversions and bit operations. Native
   -- matters here: the arithmetic wraps by a width-stamped builtin that each
   -- engine lowers on its own.
-  ("u16", (35, EvalAndNative)),
-  ("u32", (36, EvalAndNative)),
-  ("u64", (33, EvalAndNative)),
-  ("u8", (29, EvalAndNative)),
-  ("validation", (20, EvalAndNative)),
-  ("vector", (34, EvalAndNative)),
-  ("vector_test", (25, EvalAndNative)),
+  ("u16", (35, VmAndNative)),
+  ("u32", (36, VmAndNative)),
+  ("u64", (33, VmAndNative)),
+  ("u8", (29, VmAndNative)),
+  ("validation", (20, VmAndNative)),
+  ("vector", (34, VmAndNative)),
+  ("vector_test", (25, VmAndNative)),
 ]
 
 rosterNames : List String
@@ -349,16 +324,16 @@ rosterNames = map fst suites
    is the outcome an unpinned `exempt` row would have let pass silently. -}
 zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
-  ("crypto/sha1", Eval),
-  ("crypto/sha256", Eval),
-  ("crypto/sha256_fast", Eval),
+  ("crypto/sha1", Vm),
+  ("crypto/sha256", Vm),
+  ("crypto/sha256_fast", Vm),
   ("env_host", NativeCapability),
   ("fs_host", NativeCapability),
-  ("grapheme_data", Eval),
-  ("net_async", Eval),
+  ("grapheme_data", Vm),
+  ("net_async", Vm),
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
-  ("time", Eval),
+  ("time", Vm),
 ]
 
 zeroAssertionNames : List String
@@ -387,11 +362,11 @@ exempt =
   [
       (
         "map",
-        "already run by `test/diff_compiler_test_native.sh`, whose `MODULES` list spawns it under `--engines eval,native` and grades the same count this roster would",
+        "already run by `test/diff_compiler_test_native.sh`, whose `MODULES` list spawns it under `--engines vm,native` and grades the same count this roster would",
       ),
       (
         "string",
-        "already run by `test/diff_compiler_test_native.sh`, whose `MODULES` list spawns it under `--engines eval,native` and grades the same count this roster would",
+        "already run by `test/diff_compiler_test_native.sh`, whose `MODULES` list spawns it under `--engines vm,native` and grades the same count this roster would",
       ),
     ]
     ++ zeroAssertionExempt
@@ -407,20 +382,20 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    `engine`, one list per arm.
 
    Every constructor is named explicitly and none of the clauses is a bare
-   variable. `EvalAndNative` and `VmAndNative` are the engines that are two
-   spawns, and a catch-all clause makes that dependent on clause ORDER: with
+   variable. `VmAndNative` is the engine that is two spawns, and a
+   catch-all clause makes that dependent on clause ORDER: with
    the clauses reordered, the variable pattern matches them too, every row
    silently runs one arm alone, and the file still exits 0 reporting
    every floor met. Exhaustive arms make the same mistake a missing-arm
    compile error instead.
 
-   Two spawns rather than one `--engines eval,native` spawn because that
+   Two spawns rather than one `--engines vm,native` spawn because that
    form's `summary.passed` adds both engines' rows into one count, and
    `agreeingArms` must see each engine's count apart. -}
 engineArms : Engine -> List (List String)
-engineArms EvalAndNative = [["--engines", "eval"], ["--native"]]
 engineArms VmAndNative = [["--engines", "vm"], ["--native"]]
 engineArms Eval = [engineArgs Eval]
+engineArms Vm = [engineArgs Vm]
 engineArms NativeCapability = [engineArgs NativeCapability]
 engineArms NativeSpeed = [engineArgs NativeSpeed]
 
@@ -439,11 +414,10 @@ moduleSpawns (_, name, _, engine) =
    capability refusal from the eval arm and a genuine assertion failure both
    surface as a nonzero exit, and only the label says which arm was asked. -}
 gradeArms : String -> Engine -> List (Result String Int) -> Result String Int
-gradeArms path EvalAndNative [evalCounted, nativeCounted] =
-  agreeingArms path EvalAndNative "eval" evalCounted nativeCounted
 gradeArms path VmAndNative [vmCounted, nativeCounted] =
   agreeingArms path VmAndNative "vm" vmCounted nativeCounted
 gradeArms path Eval [counted] = oneArm path Eval counted
+gradeArms path Vm [counted] = oneArm path Vm counted
 gradeArms path NativeCapability [counted] = oneArm path NativeCapability counted
 gradeArms path NativeSpeed [counted] = oneArm path NativeSpeed counted
 gradeArms path engine counted =
@@ -604,15 +578,18 @@ test "stdlib/async_test.mdk executed >= 41 assertions" =
 
 test "stdlib/char.mdk executed >= 31 assertions" = floorExpectation "char"
 
-test "stdlib/char_test.mdk executed >= 2 assertions" = floorExpectation "char_test"
+test "stdlib/char_test.mdk executed >= 2 assertions" =
+  floorExpectation "char_test"
 
 test "stdlib/float.mdk executed >= 38 assertions" = floorExpectation "float"
 
-test "stdlib/float_test.mdk executed >= 19 assertions" = floorExpectation "float_test"
+test "stdlib/float_test.mdk executed >= 19 assertions" =
+  floorExpectation "float_test"
 
 test "stdlib/int.mdk executed >= 54 assertions" = floorExpectation "int"
 
-test "stdlib/int_test.mdk executed >= 32 assertions" = floorExpectation "int_test"
+test "stdlib/int_test.mdk executed >= 32 assertions" =
+  floorExpectation "int_test"
 
 test "stdlib/process_async_test.mdk executed >= 12 assertions" =
   floorExpectation "process_async_test"
