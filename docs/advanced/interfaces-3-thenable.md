@@ -22,7 +22,8 @@ viaDo a b = do
   pure (x + y)
 
 viaAndThen : String -> String -> Option Int
-viaAndThen a b = andThen (Int.parse a) (x => andThen (Int.parse b) (y => pure (x + y)))
+viaAndThen a b =
+  andThen (Int.parse a) (x => andThen (Int.parse b) (y => pure (x + y)))
 
 main =
   println (viaDo "20" "22")
