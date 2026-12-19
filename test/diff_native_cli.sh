@@ -446,7 +446,7 @@ if [ "$TEST_WIRED" = 1 ]; then
   # medaka.toml at a known depth, and the outside-project case needs a
   # directory with NO manifest above it, which no path inside the repo is.
   # Only the first case runs the default (native) engine; the rest pass
-  # `--engines eval` to keep the clang builds to two.
+  # `--engines vm` to keep the clang builds to two.
   nt="$TMP/notarget"
   mkdir -p "$nt/proj/sub/deep" "$nt/failing" "$nt/ws/a" "$nt/noproj"
   printf '[package]\nname = "proj"\nversion = "0.1.0"\n' > "$nt/proj/medaka.toml"
@@ -489,7 +489,7 @@ if [ "$TEST_WIRED" = 1 ]; then
   else nt_ok root; fi
 
   # 2. From a nested subdirectory: widens to the whole project, and says so.
-  nt_run "$nt/proj/sub/deep" --engines eval
+  nt_run "$nt/proj/sub/deep" --engines vm
   if [ "$nt_rc" -ne 0 ]; then nt_bad walk-up "want exit 0"
   elif ! nt_has "$nt_out" "top.mdk: 1/1 passed" || ! nt_has "$nt_out" "inner.mdk: 1/1 passed"; then
     nt_bad walk-up "want the whole project (top.mdk too), not just the subdirectory"
@@ -502,9 +502,9 @@ if [ "$TEST_WIRED" = 1 ]; then
   #    exit code is compared, not fixed: a directory run passes a file whose
   #    tests all miss the filter (top.mdk here) while another file matched, and
   #    both paths must agree on that.
-  nt_run "$nt/proj/sub" --engines eval --filter inner --seed 7 --cases 5
+  nt_run "$nt/proj/sub" --engines vm --filter inner --seed 7 --cases 5
   nt_flag_out=$nt_out; nt_flag_rc=$nt_rc
-  nt_run "$nt/noproj" --engines eval --filter inner --seed 7 --cases 5 "$proj_root"
+  nt_run "$nt/noproj" --engines vm --filter inner --seed 7 --cases 5 "$proj_root"
   if ! nt_has "$nt_flag_out" "inner.mdk:1: inner 1" || nt_has "$nt_flag_out" "top 1"; then
     nt_out=$nt_flag_out; nt_rc=$nt_flag_rc
     nt_bad flags "want --filter inner to keep inner's doctest and drop top's"
@@ -514,7 +514,7 @@ if [ "$TEST_WIRED" = 1 ]; then
   else nt_ok flags; fi
 
   # 4. A project with a failing doctest exits nonzero, having run both files.
-  nt_run "$nt/failing" --engines eval
+  nt_run "$nt/failing" --engines vm
   if [ "$nt_rc" -eq 0 ]; then nt_bad failing "want nonzero exit (bad.mdk fails)"
   elif ! nt_has "$nt_out" "bad.mdk: 0/1 passed" || ! nt_has "$nt_out" "good.mdk: 1/1 passed"; then
     nt_bad failing "want bad.mdk 0/1 and good.mdk 1/1"
@@ -522,14 +522,14 @@ if [ "$TEST_WIRED" = 1 ]; then
 
   # 5. Workspace: the nearest manifest wins. At the workspace root the walk
   #    reaches the member beneath it; inside the member, only the member runs.
-  nt_run "$nt/ws" --engines eval
+  nt_run "$nt/ws" --engines vm
   if [ "$nt_rc" -ne 0 ]; then nt_bad workspace-root "want exit 0"
   elif ! nt_has "$nt_out" "tool.mdk: 1/1 passed" || ! nt_has "$nt_out" "member.mdk: 1/1 passed"; then
     nt_bad workspace-root "want the root's tool.mdk and member a's member.mdk"
   elif ! nt_has "$nt_err" "testing the project at $ws_root"; then
     nt_bad workspace-root "want stderr to name $ws_root"
   else nt_ok workspace-root; fi
-  nt_run "$nt/ws/a" --engines eval
+  nt_run "$nt/ws/a" --engines vm
   if [ "$nt_rc" -ne 0 ]; then nt_bad workspace-member "want exit 0"
   elif ! nt_has "$nt_out" "member.mdk: 1/1 passed" || nt_has "$nt_out" "tool.mdk"; then
     nt_bad workspace-member "want member.mdk only, not the workspace root's tool.mdk"
@@ -856,7 +856,7 @@ fj_f="$TMP/filter_json.mdk"
 printf '%s\n' 'import test.{expectTrue}' '' \
   'test "a name carrying --json" = expectTrue True' '' \
   'test "an unrelated name" = expectTrue True' > "$fj_f"
-fj_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" test --engines eval --filter --json "$fj_f" 2>"$TMP/fj.err")"
+fj_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" test --engines vm --filter --json "$fj_f" 2>"$TMP/fj.err")"
 fj_rc=$?
 fj_ok=1
 case "$fj_out" in '{'*|*'"tests"'*) fj_ok=0 ;; esac

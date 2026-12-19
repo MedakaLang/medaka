@@ -290,7 +290,7 @@ fi
 [ "$erun" -gt 0 ] || fail "no engines entry ran; the corpora were not found"
 [ "$vmlinked" -gt 0 ] || fail "no engines entry linked to the VM package"
 
-# test (native and --engines eval), check-policy, manifest, repl.
+# test (native and --engines vm), check-policy, manifest, repl.
 find "$ROOT/test" -name '*_test.mdk' -type f | LC_ALL=C sort | while IFS= read -r f; do
   grep -q -E 'test/bin|build_oracles|build_wasm_oracle|MEDAKA_WASM_EMITTER' "$f" || echo "$f"
 done | sample "$TWANT" > "$OUT/tlist"
@@ -298,13 +298,13 @@ echo "sampled tests: $(sed 's#.*/##' "$OUT/tlist" | tr '\n' ' ')"
 : > "$OUT/probes"
 for f in doc docimp props_doc arbitrary t_only test_probe; do
   echo "test_native_$f test $FIX/$f.mdk" >> "$OUT/probes"
-  echo "test_eval_$f test --engines eval $FIX/$f.mdk" >> "$OUT/probes"
+  echo "test_vm_$f test --engines vm $FIX/$f.mdk" >> "$OUT/probes"
 done
 t=0
 while IFS= read -r f; do
   t=$((t + 1))
   echo "test_native_s$t test $f" >> "$OUT/probes"
-  echo "test_eval_s$t test --engines eval $f" >> "$OUT/probes"
+  echo "test_vm_s$t test --engines vm $f" >> "$OUT/probes"
 done < "$OUT/tlist"
 {
   echo "run_async run $FIX/async_main.mdk"
