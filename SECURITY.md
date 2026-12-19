@@ -18,5 +18,9 @@ repository (Security tab, then Report a vulnerability).**
   [docs/ops/PDS-CRYPTO-CLAIMS.md](docs/ops/PDS-CRYPTO-CLAIMS.md).
 - **The compiler and runtime.** A miscompilation that silently produces a wrong
   answer, or a memory-safety fault in `runtime/medaka_rt.c`, is in scope.
+- **The effect check.** A program that checks and then performs an effect its
+  manifest does not list, or a file operation that reaches outside its bound, is
+  in scope. [What the Check Guarantees](docs/advanced/effects-8-threat-model.md)
+  states the claim and lists the holes already known.
 
 There is no bounty, and response times are best effort.

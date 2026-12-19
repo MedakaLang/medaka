@@ -86,3 +86,5 @@ capability manifest a host can read.
    record its row in an index.
 7. [Reference and Open Edges](effects-7-reference.md). Every spelling on one page,
    the diagnostics, and the known gaps.
+8. [What the Check Guarantees](effects-8-threat-model.md). What is checked before
+   a program runs and while it runs, what that rests on, and where it stops.

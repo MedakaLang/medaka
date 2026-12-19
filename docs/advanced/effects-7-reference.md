@@ -96,25 +96,30 @@ search for.
   symlink swapped inside the granted tree between the two can escape it.
   Closing this needs resolution beneath the granted directory (`openat` with
   `O_NOFOLLOW`, or `openat2`). [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **The wasm host confines a file operation as native does, with three
+- **The wasm host confines a file operation as native does, with two
   differences.** A pattern grant such as `"cfg/*"` builds for
   `medaka build --target wasm`, and the host checks each path, compared as
   bytes, against the grant the call writes and against each declared bound it
   runs under. The whole domain and exact paths build, and so does a wrapper such
   as `fs.readLines` or `fs.isFile`, which only passes on the grant its caller writes.
-  The differences: the browser's in-memory file system has no symbolic links;
-  the host measures paths against Linux's 4096-byte `PATH_MAX`, where a native
-  build on macOS has 1024; and a path holding a NUL byte is an `Err` on wasm,
-  where native reads it only up to the NUL.
-  [#3590](https://github.com/MedakaLang/medaka/issues/3590)
+  The differences: the browser's in-memory file system has no symbolic links,
+  and the host measures paths against Linux's 4096-byte `PATH_MAX`, where a
+  native build on macOS has 1024.
 - **An opened existential or an instance head's index grants the whole
   domain.** Neither has a caller to supply an authority. The declaration that
   reaches one is held to its declared row, which is the bound, rather than the
-  value's index. [#3591](https://github.com/MedakaLang/medaka/issues/3591)
-- **`Net` authority is a string.** A `Net` bound confines the strings a program
-  passes. A host part such as `a.com/../x`, a percent-encoded byte, or a `.`
-  segment is not normalized, and the socket externs receive no grant.
+  value's index. This is the rule, not a gap waiting on a fix.
+- **A `Net` bound holds of strings only.** A `Net` bound confines the strings a
+  program passes. A host part such as `a.com/../x`, a percent-encoded byte, or a
+  `.` segment is not normalized, and the socket externs receive no grant.
   [#3592](https://github.com/MedakaLang/medaka/issues/3592)
+- **An `Exec` bound holds of strings only.** The compiler reads the program as
+  a path, so `..` cannot leave a bound, and nothing checks the program again
+  when it is started.
+  [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+
+[What the Check Guarantees](effects-8-threat-model.md) lists these beside what
+the system does guarantee, and is the page to read before relying on a row.
 
 - **There is no written syntax for a relation.** A binding whose inferred type
   carries a context such as `(a <= d) =>` (the relation the compiler kept, see

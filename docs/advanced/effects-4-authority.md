@@ -336,10 +336,10 @@ The check has limits, each listed under "Open edges" in the
 - The runtime checks the path, and the operating system then opens it. A
   symlink swapped inside `cfg/` between those two steps can reach a file
   outside it.
-- A wasm build makes the same check in its host, with three small
+- A wasm build makes the same check in its host, with two small
   differences from a native build: there are no symbolic links in the
-  browser's file system, the path length limit is Linux's on every platform,
-  and a path holding a NUL byte is an `Err`.
+  browser's file system, and the path length limit is Linux's on every
+  platform.
 - An authority opened from an existential, and an instance head's index
   inside a method body, are granted the whole domain. The declaration that
   reaches them is held to its own row, so that row bounds them.
