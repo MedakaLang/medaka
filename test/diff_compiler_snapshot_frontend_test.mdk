@@ -237,6 +237,13 @@ families = [
     floor = 2,
   },
   Family {
+    sub = "stdlib_json",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/json",
+    corpus = Dir "stdlib/json",
+    floor = 1,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",

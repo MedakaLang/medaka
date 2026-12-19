@@ -918,30 +918,30 @@ A JSON value type with a parser and a serializer.
 - [`parseLines`](json.md#parselines): `String -> List (Result String Json)`
 - [`renderLines`](json.md#renderlines): `List Json -> String`
 
-## [`json_decode`](json_decode.md)
+## [`json.decoder`](json.decoder.md)
 
 Composable decoders from JSON values to application types.
 
-- [`PathSegment`](json_decode.md#pathsegment): `data PathSegment`
-- [`DecodeProblem`](json_decode.md#decodeproblem): `data DecodeProblem`
-- [`DecodeError`](json_decode.md#decodeerror): `data DecodeError`
-- [`errorMessage`](json_decode.md#errormessage): `DecodeError -> String`
-- [`DecoderE`](json_decode.md#decodere): `data DecoderE (e : Effect) a`
-- [`Decoder`](json_decode.md#decoder): `type Decoder a = DecoderE <> a`
-- [`decode`](json_decode.md#decode): `DecoderE e a -> Json -> <e> Result DecodeError a`
-- [`value`](json_decode.md#value): `DecoderE e Json`
-- [`string`](json_decode.md#string): `DecoderE e String`
-- [`int`](json_decode.md#int): `DecoderE e Int`
-- [`float`](json_decode.md#float): `DecoderE e Float`
-- [`number`](json_decode.md#number): `DecoderE e Float`
-- [`bool`](json_decode.md#bool): `DecoderE e Bool`
-- [`nullable`](json_decode.md#nullable): `DecoderE e a -> DecoderE e (Option a)`
-- [`field`](json_decode.md#field): `String -> DecoderE e a -> DecoderE e a`
-- [`optionalField`](json_decode.md#optionalfield): `String -> DecoderE e a -> DecoderE e (Option a)`
-- [`index`](json_decode.md#index): `Int -> DecoderE e a -> DecoderE e a`
-- [`list`](json_decode.md#list): `DecoderE e a -> DecoderE e (List a)`
-- [`oneOf`](json_decode.md#oneof): `List (DecoderE e a) -> DecoderE e a`
-- [`failWith`](json_decode.md#failwith): `String -> DecoderE e a`
+- [`PathSegment`](json.decoder.md#pathsegment): `data PathSegment`
+- [`DecodeProblem`](json.decoder.md#decodeproblem): `data DecodeProblem`
+- [`DecodeError`](json.decoder.md#decodeerror): `data DecodeError`
+- [`errorMessage`](json.decoder.md#errormessage): `DecodeError -> String`
+- [`DecoderE`](json.decoder.md#decodere): `data DecoderE (e : Effect) a`
+- [`Decoder`](json.decoder.md#decoder): `type Decoder a = DecoderE <> a`
+- [`decode`](json.decoder.md#decode): `DecoderE e a -> Json -> <e> Result DecodeError a`
+- [`value`](json.decoder.md#value): `DecoderE e Json`
+- [`string`](json.decoder.md#string): `DecoderE e String`
+- [`int`](json.decoder.md#int): `DecoderE e Int`
+- [`float`](json.decoder.md#float): `DecoderE e Float`
+- [`number`](json.decoder.md#number): `DecoderE e Float`
+- [`bool`](json.decoder.md#bool): `DecoderE e Bool`
+- [`nullable`](json.decoder.md#nullable): `DecoderE e a -> DecoderE e (Option a)`
+- [`field`](json.decoder.md#field): `String -> DecoderE e a -> DecoderE e a`
+- [`optionalField`](json.decoder.md#optionalfield): `String -> DecoderE e a -> DecoderE e (Option a)`
+- [`index`](json.decoder.md#index): `Int -> DecoderE e a -> DecoderE e a`
+- [`list`](json.decoder.md#list): `DecoderE e a -> DecoderE e (List a)`
+- [`oneOf`](json.decoder.md#oneof): `List (DecoderE e a) -> DecoderE e a`
+- [`failWith`](json.decoder.md#failwith): `String -> DecoderE e a`
 
 ## [`list`](list.md)
 

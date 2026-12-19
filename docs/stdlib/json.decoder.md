@@ -1,4 +1,4 @@
-# json_decode
+# json.decoder
 
 Composable decoders from JSON values to application types.
 

@@ -1,6 +1,6 @@
 import json.{Json(..), jArray, jObject, parse}
-import json_decode as D
-import json_decode.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
+import json.decoder as D
+import json.decoder.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
 import list.{drop, head, last, take}
 import test.{expectAll, expectEqual, expectOkThen}
 

@@ -242,7 +242,7 @@ public export data ResError =
   | UnboundVariableIsModule String (Option Loc)
   -- an unbound name that is the id of a library module this file does not
   -- import (`list.get` with no `import list`), with the modules that export a
-  -- value of that name, offered after the module (`json_decode` exports a
+  -- value of that name, offered after the module (`json.decoder` exports a
   -- decoder named `list`).
   | UnboundVariableIsUnimportedModule String (List String) (Option Loc)
   -- an alias-qualified reference (`Alias.name`) that fails to resolve, while the

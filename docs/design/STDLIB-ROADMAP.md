@@ -480,7 +480,8 @@ Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-na
 and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `core.mapErr` and `fs` (`editFile` and the predicates of `walkFilesSkipping`,
 `walkFilesLenientSkipping` and `walkTree`), the `int`, `float` and `char` modules, and
-the first module per type: `time.duration` and `time.date_time`.
+the first modules per type: `time.duration`, `time.date_time` and `json.decoder` (was
+`json_decode`).
 Not built: the abstract containers, and the other modules per type.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an

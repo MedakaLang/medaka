@@ -4,7 +4,7 @@ import support.source_index.{
 }
 import frontend.ast.{Loc(..)}
 import json.{Json(..), jObject}
-import json_decode as Decode
+import json.decoder as Decode
 
 position : (Int, Int) -> Json
 position (line, col) = jObject [("line", JInt line), ("character", JInt col)]
