@@ -187,6 +187,26 @@ The result shares nothing mutable with either argument.
 [1]
 ```
 
+### `filter`
+
+```
+filter : (Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a
+filter p s
+```
+
+A new set holding the elements the predicate accepts.
+
+The predicate is called once per element, in no particular order. The
+argument is unchanged, and the result shares nothing mutable with it.
+
+After `import hash_set.{filter}` the bare name is this function, not the
+prelude's.
+
+```medaka
+> toList (filter (n => n > 1) (fromList [1, 2]))
+[2]
+```
+
 ### `symmetricDifference`
 
 ```
