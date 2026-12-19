@@ -68,3 +68,6 @@ __pycache__/
 # And the desugared declarations those trees were elaborated from.
 /stdlib/*.mdkd
 /stdlib/**/*.mdkd
+# The vendored Boehm GC as runtime/bdwgc/build.sh installs it, and its staging copies.
+/runtime/bdwgc/prefix/
+/runtime/bdwgc/.prefix.*

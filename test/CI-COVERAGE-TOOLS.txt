@@ -39,6 +39,7 @@
 test/build_native_medaka       builds ./medaka (warm 2-stage). Invoked BY the build, not a check.
 test/bootstrap_from_seed       cold-bootstraps from the seed. Run by the `seed-health` CI job by name.
 test/build_oracles             builds test/bin probe binaries. The gates' dependency, not a gate.
+runtime/bdwgc/build            builds the vendored libgc into runtime/bdwgc/prefix. Invoked BY the build, not a check.
 test/wasm/build_wasm_oracle    builds the wasm probe binaries.
 test/wasm/assemble_check_main  probe assembly helper.
 test/refresh_seed              re-mints compiler/seed/emitter.ll.gz. A maintenance action.
