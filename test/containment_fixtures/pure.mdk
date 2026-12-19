@@ -1,0 +1,6 @@
+-- Performs nothing: its manifest is empty and so is its log.
+double : Int -> Int
+double n = n * 2
+
+main : Unit
+main = if double 2 == 4 then () else ()

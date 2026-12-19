@@ -1,0 +1,14 @@
+-- A suffix chosen at run time that climbs out of the pattern: the runtime
+-- refuses the call, so nothing was performed at that path.
+import fs.{errCode}
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println (code (readCfg "../secret.txt"))
+  println (code (readCfg "/etc/hostname"))

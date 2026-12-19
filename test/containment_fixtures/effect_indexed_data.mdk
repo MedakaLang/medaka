@@ -1,0 +1,20 @@
+-- Effects carried by a type's index: a task records the row of the function
+-- it holds, and running it performs that row.
+data Task (e : Effect) a = Task (Unit -> <e> a)
+
+run : Task e a -> <e> a
+run (Task f) = f ()
+
+andThen : Task e a -> (a -> Task e b) -> Task e b
+andThen task next = Task (_ => run (next (run task)))
+
+readVar : (name : String) -> Task <Env name> Bool
+readVar name = Task (_ => isSome (getEnv name))
+
+report : Bool -> Task <Stderr> Unit
+report found = Task (_ => ePutStrLn (if found then "set" else "unset"))
+
+main =
+  let found = run (readVar "HOME")
+  run (report found)
+  println found

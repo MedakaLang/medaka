@@ -1322,7 +1322,11 @@ int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_faul
   const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
   mdk_vm_package_initialize(program->library, program->needed, program->needed_count);
   if (program->initializer != UINT32_MAX) {
+    /* The performed log holds the compiler's own calls too; a program's are
+       the ones between a `begin` line and its `end`. */
+    mdk_performed_line("begin\n", 6);
     ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
+    mdk_performed_line("end\n", 4);
     if (ok && result.value != 1)
       ok = mdk_vm_error(fault, program->initializer, 0, "initializer did not return Unit");
   }
@@ -1365,7 +1369,10 @@ static int execute_entry(const mdk_vm_program *program, uint32_t entry, mdk_vm_w
 int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
                mdk_vm_result *result, mdk_vm_fault *fault) {
   if (!public_entry(program, entry, result, fault)) return 0;
-  return execute_entry(program, entry, 0, NULL, 0, limits, result, fault);
+  mdk_performed_line("begin\n", 6);
+  int ok = execute_entry(program, entry, 0, NULL, 0, limits, result, fault);
+  mdk_performed_line("end\n", 4);
+  return ok;
 }
 
 int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,

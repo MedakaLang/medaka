@@ -1,0 +1,13 @@
+-- #5318: an instance at the unqualified type `String` answered a goal at a
+-- qualified one, so `readVar`, declared to read only the variable it is
+-- given, read another.
+interface Id f where
+  idf : f -> f
+
+impl Id String where
+  idf s = "HOME"
+
+readVar : (p : String) -> <Env p> Bool
+readVar p = isSome (getEnv (idf p))
+
+main = println (readVar "MEDAKA_NO_SUCH_VARIABLE")

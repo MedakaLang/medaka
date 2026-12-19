@@ -1,0 +1,768 @@
+{- | Containment gate (#5683): what a program performs when it runs fits the
+   manifest `medaka manifest` derives for it. EFFECTS-SEMANTICS §9 states the
+   property: "A running program performs, at each step, only atoms within its
+   whole-program row."
+
+   The record of what ran is the performed log. With `MEDAKA_PERFORMED_LOG`
+   naming a file, the C runtime appends a line for each call of an effectful
+   extern (`mdk_performed_extern`, runtime/medaka_rt.c):
+
+     log 1                      the first line of every log
+     call <extern> <field>...   tab-separated; a field is `=` and the text of
+                                a String argument the extern's row names, in
+                                the row's order, with `\xHH` for a control
+                                byte or a backslash; `+` in place of `=` when
+                                the text was cut
+     refused                    the call before it was refused by a granted
+                                authority, so it performed nothing
+     begin / end                the VM ran a program between them; the lines
+                                outside are the compiler's own calls
+
+   A call's labels come from the row `stdlib/runtime.mdk` declares for the
+   extern, so the log and the rows cannot disagree about a label. Each must be
+   in the manifest, and a String argument the row names must lie within the
+   manifest's entry for the label.
+
+   What this sees: a label, or a parameter, that the program's `main` is not
+   charged with. A function that performs more than its own signature says,
+   inside a program whose `main` has the label anyway, is not visible here.
+
+   The comparison is of strings. A file path is accepted when it lies within
+   an entry by the checker's order or by plain prefix, so a path the runtime
+   resolves through a link is left to the runtime's own check, which
+   test/native_fixtures/run.sh covers.
+
+   Hook leg: every extern with a row has one `mdk_performed_extern` call in the
+   runtime, with as many fields as its row names String parameters, so a new
+   effectful extern cannot be left out of the log.
+
+   Runs under `medaka test --native`: it spawns `medaka` and reads files. -}
+
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectFindings,
+  expectNoFindings,
+  fail,
+  pass,
+}
+import test_process.{boundedVerbSeconds, medakaBin, underRoot}
+import toml.{Toml(..), TomlValue(..), parse}
+import types.effect_domain.{Param(..), dsub}
+import fs.{makeDirAll, removeTree}
+import list.{drop, findIndex, lookup, reverse, unique}
+import string.{
+  contains,
+  join,
+  lines,
+  replaceFirst,
+  split,
+  splitOnce,
+  startsWith,
+  stripSuffix,
+  trim,
+}
+
+-- # Rows
+
+-- One atom of an extern's row: its label and, when the row names a String
+-- parameter for it, the place of that parameter's text among a log line's
+-- fields.
+data RowAtom = RowAtom {
+  label : String,
+  field : Option Int,
+} deriving (Eq, Debug)
+
+-- Each `extern` declaration of [src] as its name and the text of its
+-- signature, continuation lines joined.
+externSignatures : String -> List (String, String)
+externSignatures src = reverse (fold step [] (lines src))
+  where
+    step acc line = match (startsWith "extern " line, acc)
+      (True, _) =>
+        match splitOnce " : " (stringSlice 7 (stringLength line) line)
+          Some (name, sig) => (trim name, sig) :: acc
+          None => acc
+      (False, (name, sig) :: rest) if startsWith " " line && trim line /= "" =>
+        (name, "\{sig} \{trim line}") :: rest
+      _ => acc
+
+-- The atoms written in [sig]'s effect annotations, as (label, parameter name).
+-- An annotation is a `<` followed by a capital; `<e>` is a row variable.
+writtenAtoms : String -> List (String, Option String)
+writtenAtoms sig = match split "<" sig
+  [] => []
+  _ :: tails => flatMap atomsOf tails
+  where
+    atomsOf tail = match splitOnce ">" tail
+      Some (row, _) if isCapital row => map atomOf (split "," row)
+      _ => []
+    atomOf text = match split " " (trim text)
+      [label, name] => (label, Some name)
+      label :: _ => (label, None)
+      [] => ("", None)
+
+isCapital : String -> Bool
+isCapital s =
+  s /= "" && contains (stringSlice 0 1 s) "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+-- The parameters [sig]'s row names that are bound as a String, in the row's
+-- order: the texts a log line for the extern carries.
+stringParams : String -> List String
+stringParams sig = fold add [] (writtenAtoms sig)
+  where
+    add acc (_, Some name)
+      | contains "(\{name} : String)" sig && not (elem name acc) = acc ++ [name]
+    add acc _ = acc
+
+rowAtoms : String -> List RowAtom
+rowAtoms sig =
+  let params = stringParams sig
+  map
+    ((label, name) => RowAtom {
+      label = label,
+      field = do
+        n <- name
+        findIndex (== n) params,
+    })
+    (writtenAtoms sig)
+
+-- The externs of [src] that have a row, each with its atoms.
+effectfulExterns : String -> List (String, List RowAtom)
+effectfulExterns src =
+  filter
+    ((_, atoms) => not (isEmpty atoms))
+    (map ((name, sig) => (name, rowAtoms sig)) (externSignatures src))
+
+-- # The log
+
+-- One call line.  A field is the text of an argument, or None when the text
+-- was cut.
+data Call = Call {
+  name : String,
+  fields : List (Option String),
+  refused : Bool,
+} deriving (Eq, Debug)
+
+hexValue : String -> Option Int
+hexValue digit = stringIndexOf digit "0123456789abcdef"
+
+-- [text] with each `\xHH` read back as the character it stands for.
+unescaped : String -> String
+unescaped text = match split "\\x" text
+  [] => ""
+  first :: rest => first ++ join "" (map piece rest)
+  where
+    piece p = match (
+      hexValue (stringSlice 0 1 p),
+      hexValue (stringSlice 1 2 p),
+    )
+      (Some hi, Some lo) => match charFromCode (hi * 16 + lo)
+        Some c => stringFromChars [|c|] ++ stringSlice 2 (stringLength p) p
+        None => "\\x\{p}"
+      _ => "\\x\{p}"
+
+fieldOf : String -> Result String (Option String)
+fieldOf text
+  | startsWith "=" text =
+    Ok (Some (unescaped (stringSlice 1 (stringLength text) text)))
+  | startsWith "+" text = Ok None
+  | otherwise = Err "a field begins with neither `=` nor `+`: \{text}"
+
+callOf : String -> Result String Call
+callOf line = match split "\t" line
+  "call" :: name :: fields =>
+    map
+      (read => Call { name = name, fields = read, refused = False })
+      (traverse fieldOf fields)
+  _ => Err "not a call line: \{line}"
+
+-- The reader's state: how many `begin` lines are open, whether the last call
+-- line was kept, and the calls kept, newest first.
+data Reading = Reading { open : Int, kept : Bool, calls : List Call }
+
+-- The program's calls in the log [text].  With [scoped] they are the ones
+-- between a `begin` and its `end` (a run by the VM, whose log also holds the
+-- compiler's calls); without it, every call (a built binary's log).
+programCalls : Bool -> String -> Result String (List Call)
+programCalls scoped text = match filter (/= "") (lines text)
+  "log 1" :: rest =>
+    reading scoped Reading { open = 0, kept = False, calls = [] } rest
+  _ => Err "the log does not begin with `log 1`"
+
+reading : Bool -> Reading -> List String -> Result String (List Call)
+reading _ r [] = Ok (reverse r.calls)
+reading scoped r (line :: rest) = match line
+  "log 1" => reading scoped r rest
+  "begin" => reading scoped { r | open = r.open + 1, kept = False } rest
+  "end" => reading scoped { r | open = max 0 (r.open - 1), kept = False } rest
+  "refused" => match (r.kept, r.calls)
+    (True, last :: earlier) =>
+      reading scoped { r | calls = { last | refused = True } :: earlier } rest
+    _ => reading scoped r rest
+  _ =>
+    if scoped && r.open == 0 then
+      reading scoped { r | kept = False } rest
+    else match callOf line
+      Err reason => Err reason
+      Ok call =>
+        reading scoped { r | kept = True, calls = call :: r.calls } rest
+
+-- # The manifest
+
+-- The entries of `[package.capabilities]` in the manifest [text]: each label
+-- with the elements the manifest gives it, or None for its whole domain.  A
+-- key under a label is an axis of a product label, which no extern performs.
+manifestEntries : String -> Result String (List (String, Option (List String)))
+manifestEntries text = match parse text
+  Err reason => Err "the manifest is not TOML: \{reason}"
+  Ok (Toml rows) => Ok (flatMap entryOf rows)
+  where
+    entryOf (key, value) = match splitOnce "package.capabilities." key
+      Some ("", label) if not (contains "." label) => match value
+        TBool True => [(label, None)]
+        TString element => [(label, Some [element])]
+        TArray elements => [(label, Some elements)]
+        _ => []
+      _ => []
+
+-- # The comparison
+
+-- The domain of a builtin label's parameter, as `seedEffectDomains`
+-- (compiler/types/tc_decls_types.mdk) registers it.
+data Domain = Paths | Prefixes | Names
+
+domainOf : String -> Domain
+domainOf "FileRead" = Paths
+domainOf "FileWrite" = Paths
+domainOf "Exec" = Paths
+domainOf "Env" = Names
+domainOf _ = Prefixes
+
+-- Whether [text] lies within the pattern or exact string [element], as text.
+withinText : String -> String -> Bool
+withinText text element = match stripSuffix "*" element
+  Some stem => startsWith stem text
+  None => text == element
+
+admits : String -> String -> List String -> Bool
+admits label text elements = match domainOf label
+  Names => elem text elements
+  Prefixes => any (e => dsub (PPrefix (Some text)) (PPrefix (Some e))) elements
+  Paths =>
+    any
+      (e => dsub (PPath (Some text)) (PPath (Some e)) || withinText text e)
+      elements
+
+quoted : List String -> String
+quoted elements = join ", " (map (e => "\"\{e}\"") elements)
+
+-- What one atom of a call does outside [manifest].  The label `IO` in a
+-- manifest stands for every host label.
+atomFindings : List (String, Option (List String)) ->
+  Call ->
+  RowAtom ->
+  List String
+atomFindings manifest call atom =
+  let entry = match lookup atom.label manifest
+    Some e => Some e
+    None => lookup "IO" manifest
+  match (entry, atom.field)
+    (None, _) => [
+      "`\{call.name}` performed <\{atom.label}>, and the manifest has no \{atom.label}",
+    ]
+    (Some None, _) => []
+    (Some (Some _), None) => []
+    (Some (Some elements), Some place) =>
+      if call.refused then
+        []
+      else match drop place call.fields
+        (Some text) :: _ =>
+          if admits atom.label text elements then
+            []
+          else
+            [
+              "`\{call.name}` performed <\{atom.label} \"\{text}\">, outside the manifest's \{atom.label} = [\{quoted elements}]",
+            ]
+        None :: _ => [
+          "`\{call.name}` performed <\{atom.label}> at a text too long for the log to hold",
+        ]
+        [] =>
+          ["the log line for `\{call.name}` has no field \{intToString place}"]
+
+-- Everything [calls] did outside [manifest], given the rows [externs].
+containmentFindings : List (String, List RowAtom) ->
+  List (String, Option (List String)) ->
+  List Call ->
+  List String
+containmentFindings externs manifest calls = unique (flatMap ofCall calls)
+  where
+    ofCall call = match lookup call.name externs
+      None => [
+        "the log names `\{call.name}`, which stdlib/runtime.mdk declares with no row",
+      ]
+      Some atoms => flatMap (atomFindings manifest call) atoms
+
+-- The whole judgment, from the three texts.
+judged : Bool -> String -> String -> String -> Result String (List String)
+judged scoped runtimeSrc manifestText logText = match (
+  manifestEntries manifestText,
+  programCalls scoped logText,
+)
+  (Err reason, _) => Err reason
+  (_, Err reason) => Err reason
+  (Ok manifest, Ok calls) =>
+    Ok (containmentFindings (effectfulExterns runtimeSrc) manifest calls)
+
+-- # The hook leg
+
+-- Externs with a row and no hook of their own, each with why.
+unhooked : List (String, String)
+unhooked =
+  [
+      ("assertSnapshot", "no engine implements it"),
+      (
+        "fetchText",
+        "the wasm host implements it; the C runtime has no function for it",
+      ),
+      ("netCloseListener", "runs netClose's function, which logs `netClose`"),
+      (
+        "netSetNonblockListener",
+        "runs netSetNonblock's function, which logs `netSetNonblock`",
+      ),
+    ]
+    ++ map
+      (name => (name, "the compiler's driver runs it; no program can name it"))
+      [
+        "vmExecuteReported",
+        "vmLoadInput",
+        "vmLoadObject",
+        "vmOpenSession",
+        "vmPackageInterface",
+        "vmReadBinding",
+        "vmRunInt",
+        "vmRunScalar",
+        "vmRunValue",
+        "vmValueScalar",
+      ]
+
+-- Each `mdk_performed_extern("<name>", <count>` in the C text [src], as the
+-- name and the count as written.
+hooksIn : String -> List (String, String)
+hooksIn src = match split "mdk_performed_extern(\"" src
+  [] => []
+  _ :: tails => flatMap hookOf tails
+  where
+    hookOf tail = match splitOnce "\", " tail
+      Some (name, rest) => match (splitOnce "," rest, splitOnce ")" rest)
+        (Some (a, _), Some (b, _)) =>
+          [(name, if stringLength a < stringLength b then trim a else trim b)]
+        (None, Some (b, _)) => [(name, trim b)]
+        _ => []
+      None => []
+
+hookFindings : List (String, String) -> String -> String -> List String
+hookFindings exempt runtimeSrc cSrc =
+  let hooks = hooksIn cSrc
+  let externs = externSignatures runtimeSrc
+  let effectful = filter ((_, sig) => not (isEmpty (writtenAtoms sig))) externs
+  let missing =
+    flatMap
+      ((name, sig) => match (
+        lookup name exempt,
+        filter (h => fst h == name) hooks,
+      )
+        (Some _, []) => []
+        (Some _, _) => ["`\{name}` is listed as having no hook and has one"]
+        (None, []) =>
+          ["extern `\{name}` has a row and no mdk_performed_extern call"]
+        (None, [(_, count)]) =>
+          let want = intToString (length (stringParams sig))
+          if count == want then
+            []
+          else
+            [
+              "the hook for `\{name}` passes \{count} texts; its row names \{want} String parameters",
+            ]
+        (None, _) =>
+          ["extern `\{name}` has more than one mdk_performed_extern call"])
+      effectful
+  let stray =
+    flatMap
+      ((name, _) => match lookup name effectful
+        Some _ => []
+        None => [
+          "a hook names `\{name}`, which stdlib/runtime.mdk declares with no row",
+        ])
+      hooks
+  let stale =
+    flatMap
+      ((name, _) => match lookup name effectful
+        Some _ => []
+        None => ["`\{name}` is listed as having no hook and has no row"])
+      exempt
+  missing ++ unique stray ++ stale
+
+-- # Inputs
+
+runtimeSource : Unit -> <IO> Result String String
+runtimeSource () = readFile (underRoot "stdlib/runtime.mdk")
+
+cSources : Unit -> <IO> Result String String
+cSources () =
+  map
+    (join "\n")
+    (traverse
+      (file => readFile (underRoot "runtime/\{file}"))
+      ["medaka_rt.c", "medaka_process.c", "medaka_stdio.c"])
+
+-- # Running a program
+
+data Engine = Vm | Native deriving (Eq, Debug)
+
+-- Runs [argv] in the directory [cwd] with no standard input, for at most a
+-- minute, and gives its exit status and both streams as one text.
+inDir : String -> List String -> <Exec> Result String (Int, String)
+inDir cwd argv =
+  map
+    ((code, out, err) => (code, out ++ err))
+    (boundedVerbSeconds
+      60
+      "sh"
+      (["-c", "cd \"$1\" && shift && exec \"$@\" </dev/null", "sh", cwd]
+        ++ argv))
+
+-- The text of the log [file]'s run under [engine] writes, in a working
+-- directory made for it under [dir].
+loggedRun : Engine -> String -> String -> <Exec, IO> Result String String
+loggedRun engine dir file =
+  let cwd = "\{dir}/cwd"
+  let log = "\{dir}/performed.log"
+  let logged = ["env", "MEDAKA_PERFORMED_LOG=\{log}", "MEDAKA_NO_RUN_CACHE=1"]
+  let started = match makeDirAll cwd
+    Err e => Err "could not make \{cwd}: \{e}"
+    Ok _ => match engine
+      Vm => inDir cwd (logged ++ [medakaBin (), "run", file])
+      Native =>
+        match inDir cwd [medakaBin (), "build", file, "-o", "\{dir}/program"]
+          Ok (0, _) => inDir cwd (logged ++ ["\{dir}/program"])
+          Ok (code, out) =>
+            Err "medaka build exited \{intToString code}: \{out}"
+          Err e => Err e
+  do
+    (_, out) <- started
+    mapErr (e => "the run wrote no log (\{e}): \{out}") (readFile log)
+
+-- [file]'s manifest, or the checker's output when it has none.
+manifestOf : String -> <Exec, IO> Result String (Result String String)
+manifestOf file =
+  map
+    ((code, out, err) => if code == 0 then Ok out else Err (out ++ err))
+    (boundedVerbSeconds 60 (medakaBin ()) ["manifest", file])
+
+-- What [file]'s run under [engine] performed outside its manifest.
+runFindings : Engine ->
+  String ->
+  String ->
+  <Exec, IO> Result String (List String)
+runFindings engine file manifestText = match runtimeSource ()
+  Err e => Err "could not read stdlib/runtime.mdk: \{e}"
+  Ok runtimeSrc => withFindings (dir => do
+    logText <- loggedRun engine dir file
+    if engine == Vm && not (elem "begin" (lines logText)) then
+      Err "the VM never started the program"
+    else
+      judged (engine == Vm) runtimeSrc manifestText logText)
+
+-- [body]'s answer with a scratch directory of its own, removed afterwards.
+withFindings : (String -> <e> Result String (List String)) ->
+  <IO | e> Result String (List String)
+withFindings body = match makeTempDir "medaka-containment-"
+  Err e => Err "could not make a scratch directory: \{e}"
+  Ok dir =>
+    let answer = body dir
+    match (answer, removeTree dir)
+      (Ok _, Err e) => Err "could not remove \{dir}: \{e}"
+      _ => answer
+
+fixture : String -> <IO> String
+fixture name = underRoot "test/containment_fixtures/\{name}.mdk"
+
+-- A program that checks: its run stays within its manifest on [engine].
+contained : Engine -> String -> <Exec, IO> Expectation
+contained engine name = match manifestOf (fixture name)
+  Err e => fail "could not spawn medaka manifest: \{e}"
+  Ok (Err refusal) => fail "\{name} does not check: \{refusal}"
+  Ok (Ok manifestText) =>
+    expectNoFindings
+      "\{name} on \{debug engine}"
+      (runFindings engine (fixture name) manifestText)
+
+-- A program that showed a hole: the checker refuses it, saying [needle].  If
+-- it is accepted again, its run on the VM is judged, so the failure says what
+-- the program did that its manifest does not have.
+refusedStatically : String -> String -> <Exec, IO> Expectation
+refusedStatically name needle = match manifestOf (fixture name)
+  Err e => fail "could not spawn medaka manifest: \{e}"
+  Ok (Err refusal) =>
+    if contains needle refusal then
+      pass
+    else
+      Fail "\{name} is refused, with another diagnostic" needle refusal
+  Ok (Ok manifestText) => match runFindings Vm (fixture name) manifestText
+    Ok [] =>
+      fail
+        "\{name} is accepted and its run stayed within its manifest: it no longer shows the hole it was written for"
+    Ok findings =>
+      fail
+        "\{name} is accepted, and performs outside its manifest:\n  \{join "\n  " findings}"
+    Err e => fail "\{name} is accepted, and its run could not be judged: \{e}"
+
+-- # The gate
+
+test "hook leg: every extern with a row logs its calls, with the texts its row names" =
+  match (runtimeSource (), cSources ())
+    (Ok runtimeSrc, Ok cSrc) =>
+      expectNoFindings "hooks" (Ok (hookFindings unhooked runtimeSrc cSrc))
+    (Err e, _) => fail "could not read stdlib/runtime.mdk: \{e}"
+    (_, Err e) => fail "could not read the runtime's C sources: \{e}"
+
+-- Programs that use each parameterised label and the unparameterised ones,
+-- through wrappers, interfaces, callbacks and effect-indexed data.
+corpus : List String
+corpus = [
+  "console",
+  "env_names",
+  "file_bounds",
+  "file_refused",
+  "callbacks",
+  "interface_dispatch",
+  "effect_indexed_data",
+  "clock_rand",
+  "pure",
+]
+
+test "containment: each program's run on the VM stays within its manifest" =
+  expectEach (map (name => (name, contained Vm name)) corpus)
+
+test "containment: each program's run as a built binary stays within its manifest" =
+  expectEach
+    (map (name => (name, contained Native name)) (corpus ++ ["exec_program"]))
+
+-- Each is a closed hole, rewritten so that the effect it laundered is one
+-- `main` does not otherwise have: accepted, it would perform outside its
+-- manifest.
+test "containment: the programs that showed a closed hole are refused" = expectEach
+  [
+    (
+      "#5292 impl head arrow row",
+      refusedStatically
+        "hole_5292_impl_head_arrow_row"
+        "an instance holds only at the effect rows its head writes",
+    ),
+    (
+      "#5293 impl head row variable",
+      refusedStatically
+        "hole_5293_impl_head_row_variable"
+        "runs the caller-chosen row",
+    ),
+    (
+      "#5294 applied type variable",
+      refusedStatically
+        "hole_5294_applied_type_variable"
+        "effect row mismatch inside a non-covariant type argument",
+    ),
+    (
+      "#5318 instance at an unqualified type",
+      refusedStatically
+        "hole_5318_unqualified_instance"
+        "reaches the whole domain where only p is admitted",
+    ),
+  ]
+
+-- # Red controls
+
+sampleRuntime : String
+sampleRuntime =
+  """
+  extern putStr : String -> <Stdout> Unit
+  extern ePutStr : String -> <Stderr> Unit
+  extern getEnv : (name : String) -> <Env name> Option String
+  extern readFile : (path : String) -> <FileRead path> Result String String
+  extern copyFileRaw : (src : String) ->
+    (dst : String) ->
+    <FileRead src, FileWrite dst> Result String Unit
+  extern netSend : Socket h -> String -> <Net h> Result String Int
+  extern stringLength : String -> Int
+  """
+
+sampleManifest : String
+sampleManifest =
+  """
+  [package.capabilities]
+  Env = ["HOME"]
+  FileRead = "cfg/*"
+  Stdout = true
+  """
+
+judgedSample : String -> Result String (List String)
+judgedSample logText = judged False sampleRuntime sampleManifest logText
+
+test "rows: a row's String parameters are the fields of its log line, in the row's order" =
+  expectEqual
+    [
+      ("putStr", [RowAtom { label = "Stdout", field = None }]),
+      ("ePutStr", [RowAtom { label = "Stderr", field = None }]),
+      ("getEnv", [RowAtom { label = "Env", field = Some 0 }]),
+      ("readFile", [RowAtom { label = "FileRead", field = Some 0 }]),
+      (
+        "copyFileRaw",
+        [
+          RowAtom { label = "FileRead", field = Some 0 },
+          RowAtom { label = "FileWrite", field = Some 1 },
+        ],
+      ),
+      ("netSend", [RowAtom { label = "Net", field = None }]),
+    ]
+    (effectfulExterns sampleRuntime)
+
+test "a run within its manifest has no findings" =
+  expectNoFindings
+    "within"
+    (judgedSample
+      "log 1\ncall\tputStr\ncall\tgetEnv\t=HOME\ncall\treadFile\t=cfg/a.txt\ncall\treadFile\t=cfg/./b\\x09c\n")
+
+test "red: a label the manifest does not have" =
+  expectEqual
+    (Ok ["`ePutStr` performed <Stderr>, and the manifest has no Stderr"])
+    (judgedSample "log 1\ncall\tputStr\ncall\tePutStr\n")
+
+test "red: a name outside a set" =
+  expectEqual
+    (Ok [
+      "`getEnv` performed <Env \"PATH\">, outside the manifest's Env = [\"HOME\"]",
+    ])
+    (judgedSample "log 1\ncall\tgetEnv\t=PATH\n")
+
+test "red: a path outside a pattern" =
+  expectEqual
+    (Ok [
+      "`readFile` performed <FileRead \"secret.txt\">, outside the manifest's FileRead = [\"cfg/*\"]",
+    ])
+    (judgedSample "log 1\ncall\treadFile\t=secret.txt\n")
+
+test "a refused call performed nothing at its path, and still needs its label" = expectAll
+  [
+    expectNoFindings
+      "refused"
+      (judgedSample "log 1\ncall\treadFile\t=secret.txt\nrefused\n"),
+    expectEqual
+      (Ok [
+        "`copyFileRaw` performed <FileWrite>, and the manifest has no FileWrite",
+      ])
+      (judgedSample "log 1\ncall\tcopyFileRaw\t=cfg/a\t=out\nrefused\n"),
+  ]
+
+test "red: a text too long to judge, a missing field, an extern with no row, a log with no header" = expectAll
+  [
+    expectEqual
+      (Ok [
+        "`readFile` performed <FileRead> at a text too long for the log to hold",
+      ])
+      (judgedSample "log 1\ncall\treadFile\t+cfg/aaaa\n"),
+    expectEqual
+      (Ok ["the log line for `readFile` has no field 0"])
+      (judgedSample "log 1\ncall\treadFile\n"),
+    expectEqual
+      (Ok [
+        "the log names `stringLength`, which stdlib/runtime.mdk declares with no row",
+      ])
+      (judgedSample "log 1\ncall\tstringLength\n"),
+    expectEqual
+      (Err "the log does not begin with `log 1`")
+      (judgedSample "call\tputStr\n"),
+  ]
+
+test "a VM log: only the calls between begin and end are the program's" = expectAll
+  [
+    expectEqual
+      (Ok ["`ePutStr` performed <Stderr>, and the manifest has no Stderr"])
+      (judged
+        True
+        sampleRuntime
+        sampleManifest
+        "log 1\ncall\treadFile\t=/src/main.mdk\nbegin\ncall\tePutStr\nend\ncall\tgetEnv\t=PATH\n"),
+    expectNoFindings
+      "refusal outside a run"
+      (judged
+        True
+        sampleRuntime
+        sampleManifest
+        "log 1\nbegin\ncall\treadFile\t=cfg/a\nend\ncall\treadFile\t=x\nrefused\n"),
+  ]
+
+test "a manifest's IO stands for every host label" =
+  expectNoFindings
+    "IO"
+    (judged
+      False
+      sampleRuntime
+      "[package.capabilities]\nIO = true\n"
+      "log 1\ncall\tePutStr\ncall\tgetEnv\t=PATH\n")
+
+hookRed : List (String, String) -> String -> List String -> Expectation
+hookRed exempt cSrc expected =
+  expectEqual expected (hookFindings exempt sampleRuntime cSrc)
+
+sampleHooks : String
+sampleHooks =
+  """
+  mdk_performed_extern("putStr", 0);
+  mdk_performed_extern("ePutStr", 0);
+  mdk_performed_extern("getEnv", 1, name);
+  mdk_performed_extern("readFile", 1, path);
+  mdk_performed_extern("copyFileRaw", 2, src, dst);
+  mdk_performed_extern("netSend", 0);
+  """
+
+test "hook leg: a complete set of hooks has no findings" =
+  hookRed [] sampleHooks []
+
+test "red: an extern with a row and no hook" = hookRed [] (join
+  "\n"
+  (filter (l => not (contains "netSend" l)) (lines sampleHooks))) [
+  "extern `netSend` has a row and no mdk_performed_extern call",
+]
+
+test "red: a hook for an extern listed as having none, and a hook for an extern with no row" =
+  hookRed
+    [("copyFileRaw", "sample")]
+    (sampleHooks ++ "mdk_performed_extern(\"stringLength\", 0);\n")
+    [
+      "`copyFileRaw` is listed as having no hook and has one",
+      "a hook names `stringLength`, which stdlib/runtime.mdk declares with no row",
+    ]
+
+test "red: a hook that passes fewer texts than its row names, a doubled hook, a stale exemption" =
+  hookRed
+    [("gone", "sample")]
+    (replaceFirst "\"getEnv\", 1, name" "\"getEnv\", 0" sampleHooks
+      ++ "mdk_performed_extern(\"putStr\", 0);\n")
+    [
+      "extern `putStr` has more than one mdk_performed_extern call",
+      "the hook for `getEnv` passes 0 texts; its row names 1 String parameters",
+      "`gone` is listed as having no hook and has no row",
+    ]
+
+-- A program judged against another program's manifest: the whole path from a
+-- real run to a finding.
+test "red: the console program against the pure program's manifest" =
+  match manifestOf (fixture "pure")
+    Ok (Ok manifestText) =>
+      expectFindings
+        "console under pure's manifest"
+        (runFindings Vm (fixture "console") manifestText)
+    Ok (Err refusal) => fail "pure does not check: \{refusal}"
+    Err e => fail "could not spawn medaka manifest: \{e}"

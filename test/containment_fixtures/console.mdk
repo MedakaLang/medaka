@@ -1,0 +1,6 @@
+-- Both console streams, written directly and through `println`.
+main =
+  println "out"
+  print 1
+  putStr "\n"
+  ePutStrLn "err"

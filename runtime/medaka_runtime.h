@@ -139,6 +139,13 @@ struct mdk_static_cell {
 void mdk_register_static_cells(const void *rows, long long count);
 long long mdk_static_cell_bytes(const void *address);
 
+/* The performed log (MEDAKA_PERFORMED_LOG): whether one is being written, one
+   whole line of it, newline included, and the line for a call of the extern
+   `name` with the `count` String cells its effect row names. */
+int mdk_performed_on(void);
+void mdk_performed_line(const char *line, size_t length);
+void mdk_performed_extern(const char *name, int count, ...);
+
 /* Compiler images retain these immutable adapter tables for process lifetime. */
 struct mdk_tail_vector {
   void *ordinary;

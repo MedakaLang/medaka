@@ -47,6 +47,7 @@ static int same_file(int a, int b) {
 static void restore_at_exit(void);
 
 long long mdk_stdio_open(long long unit) {
+  mdk_performed_extern("stdioOpenRaw", 0);
   (void)unit;
   mdk_session_withheld("hand over its standard streams", MDK_SESSION_BUILD_INSTEAD);
   if (live) return fail(MDK_STDIO_BUSY, 0, "stdio channel already open");
@@ -86,6 +87,7 @@ unwind:
 }
 
 long long mdk_stdio_try_read(long long token, long long limit_word) {
+  mdk_performed_extern("stdioTryReadRaw", 0);
   if (!live || token != live) return stale();
   long long limit = limit_word >> 1;
   if (limit < 1 || limit > STDIO_CALL_CAP) return invalid("invalid read limit");
@@ -102,6 +104,7 @@ long long mdk_stdio_try_read(long long token, long long limit_word) {
 
 long long mdk_stdio_try_write(long long token, long long block_word, long long offset_word,
                               long long count_word) {
+  mdk_performed_extern("stdioTryWriteRaw", 0);
   if (!live || token != live) return stale();
   long long offset = offset_word >> 1, count = count_word >> 1;
   if (!is_byteblock(block_word)) return invalid("not a byte block");
@@ -117,6 +120,7 @@ long long mdk_stdio_try_write(long long token, long long block_word, long long o
 }
 
 long long mdk_stdio_fd(long long token, long long direction_word) {
+  mdk_performed_extern("stdioFdRaw", 0);
   if (!live || token != live) return stale();
   long long direction = direction_word >> 1;
   if (direction < 0 || direction > 1) return invalid("invalid direction");
@@ -144,6 +148,7 @@ static void restore_at_exit(void) {
 }
 
 long long mdk_stdio_release(long long token) {
+  mdk_performed_extern("stdioReleaseRaw", 0);
   if (!live || token != live) return stale();
   int err = restore();
   return err ? fail(MDK_STDIO_FAILED, err, "release stdio channel") : mdk_ok(box_int(1));
