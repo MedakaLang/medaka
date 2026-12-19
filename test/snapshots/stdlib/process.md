@@ -1,5 +1,5 @@
 # META
-source_lines=1203
+source_lines=1234
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -31,6 +31,7 @@ stages=DESUGAR,MARK
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
+import io_error.{IoError(..), kindOf}
 import list.{reverse}
 
 -- # Spawn options
@@ -129,12 +130,11 @@ public export data ProcessOperation =
 
 {- | Why a process operation failed.
 
-   Where an `Int` and a `String` are carried, the `Int` is the host's error
-   number (`0` when there is none) and the `String` names the step or host
-   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
-   after `launchPaths` the path that call was given, as in
-   `"chdir /no/such"`. It is not the host's message text: read the number
-   for the reason.
+   `SpawnFailed`, `WaitFailed`, `CloseFailed` and `StreamFailed` carry the
+   host's failure as an `io_error.IoError`. Its kind is the portable reason,
+   such as `io_error.NotFound` for a program that does not exist, and its
+   code is the host's name for it, `"EUNKNOWN"` when the host gave none.
+   After `launchPaths` its subject is the path the failed step was given.
 
    - `InvalidSpawn`: the options were refused before any child was created.
    - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -154,15 +154,15 @@ public export data ProcessOperation =
    - `ProcessBusy`: another operation on the same process is in progress. -}
 public export data ProcessError =
   | InvalidSpawn String
-  | SpawnFailed ProcessOperation Int String
+  | SpawnFailed ProcessOperation IoError
   | ProcessClosed
   | StillRunning
-  | WaitFailed Int String
-  | CloseFailed Int String
+  | WaitFailed IoError
+  | CloseFailed IoError
   | Unsupported String
   | LaunchCancelled
   | InvalidIO String
-  | StreamFailed ProcessOperation Int String
+  | StreamFailed ProcessOperation IoError
   | SubmissionQueueFull
   | ProcessBusy
   deriving (Eq, Debug)
@@ -213,25 +213,23 @@ export impl Debug (LaunchProgress process) where
 {- | The error as a sentence: the step that failed and, where the host gave
    one, its reason.
 
-   > display (SpawnFailed ExecImage 2 "child setup")
-   "could not start the program: running it failed (child setup): no such file or directory"
+   > display (SpawnFailed ExecImage (IoError.new IoError.NotFound "no such file or directory"))
+   "could not start the program: running it failed: no such file or directory"
    > display ProcessBusy
    "another operation on this process is in progress" -}
 export impl Display ProcessError where
   display (InvalidSpawn why) = "the process options were refused: \{why}"
-  display (SpawnFailed op number what) =
-    "could not start the program: \{stepText op} failed (\{what})\{reasonText number}"
+  display (SpawnFailed op e) =
+    "could not start the program: \{stepText op} failed: \{display e}"
   display ProcessClosed = "the process handle is closed"
   display StillRunning = "the process is still running"
-  display (WaitFailed number what) =
-    "could not collect the exit status (\{what})\{reasonText number}"
-  display (CloseFailed number what) =
-    "could not close a process stream (\{what})\{reasonText number}"
+  display (WaitFailed e) = "could not collect the exit status: \{display e}"
+  display (CloseFailed e) = "could not close a process stream: \{display e}"
   display (Unsupported why) = "child processes are not supported here: \{why}"
   display LaunchCancelled = "the launch was cancelled"
   display (InvalidIO why) = "a process stream request was out of range: \{why}"
-  display (StreamFailed op number what) =
-    "\{stepText op} on a process stream failed (\{what})\{reasonText number}"
+  display (StreamFailed op e) =
+    "\{stepText op} on a process stream failed: \{display e}"
   display SubmissionQueueFull = "too many launches are pending"
   display ProcessBusy = "another operation on this process is in progress"
 
@@ -261,10 +259,47 @@ stepText Read = "reading"
 stepText Write = "writing"
 stepText StreamLookup = "finding a stream"
 
--- The host's error numbers are Linux's, the only host that runs children.
-reasonText : Int -> String
-reasonText 0 = ""
-reasonText number = ": " ++ errnoText number
+-- The failure the runtime reported as an error number and the name of the
+-- step it was in. The numbers are Linux's, the only host that runs children.
+-- With no number, the step's name is all there is to say.
+hostError : Int -> String -> IoError
+hostError number step =
+  let code = errnoCode number
+  IoError {
+    kind = kindOf code,
+    code = code,
+    subject = None,
+    message = hostMessage number step,
+  }
+
+hostMessage : Int -> String -> String
+hostMessage 0 step = step
+hostMessage _ "interpreter missing" =
+  "the file exists; the interpreter its #! line names was not found"
+hostMessage number _ = errnoText number
+
+errnoCode : Int -> String
+errnoCode 1 = "EPERM"
+errnoCode 2 = "ENOENT"
+errnoCode 4 = "EINTR"
+errnoCode 5 = "EIO"
+errnoCode 7 = "E2BIG"
+errnoCode 8 = "ENOEXEC"
+errnoCode 9 = "EBADF"
+errnoCode 10 = "ECHILD"
+errnoCode 11 = "EAGAIN"
+errnoCode 12 = "ENOMEM"
+errnoCode 13 = "EACCES"
+errnoCode 20 = "ENOTDIR"
+errnoCode 21 = "EISDIR"
+errnoCode 22 = "EINVAL"
+errnoCode 23 = "ENFILE"
+errnoCode 24 = "EMFILE"
+errnoCode 26 = "ETXTBSY"
+errnoCode 32 = "EPIPE"
+errnoCode 36 = "ENAMETOOLONG"
+errnoCode 40 = "ELOOP"
+errnoCode _ = "EUNKNOWN"
 
 errnoText : Int -> String
 errnoText 1 = "operation not permitted"
@@ -274,6 +309,7 @@ errnoText 5 = "input/output error"
 errnoText 7 = "argument list too long"
 errnoText 8 = "not an executable format"
 errnoText 9 = "bad file descriptor"
+errnoText 10 = "no child processes"
 errnoText 11 = "resource temporarily unavailable"
 errnoText 12 = "out of memory"
 errnoText 13 = "permission denied"
@@ -303,21 +339,21 @@ signalCode Kill = 1
 
 rawError : (Int, Int, String) -> ProcessError
 rawError (0, _, msg) = InvalidSpawn msg
-rawError (1, e, msg) = SpawnFailed Pipe e msg
-rawError (2, e, msg) = SpawnFailed Fork e msg
-rawError (3, e, msg) = SpawnFailed Chdir e msg
-rawError (4, e, msg) = SpawnFailed ExecImage e msg
-rawError (5, e, msg) = WaitFailed e msg
-rawError (6, e, msg) = CloseFailed e msg
+rawError (1, e, msg) = SpawnFailed Pipe (hostError e msg)
+rawError (2, e, msg) = SpawnFailed Fork (hostError e msg)
+rawError (3, e, msg) = SpawnFailed Chdir (hostError e msg)
+rawError (4, e, msg) = SpawnFailed ExecImage (hostError e msg)
+rawError (5, e, msg) = WaitFailed (hostError e msg)
+rawError (6, e, msg) = CloseFailed (hostError e msg)
 rawError (7, _, msg) = Unsupported msg
 rawError (8, _, _) = ProcessClosed
 rawError (9, _, _) = StillRunning
 rawError (10, _, msg) = Unsupported msg
-rawError (11, e, msg) = SpawnFailed LaunchHandshake e msg
+rawError (11, e, msg) = SpawnFailed LaunchHandshake (hostError e msg)
 rawError (12, _, _) = LaunchCancelled
 rawError (13, _, msg) = InvalidIO msg
-rawError (14, e, msg) = StreamFailed Read e msg
-rawError (15, e, msg) = StreamFailed Write e msg
+rawError (14, e, msg) = StreamFailed Read (hostError e msg)
+rawError (15, e, msg) = StreamFailed Write (hostError e msg)
 rawError (16, _, _) = SubmissionQueueFull
 rawError (17, _, _) = ProcessBusy
 rawError _ = panic "process: invalid error code"
@@ -338,19 +374,14 @@ startResult named (Err (op, err, msg, Some ticket)) =
    `start` and `run` already name them; this is for a launch whose outcome
    came from `checkStart`, which does not hold the options.
 
-   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
-   "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
+   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
+   "could not start the program: entering its working directory failed: /no/such: no such file or directory" -}
 export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
-launchPaths _ opts (SpawnFailed Chdir number _) =
-  SpawnFailed Chdir number "chdir \{opts.workDir}"
-launchPaths program _ (SpawnFailed ExecImage number "interpreter missing") =
-  SpawnFailed
-    ExecImage
-    number
-    "execve \{program}: the file exists; the interpreter its #! line names was not found"
-launchPaths program _ (SpawnFailed ExecImage number _) =
-  SpawnFailed ExecImage number "execve \{program}"
+launchPaths _ opts (SpawnFailed Chdir e) =
+  SpawnFailed Chdir ({ e | subject = Some opts.workDir })
+launchPaths program _ (SpawnFailed ExecImage e) =
+  SpawnFailed ExecImage ({ e | subject = Some program })
 launchPaths _ _ e = e
 
 progressResult : Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String)) ->
@@ -841,7 +872,7 @@ feed child w = match w.pending
     else match tryWrite child bytes offset (min 65536 (B.length bytes - offset))
       Ok (Some n) => Ok ({ w | pending = Some (bytes, offset + n) })
       Ok None => Ok w
-      Err (StreamFailed Write _ _) => endInput child w
+      Err (StreamFailed Write _) => endInput child w
       Err e => Err e
 
 endInput : Process p -> Watch -> <Exec p> Result ProcessError Watch
@@ -1137,7 +1168,7 @@ runStreaming program opts onOutput =
    gives `Ended`, and whatever it left running in its group is killed with
    it.
 
-   `Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+   `Err (SpawnFailed ExecImage _)` when the program does not exist, and
    another `Err` when the options are refused or a pipe fails. The child's
    handle is released on every path. Output that is not UTF-8 is decoded
    with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
@@ -1202,13 +1233,14 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
   rawError (15, 32, "write"),
   rawError (17, 0, "busy"),
 )
-  (InvalidIO "bad", StreamFailed Read 5 "read", StreamFailed Write 32 "write", ProcessBusy) =>
-    True
+  (InvalidIO "bad", StreamFailed Read readError, StreamFailed Write writeError, ProcessBusy) =>
+    (readError.code, writeError.code) == ("EIO", "EPIPE")
   _ => False)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "kindOf" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos)) (variant "Inherit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple (PCon "Inherit") (PCon "Inherit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1227,9 +1259,9 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "ProcessOperation" () ((variant "Validate" (ConPos)) (variant "Pipe" (ConPos)) (variant "Fork" (ConPos)) (variant "Chdir" (ConPos)) (variant "ExecImage" (ConPos)) (variant "Wait" (ConPos)) (variant "Close" (ConPos)) (variant "LaunchHandshake" (ConPos)) (variant "Read" (ConPos)) (variant "Write" (ConPos)) (variant "StreamLookup" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProcessOperation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Validate") (PCon "Validate")) () (EVar "True")) (arm (PTuple (PCon "Pipe") (PCon "Pipe")) () (EVar "True")) (arm (PTuple (PCon "Fork") (PCon "Fork")) () (EVar "True")) (arm (PTuple (PCon "Chdir") (PCon "Chdir")) () (EVar "True")) (arm (PTuple (PCon "ExecImage") (PCon "ExecImage")) () (EVar "True")) (arm (PTuple (PCon "Wait") (PCon "Wait")) () (EVar "True")) (arm (PTuple (PCon "Close") (PCon "Close")) () (EVar "True")) (arm (PTuple (PCon "LaunchHandshake") (PCon "LaunchHandshake")) () (EVar "True")) (arm (PTuple (PCon "Read") (PCon "Read")) () (EVar "True")) (arm (PTuple (PCon "Write") (PCon "Write")) () (EVar "True")) (arm (PTuple (PCon "StreamLookup") (PCon "StreamLookup")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProcessOperation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Validate") () (ELit (LString "Validate"))) (arm (PCon "Pipe") () (ELit (LString "Pipe"))) (arm (PCon "Fork") () (ELit (LString "Fork"))) (arm (PCon "Chdir") () (ELit (LString "Chdir"))) (arm (PCon "ExecImage") () (ELit (LString "ExecImage"))) (arm (PCon "Wait") () (ELit (LString "Wait"))) (arm (PCon "Close") () (ELit (LString "Close"))) (arm (PCon "LaunchHandshake") () (ELit (LString "LaunchHandshake"))) (arm (PCon "Read") () (ELit (LString "Read"))) (arm (PCon "Write") () (ELit (LString "Write"))) (arm (PCon "StreamLookup") () (ELit (LString "StreamLookup")))))))
-(DData Public "ProcessError" () ((variant "InvalidSpawn" (ConPos (TyCon "String"))) (variant "SpawnFailed" (ConPos (TyCon "ProcessOperation") (TyCon "Int") (TyCon "String"))) (variant "ProcessClosed" (ConPos)) (variant "StillRunning" (ConPos)) (variant "WaitFailed" (ConPos (TyCon "Int") (TyCon "String"))) (variant "CloseFailed" (ConPos (TyCon "Int") (TyCon "String"))) (variant "Unsupported" (ConPos (TyCon "String"))) (variant "LaunchCancelled" (ConPos)) (variant "InvalidIO" (ConPos (TyCon "String"))) (variant "StreamFailed" (ConPos (TyCon "ProcessOperation") (TyCon "Int") (TyCon "String"))) (variant "SubmissionQueueFull" (ConPos)) (variant "ProcessBusy" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ProcessError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvalidSpawn" (PVar "$der$a0")) (PCon "InvalidSpawn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "SpawnFailed" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "ProcessClosed") (PCon "ProcessClosed")) () (EVar "True")) (arm (PTuple (PCon "StillRunning") (PCon "StillRunning")) () (EVar "True")) (arm (PTuple (PCon "WaitFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "WaitFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "CloseFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "CloseFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "Unsupported" (PVar "$der$a0")) (PCon "Unsupported" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LaunchCancelled") (PCon "LaunchCancelled")) () (EVar "True")) (arm (PTuple (PCon "InvalidIO" (PVar "$der$a0")) (PCon "InvalidIO" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "StreamFailed" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "SubmissionQueueFull") (PCon "SubmissionQueueFull")) () (EVar "True")) (arm (PTuple (PCon "ProcessBusy") (PCon "ProcessBusy")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ProcessError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "InvalidSpawn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidSpawn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "ProcessClosed") () (ELit (LString "ProcessClosed"))) (arm (PCon "StillRunning") () (ELit (LString "StillRunning"))) (arm (PCon "WaitFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WaitFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "CloseFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CloseFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "Unsupported" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unsupported ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LaunchCancelled") () (ELit (LString "LaunchCancelled"))) (arm (PCon "InvalidIO" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidIO ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "StreamFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "SubmissionQueueFull") () (ELit (LString "SubmissionQueueFull"))) (arm (PCon "ProcessBusy") () (ELit (LString "ProcessBusy")))))))
+(DData Public "ProcessError" () ((variant "InvalidSpawn" (ConPos (TyCon "String"))) (variant "SpawnFailed" (ConPos (TyCon "ProcessOperation") (TyCon "IoError"))) (variant "ProcessClosed" (ConPos)) (variant "StillRunning" (ConPos)) (variant "WaitFailed" (ConPos (TyCon "IoError"))) (variant "CloseFailed" (ConPos (TyCon "IoError"))) (variant "Unsupported" (ConPos (TyCon "String"))) (variant "LaunchCancelled" (ConPos)) (variant "InvalidIO" (ConPos (TyCon "String"))) (variant "StreamFailed" (ConPos (TyCon "ProcessOperation") (TyCon "IoError"))) (variant "SubmissionQueueFull" (ConPos)) (variant "ProcessBusy" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ProcessError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvalidSpawn" (PVar "$der$a0")) (PCon "InvalidSpawn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "SpawnFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ProcessClosed") (PCon "ProcessClosed")) () (EVar "True")) (arm (PTuple (PCon "StillRunning") (PCon "StillRunning")) () (EVar "True")) (arm (PTuple (PCon "WaitFailed" (PVar "$der$a0")) (PCon "WaitFailed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CloseFailed" (PVar "$der$a0")) (PCon "CloseFailed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unsupported" (PVar "$der$a0")) (PCon "Unsupported" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LaunchCancelled") (PCon "LaunchCancelled")) () (EVar "True")) (arm (PTuple (PCon "InvalidIO" (PVar "$der$a0")) (PCon "InvalidIO" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "StreamFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SubmissionQueueFull") (PCon "SubmissionQueueFull")) () (EVar "True")) (arm (PTuple (PCon "ProcessBusy") (PCon "ProcessBusy")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ProcessError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "InvalidSpawn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidSpawn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ProcessClosed") () (ELit (LString "ProcessClosed"))) (arm (PCon "StillRunning") () (ELit (LString "StillRunning"))) (arm (PCon "WaitFailed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WaitFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CloseFailed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CloseFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unsupported" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unsupported ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LaunchCancelled") () (ELit (LString "LaunchCancelled"))) (arm (PCon "InvalidIO" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidIO ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "StreamFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "SubmissionQueueFull") () (ELit (LString "SubmissionQueueFull"))) (arm (PCon "ProcessBusy") () (ELit (LString "ProcessBusy")))))))
 (DData Public "OutputStream" () ((variant "ChildStdout" (ConPos)) (variant "ChildStderr" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "OutputStream")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ChildStdout") (PCon "ChildStdout")) () (EVar "True")) (arm (PTuple (PCon "ChildStderr") (PCon "ChildStderr")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "OutputStream")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ChildStdout") () (ELit (LString "ChildStdout"))) (arm (PCon "ChildStderr") () (ELit (LString "ChildStderr")))))))
@@ -1240,7 +1272,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "LaunchProgress" ("process") ((variant "LaunchPending" (ConPos)) (variant "LaunchStarted" (ConPos (TyVar "process"))) (variant "LaunchFailed" (ConPos (TyCon "ProcessError"))) (variant "LaunchAborted" (ConPos))) ())
 (DImpl true "Debug" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "debug" ((PCon "StartRejected" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "StartRejected ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "StartCleanupPending ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString " <ticket>"))))))
 (DImpl true "Debug" ((TyApp (TyCon "LaunchProgress") (TyVar "process"))) () ((im "debug" ((PCon "LaunchPending")) (ELit (LString "LaunchPending"))) (im "debug" ((PCon "LaunchStarted" PWild)) (ELit (LString "LaunchStarted <process>"))) (im "debug" ((PCon "LaunchFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "LaunchFailed ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EVar "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "LaunchAborted")) (ELit (LString "LaunchAborted")))))
-(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
+(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed: "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed: "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
 (DImpl true "Display" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "display" ((PCon "StartRejected" (PVar "e"))) (EApp (EVar "display") (EVar "e"))) (im "display" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"))))))
 (DTypeSig false "stepText" (TyFun (TyCon "ProcessOperation") (TyCon "String")))
 (DFunDef false "stepText" ((PCon "Validate")) (ELit (LString "checking the options")))
@@ -1254,9 +1286,34 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "stepText" ((PCon "Read")) (ELit (LString "reading")))
 (DFunDef false "stepText" ((PCon "Write")) (ELit (LString "writing")))
 (DFunDef false "stepText" ((PCon "StreamLookup")) (ELit (LString "finding a stream")))
-(DTypeSig false "reasonText" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "reasonText" ((PLit (LInt 0))) (ELit (LString "")))
-(DFunDef false "reasonText" ((PVar "number")) (EBinOp "++" (ELit (LString ": ")) (EApp (EVar "errnoText") (EVar "number"))))
+(DTypeSig false "hostError" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "hostError" ((PVar "number") (PVar "step")) (EBlock (DoLet false false (PVar "code") (EApp (EVar "errnoCode") (EVar "number"))) (DoExpr (ERecordCreate "IoError" ((fa "kind" (EApp (EVar "kindOf") (EVar "code"))) (fa "code" (EVar "code")) (fa "subject" (EVar "None")) (fa "message" (EApp (EApp (EVar "hostMessage") (EVar "number")) (EVar "step"))))))))
+(DTypeSig false "hostMessage" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "hostMessage" ((PLit (LInt 0)) (PVar "step")) (EVar "step"))
+(DFunDef false "hostMessage" (PWild (PLit (LString "interpreter missing"))) (ELit (LString "the file exists; the interpreter its #! line names was not found")))
+(DFunDef false "hostMessage" ((PVar "number") PWild) (EApp (EVar "errnoText") (EVar "number")))
+(DTypeSig false "errnoCode" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "errnoCode" ((PLit (LInt 1))) (ELit (LString "EPERM")))
+(DFunDef false "errnoCode" ((PLit (LInt 2))) (ELit (LString "ENOENT")))
+(DFunDef false "errnoCode" ((PLit (LInt 4))) (ELit (LString "EINTR")))
+(DFunDef false "errnoCode" ((PLit (LInt 5))) (ELit (LString "EIO")))
+(DFunDef false "errnoCode" ((PLit (LInt 7))) (ELit (LString "E2BIG")))
+(DFunDef false "errnoCode" ((PLit (LInt 8))) (ELit (LString "ENOEXEC")))
+(DFunDef false "errnoCode" ((PLit (LInt 9))) (ELit (LString "EBADF")))
+(DFunDef false "errnoCode" ((PLit (LInt 10))) (ELit (LString "ECHILD")))
+(DFunDef false "errnoCode" ((PLit (LInt 11))) (ELit (LString "EAGAIN")))
+(DFunDef false "errnoCode" ((PLit (LInt 12))) (ELit (LString "ENOMEM")))
+(DFunDef false "errnoCode" ((PLit (LInt 13))) (ELit (LString "EACCES")))
+(DFunDef false "errnoCode" ((PLit (LInt 20))) (ELit (LString "ENOTDIR")))
+(DFunDef false "errnoCode" ((PLit (LInt 21))) (ELit (LString "EISDIR")))
+(DFunDef false "errnoCode" ((PLit (LInt 22))) (ELit (LString "EINVAL")))
+(DFunDef false "errnoCode" ((PLit (LInt 23))) (ELit (LString "ENFILE")))
+(DFunDef false "errnoCode" ((PLit (LInt 24))) (ELit (LString "EMFILE")))
+(DFunDef false "errnoCode" ((PLit (LInt 26))) (ELit (LString "ETXTBSY")))
+(DFunDef false "errnoCode" ((PLit (LInt 32))) (ELit (LString "EPIPE")))
+(DFunDef false "errnoCode" ((PLit (LInt 36))) (ELit (LString "ENAMETOOLONG")))
+(DFunDef false "errnoCode" ((PLit (LInt 40))) (ELit (LString "ELOOP")))
+(DFunDef false "errnoCode" (PWild) (ELit (LString "EUNKNOWN")))
 (DTypeSig false "errnoText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "errnoText" ((PLit (LInt 1))) (ELit (LString "operation not permitted")))
 (DFunDef false "errnoText" ((PLit (LInt 2))) (ELit (LString "no such file or directory")))
@@ -1265,6 +1322,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "errnoText" ((PLit (LInt 7))) (ELit (LString "argument list too long")))
 (DFunDef false "errnoText" ((PLit (LInt 8))) (ELit (LString "not an executable format")))
 (DFunDef false "errnoText" ((PLit (LInt 9))) (ELit (LString "bad file descriptor")))
+(DFunDef false "errnoText" ((PLit (LInt 10))) (ELit (LString "no child processes")))
 (DFunDef false "errnoText" ((PLit (LInt 11))) (ELit (LString "resource temporarily unavailable")))
 (DFunDef false "errnoText" ((PLit (LInt 12))) (ELit (LString "out of memory")))
 (DFunDef false "errnoText" ((PLit (LInt 13))) (ELit (LString "permission denied")))
@@ -1290,21 +1348,21 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "signalCode" ((PCon "Kill")) (ELit (LInt 1)))
 (DTypeSig false "rawError" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "ProcessError")))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 0)) PWild (PVar "msg"))) (EApp (EVar "InvalidSpawn") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 1)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Pipe")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 2)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Fork")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 3)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 4)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 5)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "WaitFailed") (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 6)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "CloseFailed") (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 1)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Pipe")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 2)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Fork")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 3)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 4)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 5)) (PVar "e") (PVar "msg"))) (EApp (EVar "WaitFailed") (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 6)) (PVar "e") (PVar "msg"))) (EApp (EVar "CloseFailed") (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 7)) PWild (PVar "msg"))) (EApp (EVar "Unsupported") (EVar "msg")))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 8)) PWild PWild)) (EVar "ProcessClosed"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 9)) PWild PWild)) (EVar "StillRunning"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 10)) PWild (PVar "msg"))) (EApp (EVar "Unsupported") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 11)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "LaunchHandshake")) (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 11)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "LaunchHandshake")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 12)) PWild PWild)) (EVar "LaunchCancelled"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 13)) PWild (PVar "msg"))) (EApp (EVar "InvalidIO") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 14)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "StreamFailed") (EVar "Read")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 15)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "StreamFailed") (EVar "Write")) (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 14)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "StreamFailed") (EVar "Read")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 15)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "StreamFailed") (EVar "Write")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 16)) PWild PWild)) (EVar "SubmissionQueueFull"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 17)) PWild PWild)) (EVar "ProcessBusy"))
 (DFunDef false "rawError" (PWild) (EApp (EVar "panic") (ELit (LString "process: invalid error code"))))
@@ -1313,9 +1371,8 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "None")))) (EApp (EVar "Err") (EApp (EVar "StartRejected") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg")))))))
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "Some" (PVar "ticket"))))) (EApp (EVar "Err") (EApp (EApp (EVar "StartCleanupPending") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg"))))) (EVar "ticket"))))
 (DTypeSig true "launchPaths" (TyFun (TyCon "String") (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "ProcessError") (TyCon "ProcessError")))))
-(DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "chdir ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "opts") "workDir"))) (ELit (LString "")))))
-(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") (PLit (LString "interpreter missing")))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString ": the file exists; the interpreter its #! line names was not found")))))
-(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "")))))
+(DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "e"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EFieldAccess (EVar "opts") "workDir")))))))
+(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EVar "program")))))))
 (DFunDef false "launchPaths" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "progressResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Process") (TyVar "p"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p"))))))
 (DFunDef false "progressResult" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EApp (EVar "rawError") (EVar "e"))))
@@ -1402,7 +1459,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
 (DFunDef false "pumpErr" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "errChunks" (EFieldAccess (EVar "d") "chunks")) (fa "errOpen" (EFieldAccess (EVar "d") "open")) (fa "errLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStderr")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "errChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "errLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
 (DTypeSig false "feed" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EVar "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
+(DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EVar "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "endInput" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "endInput" ((PVar "child") (PVar "w")) (EApp (EApp (EVar "map") (ELam (PWild) (ERecordUpdate (EVar "w") ((fa "pending" (EVar "None")))))) (EApp (EVar "closeStdin") (EVar "child"))))
 (DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
@@ -1461,11 +1518,12 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "runAttached" ((PVar "program") (PVar "opts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "outputLimit")) (EApp (EVar "Err") (EApp (EVar "InvalidSpawn") (ELit (LString "runAttached reads no output, so it takes no outputLimit; use run or runStreaming")))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "attachedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep")))))
 (DUse false (UseGroup ("test") ((mem "expectTrue" false))))
 (DTest false "launch progress decodes pending, failed, and aborted shapes" (EBlock (DoLet false false (PVar "pending") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 0)) (EVar "None") (EVar "None"))))) (DoLet false false (PVar "failed") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 2)) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 12)) (ELit (LInt 0)) (ELit (LString "cancelled")))))))) (DoLet false false (PVar "aborted") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 3)) (EVar "None") (EVar "None"))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "pending") (EVar "failed") (EVar "aborted")) (arm (PTuple (PCon "Ok" (PCon "LaunchPending")) (PCon "Ok" (PCon "LaunchFailed" (PCon "LaunchCancelled"))) (PCon "Ok" (PCon "LaunchAborted"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
-(DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PLit (LInt 5)) (PLit (LString "read"))) (PCon "StreamFailed" (PCon "Write") (PLit (LInt 32)) (PLit (LString "write"))) (PCon "ProcessBusy")) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PVar "readError")) (PCon "StreamFailed" (PCon "Write") (PVar "writeError")) (PCon "ProcessBusy")) () (EBinOp "==" (ETuple (EFieldAccess (EVar "readError") "code") (EFieldAccess (EVar "writeError") "code")) (ETuple (ELit (LString "EIO")) (ELit (LString "EPIPE"))))) (arm PWild () (EVar "False")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "kindOf" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PipeChoice" () ((variant "Piped" (ConPos)) (variant "Null" (ConPos)) (variant "Inherit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "PipeChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Piped") (PCon "Piped")) () (EVar "True")) (arm (PTuple (PCon "Null") (PCon "Null")) () (EVar "True")) (arm (PTuple (PCon "Inherit") (PCon "Inherit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1484,9 +1542,9 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "ProcessOperation" () ((variant "Validate" (ConPos)) (variant "Pipe" (ConPos)) (variant "Fork" (ConPos)) (variant "Chdir" (ConPos)) (variant "ExecImage" (ConPos)) (variant "Wait" (ConPos)) (variant "Close" (ConPos)) (variant "LaunchHandshake" (ConPos)) (variant "Read" (ConPos)) (variant "Write" (ConPos)) (variant "StreamLookup" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProcessOperation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Validate") (PCon "Validate")) () (EVar "True")) (arm (PTuple (PCon "Pipe") (PCon "Pipe")) () (EVar "True")) (arm (PTuple (PCon "Fork") (PCon "Fork")) () (EVar "True")) (arm (PTuple (PCon "Chdir") (PCon "Chdir")) () (EVar "True")) (arm (PTuple (PCon "ExecImage") (PCon "ExecImage")) () (EVar "True")) (arm (PTuple (PCon "Wait") (PCon "Wait")) () (EVar "True")) (arm (PTuple (PCon "Close") (PCon "Close")) () (EVar "True")) (arm (PTuple (PCon "LaunchHandshake") (PCon "LaunchHandshake")) () (EVar "True")) (arm (PTuple (PCon "Read") (PCon "Read")) () (EVar "True")) (arm (PTuple (PCon "Write") (PCon "Write")) () (EVar "True")) (arm (PTuple (PCon "StreamLookup") (PCon "StreamLookup")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProcessOperation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Validate") () (ELit (LString "Validate"))) (arm (PCon "Pipe") () (ELit (LString "Pipe"))) (arm (PCon "Fork") () (ELit (LString "Fork"))) (arm (PCon "Chdir") () (ELit (LString "Chdir"))) (arm (PCon "ExecImage") () (ELit (LString "ExecImage"))) (arm (PCon "Wait") () (ELit (LString "Wait"))) (arm (PCon "Close") () (ELit (LString "Close"))) (arm (PCon "LaunchHandshake") () (ELit (LString "LaunchHandshake"))) (arm (PCon "Read") () (ELit (LString "Read"))) (arm (PCon "Write") () (ELit (LString "Write"))) (arm (PCon "StreamLookup") () (ELit (LString "StreamLookup")))))))
-(DData Public "ProcessError" () ((variant "InvalidSpawn" (ConPos (TyCon "String"))) (variant "SpawnFailed" (ConPos (TyCon "ProcessOperation") (TyCon "Int") (TyCon "String"))) (variant "ProcessClosed" (ConPos)) (variant "StillRunning" (ConPos)) (variant "WaitFailed" (ConPos (TyCon "Int") (TyCon "String"))) (variant "CloseFailed" (ConPos (TyCon "Int") (TyCon "String"))) (variant "Unsupported" (ConPos (TyCon "String"))) (variant "LaunchCancelled" (ConPos)) (variant "InvalidIO" (ConPos (TyCon "String"))) (variant "StreamFailed" (ConPos (TyCon "ProcessOperation") (TyCon "Int") (TyCon "String"))) (variant "SubmissionQueueFull" (ConPos)) (variant "ProcessBusy" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ProcessError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvalidSpawn" (PVar "$der$a0")) (PCon "InvalidSpawn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "SpawnFailed" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "ProcessClosed") (PCon "ProcessClosed")) () (EVar "True")) (arm (PTuple (PCon "StillRunning") (PCon "StillRunning")) () (EVar "True")) (arm (PTuple (PCon "WaitFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "WaitFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "CloseFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "CloseFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "Unsupported" (PVar "$der$a0")) (PCon "Unsupported" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LaunchCancelled") (PCon "LaunchCancelled")) () (EVar "True")) (arm (PTuple (PCon "InvalidIO" (PVar "$der$a0")) (PCon "InvalidIO" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "StreamFailed" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "SubmissionQueueFull") (PCon "SubmissionQueueFull")) () (EVar "True")) (arm (PTuple (PCon "ProcessBusy") (PCon "ProcessBusy")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ProcessError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "InvalidSpawn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidSpawn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "ProcessClosed") () (ELit (LString "ProcessClosed"))) (arm (PCon "StillRunning") () (ELit (LString "StillRunning"))) (arm (PCon "WaitFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WaitFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "CloseFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CloseFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "Unsupported" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unsupported ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LaunchCancelled") () (ELit (LString "LaunchCancelled"))) (arm (PCon "InvalidIO" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidIO ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "StreamFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "SubmissionQueueFull") () (ELit (LString "SubmissionQueueFull"))) (arm (PCon "ProcessBusy") () (ELit (LString "ProcessBusy")))))))
+(DData Public "ProcessError" () ((variant "InvalidSpawn" (ConPos (TyCon "String"))) (variant "SpawnFailed" (ConPos (TyCon "ProcessOperation") (TyCon "IoError"))) (variant "ProcessClosed" (ConPos)) (variant "StillRunning" (ConPos)) (variant "WaitFailed" (ConPos (TyCon "IoError"))) (variant "CloseFailed" (ConPos (TyCon "IoError"))) (variant "Unsupported" (ConPos (TyCon "String"))) (variant "LaunchCancelled" (ConPos)) (variant "InvalidIO" (ConPos (TyCon "String"))) (variant "StreamFailed" (ConPos (TyCon "ProcessOperation") (TyCon "IoError"))) (variant "SubmissionQueueFull" (ConPos)) (variant "ProcessBusy" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ProcessError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvalidSpawn" (PVar "$der$a0")) (PCon "InvalidSpawn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "SpawnFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "ProcessClosed") (PCon "ProcessClosed")) () (EVar "True")) (arm (PTuple (PCon "StillRunning") (PCon "StillRunning")) () (EVar "True")) (arm (PTuple (PCon "WaitFailed" (PVar "$der$a0")) (PCon "WaitFailed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CloseFailed" (PVar "$der$a0")) (PCon "CloseFailed" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unsupported" (PVar "$der$a0")) (PCon "Unsupported" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LaunchCancelled") (PCon "LaunchCancelled")) () (EVar "True")) (arm (PTuple (PCon "InvalidIO" (PVar "$der$a0")) (PCon "InvalidIO" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1")) (PCon "StreamFailed" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SubmissionQueueFull") (PCon "SubmissionQueueFull")) () (EVar "True")) (arm (PTuple (PCon "ProcessBusy") (PCon "ProcessBusy")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ProcessError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "InvalidSpawn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidSpawn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SpawnFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "ProcessClosed") () (ELit (LString "ProcessClosed"))) (arm (PCon "StillRunning") () (ELit (LString "StillRunning"))) (arm (PCon "WaitFailed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WaitFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CloseFailed" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CloseFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unsupported" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unsupported ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "LaunchCancelled") () (ELit (LString "LaunchCancelled"))) (arm (PCon "InvalidIO" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidIO ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StreamFailed" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "StreamFailed ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "SubmissionQueueFull") () (ELit (LString "SubmissionQueueFull"))) (arm (PCon "ProcessBusy") () (ELit (LString "ProcessBusy")))))))
 (DData Public "OutputStream" () ((variant "ChildStdout" (ConPos)) (variant "ChildStderr" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "OutputStream")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ChildStdout") (PCon "ChildStdout")) () (EVar "True")) (arm (PTuple (PCon "ChildStderr") (PCon "ChildStderr")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "OutputStream")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ChildStdout") () (ELit (LString "ChildStdout"))) (arm (PCon "ChildStderr") () (ELit (LString "ChildStderr")))))))
@@ -1497,7 +1555,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "LaunchProgress" ("process") ((variant "LaunchPending" (ConPos)) (variant "LaunchStarted" (ConPos (TyVar "process"))) (variant "LaunchFailed" (ConPos (TyCon "ProcessError"))) (variant "LaunchAborted" (ConPos))) ())
 (DImpl true "Debug" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "debug" ((PCon "StartRejected" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "StartRejected ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "StartCleanupPending ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString " <ticket>"))))))
 (DImpl true "Debug" ((TyApp (TyCon "LaunchProgress") (TyVar "process"))) () ((im "debug" ((PCon "LaunchPending")) (ELit (LString "LaunchPending"))) (im "debug" ((PCon "LaunchStarted" PWild)) (ELit (LString "LaunchStarted <process>"))) (im "debug" ((PCon "LaunchFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "LaunchFailed ")) (EApp (EVar "$core.display") (EApp (EVar "derivedDisplayWrap") (EApp (EMethodRef "debug") (EVar "e"))))) (ELit (LString "")))) (im "debug" ((PCon "LaunchAborted")) (ELit (LString "LaunchAborted")))))
-(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream (")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "number") (PVar "what"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed ("))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EVar "reasonText") (EVar "number")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
+(DImpl true "Display" ((TyCon "ProcessError")) () ((im "display" ((PCon "InvalidSpawn" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the process options were refused: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "SpawnFailed" (PVar "op") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the program: ")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " failed: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "ProcessClosed")) (ELit (LString "the process handle is closed"))) (im "display" ((PCon "StillRunning")) (ELit (LString "the process is still running"))) (im "display" ((PCon "WaitFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not collect the exit status: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "CloseFailed" (PVar "e"))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not close a process stream: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "Unsupported" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "child processes are not supported here: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "LaunchCancelled")) (ELit (LString "the launch was cancelled"))) (im "display" ((PCon "InvalidIO" (PVar "why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a process stream request was out of range: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (im "display" ((PCon "StreamFailed" (PVar "op") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stepText") (EVar "op")))) (ELit (LString " on a process stream failed: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (im "display" ((PCon "SubmissionQueueFull")) (ELit (LString "too many launches are pending"))) (im "display" ((PCon "ProcessBusy")) (ELit (LString "another operation on this process is in progress")))))
 (DImpl true "Display" ((TyApp (TyCon "StartError") (TyVar "ticket"))) () ((im "display" ((PCon "StartRejected" (PVar "e"))) (EApp (EMethodRef "display") (EVar "e"))) (im "display" ((PCon "StartCleanupPending" (PVar "e") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"))))))
 (DTypeSig false "stepText" (TyFun (TyCon "ProcessOperation") (TyCon "String")))
 (DFunDef false "stepText" ((PCon "Validate")) (ELit (LString "checking the options")))
@@ -1511,9 +1569,34 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "stepText" ((PCon "Read")) (ELit (LString "reading")))
 (DFunDef false "stepText" ((PCon "Write")) (ELit (LString "writing")))
 (DFunDef false "stepText" ((PCon "StreamLookup")) (ELit (LString "finding a stream")))
-(DTypeSig false "reasonText" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "reasonText" ((PLit (LInt 0))) (ELit (LString "")))
-(DFunDef false "reasonText" ((PVar "number")) (EBinOp "++" (ELit (LString ": ")) (EApp (EVar "errnoText") (EVar "number"))))
+(DTypeSig false "hostError" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "IoError"))))
+(DFunDef false "hostError" ((PVar "number") (PVar "step")) (EBlock (DoLet false false (PVar "code") (EApp (EVar "errnoCode") (EVar "number"))) (DoExpr (ERecordCreate "IoError" ((fa "kind" (EApp (EVar "kindOf") (EVar "code"))) (fa "code" (EVar "code")) (fa "subject" (EVar "None")) (fa "message" (EApp (EApp (EVar "hostMessage") (EVar "number")) (EVar "step"))))))))
+(DTypeSig false "hostMessage" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "hostMessage" ((PLit (LInt 0)) (PVar "step")) (EVar "step"))
+(DFunDef false "hostMessage" (PWild (PLit (LString "interpreter missing"))) (ELit (LString "the file exists; the interpreter its #! line names was not found")))
+(DFunDef false "hostMessage" ((PVar "number") PWild) (EApp (EVar "errnoText") (EVar "number")))
+(DTypeSig false "errnoCode" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "errnoCode" ((PLit (LInt 1))) (ELit (LString "EPERM")))
+(DFunDef false "errnoCode" ((PLit (LInt 2))) (ELit (LString "ENOENT")))
+(DFunDef false "errnoCode" ((PLit (LInt 4))) (ELit (LString "EINTR")))
+(DFunDef false "errnoCode" ((PLit (LInt 5))) (ELit (LString "EIO")))
+(DFunDef false "errnoCode" ((PLit (LInt 7))) (ELit (LString "E2BIG")))
+(DFunDef false "errnoCode" ((PLit (LInt 8))) (ELit (LString "ENOEXEC")))
+(DFunDef false "errnoCode" ((PLit (LInt 9))) (ELit (LString "EBADF")))
+(DFunDef false "errnoCode" ((PLit (LInt 10))) (ELit (LString "ECHILD")))
+(DFunDef false "errnoCode" ((PLit (LInt 11))) (ELit (LString "EAGAIN")))
+(DFunDef false "errnoCode" ((PLit (LInt 12))) (ELit (LString "ENOMEM")))
+(DFunDef false "errnoCode" ((PLit (LInt 13))) (ELit (LString "EACCES")))
+(DFunDef false "errnoCode" ((PLit (LInt 20))) (ELit (LString "ENOTDIR")))
+(DFunDef false "errnoCode" ((PLit (LInt 21))) (ELit (LString "EISDIR")))
+(DFunDef false "errnoCode" ((PLit (LInt 22))) (ELit (LString "EINVAL")))
+(DFunDef false "errnoCode" ((PLit (LInt 23))) (ELit (LString "ENFILE")))
+(DFunDef false "errnoCode" ((PLit (LInt 24))) (ELit (LString "EMFILE")))
+(DFunDef false "errnoCode" ((PLit (LInt 26))) (ELit (LString "ETXTBSY")))
+(DFunDef false "errnoCode" ((PLit (LInt 32))) (ELit (LString "EPIPE")))
+(DFunDef false "errnoCode" ((PLit (LInt 36))) (ELit (LString "ENAMETOOLONG")))
+(DFunDef false "errnoCode" ((PLit (LInt 40))) (ELit (LString "ELOOP")))
+(DFunDef false "errnoCode" (PWild) (ELit (LString "EUNKNOWN")))
 (DTypeSig false "errnoText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "errnoText" ((PLit (LInt 1))) (ELit (LString "operation not permitted")))
 (DFunDef false "errnoText" ((PLit (LInt 2))) (ELit (LString "no such file or directory")))
@@ -1522,6 +1605,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "errnoText" ((PLit (LInt 7))) (ELit (LString "argument list too long")))
 (DFunDef false "errnoText" ((PLit (LInt 8))) (ELit (LString "not an executable format")))
 (DFunDef false "errnoText" ((PLit (LInt 9))) (ELit (LString "bad file descriptor")))
+(DFunDef false "errnoText" ((PLit (LInt 10))) (ELit (LString "no child processes")))
 (DFunDef false "errnoText" ((PLit (LInt 11))) (ELit (LString "resource temporarily unavailable")))
 (DFunDef false "errnoText" ((PLit (LInt 12))) (ELit (LString "out of memory")))
 (DFunDef false "errnoText" ((PLit (LInt 13))) (ELit (LString "permission denied")))
@@ -1547,21 +1631,21 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "signalCode" ((PCon "Kill")) (ELit (LInt 1)))
 (DTypeSig false "rawError" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "ProcessError")))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 0)) PWild (PVar "msg"))) (EApp (EVar "InvalidSpawn") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 1)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Pipe")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 2)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Fork")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 3)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 4)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 5)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "WaitFailed") (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 6)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "CloseFailed") (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 1)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Pipe")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 2)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Fork")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 3)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 4)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 5)) (PVar "e") (PVar "msg"))) (EApp (EVar "WaitFailed") (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 6)) (PVar "e") (PVar "msg"))) (EApp (EVar "CloseFailed") (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 7)) PWild (PVar "msg"))) (EApp (EVar "Unsupported") (EVar "msg")))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 8)) PWild PWild)) (EVar "ProcessClosed"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 9)) PWild PWild)) (EVar "StillRunning"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 10)) PWild (PVar "msg"))) (EApp (EVar "Unsupported") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 11)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "LaunchHandshake")) (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 11)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "SpawnFailed") (EVar "LaunchHandshake")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 12)) PWild PWild)) (EVar "LaunchCancelled"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 13)) PWild (PVar "msg"))) (EApp (EVar "InvalidIO") (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 14)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "StreamFailed") (EVar "Read")) (EVar "e")) (EVar "msg")))
-(DFunDef false "rawError" ((PTuple (PLit (LInt 15)) (PVar "e") (PVar "msg"))) (EApp (EApp (EApp (EVar "StreamFailed") (EVar "Write")) (EVar "e")) (EVar "msg")))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 14)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "StreamFailed") (EVar "Read")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
+(DFunDef false "rawError" ((PTuple (PLit (LInt 15)) (PVar "e") (PVar "msg"))) (EApp (EApp (EVar "StreamFailed") (EVar "Write")) (EApp (EApp (EVar "hostError") (EVar "e")) (EVar "msg"))))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 16)) PWild PWild)) (EVar "SubmissionQueueFull"))
 (DFunDef false "rawError" ((PTuple (PLit (LInt 17)) PWild PWild)) (EVar "ProcessBusy"))
 (DFunDef false "rawError" (PWild) (EApp (EVar "panic") (ELit (LString "process: invalid error code"))))
@@ -1570,9 +1654,8 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "None")))) (EApp (EVar "Err") (EApp (EVar "StartRejected") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg")))))))
 (DFunDef false "startResult" ((PVar "named") (PCon "Err" (PTuple (PVar "op") (PVar "err") (PVar "msg") (PCon "Some" (PVar "ticket"))))) (EApp (EVar "Err") (EApp (EApp (EVar "StartCleanupPending") (EApp (EVar "named") (EApp (EVar "rawError") (ETuple (EVar "op") (EVar "err") (EVar "msg"))))) (EVar "ticket"))))
 (DTypeSig true "launchPaths" (TyFun (TyCon "String") (TyFun (TyCon "SpawnOptions") (TyFun (TyCon "ProcessError") (TyCon "ProcessError")))))
-(DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "chdir ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "opts") "workDir"))) (ELit (LString "")))))
-(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") (PLit (LString "interpreter missing")))) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString ": the file exists; the interpreter its #! line names was not found")))))
-(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "number") PWild)) (EApp (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (EVar "number")) (EBinOp "++" (EBinOp "++" (ELit (LString "execve ")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "")))))
+(DFunDef false "launchPaths" (PWild (PVar "opts") (PCon "SpawnFailed" (PCon "Chdir") (PVar "e"))) (EApp (EApp (EVar "SpawnFailed") (EVar "Chdir")) (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EFieldAccess (EVar "opts") "workDir")))))))
+(DFunDef false "launchPaths" ((PVar "program") PWild (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) (EApp (EApp (EVar "SpawnFailed") (EVar "ExecImage")) (ERecordUpdate (EVar "e") ((fa "subject" (EApp (EVar "Some") (EVar "program")))))))
 (DFunDef false "launchPaths" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "progressResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Process") (TyVar "p"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p"))))))
 (DFunDef false "progressResult" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EApp (EVar "rawError") (EVar "e"))))
@@ -1659,7 +1742,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "pumpErr" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyFun (TyCon "OutputStream") (TyFun (TyCon "Bytes") (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "Bytes")))))) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch")))))))
 (DFunDef false "pumpErr" ((PVar "child") (PVar "sink") (PVar "w")) (EIf (EFieldAccess (EVar "w") "errOpen") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ERecordUpdate (EVar "w") ((fa "errChunks" (EFieldAccess (EVar "d") "chunks")) (fa "errOpen" (EFieldAccess (EVar "d") "open")) (fa "errLeft" (EFieldAccess (EVar "d") "left")) (fa "overflowed" (EBinOp "||" (EFieldAccess (EVar "w") "overflowed") (EFieldAccess (EVar "d") "over"))))))) (EApp (EApp (EApp (EApp (EVar "drain") (EVar "child")) (EVar "sink")) (EVar "ChildStderr")) (ERecordCreate "Drained" ((fa "chunks" (EFieldAccess (EVar "w") "errChunks")) (fa "open" (EVar "True")) (fa "left" (EFieldAccess (EVar "w") "errLeft")) (fa "over" (EVar "False")))))) (EApp (EVar "Ok") (EVar "w"))))
 (DTypeSig false "feed" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
-(DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EMethodRef "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
+(DFunDef false "feed" ((PVar "child") (PVar "w")) (EMatch (EFieldAccess (EVar "w") "pending") (arm (PCon "None") () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Some" (PTuple (PVar "bytes") (PVar "offset"))) () (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "w") "status")) (EBinOp ">=" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes")))) (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w")) (EMatch (EApp (EApp (EApp (EApp (EVar "tryWrite") (EVar "child")) (EVar "bytes")) (EVar "offset")) (EApp (EApp (EMethodRef "min") (ELit (LInt 65536))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EVar "Ok") (ERecordUpdate (EVar "w") ((fa "pending" (EApp (EVar "Some") (ETuple (EVar "bytes") (EBinOp "+" (EVar "offset") (EVar "n"))))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "w"))) (arm (PCon "Err" (PCon "StreamFailed" (PCon "Write") PWild)) () (EApp (EApp (EVar "endInput") (EVar "child")) (EVar "w"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))))))))
 (DTypeSig false "endInput" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
 (DFunDef false "endInput" ((PVar "child") (PVar "w")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (ERecordUpdate (EVar "w") ((fa "pending" (EVar "None")))))) (EApp (EVar "closeStdin") (EVar "child"))))
 (DTypeSig false "reap" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Watch") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Watch"))))))
@@ -1718,4 +1801,4 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "runAttached" ((PVar "program") (PVar "opts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "opts") "outputLimit")) (EApp (EVar "Err") (EApp (EVar "InvalidSpawn") (ELit (LString "runAttached reads no output, so it takes no outputLimit; use run or runStreaming")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "runWith") (EVar "program")) (EApp (EVar "attachedOptions") (EVar "opts"))) (EVar "opts")) (EVar "keep")))))
 (DUse false (UseGroup ("test") ((mem "expectTrue" false))))
 (DTest false "launch progress decodes pending, failed, and aborted shapes" (EBlock (DoLet false false (PVar "pending") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 0)) (EVar "None") (EVar "None"))))) (DoLet false false (PVar "failed") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 2)) (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 12)) (ELit (LInt 0)) (ELit (LString "cancelled")))))))) (DoLet false false (PVar "aborted") (EApp (EVar "progressResult") (EApp (EVar "Ok") (ETuple (ELit (LInt 3)) (EVar "None") (EVar "None"))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "pending") (EVar "failed") (EVar "aborted")) (arm (PTuple (PCon "Ok" (PCon "LaunchPending")) (PCon "Ok" (PCon "LaunchFailed" (PCon "LaunchCancelled"))) (PCon "Ok" (PCon "LaunchAborted"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
-(DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PLit (LInt 5)) (PLit (LString "read"))) (PCon "StreamFailed" (PCon "Write") (PLit (LInt 32)) (PLit (LString "write"))) (PCon "ProcessBusy")) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTest false "stream errors preserve operation and busy state" (EApp (EVar "expectTrue") (EMatch (ETuple (EApp (EVar "rawError") (ETuple (ELit (LInt 13)) (ELit (LInt 0)) (ELit (LString "bad")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 14)) (ELit (LInt 5)) (ELit (LString "read")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 15)) (ELit (LInt 32)) (ELit (LString "write")))) (EApp (EVar "rawError") (ETuple (ELit (LInt 17)) (ELit (LInt 0)) (ELit (LString "busy"))))) (arm (PTuple (PCon "InvalidIO" (PLit (LString "bad"))) (PCon "StreamFailed" (PCon "Read") (PVar "readError")) (PCon "StreamFailed" (PCon "Write") (PVar "writeError")) (PCon "ProcessBusy")) () (EBinOp "==" (ETuple (EFieldAccess (EVar "readError") "code") (EFieldAccess (EVar "writeError") "code")) (ETuple (ELit (LString "EIO")) (ELit (LString "EPIPE"))))) (arm PWild () (EVar "False")))))

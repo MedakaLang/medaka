@@ -548,6 +548,18 @@ copy inside src, nul dst: EINVAL
 rename absent src, nul dst: EINVAL
 rename outside src, nul dst: EINVAL
 rename inside src, nul dst: EINVAL"
+# A name that is no path is refused the same way: a variable under `run` and in a
+# built binary, a program, an argument and a host in a built binary.
+confine_case nul_env_name . "True
+None"
+confine_case nul_host_names . "program: EINVAL
+argument: EINVAL
+batch program: [EINVAL, EINVAL]
+batch argument: [EINVAL, Ok]
+resolve: EINVAL
+connect: EINVAL
+connect start: EINVAL
+listen: EINVAL" native
 confine_case shapes . "handle: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
@@ -616,13 +628,27 @@ canon_case canonicalize_result "Ok @PHYS@/cfg/a.txt
 ENOENT
 ENOTCAPABLE
 ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
-# Canonical paths compare as bytes: names that are not UTF-8 stay distinct.  The
-# interpreter's confinePath (compiler/eval/eval.mdk) compares canonicalizePath's
-# U+FFFD text instead and admits the escape, so `run` is not an engine here.
+# Canonical paths compare as bytes: names that are not UTF-8 stay distinct.
 confine_case lossy_names lossy/w "inside: Ok granted
 escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 True
-True" native
+True"
+# The tree evaluator's confinePath (compiler/eval/eval.mdk) compares
+# canonicalizePath's text, in which both names read U+FFFD, so it admits neither
+# path: a grant never reaches the file beside the one it names.
+lossy_eval_case() {
+  tree="${TMPDIR:-/tmp}/medaka_confine_$$"
+  inexact='resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["g/*"] cannot admit it'
+  confine_tree "$tree"
+  out="$(cd "$tree/lossy/w" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/lossy_names.mdk" 2>&1)"
+  rm -rf "$tree"
+  want="inside: Err ENOTCAPABLE: g/ok.txt $inexact
+escape: Err ENOTCAPABLE: g/../w/s/secret.txt $inexact
+False
+False"
+  if [ "$out" = "$want" ]; then ok confine_lossy_names_eval; else bad confine_lossy_names_eval "eval printed [$out]"; fi
+}
+lossy_eval_case
 # A binding's grants follow its identity, never its spelling: a helper named like
 # an interface method or a foreign function anywhere in the graph, an instance
 # head index named like a method's binder, an imported redeclaration of a file

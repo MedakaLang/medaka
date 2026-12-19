@@ -1555,6 +1555,12 @@ that is in place when the path is checked. Four edges bound that claim:
 - **`Net`.** The claim holds of the strings a program passes, and host
   normalization is open (§2.3).
 
+**A name holding a NUL.** The checker judges a whole string; a system call
+reads it up to its first NUL. So every extern that hands the host a name
+refuses one that holds a NUL, before it judges a grant or makes the call: a
+path, a host, a program and each of its arguments are an `Err` with `EINVAL`,
+`fileExists` answers `False`, and `getEnv` answers `None`.
+
 ---
 
 ## 8. Erasure and the single-meaning law

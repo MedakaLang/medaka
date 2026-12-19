@@ -1,5 +1,5 @@
 # META
-source_lines=641
+source_lines=643
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -33,9 +33,11 @@ stages=DESUGAR,MARK
 import core.{Ordering(..), Ord, Debug, Display, Option, Hashable, Index}
 import list as L
 
-{- | The hash table type. Its fields are the bucket array and the entry
-   count, both mutable. -}
-public export data HashMap k v = HashMap (Ref (Array (List (k, v)))) (Ref Int)
+{- | A mutable hash table from keys to values.
+
+   The type is abstract: a table is made by `new` or `fromList` and read and
+   changed through this module's functions. -}
+export data HashMap k v = HashMap (Ref (Array (List (k, v)))) (Ref Int)
 
 initialCapacity : Int
 initialCapacity = 8
@@ -647,7 +649,7 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Option" false) (mem "Hashable" false) (mem "Index" false))))
 (DUse false (UseAlias ("list") "L"))
-(DData Public "HashMap" ("k" "v") ((variant "HashMap" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "HashMap" ("k" "v") ((variant "HashMap" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "initialCapacity" (TyCon "Int"))
 (DFunDef false "initialCapacity" () (ELit (LInt 8)))
 (DTypeSig false "slotOf" (TyConstrained ((cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -760,7 +762,7 @@ prop "Index HashMap agrees with get on present keys" (xs : List (Int, Int)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Option" false) (mem "Hashable" false) (mem "Index" false))))
 (DUse false (UseAlias ("list") "L"))
-(DData Public "HashMap" ("k" "v") ((variant "HashMap" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "HashMap" ("k" "v") ((variant "HashMap" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "initialCapacity" (TyCon "Int"))
 (DFunDef false "initialCapacity" () (ELit (LInt 8)))
 (DTypeSig false "slotOf" (TyConstrained ((cstr "Hashable" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyCon "Int") (TyCon "Int")))))

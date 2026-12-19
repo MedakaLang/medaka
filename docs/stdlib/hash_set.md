@@ -16,12 +16,13 @@ makes `toList`, `elem`, `length`, and `any` work on a set.
 ## `HashSet`
 
 ```
-data HashSet a
-  = HashSet (Ref (Array (List a))) (Ref Int)
+data HashSet a  -- abstract: the constructors are not exported
 ```
 
-The hash set type. Its fields are the bucket array and the element
-count, both mutable.
+A mutable hash set.
+
+The type is abstract: a set is made by `new` or `fromList` and read and
+changed through this module's functions.
 
 Instances: [`Foldable`](#foldable-hashset), [`Eq`](#eq-hashset-a), [`Debug`](#debug-hashset-a), [`Display`](#display-hashset-a)
 
@@ -184,6 +185,26 @@ The result shares nothing mutable with either argument.
 ```medaka
 > toList (difference (fromList [1, 2]) (fromList [2, 3]))
 [1]
+```
+
+### `filter`
+
+```
+filter : (Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a
+filter p s
+```
+
+A new set holding the elements the predicate accepts.
+
+The predicate is called once per element, in no particular order. The
+argument is unchanged, and the result shares nothing mutable with it.
+
+After `import hash_set.{filter}` the bare name is this function, not the
+prelude's.
+
+```medaka
+> toList (filter (n => n > 1) (fromList [1, 2]))
+[2]
 ```
 
 ### `symmetricDifference`

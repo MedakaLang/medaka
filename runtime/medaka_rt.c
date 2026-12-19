@@ -3793,8 +3793,12 @@ long long mdk_args(long long unit_ignored) {
   return acc;
 }
 
-/* getEnv : String -> Option String.  name cell is NUL-terminated at +24. */
+static int mdk_name_has_nul(long long name);
+
+/* getEnv : String -> Option String.  name cell is NUL-terminated at +24.  No
+ * variable's name holds a NUL, so such a name is None. */
 long long mdk_get_env(long long name) {
+  if (mdk_name_has_nul(name)) return mdk_none();
   const char *v = getenv((const char *)name + 24);
   if (v == 0) return mdk_none();
   return mdk_some(mdk_str_lossy(v, (long long)strlen(v)));
@@ -4404,17 +4408,18 @@ static long long mdk_err_gai(int gai) {
   return mdk_err_token(mdk_gai_name(gai), mdk_str_cstr(gai_strerror(gai)));
 }
 
-/* A path cell holding a NUL names a different file to the grant check than to
- * the system call, which stops at the NUL, so every path entry refuses it
- * before judging the grant or touching the file system. */
-static int mdk_path_has_nul(long long path) {
-  long long length = ((const long long *)path)[1];
-  return length < 0 || memchr((const char *)path + 24, 0, (size_t)length) != NULL;
+/* A name holding a NUL (a path, a host, a program, an argument, a variable)
+ * is one string to the checker, which judged the whole of it, and another to
+ * the system call, which stops at the NUL.  So every extern that hands the host
+ * a name refuses one holding a NUL before it judges a grant or makes the call. */
+static int mdk_name_has_nul(long long name) {
+  long long length = ((const long long *)name)[1];
+  return length < 0 || memchr((const char *)name + 24, 0, (size_t)length) != NULL;
 }
 
 #define MDK_CONFINE(path, grant, entry, write)                       \
   do {                                                        \
-    if (mdk_path_has_nul(path)) return mdk_err_errno(EINVAL); \
+    if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL); \
     long long refused_ = mdk_confine_bounds((path), (grant), (entry), (write)); \
     if (refused_) return mdk_err_token("ENOTCAPABLE", refused_); \
   } while (0)
@@ -4604,7 +4609,7 @@ long long mdk_read_file_bytes(long long path, long long grant) {
  * existing read-before-write contract even when the two paths are aliases. */
 long long mdk_copy_file(long long src, long long dst, long long src_grant,
                         long long dst_grant) {
-  if (mdk_path_has_nul(dst)) return mdk_err_errno(EINVAL);
+  if (mdk_name_has_nul(dst)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(src, src_grant, 0, 0);
   const char *source_path = (const char *)src + 24;
   struct stat source_stat;
@@ -4844,7 +4849,7 @@ long long mdk_file_mode(long long path, long long grant) {
 }
 
 static long long path_present(long long path, long long grant, int entry) {
-  if (mdk_path_has_nul(path)) return 0;
+  if (mdk_name_has_nul(path)) return 0;
   const char *name = (const char *)path + 24;
   /* A trailing slash or dot requires the host to resolve the preceding link. */
   const char *last = entry ? strrchr(name, '/') : NULL;
@@ -4933,7 +4938,7 @@ long long mdk_remove_file(long long path, long long grant) {
 /* rename : String -> String -> Result String Unit — rename(2) old new. */
 long long mdk_rename(long long oldp, long long newp, long long grant_src,
                      long long grant_dst) {
-  if (mdk_path_has_nul(newp)) return mdk_err_errno(EINVAL);
+  if (mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(oldp, grant_src, 1, 1);
   MDK_CONFINE(newp, grant_dst, 1, 1);
   const char *o = (const char *)oldp + 24;
@@ -4991,7 +4996,7 @@ long long mdk_set_file_mode(long long path, long long mode_tagged, long long gra
  * carries no `Env` effect: it is where the directory goes, never a value the
  * program receives other than inside the new path. */
 long long mdk_make_temp_dir(long long prefix) {
-  if (mdk_path_has_nul(prefix)) return mdk_err_errno(EINVAL);
+  if (mdk_name_has_nul(prefix)) return mdk_err_errno(EINVAL);
   const char *pre = (const char *)prefix + 24;
   size_t pre_len = (size_t)((const long long *)prefix)[1];
   if (memchr(pre, '/', pre_len) != NULL) return mdk_err_errno_path(EINVAL, prefix);
@@ -5061,7 +5066,7 @@ long long mdk_read_link(long long path, long long grant) {
  * the path a link holding the target text.  The target need not exist and is
  * never resolved; an existing path is EEXIST.  Only the path is an authority. */
 long long mdk_create_symlink(long long target, long long path, long long grant) {
-  if (mdk_path_has_nul(target)) return mdk_err_errno(EINVAL);
+  if (mdk_name_has_nul(target)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(path, grant, 1, 1);
   const char *t = (const char *)target + 24;
   const char *p = (const char *)path + 24;
@@ -5122,6 +5127,14 @@ static long long mdk_read_temp(const char *path) {
   char *buf = (char *)mdk_alloc((size_t)(n + 1));
   size_t got = fread(buf, 1, (size_t)n, f); fclose(f);
   return mdk_str_lossy(buf, (long long)got);
+}
+
+/* Whether any String of a Medaka List String holds a NUL. */
+static int mdk_names_have_nul(long long list) {
+  for (long long cur = list; !(cur & 1) && ((long long *)cur)[0] == MDK_TAG_CONS;
+       cur = ((long long *)cur)[2])
+    if (mdk_name_has_nul(((long long *)cur)[1])) return 1;
+  return 0;
 }
 
 /* Convert a Medaka List String (linked Cons/Nil cells) into a NULL-terminated
@@ -5210,15 +5223,21 @@ static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd
   return pid;
 }
 
-/* Starts prog with the Medaka List String args, its stdout and stderr
- * redirected to fresh temp files.  Returns 0 once the child is running.
- * Otherwise stores in *err the Err value runCommand reports and returns
- * fork's errno, or -1 when mkstemp failed.  An exec failure is not reported
- * here: the child writes strerror to its captured stderr and exits 127, so it
- * reads back as an ordinary exit. */
-static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
+/* Starts the program named by the String prog_w with the Medaka List String
+ * args, its stdout and stderr redirected to fresh temp files.  Returns 0 once
+ * the child is running.  Otherwise stores in *err the Err value runCommand
+ * reports and returns fork's errno, or -1 when mkstemp failed or a name holds
+ * a NUL (EINVAL).  An exec failure is not reported here: the child writes
+ * strerror to its captured stderr and exits 127, so it reads back as an
+ * ordinary exit. */
+static int mdk_cmd_start(long long prog_w, long long args_w, mdk_cmd_child *c,
                          long long *err) {
   mdk_session_withheld("start a subprocess", MDK_SESSION_EXEC_INSTEAD);
+  if (mdk_name_has_nul(prog_w) || mdk_names_have_nul(args_w)) {
+    *err = mdk_err_errno(EINVAL);
+    return -1;
+  }
+  const char *prog = (const char *)prog_w + 24;
   int argc = 0;
   char **argv = mdk_list_to_argv(args_w, &argc);
   argv[0] = (char *)prog;
@@ -5302,7 +5321,7 @@ long long mdk_run_command(long long prog_w, long long args_w) {
   mdk_cmd_sigchld_default(&old);
   mdk_cmd_child c;
   long long err = 0;
-  if (mdk_cmd_start((const char *)prog_w + 24, args_w, &c, &err)) {
+  if (mdk_cmd_start(prog_w, args_w, &c, &err)) {
     mdk_cmd_sigchld_restore(&old);
     return err;
   }
@@ -5328,7 +5347,6 @@ long long mdk_run_command(long long prog_w, long long args_w) {
 long long mdk_run_command_batch(long long prog_w, long long jobs_w,
                                 long long argvs_w) {
   mdk_stdout_sync();
-  const char *prog = (const char *)prog_w + 24;
   long long jobs = jobs_w >> 1;  /* tagged int */
   if (jobs < 1) jobs = 1;
 
@@ -5354,7 +5372,7 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
   while (next < n || running > 0) {
     while (running < jobs && next < n) {
       long long err = 0;
-      int failed = mdk_cmd_start(prog, rows[next], &kids[next], &err);
+      int failed = mdk_cmd_start(prog_w, rows[next], &kids[next], &err);
       if (failed == EAGAIN && running > 0) break;
       if (failed) {
         kids[next].pid = 0;
@@ -5996,6 +6014,7 @@ __attribute__((constructor)) static void mdk_stdout_exit_init(void) {
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
 long long mdk_net_resolve(long long host_cell) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
+  if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
@@ -6019,6 +6038,7 @@ long long mdk_net_resolve(long long host_cell) {
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
+  if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -6044,6 +6064,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
 /* netTcpListen : bindAddr -> port (0=ephemeral) -> Result String Int (listening fd). */
 long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
+  if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
   const char *addr = (const char *)addr_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res;
@@ -6298,6 +6319,7 @@ static int mdk_net_would_block(int e) {
  * first address whose connect either succeeds or starts is the one returned. */
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
+  if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -6832,7 +6854,7 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
 
 static long long mdk_file_open_stream(long long path, long long grant, int writing,
                                       int append) {
-  if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
+  if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
   const char *p = (const char *)path + 24;
@@ -6991,7 +7013,7 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
  * match the original one so a caller cannot relabel an open descriptor. */
 static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
                                        long long grant, int writing) {
-  if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
+  if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {

@@ -72,10 +72,10 @@ names above, with the nearest-key lookups `getBelow`, `getAtMost`, `getAtLeast` 
 `hash_set` counterparts (`alterInPlace`, `clearInPlace`, `fromListWith`, `isDisjoint`,
 `symmetricDifference`), and for `list` `takeEnd`, `dropEnd`, `findLast`, `stripPrefix`,
 `stripSuffix`, `combinations` and `adjustAt`. `vector.truncate` is `truncateInPlace`, and
-`map.update` is not built because `alter` covers it. Not built: `set.map` and
-`hash_set.filter`, which wait on a compiler defect (a module's own constrained function
-named like a prelude method misruns when called inside that module), and `map.keySet`,
-which would make every program that imports `map` load `set`. For the same reason
+`map.update` is not built because `alter` covers it. `set.map` and `hash_set.filter`
+followed once `MedakaLang/medaka#5705` was fixed (a module's own constrained function
+named like a prelude method was called with no dictionary inside that module). Not built:
+`map.keySet`, which would make every program that imports `map` load `set`. For the same reason
 `restrictKeys` and `withoutKeys` take any `Foldable` of keys, not a `Set`.
 
 ### Decided, not yet built
@@ -84,7 +84,10 @@ which would make every program that imports `map` load `set`. For the same reaso
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
   module, and `fs` and `temp` return it. Each file
   primitive has a typed form of its own name in `fs` (`Fs.readFile`); the primitive keeps
-  its `Result String`. `net`, `file` and `process` do not return it yet.
+  its `Result String`. `net` and `file` return it too. `ProcessError` keeps its
+  cases for the states of a launch and carries an `IoError` in the four that
+  report a host failure (`SpawnFailed`, `WaitFailed`, `CloseFailed`,
+  `StreamFailed`), in place of an error number and a step name (Val, 2026-12-19).
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -485,6 +488,7 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
 | 2026-12-18 | `IoError` says what a call was about in one field, `subject`, a path or a `host:port`; `io_error.toHostText` is exported | the same audit |
+| 2026-12-19 | `ProcessError` carries an `IoError` in `SpawnFailed`, `WaitFailed`, `CloseFailed` and `StreamFailed`, so a caller matches a portable kind and not a host's error number | the same audit |
 | 2026-12-18 | A file primitive's typed form keeps the primitive's name, in `fs`: `Fs.readFile`, `Fs.writeFile`, `Fs.listDir`. The primitive stays, with its `Result String`. `readLines` and `writeFilePrivate` move from `io` to `fs`, and `mkdirAll` becomes `makeDirAll` | the same audit |
 
 Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
@@ -494,7 +498,8 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `walkFilesLenientSkipping` and `walkTree`), the `int`, `float` and `char` modules, and
 the first modules per type: `time.duration`, `time.date_time` and `json.decoder` (was
 `json_decode`).
-Not built: the abstract containers, and the other modules per type.
+`HashMap`, `HashSet`, `Vector` and `Duration` are abstract.
+Not built: abstract `Map`, `Set` and `DateTime`, and the other modules per type.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.

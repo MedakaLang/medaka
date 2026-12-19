@@ -1,5 +1,5 @@
 # META
-source_lines=1042
+source_lines=1063
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -313,7 +313,9 @@ maxView (Bin _ x l r) = match maxView r
    Some 1 -}
 export
 getMin : Set a -> Option a
-getMin s = map ((x, _) => x) (minView s)
+getMin Tip = None
+getMin (Bin _ x Tip _) = Some x
+getMin (Bin _ _ l _) = getMin l
 
 {- | The largest element, or `None` when the set is empty.
 
@@ -321,7 +323,9 @@ getMin s = map ((x, _) => x) (minView s)
    Some 3 -}
 export
 getMax : Set a -> Option a
-getMax s = map ((x, _) => x) (maxView s)
+getMax Tip = None
+getMax (Bin _ x _ Tip) = Some x
+getMax (Bin _ _ _ r) = getMax r
 
 {- | The set without its smallest element.
 
@@ -566,6 +570,22 @@ filter p (Bin _ x l r) =
   let r2 = filter p r
   if keep then link x l2 r2 else link2 l2 r2
 
+{- | The set with the function applied to every element.
+
+   Elements that map to the same result become one. The function is called
+   once per element, in ascending order.
+
+   A `Set` is not `Mappable`, because the result needs `Ord`. After
+   `import set.{map}` the bare name is this function, not the prelude's.
+
+   > map (n => n * 10) (fromList [1, 2, 3])
+   fromList [10, 20, 30]
+   > map (n => n % 2) (fromList [1, 2, 3, 4])
+   fromList [0, 1] -}
+export
+map : Ord b => (a -> <e> b) -> Set a -> <e> Set b
+map f s = foldlSet (acc x => insert (f x) acc) Tip s
+
 {- | The elements that satisfy the predicate, and the elements that do not, as
    `(accepted, rejected)`. The predicate is called once per element, in
    ascending order.
@@ -790,7 +810,8 @@ export impl Debug (Set a) requires Debug a where
 
 -- Comma-joined elements for `Display (Set a)`; renders via `display` (unquoted).
 displaySetItems : Display a => List a -> String
-displaySetItems xs = stringConcat (intersperse ", " (map display xs))
+displaySetItems xs =
+  stringConcat (intersperse ", " (foldRight (x acc => display x :: acc) [] xs))
 
 {- | `display` renders a set in its literal syntax, `Set { x, ... }`.
 
@@ -1127,9 +1148,13 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DFunDef false "maxView" ((PCon "Tip")) (EVar "None"))
 (DFunDef false "maxView" ((PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EMatch (EApp (EVar "maxView") (EVar "r")) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "l")))) (arm (PCon "Some" (PTuple (PVar "xm") (PVar "r'"))) () (EApp (EVar "Some") (ETuple (EVar "xm") (EApp (EApp (EApp (EVar "balanceL") (EVar "x")) (EVar "l")) (EVar "r'")))))))
 (DTypeSig true "getMin" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "getMin" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "x") PWild)) (EVar "x"))) (EApp (EVar "minView") (EVar "s"))))
+(DFunDef false "getMin" ((PCon "Tip")) (EVar "None"))
+(DFunDef false "getMin" ((PCon "Bin" PWild (PVar "x") (PCon "Tip") PWild)) (EApp (EVar "Some") (EVar "x")))
+(DFunDef false "getMin" ((PCon "Bin" PWild PWild (PVar "l") PWild)) (EApp (EVar "getMin") (EVar "l")))
 (DTypeSig true "getMax" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "getMax" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "x") PWild)) (EVar "x"))) (EApp (EVar "maxView") (EVar "s"))))
+(DFunDef false "getMax" ((PCon "Tip")) (EVar "None"))
+(DFunDef false "getMax" ((PCon "Bin" PWild (PVar "x") PWild (PCon "Tip"))) (EApp (EVar "Some") (EVar "x")))
+(DFunDef false "getMax" ((PCon "Bin" PWild PWild PWild (PVar "r"))) (EApp (EVar "getMax") (EVar "r")))
 (DTypeSig true "deleteMin" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))
 (DFunDef false "deleteMin" ((PVar "s")) (EMatch (EApp (EVar "minView") (EVar "s")) (arm (PCon "None") () (EVar "Tip")) (arm (PCon "Some" (PTuple PWild (PVar "s'"))) () (EVar "s'"))))
 (DTypeSig true "deleteMax" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))
@@ -1187,6 +1212,8 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig true "filter" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "filter" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "filter" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "filter") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "filter") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
+(DTypeSig true "map" (TyConstrained ((cstr "Ord" (TyVar "b"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "b")))))))
+(DFunDef false "map" ((PVar "f") (PVar "s")) (EApp (EApp (EApp (EVar "foldlSet") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "insert") (EApp (EVar "f") (EVar "x"))) (EVar "acc")))) (EVar "Tip")) (EVar "s")))
 (DTypeSig true "partition" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))))
 (DFunDef false "partition" ((PVar "_p") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
 (DFunDef false "partition" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PTuple (PVar "lyes") (PVar "lno")) (EApp (EApp (EVar "partition") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PTuple (PVar "ryes") (PVar "rno")) (EApp (EApp (EVar "partition") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (ETuple (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EVar "link2") (EVar "lno")) (EVar "rno"))) (ETuple (EApp (EApp (EVar "link2") (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "lno")) (EVar "rno")))))))
@@ -1233,7 +1260,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DImpl true "Hashable" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Hashable" ((TyVar "a")))) ((im "hash" ((PVar "s")) (EApp (EVar "hash") (EApp (EVar "toList") (EVar "s"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "toList") (EVar "s"))))) (ELit (LString ""))))))
 (DTypeSig false "displaySetItems" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "String"))))
-(DFunDef false "displaySetItems" ((PVar "xs")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "intersperse") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "display")) (EVar "xs")))))
+(DFunDef false "displaySetItems" ((PVar "xs")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "intersperse") (ELit (LString ", "))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "::" (EApp (EVar "display") (EVar "x")) (EVar "acc")))) (EListLit)) (EVar "xs")))))
 (DImpl true "Display" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "s")) (EMatch (EApp (EVar "toList") (EVar "s")) (arm (PList) () (ELit (LString "Set {}"))) (arm (PVar "xs") () (EBinOp "++" (EBinOp "++" (ELit (LString "Set { ")) (EApp (EVar "$core.display") (EApp (EVar "displaySetItems") (EVar "xs")))) (ELit (LString " }"))))))))
 (DImpl true "Semigroup" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Ord" ((TyVar "a")))) ((im "append" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "union") (EVar "a")) (EVar "b")))))
 (DImpl true "FromEntries" ((TyApp (TyCon "Set") (TyVar "a")) (TyVar "a")) ((req "Ord" ((TyVar "a")))) ((im "fromEntries" ((PVar "es")) (EApp (EVar "fromList") (EVar "es")))))
@@ -1385,9 +1412,13 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DFunDef false "maxView" ((PCon "Tip")) (EVar "None"))
 (DFunDef false "maxView" ((PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EMatch (EApp (EVar "maxView") (EVar "r")) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "x") (EVar "l")))) (arm (PCon "Some" (PTuple (PVar "xm") (PVar "r'"))) () (EApp (EVar "Some") (ETuple (EVar "xm") (EApp (EApp (EApp (EVar "balanceL") (EVar "x")) (EVar "l")) (EVar "r'")))))))
 (DTypeSig true "getMin" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "getMin" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "x") PWild)) (EVar "x"))) (EApp (EVar "minView") (EVar "s"))))
+(DFunDef false "getMin" ((PCon "Tip")) (EVar "None"))
+(DFunDef false "getMin" ((PCon "Bin" PWild (PVar "x") (PCon "Tip") PWild)) (EApp (EVar "Some") (EVar "x")))
+(DFunDef false "getMin" ((PCon "Bin" PWild PWild (PVar "l") PWild)) (EApp (EVar "getMin") (EVar "l")))
 (DTypeSig true "getMax" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
-(DFunDef false "getMax" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "x") PWild)) (EVar "x"))) (EApp (EVar "maxView") (EVar "s"))))
+(DFunDef false "getMax" ((PCon "Tip")) (EVar "None"))
+(DFunDef false "getMax" ((PCon "Bin" PWild (PVar "x") PWild (PCon "Tip"))) (EApp (EVar "Some") (EVar "x")))
+(DFunDef false "getMax" ((PCon "Bin" PWild PWild PWild (PVar "r"))) (EApp (EVar "getMax") (EVar "r")))
 (DTypeSig true "deleteMin" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))
 (DFunDef false "deleteMin" ((PVar "s")) (EMatch (EApp (EVar "minView") (EVar "s")) (arm (PCon "None") () (EVar "Tip")) (arm (PCon "Some" (PTuple PWild (PVar "s'"))) () (EVar "s'"))))
 (DTypeSig true "deleteMax" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))
@@ -1445,6 +1476,8 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig true "filter#shadow" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "filter#shadow" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
 (DFunDef false "filter#shadow" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "filter#shadow") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "filter#shadow") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
+(DTypeSig true "map#shadow" (TyConstrained ((cstr "Ord" (TyVar "b"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "b")))))))
+(DFunDef false "map#shadow" ((PVar "f") (PVar "s")) (EApp (EApp (EApp (EVar "foldlSet") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EDictApp "insert") (EApp (EVar "f") (EVar "x"))) (EVar "acc")))) (EVar "Tip")) (EVar "s")))
 (DTypeSig true "partition" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))))
 (DFunDef false "partition" ((PVar "_p") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "Tip")))
 (DFunDef false "partition" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PTuple (PVar "lyes") (PVar "lno")) (EApp (EApp (EDictApp "partition") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PTuple (PVar "ryes") (PVar "rno")) (EApp (EApp (EDictApp "partition") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (ETuple (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EVar "link2") (EVar "lno")) (EVar "rno"))) (ETuple (EApp (EApp (EVar "link2") (EVar "lyes")) (EVar "ryes")) (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "lno")) (EVar "rno")))))))
@@ -1491,7 +1524,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DImpl true "Hashable" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Hashable" ((TyVar "a")))) ((im "hash" ((PVar "s")) (EApp (EMethodRef "hash") (EApp (EMethodRef "toList") (EVar "s"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "toList") (EVar "s"))))) (ELit (LString ""))))))
 (DTypeSig false "displaySetItems" (TyConstrained ((cstr "Display" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "String"))))
-(DFunDef false "displaySetItems" ((PVar "xs")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "intersperse") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EMethodRef "display")) (EVar "xs")))))
+(DFunDef false "displaySetItems" ((PVar "xs")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "intersperse") (ELit (LString ", "))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "::" (EApp (EMethodRef "display") (EVar "x")) (EVar "acc")))) (EListLit)) (EVar "xs")))))
 (DImpl true "Display" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "s")) (EMatch (EApp (EMethodRef "toList") (EVar "s")) (arm (PList) () (ELit (LString "Set {}"))) (arm (PVar "xs") () (EBinOp "++" (EBinOp "++" (ELit (LString "Set { ")) (EApp (EVar "$core.display") (EApp (EDictApp "displaySetItems") (EVar "xs")))) (ELit (LString " }"))))))))
 (DImpl true "Semigroup" ((TyApp (TyCon "Set") (TyVar "a"))) ((req "Ord" ((TyVar "a")))) ((im "append" ((PVar "a") (PVar "b")) (EApp (EApp (EDictApp "union") (EVar "a")) (EVar "b")))))
 (DImpl true "FromEntries" ((TyApp (TyCon "Set") (TyVar "a")) (TyVar "a")) ((req "Ord" ((TyVar "a")))) ((im "fromEntries" ((PVar "es")) (EApp (EDictApp "fromList") (EVar "es")))))

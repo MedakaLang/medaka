@@ -14,12 +14,13 @@ store, which doubles when it fills. The `Foldable` instance makes
 ## `Vector`
 
 ```
-data Vector a
-  = Vector (Ref (Array a)) (Ref Int)
+data Vector a  -- abstract: the constructors are not exported
 ```
 
-The vector type. Its fields are the backing array and the element
-count, both mutable.
+A growable array.
+
+The type is abstract: a vector is made by `new`, `fromList` or `fromArray`
+and read and changed through this module's functions.
 
 Instances: [`Index`](#index-vector-a-int-a), [`IndexMut`](#indexmut-vector-a-int-a), [`Foldable`](#foldable-vector), [`Eq`](#eq-vector-a), [`Ord`](#ord-vector-a), [`Hashable`](#hashable-vector-a), [`Debug`](#debug-vector-a), [`Display`](#display-vector-a)
 

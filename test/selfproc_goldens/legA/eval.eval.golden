@@ -203,6 +203,7 @@ importsMapFor : List SiblingPair -> String -> List (String, ModExports (Value a)
 inCharRange : String -> String -> String -> Bool -> Bool
 inIntRange : Int -> Int -> Int -> Bool -> Bool
 indexedFrame : List (String, Ref a) -> EnvFrame a
+inexactText : String -> Bool
 inheritedDefaultEntries : EvalEnv (Value a) -> List ((String, String, String), List Int) -> DispositionTable -> TyConOrigin -> String -> IfaceMethod -> List (String, (Int, Value a))
 inheritedDefaultReqCounts : DispositionTable -> String -> IfaceMethod -> List ((String, String), Int)
 inheritedEntryRef : Ref (Map String (Map String Int))

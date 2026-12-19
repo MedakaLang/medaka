@@ -1,0 +1,12 @@
+-- L2 rung 2: the module's own constrained `map` answers the bare name. The interpolation
+-- in `label` makes the module refer to the prelude through an alias, which binds no bare name
+map : Ord b => (a -> b) -> List a -> Bool
+map _ [] = False
+map f (x :: xs) = f x > f x || map f xs
+
+label : Int -> String
+label n = "item \{intToString n}"
+
+main =
+  println (label 1)
+  if map (x => x + 1) [1, 2, 3] then println "yes" else println "no"

@@ -677,7 +677,7 @@ Unicode 17.0.0 grapheme break property tables.
 
 A mutable hash table from keys to values.
 
-- [`HashMap`](hash_map.md#hashmap): `data HashMap k v`
+- [`HashMap`](hash_map.md#hashmap): `data HashMap k v  -- abstract: the constructors are not exported`
 - [`new`](hash_map.md#new): `Unit -> HashMap k v`
 - [`fromList`](hash_map.md#fromlist): `(Eq k, Hashable k) => List (k, v) -> HashMap k v`
 - [`fromListWith`](hash_map.md#fromlistwith): `(Eq k, Hashable k) => (v -> v -> <e> v) -> List (k, v) -> <e> HashMap k v`
@@ -707,7 +707,7 @@ A mutable hash table from keys to values.
 
 A mutable set of distinct elements, keyed by hash.
 
-- [`HashSet`](hash_set.md#hashset): `data HashSet a`
+- [`HashSet`](hash_set.md#hashset): `data HashSet a  -- abstract: the constructors are not exported`
 - [`new`](hash_set.md#new): `Unit -> HashSet a`
 - [`fromList`](hash_set.md#fromlist): `(Eq a, Hashable a) => List a -> HashSet a`
 - [`singleton`](hash_set.md#singleton): `(Eq a, Hashable a) => a -> HashSet a`
@@ -719,6 +719,7 @@ A mutable set of distinct elements, keyed by hash.
 - [`union`](hash_set.md#union): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`intersection`](hash_set.md#intersection): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`difference`](hash_set.md#difference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`filter`](hash_set.md#filter): `(Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a`
 - [`symmetricDifference`](hash_set.md#symmetricdifference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`isDisjoint`](hash_set.md#isdisjoint): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 - [`isSubsetOf`](hash_set.md#issubsetof): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
@@ -1600,6 +1601,7 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`getAtLeast`](set.md#getatleast): `Ord a => a -> Set a -> Option a`
 - [`getAbove`](set.md#getabove): `Ord a => a -> Set a -> Option a`
 - [`filter`](set.md#filter): `(a -> <e> Bool) -> Set a -> <e> Set a`
+- [`map`](set.md#map): `Ord b => (a -> <e> b) -> Set a -> <e> Set b`
 - [`partition`](set.md#partition): `Ord a => (a -> <e> Bool) -> Set a -> <e> (Set a, Set a)`
 - [`union`](set.md#union): `Ord a => Set a -> Set a -> Set a`
 - [`intersection`](set.md#intersection): `Ord a => Set a -> Set a -> Set a`
@@ -1962,7 +1964,7 @@ A result type that collects every error instead of stopping at the first.
 
 A growable, mutable array.
 
-- [`Vector`](vector.md#vector-1): `data Vector a`
+- [`Vector`](vector.md#vector-1): `data Vector a  -- abstract: the constructors are not exported`
 - [`new`](vector.md#new): `Unit -> Vector a`
 - [`fromList`](vector.md#fromlist): `List a -> Vector a`
 - [`fromArray`](vector.md#fromarray): `Array a -> Vector a`

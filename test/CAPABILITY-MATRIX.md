@@ -56,8 +56,10 @@ it is silent instead of a loud panic).
   `diff_compiler_capability_matrix`): every `stdlib/runtime.mdk` extern has
   exactly one row and no row names an undeclared extern; each `NotProvided`
   row has a reason; and every pure extern (no capability in its signature) has
-  one verdict in `test/EXTERN-DOMAIN-LEDGER.txt`. Each check names the extern
-  it fails on.
+  one verdict in `test/EXTERN-DOMAIN-LEDGER.txt`; and every extern has one
+  verdict in `test/EXTERN-ROW-LEDGER.txt` on whether its implementations
+  perform only what its effect row says, given at the row the declaration
+  writes. Each check names the extern it fails on.
 - `compiler/backend/extern_catalog_test.mdk`: the catalog has exactly the
   externs `stdlib/runtime.mdk` declares; every wasm family an application
   dispatches through has members; a wasm runtime demand (`wasmUses`) is listed
@@ -88,6 +90,9 @@ Follow `.claude/skills/add-primitive` (or the manual version below).
    lowering needs in `wasmUseRows`. `extern_catalog_test.mdk` reds if a listed
    demand is not emitted in the WAT.
 5. If the extern is pure, give it a verdict in `test/EXTERN-DOMAIN-LEDGER.txt`.
+6. Give it a verdict in `test/EXTERN-ROW-LEDGER.txt`: read what each engine's
+   implementation performs and rule on whether the declared row names all of
+   it. Changing an existing extern's row needs its verdict given again.
 
 If you deliberately do not support a primitive on one engine (e.g. it has no
 meaning there, like `net*` on wasm), file it `PERMANENT` with a real reason

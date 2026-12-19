@@ -100,20 +100,26 @@ the tree before you act on the item.
    row`. An effectful extern (a return type carrying an effect row, such as `hashFile`)
    gets no row. Proof: `grep -n "hashStringHex\|floatToFixed\|hashFile"
    test/EXTERN-DOMAIN-LEDGER.txt` and `grep -n "extern hashFile" stdlib/runtime.mdk`.
-4. **The ABI row and count.** An extern gets a `CallableShape` row in
+4. **The row ledger.** Every extern needs a verdict in `test/EXTERN-ROW-LEDGER.txt`
+   on whether its implementations perform only what its effect row says, and a
+   changed row needs its verdict given again, or
+   `compiler/backend/extern_catalog_gate_test.mdk` fails with `has no verdict` or
+   `was ruled on at`. Read the C, the VM binding and the evaluator binding before
+   ruling. Proof: `grep -n "VERDICTS" -A22 test/EXTERN-ROW-LEDGER.txt`.
+5. **The ABI row and count.** An extern gets a `CallableShape` row in
    `compiler/types/runtime_abi_data.mdk`, and the count pin in
    `compiler/types/runtime_abi_test.mdk` moves with it. Read the number from the
    `expectEqual <N> (listLen projected)` line; do not copy a figure. Proof:
    `grep -n "listLen projected" compiler/types/runtime_abi_test.mdk`.
-5. **The grants row.** An extern taking a path gets a `runtimePathCount` row in
+6. **The grants row.** An extern taking a path gets a `runtimePathCount` row in
    `compiler/types/runtime_grants.mdk`. The default arm is `runtimePathCount _ = 0`.
    Proof: `grep -n "runtimePathCount \"hashFile\"" compiler/types/runtime_grants.mdk`.
-6. **The engine fixture.** An extern that runs on all engines gets a fixture in
+7. **The engine fixture.** An extern that runs on all engines gets a fixture in
    `test/engine_fixtures/`. Its engine part is derived from the sorted fixture key, so
    there is no list to enrol it in. Build the `eval_autoprint_main` oracle before the
    engines gates (the `test/gates.toml` entries carry `oracles = ["eval_autoprint_main"]`).
    Proof: `sed -n 13,15p test/lib_engines_differential.sh`.
-7. **The rest that moves.** The LEG A golden `test/selfproc_goldens/legA/eval.eval.golden`
+8. **The rest that moves.** The LEG A golden `test/selfproc_goldens/legA/eval.eval.golden`
    (one line per eval binding), `stdlib/runtime.lextok.golden`, `docs/stdlib/index.md`,
    `docs/stdlib/runtime.md`, `docs/stdlib/inventory.json`, and the snapshots of every
    touched compiler file. A new wasm function can trip the function ceiling in

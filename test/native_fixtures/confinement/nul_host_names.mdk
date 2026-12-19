@@ -1,0 +1,24 @@
+-- A program, an argument or a host holding a NUL is refused with EINVAL before
+-- anything is started or looked up, as a path holding one is: the checker
+-- judged the whole string, and the system call would read only the text
+-- before the NUL.  Without the refusal the first line runs /bin/echo and the
+-- last four reach localhost.  The second row of the last batch holds no NUL
+-- and runs.  run.sh runs this as a built binary only: `medaka run` starts no
+-- subprocess without a policy and binds no socket extern.
+import fs.{errCode}
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println "program: \{code (runCommand "/bin/echo\0x" ["hi"])}"
+  println "argument: \{code (runCommand "/bin/echo" ["a\0b"])}"
+  println
+    "batch program: \{map code (runCommandBatch "/bin/echo\0x" 1 [["a"], ["b"]])}"
+  println
+    "batch argument: \{map code (runCommandBatch "/bin/echo" 1 [["a\0b"], ["c"]])}"
+  println "resolve: \{code (netResolve "localhost\0.invalid")}"
+  println "connect: \{code (netTcpConnect "localhost\0.invalid" 9)}"
+  println "connect start: \{code (netConnectStart "localhost\0.invalid" 9)}"
+  println "listen: \{code (netTcpListen "127.0.0.1\0.invalid" 0)}"
