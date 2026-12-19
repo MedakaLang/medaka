@@ -125,6 +125,17 @@ Removes `x` from the set, in place.
 
 Nothing happens when `x` is not a member.
 
+### `clearInPlace`
+
+```
+clearInPlace : HashSet a -> Unit
+```
+
+Removes every element from the set, in place.
+
+The set keeps working afterwards: a later `insertInPlace` adds to an empty
+set.
+
 ## Combining
 
 ### `union`
@@ -173,6 +184,38 @@ The result shares nothing mutable with either argument.
 ```medaka
 > toList (difference (fromList [1, 2]) (fromList [2, 3]))
 [1]
+```
+
+### `symmetricDifference`
+
+```
+symmetricDifference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+symmetricDifference a b
+```
+
+A new set holding the elements of `a` or `b` that are not in both.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> display (symmetricDifference (fromList [1, 2, 3]) (fromList [3, 4]))
+"HashSet { 1, 2, 4 }"
+```
+
+### `isDisjoint`
+
+```
+isDisjoint : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
+isDisjoint a b
+```
+
+Whether `a` and `b` have no element in common.
+
+```medaka
+> isDisjoint (fromList [1, 2]) (fromList [3, 4])
+True
+> isDisjoint (fromList [1, 2]) (fromList [2, 3])
+False
 ```
 
 ### `isSubsetOf`

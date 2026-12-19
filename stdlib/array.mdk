@@ -188,6 +188,119 @@ export
 drop : Int -> Array a -> Array a
 drop n arr = sliceClamped n (arrayLength arr) arr
 
+{- | The first `n` elements and the rest, as two new arrays.
+
+   Clamps like `take` and `drop`: all of the array goes to the first part when
+   `n` is at least the length, and to the second when `n <= 0`.
+
+   > let (a, b) = splitAt 2 (fromList [1, 2, 3, 4]) in (toList a, toList b)
+   ([1, 2], [3, 4]) -}
+export
+splitAt : Int -> Array a -> (Array a, Array a)
+splitAt n arr = (take n arr, drop n arr)
+
+-- > let (a, b) = splitAt 9 (fromList [1, 2]) in (toList a, toList b)
+-- ([1, 2], [])
+-- > let (a, b) = splitAt (-1) (fromList [1, 2]) in (toList a, toList b)
+-- ([], [1, 2])
+
+{- | A new array of the longest prefix whose elements all satisfy `p`.
+
+   > toList (takeWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+   [1, 2] -}
+export
+takeWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+takeWhile p arr = match findIndex (x => not (p x)) arr
+  Some i => take i arr
+  None => copy arr
+
+-- > toList (takeWhile (x => x < 9) (fromList [1, 2]))
+-- [1, 2]
+-- > toList (takeWhile (x => x < 0) (fromList [1, 2]))
+-- []
+
+{- | A new array without the longest prefix whose elements all satisfy `p`.
+
+   > toList (dropWhile (x => x < 3) (fromList [1, 2, 3, 1]))
+   [3, 1] -}
+export
+dropWhile : (a -> <e> Bool) -> Array a -> <e> Array a
+dropWhile p arr = match findIndex (x => not (p x)) arr
+  Some i => drop i arr
+  None => [||]
+
+-- > toList (dropWhile (x => x < 9) (fromList [1, 2]))
+-- []
+-- > toList (dropWhile (x => x < 0) (fromList [1, 2]))
+-- [1, 2]
+
+{- | The array split into consecutive arrays of `n` elements.
+
+   The last one holds whatever remains, so it may be shorter. Empty when
+   `n <= 0`.
+
+   > toList (map toList (chunks 2 (fromList [1, 2, 3, 4, 5])))
+   [[1, 2], [3, 4], [5]] -}
+export
+chunks : Int -> Array a -> Array (Array a)
+chunks n arr =
+  let len = arrayLength arr
+  if n <= 0 || len == 0 then
+    [||]
+  else
+    let count = len / n + (if len % n == 0 then 0 else 1)
+    arrayMakeWith count (i => sliceClamped (i * n) (i * n + n) arr)
+
+-- > length (chunks 0 (fromList [1, 2]))
+-- 0
+-- > length (chunks 3 (fromList ([] : List Int)))
+-- 0
+-- > toList (map toList (chunks 9 (fromList [1, 2])))
+-- [[1, 2]]
+
+{- | The elements satisfying `p` and the elements that do not, as two new
+   arrays.
+
+   Both keep the input's order, and `p` is called once per element.
+
+   > let (a, b) = partition (x => x > 2) (fromList [1, 2, 3, 4]) in (toList a, toList b)
+   ([3, 4], [1, 2]) -}
+export
+partition : (a -> <e> Bool) -> Array a -> <e> (Array a, Array a)
+partition p arr =
+  let n = arrayLength arr
+  if n == 0 then
+    ([||], [||])
+  else
+    let yes = arrayMake n (arrayGetUnsafe 0 arr)
+    let no = arrayMake n (arrayGetUnsafe 0 arr)
+    let k = partitionGo p arr yes no n
+    (filterFinish yes k n, filterFinish no (n - k) n)
+
+-- Writes each element into `yes` or `no`, front to back, and returns how many
+-- went into `yes`.
+partitionGo : (a -> <e> Bool) -> Array a -> Array a -> Array a -> Int -> <e> Int
+partitionGo p arr yes no n = go 0 0
+  where
+    go i k =
+      if i >= n then
+        k
+      else
+        let x = arrayGetUnsafe i arr
+        if p x then
+          arraySetUnsafe k x yes
+          go (i + 1) (k + 1)
+        else
+          arraySetUnsafe (i - k) x no
+          go (i + 1) k
+
+-- > let (a, b) = partition (x => x > 0) (fromList ([] : List Int)) in (toList a, toList b)
+-- ([], [])
+-- > let (a, b) = partition (x => x > 0) (fromList [1, 2]) in (toList a, toList b)
+-- ([1, 2], [])
+-- > let (a, b) = partition (x => x > 5) (fromList [1, 2]) in (toList a, toList b)
+-- ([], [1, 2])
+
 -- `append` comes from `impl Semigroup (Array a)` (also the `++` operator).
 
 -- Two passes: sum the inner lengths, then bulk-copy each inner array into the
@@ -396,6 +509,58 @@ swapInPlace i j arr =
 export
 fillInPlace : a -> Array a -> Unit
 fillInPlace x arr = arrayFill x arr
+
+{- | Reverses the order of the elements in place.
+
+   > let arr = fromList [1, 2, 3] in let _ = reverseInPlace arr in toList arr
+   [3, 2, 1] -}
+export
+reverseInPlace : Array a -> Unit
+reverseInPlace arr = go 0 (arrayLength arr - 1)
+  where
+    go i j =
+      if i >= j then
+        ()
+      else
+        swapInPlace i j arr
+        go (i + 1) (j - 1)
+
+-- > let arr = fromList ([] : List Int) in let _ = reverseInPlace arr in toList arr
+-- []
+-- > let arr = fromList [1, 2, 3, 4] in let _ = reverseInPlace arr in toList arr
+-- [4, 3, 2, 1]
+
+{- | Replaces every element with `f` applied to it.
+
+   > let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
+   [10, 20, 30] -}
+export
+mapInPlace : (a -> <e> a) -> Array a -> <e> Unit
+mapInPlace f arr = go 0 (arrayLength arr)
+  where
+    go i n =
+      if i >= n then
+        ()
+      else
+        arraySetUnsafe i (f (arrayGetUnsafe i arr)) arr
+        go (i + 1) n
+
+-- > let arr = fromList ([] : List Int) in let _ = mapInPlace (x => x + 1) arr in toList arr
+-- []
+
+{- | Replaces the element at index `i` with `f` applied to it.
+
+   Panics when `i` is out of range, as `setInPlace` does.
+
+   > let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
+   [1, 20, 3] -}
+export
+adjustInPlace : (a -> <e> a) -> Int -> Array a -> <e> Unit
+adjustInPlace f i arr =
+  if i < 0 || i >= arrayLength arr then
+    indexErrorAt i
+  else
+    arraySetUnsafe i (f (arrayGetUnsafe i arr)) arr
 
 {- | Copies `len` elements from `src`, starting at `srcOff`, into `dst`,
    starting at `dstOff`.
@@ -699,6 +864,16 @@ findIndexGo pred arr i0 n = go i0
       else
         go (i + 1)
 
+{- | The index of the first element equal to `x`, or `None`.
+
+   > elemIndex 3 (fromList [1, 3, 2, 3])
+   Some 1
+   > elemIndex 9 (fromList [1, 3, 2, 3])
+   None -}
+export
+elemIndex : Eq a => a -> Array a -> Option Int
+elemIndex x arr = findIndex (== x) arr
+
 {- | The index of the first element for which `pred` is false.
 
    When `pred` holds for a prefix of the array and fails for the rest, this is
@@ -725,6 +900,45 @@ partitionPointGo pred arr lo0 hi0 = go lo0 hi0
       else
         let mid = lo + (hi - lo) / 2
         if pred (arrayGetUnsafe mid arr) then go (mid + 1) hi else go lo mid
+
+{- | The index of an element equal to `x` in an array sorted in ascending
+   order, or `None` when there is none.
+
+   With several equal elements, the first of them is found. The array must
+   already be sorted; on an unsorted array the answer is not defined.
+
+   > binarySearch 3 (fromList [1, 3, 5, 7])
+   Some 1
+   > binarySearch 4 (fromList [1, 3, 5, 7])
+   None -}
+export
+binarySearch : Ord a => a -> Array a -> Option Int
+binarySearch x arr = binarySearchOn identity x arr
+
+-- > binarySearch 1 (fromList ([] : List Int))
+-- None
+-- > binarySearch 2 (fromList [1, 2, 2, 2, 3])
+-- Some 1
+
+{- | The index of an element whose `key` equals `k` in an array sorted in
+   ascending order of `key`, or `None` when there is none.
+
+   With several such elements, the first of them is found.
+
+   > binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
+   Some 1 -}
+export
+binarySearchOn : Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int
+binarySearchOn key k arr =
+  let i = partitionPoint (a => key a < k) arr
+  if i >= arrayLength arr then
+    None
+  else match compare (key (arrayGetUnsafe i arr)) k
+    Eq => Some i
+    _ => None
+
+-- > binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
+-- None
 
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
@@ -809,6 +1023,14 @@ mapWithIndex f arr =
 
 -- > toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
 -- []
+
+{- | A new array of each element paired with its index, counting from `0`.
+
+   > toList (indexed (fromList ["a", "b", "c"]))
+   [(0, "a"), (1, "b"), (2, "c")] -}
+export
+indexed : Array a -> Array (Int, a)
+indexed arr = mapWithIndex (i x => (i, x)) arr
 
 -- ── Typeclass impls ─────────────────────────────────────────────────────
 

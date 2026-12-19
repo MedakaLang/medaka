@@ -68,6 +68,26 @@ When a key appears more than once, the later pair wins. The
 2
 ```
 
+### `fromListWith`
+
+```
+fromListWith : Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v
+fromListWith f xs
+```
+
+A map holding the pairs of an association list, combining the values of a
+repeated key.
+
+When a key appears more than once, the pairs are combined from the first to
+the last, each step storing `f new old` as `insertWith` does.
+
+```medaka
+> toList (fromListWith (n o => n + o) [(1, 10), (2, 20), (1, 5)])
+[15, 20]
+> toList (fromListWith (n o => n ++ o) [("a", "x"), ("a", "y")])
+["yx"]
+```
+
 ## Query
 
 ### `size`
@@ -191,6 +211,27 @@ Unchanged when `k` is absent.
 ```medaka
 > getOr 0 1 (adjust (n => n * 10) 1 (fromList [(1, 5), (2, 6)]))
 50
+```
+
+### `alter`
+
+```
+alter : Ord k => (Option v -> <e> Option v) -> k -> Map k v -> <e> Map k v
+alter f k m
+```
+
+The map with the value at `k` inserted, changed or removed by `f`.
+
+`f` receives `Some old` when `k` is present and `None` when it is absent. A
+result of `Some v` stores `v` at `k` and a result of `None` leaves `k` out.
+
+```medaka
+> entries (alter (_ => Some 0) 3 (fromList [(1, 10)]))
+[(1, 10), (3, 0)]
+> entries (alter (o => map (n => n + 1) o) 1 (fromList [(1, 10)]))
+[(1, 11)]
+> entries (alter (_ => None) 1 (fromList [(1, 10), (2, 20)]))
+[(2, 20)]
 ```
 
 ## Deletion
@@ -447,6 +488,43 @@ receives the key. The function runs once per entry, in ascending key order.
 [11, 22]
 ```
 
+### `mapKeys`
+
+```
+mapKeys : Ord j => (k -> <e> j) -> Map k v -> <e> Map j v
+mapKeys f m
+```
+
+The map with the function applied to every key.
+
+When two keys map to the same new key, the entry of the greater original key
+stays. The function runs once per entry, in ascending key order.
+
+```medaka
+> entries (mapKeys (k => k * 10) (fromList [(1, "a"), (2, "b")]))
+[(10, "a"), (20, "b")]
+> entries (mapKeys (k => k / 10) (fromList [(11, "a"), (12, "b"), (25, "c")]))
+[(1, "b"), (2, "c")]
+```
+
+### `split`
+
+```
+split : Ord k => k -> Map k v -> (Map k v, Option v, Map k v)
+split _k _
+```
+
+The entries below `k`, the value at `k`, and the entries above `k`.
+
+The middle part is `None` when `k` is absent.
+
+```medaka
+> split 2 (fromList [(1, "a"), (2, "b"), (3, "c")])
+(fromList [(1, "a")], Some "b", fromList [(3, "c")])
+> split 5 (fromList [(1, "a"), (3, "c")])
+(fromList [(1, "a"), (3, "c")], None, fromList [])
+```
+
 ## Filtering
 
 ### `filterWithKey`
@@ -464,6 +542,145 @@ once per entry, in ascending key order.
 ```medaka
 > keys (filterWithKey (k v => v > 15) (fromList [(1, 10), (2, 20), (3, 30)]))
 [2, 3]
+```
+
+### `partition`
+
+```
+partition : Ord k => (v -> <e> Bool) -> Map k v -> <e> (Map k v, Map k v)
+partition p m
+```
+
+The entries whose value satisfies the predicate, and the entries that do
+not, as `(accepted, rejected)`. The predicate runs once per entry, in
+ascending key order.
+
+```medaka
+> partition (v => v > 15) (fromList [(1, 10), (2, 20), (3, 30)])
+(fromList [(2, 20), (3, 30)], fromList [(1, 10)])
+```
+
+### `partitionWithKey`
+
+```
+partitionWithKey : Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> (Map k v, Map k v)
+partitionWithKey _p _
+```
+
+The entries whose key and value satisfy the predicate, and the entries that
+do not, as `(accepted, rejected)`. The predicate runs once per entry, in
+ascending key order.
+
+`partition` is the form whose predicate sees only the value.
+
+```medaka
+> partitionWithKey (k _ => k > 1) (fromList [(1, "a"), (2, "b"), (3, "c")])
+(fromList [(2, "b"), (3, "c")], fromList [(1, "a")])
+```
+
+### `restrictKeys`
+
+```
+restrictKeys : (Foldable t, Ord k) => t k -> Map k v -> Map k v
+restrictKeys keys m
+```
+
+The entries whose key is among `keys`.
+
+`keys` is any container of keys: a list, a set, an array. A key with no
+entry is passed over.
+
+```medaka
+> entries (restrictKeys [1, 3, 9] (fromList [(1, "a"), (2, "b"), (3, "c")]))
+[(1, "a"), (3, "c")]
+```
+
+### `withoutKeys`
+
+```
+withoutKeys : (Foldable t, Ord k) => t k -> Map k v -> Map k v
+withoutKeys keys m
+```
+
+The entries whose key is not among `keys`.
+
+`keys` is any container of keys: a list, a set, an array.
+
+```medaka
+> entries (withoutKeys [1, 3, 9] (fromList [(1, "a"), (2, "b"), (3, "c")]))
+[(2, "b")]
+```
+
+## Neighbours
+
+### `getBelow`
+
+```
+getBelow : Ord k => k -> Map k v -> Option (k, v)
+getBelow k m
+```
+
+The entry with the greatest key below `k`, or `None` when there is none.
+
+`k` itself does not count.
+
+```medaka
+> getBelow 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (1, "a")
+> getBelow 1 (fromList [(1, "a"), (3, "c")])
+None
+```
+
+### `getAtMost`
+
+```
+getAtMost : Ord k => k -> Map k v -> Option (k, v)
+getAtMost k m
+```
+
+The entry with the greatest key at or below `k`, or `None` when there is
+none.
+
+```medaka
+> getAtMost 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (3, "c")
+> getAtMost 4 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (3, "c")
+```
+
+### `getAtLeast`
+
+```
+getAtLeast : Ord k => k -> Map k v -> Option (k, v)
+getAtLeast k m
+```
+
+The entry with the least key at or above `k`, or `None` when there is
+none.
+
+```medaka
+> getAtLeast 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (3, "c")
+> getAtLeast 4 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (5, "e")
+```
+
+### `getAbove`
+
+```
+getAbove : Ord k => k -> Map k v -> Option (k, v)
+getAbove k m
+```
+
+The entry with the least key above `k`, or `None` when there is none.
+
+`k` itself does not count.
+
+```medaka
+> getAbove 3 (fromList [(1, "a"), (3, "c"), (5, "e")])
+Some (5, "e")
+> getAbove 5 (fromList [(1, "a"), (3, "c"), (5, "e")])
+None
 ```
 
 ## Combining

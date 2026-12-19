@@ -1,5 +1,5 @@
 # META
-source_lines=173
+source_lines=282
 stages=DESUGAR,MARK
 # SOURCE
 {- | A list with at least one element.
@@ -24,6 +24,8 @@ import core.{
   Option(..),
 }
 
+import list as L
+
 -- | A first element and the rest of the list.
 public export data NonEmpty a = NonEmpty a (List a)
 
@@ -39,6 +41,17 @@ singleton x = NonEmpty x []
 
 -- > head (singleton 9)
 -- 9
+
+{- | The list with `x` added at the front.
+
+   > toList (cons 0 (NonEmpty 1 [2]))
+   [0, 1, 2] -}
+export
+cons : a -> NonEmpty a -> NonEmpty a
+cons x (NonEmpty y ys) = NonEmpty x (y :: ys)
+
+-- > head (cons 0 (singleton 1))
+-- 0
 
 {- | A non-empty list holding the elements of a list, or `None` when the
    list is empty.
@@ -117,6 +130,102 @@ export
 minimum : Ord a => NonEmpty a -> a
 minimum (NonEmpty x xs) = fold (acc y => min y acc) x xs
 
+-- # Transformation
+
+{- | The elements in reverse order.
+
+   > toList (reverse (NonEmpty 1 [2, 3]))
+   [3, 2, 1] -}
+export
+reverse : NonEmpty a -> NonEmpty a
+reverse ne = rearranged L.reverse ne
+
+-- > toList (reverse (singleton 7))
+-- [7]
+
+-- The elements put in the order `f` gives them. `f` returns every element it
+-- was given, so its result is never empty; the empty arm returns the input.
+rearranged : (List a -> <e> List a) -> NonEmpty a -> <e> NonEmpty a
+rearranged f ne = match f (toList ne)
+  y :: ys => NonEmpty y ys
+  [] => ne
+
+{- | The elements sorted in ascending order.
+
+   The sort is stable.
+
+   > toList (sort (NonEmpty 3 [1, 2, 1]))
+   [1, 1, 2, 3] -}
+export
+sort : Ord a => NonEmpty a -> NonEmpty a
+sort ne = sortBy compare ne
+
+-- > toList (sort (singleton 7))
+-- [7]
+
+{- | The elements sorted by `cmp`.
+
+   The sort is stable: elements that compare equal keep their original order.
+
+   > toList (sortBy (x y => compare y x) (NonEmpty 3 [1, 2]))
+   [3, 2, 1] -}
+export
+sortBy : (a -> a -> <e> Ordering) -> NonEmpty a -> <e> NonEmpty a
+sortBy cmp ne = rearranged (xs => L.sortBy cmp xs) ne
+
+{- | The elements sorted in ascending order of `key`.
+
+   `key` is computed once per element, so it may be expensive. The sort is
+   stable.
+
+   > toList (sortOn (x => 0 - x) (NonEmpty 1 [3, 2]))
+   [3, 2, 1] -}
+export
+sortOn : Ord b => (a -> <e> b) -> NonEmpty a -> <e> NonEmpty a
+sortOn key ne = rearranged (xs => L.sortOn key xs) ne
+
+{- | The elements of two non-empty lists paired up by position.
+
+   The result is as long as the shorter input.
+
+   > toList (zip (NonEmpty 1 [2, 3]) (NonEmpty "a" ["b"]))
+   [(1, "a"), (2, "b")] -}
+export
+zip : NonEmpty a -> NonEmpty b -> NonEmpty (a, b)
+zip (NonEmpty x xs) (NonEmpty y ys) = NonEmpty (x, y) (L.zip xs ys)
+
+-- > toList (zip (singleton 1) (NonEmpty "a" ["b"]))
+-- [(1, "a")]
+
+-- # Grouping
+
+{- | The list split into runs of adjacent elements that `same` considers
+   equivalent, each run known to be non-empty.
+
+   Each element is compared with the first of its run. The result is empty for
+   an empty list.
+
+   > map toList (groupBy (x y => x == y) [1, 1, 2, 3, 3, 3])
+   [[1, 1], [2], [3, 3, 3]] -}
+export
+groupBy : (a -> a -> <e> Bool) -> List a -> <e> List (NonEmpty a)
+groupBy _ [] = []
+groupBy same (x :: xs) =
+  let (grp, rest) = L.span (y => same x y) xs
+  NonEmpty x grp :: groupBy same rest
+
+-- > groupBy (x y => x == y) ([] : List Int)
+-- []
+
+{- | The list split into runs of adjacent equal elements, each run known to be
+   non-empty.
+
+   > map toList (group [1, 1, 2, 3, 3])
+   [[1, 1], [2], [3, 3]] -}
+export
+group : Eq a => List a -> List (NonEmpty a)
+group xs = groupBy (==) xs
+
 -- ── Instances ──────────────────────────────────────────────────────────────
 
 {- | `map` applies a function to every element.
@@ -178,9 +287,12 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Foldable" false) (mem "Traversable" false) (mem "Semigroup" false) (mem "Option" true))))
+(DUse false (UseAlias ("list") "L"))
 (DData Public "NonEmpty" ("a") ((variant "NonEmpty" (ConPos (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))) ())
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "NonEmpty") (TyVar "a"))))
 (DFunDef false "singleton" ((PVar "x")) (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EListLit)))
+(DTypeSig true "cons" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a")))))
+(DFunDef false "cons" ((PVar "x") (PCon "NonEmpty" (PVar "y") (PVar "ys"))) (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EBinOp "::" (EVar "y") (EVar "ys"))))
 (DTypeSig true "fromList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "NonEmpty") (TyVar "a")))))
 (DFunDef false "fromList" ((PList)) (EVar "None"))
 (DFunDef false "fromList" ((PCons (PVar "x") (PVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "rest"))))
@@ -203,6 +315,23 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 (DFunDef false "maximum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EVar "max") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
 (DTypeSig true "minimum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "minimum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EVar "min") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
+(DTypeSig true "reverse" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a"))))
+(DFunDef false "reverse" ((PVar "ne")) (EApp (EApp (EVar "rearranged") (EVar "L.reverse")) (EVar "ne")))
+(DTypeSig false "rearranged" (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "rearranged" ((PVar "f") (PVar "ne")) (EMatch (EApp (EVar "f") (EApp (EVar "toList") (EVar "ne"))) (arm (PCons (PVar "y") (PVar "ys")) () (EApp (EApp (EVar "NonEmpty") (EVar "y")) (EVar "ys"))) (arm (PList) () (EVar "ne"))))
+(DTypeSig true "sort" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a")))))
+(DFunDef false "sort" ((PVar "ne")) (EApp (EApp (EVar "sortBy") (EVar "compare")) (EVar "ne")))
+(DTypeSig true "sortBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "sortBy" ((PVar "cmp") (PVar "ne")) (EApp (EApp (EVar "rearranged") (ELam ((PVar "xs")) (EApp (EApp (EVar "L.sortBy") (EVar "cmp")) (EVar "xs")))) (EVar "ne")))
+(DTypeSig true "sortOn" (TyConstrained ((cstr "Ord" (TyVar "b"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a")))))))
+(DFunDef false "sortOn" ((PVar "key") (PVar "ne")) (EApp (EApp (EVar "rearranged") (ELam ((PVar "xs")) (EApp (EApp (EVar "L.sortOn") (EVar "key")) (EVar "xs")))) (EVar "ne")))
+(DTypeSig true "zip" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "b")) (TyApp (TyCon "NonEmpty") (TyTuple (TyVar "a") (TyVar "b"))))))
+(DFunDef false "zip" ((PCon "NonEmpty" (PVar "x") (PVar "xs")) (PCon "NonEmpty" (PVar "y") (PVar "ys"))) (EApp (EApp (EVar "NonEmpty") (ETuple (EVar "x") (EVar "y"))) (EApp (EApp (EVar "L.zip") (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "groupBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "NonEmpty") (TyVar "a")))))))
+(DFunDef false "groupBy" (PWild (PList)) (EListLit))
+(DFunDef false "groupBy" ((PVar "same") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "grp") (PVar "rest")) (EApp (EApp (EVar "L.span") (ELam ((PVar "y")) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (EVar "xs"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "grp")) (EApp (EApp (EVar "groupBy") (EVar "same")) (EVar "rest"))))))
+(DTypeSig true "group" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "group" ((PVar "xs")) (EApp (EApp (EVar "groupBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")))
 (DImpl true "Mappable" ((TyCon "NonEmpty")) () ((im "map" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "NonEmpty") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EVar "map") (EVar "f")) (EVar "xs"))))))
 (DImpl true "Foldable" ((TyCon "NonEmpty")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "fold") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "xs"))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "foldRight") (EVar "f")) (EApp (EApp (EApp (EVar "foldRight") (EVar "f")) (EVar "z")) (EVar "xs"))) (EListLit (EVar "x")))) (im "toList" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EVar "xs"))) (im "isEmpty" (PWild) (EVar "False")) (im "length" ((PCon "NonEmpty" PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "length") (EVar "xs"))))))
 (DImpl true "Traversable" ((TyCon "NonEmpty")) () ((im "traverse" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EVar "map") (EApp (EVar "NonEmpty") (EVar "y"))) (EApp (EApp (EVar "traverse") (EVar "f")) (EVar "xs"))))))))
@@ -216,9 +345,12 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Foldable" false) (mem "Traversable" false) (mem "Semigroup" false) (mem "Option" true))))
+(DUse false (UseAlias ("list") "L"))
 (DData Public "NonEmpty" ("a") ((variant "NonEmpty" (ConPos (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))) ())
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "NonEmpty") (TyVar "a"))))
 (DFunDef false "singleton" ((PVar "x")) (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EListLit)))
+(DTypeSig true "cons" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a")))))
+(DFunDef false "cons" ((PVar "x") (PCon "NonEmpty" (PVar "y") (PVar "ys"))) (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EBinOp "::" (EVar "y") (EVar "ys"))))
 (DTypeSig true "fromList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "NonEmpty") (TyVar "a")))))
 (DFunDef false "fromList" ((PList)) (EVar "None"))
 (DFunDef false "fromList" ((PCons (PVar "x") (PVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "rest"))))
@@ -241,6 +373,23 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 (DFunDef false "maximum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EMethodRef "max") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
 (DTypeSig true "minimum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "minimum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EMethodRef "min") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
+(DTypeSig true "reverse" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a"))))
+(DFunDef false "reverse" ((PVar "ne")) (EApp (EApp (EVar "rearranged") (EVar "L.reverse")) (EVar "ne")))
+(DTypeSig false "rearranged" (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "rearranged" ((PVar "f") (PVar "ne")) (EMatch (EApp (EVar "f") (EApp (EMethodRef "toList") (EVar "ne"))) (arm (PCons (PVar "y") (PVar "ys")) () (EApp (EApp (EVar "NonEmpty") (EVar "y")) (EVar "ys"))) (arm (PList) () (EVar "ne"))))
+(DTypeSig true "sort" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "NonEmpty") (TyVar "a")))))
+(DFunDef false "sort" ((PVar "ne")) (EApp (EApp (EVar "sortBy") (EMethodRef "compare")) (EVar "ne")))
+(DTypeSig true "sortBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "sortBy" ((PVar "cmp") (PVar "ne")) (EApp (EApp (EVar "rearranged") (ELam ((PVar "xs")) (EApp (EApp (EVar "L.sortBy") (EVar "cmp")) (EVar "xs")))) (EVar "ne")))
+(DTypeSig true "sortOn" (TyConstrained ((cstr "Ord" (TyVar "b"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "NonEmpty") (TyVar "a")))))))
+(DFunDef false "sortOn" ((PVar "key") (PVar "ne")) (EApp (EApp (EVar "rearranged") (ELam ((PVar "xs")) (EApp (EApp (EVar "L.sortOn") (EVar "key")) (EVar "xs")))) (EVar "ne")))
+(DTypeSig true "zip" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "b")) (TyApp (TyCon "NonEmpty") (TyTuple (TyVar "a") (TyVar "b"))))))
+(DFunDef false "zip" ((PCon "NonEmpty" (PVar "x") (PVar "xs")) (PCon "NonEmpty" (PVar "y") (PVar "ys"))) (EApp (EApp (EVar "NonEmpty") (ETuple (EVar "x") (EVar "y"))) (EApp (EApp (EVar "L.zip") (EVar "xs")) (EVar "ys"))))
+(DTypeSig true "groupBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "NonEmpty") (TyVar "a")))))))
+(DFunDef false "groupBy" (PWild (PList)) (EListLit))
+(DFunDef false "groupBy" ((PVar "same") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "grp") (PVar "rest")) (EApp (EApp (EVar "L.span") (ELam ((PVar "y")) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (EVar "xs"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "grp")) (EApp (EApp (EVar "groupBy") (EVar "same")) (EVar "rest"))))))
+(DTypeSig true "group" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "NonEmpty") (TyVar "a"))))))
+(DFunDef false "group" ((PVar "xs")) (EApp (EApp (EVar "groupBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")))
 (DImpl true "Mappable" ((TyCon "NonEmpty")) () ((im "map" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "NonEmpty") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "xs"))))))
 (DImpl true "Foldable" ((TyCon "NonEmpty")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "f")) (EApp (EApp (EVar "f") (EVar "z")) (EVar "x"))) (EVar "xs"))) (im "foldRight" ((PVar "f") (PVar "z") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "f")) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "f")) (EVar "z")) (EVar "xs"))) (EListLit (EVar "x")))) (im "toList" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EVar "xs"))) (im "isEmpty" (PWild) (EVar "False")) (im "length" ((PCon "NonEmpty" PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EMethodRef "length") (EVar "xs"))))))
 (DImpl true "Traversable" ((TyCon "NonEmpty")) () ((im "traverse" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EMethodRef "andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EMethodRef "map") (EApp (EVar "NonEmpty") (EVar "y"))) (EApp (EApp (EMethodRef "traverse") (EVar "f")) (EVar "xs"))))))))

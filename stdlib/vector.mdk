@@ -79,6 +79,21 @@ fromArray arr =
   let c = arrayCopy arr
   Vector (Ref c) (Ref (arrayLength c))
 
+{- | A new vector with the same elements.
+
+   Later changes to either vector do not affect the other.
+
+   > let v = fromList [1, 2, 3] in let w = copy v in let _ = pushInPlace 4 w in (toList v, toList w)
+   ([1, 2, 3], [1, 2, 3, 4]) -}
+export
+copy : Vector a -> Vector a
+copy v =
+  let arr = toArray v
+  Vector (Ref arr) (Ref (arrayLength arr))
+
+-- > toList (copy (new () : Vector Int))
+-- []
+
 -- # Reading
 
 {- | The size of the backing store, which is at least `length`.
@@ -234,6 +249,25 @@ export
 clearInPlace : Vector a -> Unit
 clearInPlace (Vector _ len) = len := 0
 
+{- | Keeps the first `n` elements and removes the rest.
+
+   Nothing happens when `n` is at least the length, and `n <= 0` removes every
+   element. The capacity is kept.
+
+   > let v = fromList [1, 2, 3, 4] in let _ = truncateInPlace 2 v in toList v
+   [1, 2] -}
+export
+truncateInPlace : Int -> Vector a -> Unit
+truncateInPlace n (Vector _ len)
+  | n >= !len = ()
+  | n <= 0 = len := 0
+  | otherwise = len := n
+
+-- > let v = fromList [1, 2] in let _ = truncateInPlace 9 v in toList v
+-- [1, 2]
+-- > let v = fromList [1, 2] in let _ = truncateInPlace (-3) v in toList v
+-- []
+
 mapInPlaceGo : (a -> <e> a) -> Array a -> Int -> Int -> <e> Unit
 mapInPlaceGo f arr i0 n = go i0
   where
@@ -250,6 +284,70 @@ mapInPlaceGo f arr i0 n = go i0
 export
 mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
 mapInPlace f (Vector backing len) = mapInPlaceGo f !backing 0 !len
+
+filterInPlaceGo : (a -> <e> Bool) -> Array a -> Int -> <e> Int
+filterInPlaceGo p arr n = go 0 0
+  where
+    go i k =
+      if i >= n then
+        k
+      else
+        let x = arrayGetUnsafe i arr
+        if p x then
+          arraySetUnsafe k x arr
+          go (i + 1) (k + 1)
+        else
+          go (i + 1) k
+
+{- | Removes every element the predicate rejects, keeping the others in order.
+
+   The capacity is kept.
+
+   > let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
+   [2, 4] -}
+export
+filterInPlace : (a -> <e> Bool) -> Vector a -> <e> Unit
+filterInPlace p (Vector backing len) =
+  let kept = filterInPlaceGo p !backing !len
+  len := kept
+
+-- > let v = fromList ([] : List Int) in let _ = filterInPlace isEven v in toList v
+-- []
+-- > let v = fromList [1, 3] in let _ = filterInPlace isEven v in toList v
+-- []
+
+{- | Replaces the element at index `i` with `f` applied to it.
+
+   Panics when `i` is out of range, as `setInPlace` does.
+
+   > let v = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 v in toList v
+   [1, 20, 3] -}
+export
+adjustInPlace : (a -> <e> a) -> Int -> Vector a -> <e> Unit
+adjustInPlace f i (Vector backing len)
+  | i >= 0 && i < !len =
+    arraySetUnsafe i (f (arrayGetUnsafe i !backing)) !backing
+  | otherwise = indexErrorAt i
+
+{- | Reverses the order of the elements in place.
+
+   > let v = fromList [1, 2, 3] in let _ = reverseInPlace v in toList v
+   [3, 2, 1] -}
+export
+reverseInPlace : Vector a -> Unit
+reverseInPlace (Vector backing len) = go 0 (!len - 1)
+  where
+    go i j =
+      if i >= j then
+        ()
+      else
+        swapInPlace i j (Vector backing len)
+        go (i + 1) (j - 1)
+
+-- > let v = fromList ([] : List Int) in let _ = reverseInPlace v in toList v
+-- []
+-- > let v = fromList [1, 2, 3, 4] in let _ = reverseInPlace v in toList v
+-- [4, 3, 2, 1]
 
 -- # Editing and sorting
 

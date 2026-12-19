@@ -1,13 +1,18 @@
 # META
-source_lines=347
+source_lines=670
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `unique`,
--- `uniqueBy`, `uniqueOn`, `zipExact` and `zipWithExact` in `stdlib/list.mdk`.
+-- `uniqueBy`, `uniqueOn`, `zipExact`, `zipWithExact`, `windows`, `zipLongest`,
+-- `maximumOn`, `minimumOn`, `takeEnd`, `dropEnd`, `findLast`, `stripPrefix`,
+-- `stripSuffix`, `combinations` and `adjustAt` in `stdlib/list.mdk`.
 
 import list.{
-  Down(..), head, isSorted, isSortedBy, reverse, sortBy, sortOn, unique,
-  uniqueBy, uniqueOn, unsnoc, unzip, zip, zipExact, zipWithExact
+  Down(..), adjustAt, combinations, drop, dropEnd, endsWith, findLast, head,
+  isSorted, isSortedBy, last, mapWithIndex, maximumBy, maximumOn, minimumBy,
+  minimumOn, reverse, sort, sortBy, sortOn, startsWith, stripPrefix,
+  stripSuffix, subsequences, take, takeEnd, unique, uniqueBy, uniqueOn, unsnoc,
+  unzip, windows, zip, zipExact, zipLongest, zipWithExact
 }
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
@@ -349,9 +354,327 @@ test "zipWithExact calls nothing when the lengths differ" =
     expectEqual (Some [11, 22]) combined,
     expectEqual 2 !calls,
   ]
+
+-- # windows
+
+test "windows of every size over a four-element list" =
+  expectEqual
+    (
+      [[1], [2], [3], [4]],
+      [[1, 2], [2, 3], [3, 4]],
+      [[1, 2, 3, 4]],
+      [] : List (List Int),
+    )
+    (
+      windows 1 [1, 2, 3, 4],
+      windows 2 [1, 2, 3, 4],
+      windows 4 [1, 2, 3, 4],
+      windows 5 [1, 2, 3, 4],
+    )
+
+test "windows with n of zero or below is empty" =
+  expectEqual
+    ([] : List (List Int), [] : List (List Int))
+    (windows 0 [1, 2, 3], windows (0 - 3) [1, 2, 3])
+
+test "windows of an empty list is empty" =
+  expectEqual ([] : List (List Int)) (windows 1 [])
+
+prop "windows has length - n + 1 runs, each of n neighbours" (n : Int) (xs : List Int) =
+  let k = abs n % 6 + 1
+  let ws = windows k xs
+  length ws == max 0 (length xs - k + 1) && all (w => length w == k) ws
+
+prop "windows are the slices starting at each index" (n : Int) (xs : List Int) =
+  let k = abs n % 6 + 1
+  eq
+    (windows k xs)
+    (map (i => take k (drop i xs)) [0..max 0 (length xs - k + 1)])
+
+-- # zipLongest
+
+test "zipLongest fills in for the shorter list on either side" =
+  expectEqual
+    ([(1, "a"), (2, "-"), (3, "-")], [(1, "a"), (0, "b")])
+    (zipLongest 0 "-" [1, 2, 3] ["a"], zipLongest 0 "-" [1] ["a", "b"])
+
+test "zipLongest of two empty lists is empty" =
+  expectEqual ([] : List (Int, String)) (zipLongest 0 "-" [] [])
+
+test "zipLongest with one empty list fills every pair" =
+  expectEqual
+    ([(0, "a"), (0, "b")], [(1, "-"), (2, "-")])
+    (zipLongest 0 "-" [] ["a", "b"], zipLongest 0 "-" [1, 2] [])
+
+prop "zipLongest is as long as the longer list and agrees with zip on the shared part" (xs : List Int) (ys : List Int) =
+  let both = zipLongest 0 0 xs ys
+  length both == max (length xs) (length ys)
+    && eq (take (min (length xs) (length ys)) both) (zip xs ys)
+
+-- # maximumOn and minimumOn
+
+test "maximumOn and minimumOn pick by key" =
+  expectEqual
+    (Some "ccc", Some "a")
+    (
+      maximumOn (w => stringLength w) ["a", "ccc", "bb"],
+      minimumOn (w => stringLength w) ["bb", "a", "ccc"],
+    )
+
+test "maximumOn and minimumOn of an empty list are None" =
+  expectEqual
+    (None, None)
+    (maximumOn (x => x) ([] : List Int), minimumOn (x => x) ([] : List Int))
+
+test "maximumOn and minimumOn of one element return it" =
+  expectEqual (Some 7, Some 7) (maximumOn (x => x) [7], minimumOn (x => x) [7])
+
+test "a tie goes to the first element, as in maximumBy and minimumBy" =
+  let pairs = [(1, "x"), (1, "y")]
+  expectEqual
+    (maximumBy byFst pairs, minimumBy byFst pairs)
+    (maximumOn fst pairs, minimumOn fst pairs)
+
+byFst : (Int, String) -> (Int, String) -> Ordering
+byFst (a, _) (b, _) = compare a b
+
+test "maximumOn keeps the first of several tied maxima in a longer list" =
+  expectEqual
+    (Some (3, 0), Some (1, 1))
+    (
+      maximumOn fst [(1, 9), (3, 0), (2, 5), (3, 1)],
+      minimumOn fst [(2, 0), (1, 1), (3, 2), (1, 3)],
+    )
+
+test "maximumOn computes the key once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    seen := x :: !seen
+    x % 5
+  let result = maximumOn key [3, 9, 4, 1]
+  expectEqual (Some 9, [3, 9, 4, 1]) (result, reverse !seen)
+
+test "minimumOn computes the key once per element, in order" =
+  let seen : Ref (List Int) = Ref []
+  let key x =
+    seen := x :: !seen
+    x % 5
+  let result = minimumOn key [3, 9, 4, 1]
+  expectEqual (Some 1, [3, 9, 4, 1]) (result, reverse !seen)
+
+prop "maximumOn returns the first element holding the largest key" (xs : List Int) =
+  let key = x => x % 7
+  match maximum (map key xs)
+    None => isNone (maximumOn key xs)
+    Some m => eq (maximumOn key xs) (find (x => key x == m) xs)
+
+prop "minimumOn returns the first element holding the smallest key" (xs : List Int) =
+  let key = x => x % 7
+  match minimum (map key xs)
+    None => isNone (minimumOn key xs)
+    Some m => eq (minimumOn key xs) (find (x => key x == m) xs)
+
+-- # takeEnd and dropEnd
+
+test "takeEnd and dropEnd split off the last n elements" =
+  expectEqual ([3, 4], [1, 2]) (takeEnd 2 [1, 2, 3, 4], dropEnd 2 [1, 2, 3, 4])
+
+test "takeEnd and dropEnd clamp when n is at least the length" =
+  expectEqual
+    ([1, 2], [], [1, 2], [])
+    (takeEnd 2 [1, 2], dropEnd 2 [1, 2], takeEnd 9 [1, 2], dropEnd 9 [1, 2])
+
+test "takeEnd and dropEnd with n of zero or below" =
+  expectEqual
+    ([], [1, 2], [], [1, 2])
+    (
+      takeEnd 0 [1, 2],
+      dropEnd 0 [1, 2],
+      takeEnd (0 - 5) [1, 2],
+      dropEnd (0 - 5) [1, 2],
+    )
+
+test "takeEnd and dropEnd clamp at the extremes of Int" =
+  expectEqual
+    ([] : List Int, [1, 2], [1, 2], [] : List Int)
+    (
+      takeEnd minBound [1, 2],
+      dropEnd minBound [1, 2],
+      takeEnd maxBound [1, 2],
+      dropEnd maxBound [1, 2],
+    )
+
+test "takeEnd and dropEnd of an empty list are empty" =
+  expectEqual ([] : List Int, [] : List Int) (takeEnd 3 [], dropEnd 3 [])
+
+prop "dropEnd n ++ takeEnd n recovers the list" (n : Int) (xs : List Int) =
+  eq (dropEnd n xs ++ takeEnd n xs) xs
+
+prop "takeEnd n has min n length elements and is a suffix" (n : Int) (xs : List Int) =
+  let t = takeEnd n xs
+  length t == max 0 (min n (length xs))
+    && eq (reverse (take (length t) (reverse xs))) t
+
+-- # findLast
+
+test "findLast returns the last match" =
+  expectEqual
+    (Some 2, None, Some 5)
+    (
+      findLast (< 3) [1, 2, 3, 4],
+      findLast (> 9) [1, 2, 3, 4],
+      findLast (> 4) [5],
+    )
+
+test "findLast of an empty list is None" =
+  expectEqual None (findLast (> 0) ([] : List Int))
+
+test "findLast tries elements from the end and stops at the first match" =
+  let seen : Ref (List Int) = Ref []
+  let p x =
+    seen := x :: !seen
+    isEven x
+  let result = findLast p [1, 2, 3, 4, 5]
+  expectEqual (Some 4, [5, 4]) (result, reverse !seen)
+
+prop "findLast agrees with the last of the matches" (xs : List Int) =
+  eq (findLast (x => x % 3 == 0) xs) (last (filter (x => x % 3 == 0) xs))
+
+-- # stripPrefix and stripSuffix
+
+test "stripPrefix removes a matching prefix and refuses any other" =
+  expectEqual
+    (Some [3], None, Some [1, 2, 3], Some ([] : List Int), None)
+    (
+      stripPrefix [1, 2] [1, 2, 3],
+      stripPrefix [2] [1, 2, 3],
+      stripPrefix [] [1, 2, 3],
+      stripPrefix [1, 2] [1, 2],
+      stripPrefix [1, 2, 3] [1, 2],
+    )
+
+test "stripSuffix removes a matching suffix and refuses any other" =
+  expectEqual
+    (Some [1], None, Some [1, 2, 3], Some ([] : List Int), None)
+    (
+      stripSuffix [2, 3] [1, 2, 3],
+      stripSuffix [2] [1, 2, 3],
+      stripSuffix [] [1, 2, 3],
+      stripSuffix [1, 2] [1, 2],
+      stripSuffix [1, 2, 3] [2, 3],
+    )
+
+test "stripPrefix and stripSuffix of an empty list" =
+  expectEqual
+    (Some ([] : List Int), None, Some ([] : List Int), None)
+    (
+      stripPrefix [] [],
+      stripPrefix [1] [],
+      stripSuffix [] [],
+      stripSuffix [1] [],
+    )
+
+prop "stripPrefix of the first n elements leaves the rest" (n : Int) (xs : List Int) =
+  eq (stripPrefix (take n xs) xs) (Some (drop n xs))
+
+prop "stripSuffix of the last n elements leaves the rest" (n : Int) (xs : List Int) =
+  eq (stripSuffix (takeEnd n xs) xs) (Some (dropEnd n xs))
+
+prop "stripPrefix succeeds exactly when startsWith holds" (xs : List Int) (ys : List Int) =
+  isSome (stripPrefix xs ys) == startsWith xs ys
+
+prop "stripSuffix succeeds exactly when endsWith holds" (xs : List Int) (ys : List Int) =
+  isSome (stripSuffix xs ys) == endsWith xs ys
+
+-- # combinations
+
+test "combinations lists the choices in order" =
+  expectEqual
+    (
+      [[1, 2], [1, 3], [2, 3]],
+      [[1], [2], [3]],
+      [[1, 2, 3]],
+      [[]],
+      [] : List (List Int),
+    )
+    (
+      combinations 2 [1, 2, 3],
+      combinations 1 [1, 2, 3],
+      combinations 3 [1, 2, 3],
+      combinations 0 [1, 2, 3],
+      combinations 4 [1, 2, 3],
+    )
+
+test "combinations of an empty list" =
+  expectEqual
+    ([[]], [] : List (List Int))
+    (combinations 0 ([] : List Int), combinations 1 ([] : List Int))
+
+test "combinations with a negative k is empty" =
+  expectEqual ([] : List (List Int)) (combinations (0 - 1) [1, 2])
+
+test "combinations with k beyond the length returns at once on a long list" =
+  expectEqual ([] : List (List Int)) (combinations 50 (take 40 [0..100]))
+
+-- The binomial coefficient by Pascal's rule, for the counting law.
+choose : Int -> Int -> Int
+choose n k
+  | k < 0 || k > n = 0
+  | k == 0 = 1
+  | otherwise = choose (n - 1) (k - 1) + choose (n - 1) k
+
+prop "combinations counts n choose k and each has k elements" (n : Int) (xs : List Int) =
+  let ys = take 8 xs
+  let k = abs n % 10
+  let cs = combinations k ys
+  length cs == choose (length ys) k && all (c => length c == k) cs
+
+prop "combinations are the subsequences of length k, in order" (n : Int) (xs : List Int) =
+  let ys = take 7 xs
+  let k = abs n % 9
+  eq
+    (sort (combinations k ys))
+    (sort (filter (s => length s == k) (subsequences ys)))
+
+-- # adjustAt
+
+test "adjustAt applies the function at an index in range" =
+  expectEqual
+    ([10, 2, 3], [1, 20, 3], [1, 2, 30])
+    (
+      adjustAt (* 10) 0 [1, 2, 3],
+      adjustAt (* 10) 1 [1, 2, 3],
+      adjustAt (* 10) 2 [1, 2, 3],
+    )
+
+test "adjustAt leaves the list as it is for an index out of range" =
+  expectEqual
+    ([1, 2], [1, 2], [] : List Int)
+    (
+      adjustAt (* 10) 2 [1, 2],
+      adjustAt (* 10) (0 - 1) [1, 2],
+      adjustAt (* 10) 0 [],
+    )
+
+test "adjustAt calls the function once in range and not at all out of range" =
+  let calls : Ref Int = Ref 0
+  let f x =
+    calls := !calls + 1
+    x + 1
+  let inRange = adjustAt f 1 [1, 2, 3]
+  let afterIn = !calls
+  let outOfRange = adjustAt f 9 [1, 2, 3]
+  expectEqual
+    ([1, 3, 3], 1, [1, 2, 3], 1)
+    (inRange, afterIn, outOfRange, !calls)
+
+prop "adjustAt agrees with mapping over the index" (i : Int) (xs : List Int) =
+  eq
+    (adjustAt (+ 7) i xs)
+    (mapWithIndex (j x => if j == i then x + 7 else x) xs)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "adjustAt" false) (mem "combinations" false) (mem "drop" false) (mem "dropEnd" false) (mem "endsWith" false) (mem "findLast" false) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "last" false) (mem "mapWithIndex" false) (mem "maximumBy" false) (mem "maximumOn" false) (mem "minimumBy" false) (mem "minimumOn" false) (mem "reverse" false) (mem "sort" false) (mem "sortBy" false) (mem "sortOn" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "subsequences" false) (mem "take" false) (mem "takeEnd" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "windows" false) (mem "zip" false) (mem "zipExact" false) (mem "zipLongest" false) (mem "zipWithExact" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "Down reverses every comparison operator" (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2)))) (EBinOp ">=" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2))))) (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1))))) (EBinOp "<=" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1)))))))
 (DTest false "Down of equal values is neither less nor greater" (EApp (EVar "expectFalse") (EBinOp "||" (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))) (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))))))
@@ -427,9 +750,59 @@ test "zipWithExact calls nothing when the lengths differ" =
 (DProp false "zipExact of equal lengths undoes unzip" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Bool"))))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (EApp (EVar "unzip") (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EVar "ys")) (EApp (EVar "Some") (EVar "pairs"))))))
 (DProp false "zipExact refuses lists of different lengths" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyCon "Int"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "None")) (EBinOp "==" (EApp (EApp (EVar "zipExact") (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "xs")) (EVar "None"))))
 (DTest false "zipWithExact calls nothing when the lengths differ" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "add") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "refused") (EApp (EApp (EApp (EVar "zipWithExact") (EVar "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoLet false false (PVar "combined") (EApp (EApp (EApp (EVar "zipWithExact") (EVar "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 11)) (ELit (LInt 22))))) (EVar "combined")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))))))))
+(DTest false "windows of every size over a four-element list" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit (ELit (LInt 1))) (EListLit (ELit (LInt 2))) (EListLit (ELit (LInt 3))) (EListLit (ELit (LInt 4)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 3)) (ELit (LInt 4)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "windows") (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 5))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))))))
+(DTest false "windows with n of zero or below is empty" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "windows") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "windows") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "windows of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "windows") (ELit (LInt 1))) (EListLit))))
+(DProp false "windows has length - n + 1 runs, each of n neighbours" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "k") (EBinOp "+" (EBinOp "%" (EApp (EVar "abs") (EVar "n")) (ELit (LInt 6))) (ELit (LInt 1)))) (DoLet false false (PVar "ws") (EApp (EApp (EVar "windows") (EVar "k")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "ws")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (EVar "k")) (ELit (LInt 1))))) (EApp (EApp (EVar "all") (ELam ((PVar "w")) (EBinOp "==" (EApp (EVar "length") (EVar "w")) (EVar "k")))) (EVar "ws"))))))
+(DProp false "windows are the slices starting at each index" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "k") (EBinOp "+" (EBinOp "%" (EApp (EVar "abs") (EVar "n")) (ELit (LInt 6))) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EApp (EVar "windows") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "take") (EVar "k")) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "xs"))))) (ERangeList (ELit (LInt 0)) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (EVar "k")) (ELit (LInt 1)))) false))))))
+(DTest false "zipLongest fills in for the shorter list on either side" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "-"))) (ETuple (ELit (LInt 3)) (ELit (LString "-")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 0)) (ELit (LString "b")))))) (ETuple (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LString "a")))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)))) (EListLit (ELit (LString "a")) (ELit (LString "b")))))))
+(DTest false "zipLongest of two empty lists is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit)) (EListLit))))
+(DTest false "zipLongest with one empty list fills every pair" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "a"))) (ETuple (ELit (LInt 0)) (ELit (LString "b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "-"))) (ETuple (ELit (LInt 2)) (ELit (LString "-")))))) (ETuple (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit)) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit)))))
+(DProp false "zipLongest is as long as the longer list and agrees with zip on the shared part" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "both") (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "xs")) (EVar "ys"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "both")) (EApp (EApp (EVar "max") (EApp (EVar "length") (EVar "xs"))) (EApp (EVar "length") (EVar "ys")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "take") (EApp (EApp (EVar "min") (EApp (EVar "length") (EVar "xs"))) (EApp (EVar "length") (EVar "ys")))) (EVar "both"))) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys")))))))
+(DTest false "maximumOn and minimumOn pick by key" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "ccc"))) (EApp (EVar "Some") (ELit (LString "a"))))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "w")) (EApp (EVar "stringLength") (EVar "w")))) (EListLit (ELit (LString "a")) (ELit (LString "ccc")) (ELit (LString "bb")))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "w")) (EApp (EVar "stringLength") (EVar "w")))) (EListLit (ELit (LString "bb")) (ELit (LString "a")) (ELit (LString "ccc")))))))
+(DTest false "maximumOn and minimumOn of an empty list are None" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "maximumOn and minimumOn of one element return it" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "x")) (EVar "x"))) (EListLit (ELit (LInt 7)))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "x")) (EVar "x"))) (EListLit (ELit (LInt 7)))))))
+(DTest false "a tie goes to the first element, as in maximumBy and minimumBy" (EBlock (DoLet false false (PVar "pairs") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "x"))) (ETuple (ELit (LInt 1)) (ELit (LString "y"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EApp (EVar "maximumBy") (EVar "byFst")) (EVar "pairs")) (EApp (EApp (EVar "minimumBy") (EVar "byFst")) (EVar "pairs")))) (ETuple (EApp (EApp (EVar "maximumOn") (EVar "fst")) (EVar "pairs")) (EApp (EApp (EVar "minimumOn") (EVar "fst")) (EVar "pairs")))))))
+(DTypeSig false "byFst" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Ordering"))))
+(DFunDef false "byFst" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")))
+(DTest false "maximumOn keeps the first of several tied maxima in a longer list" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LInt 1)))))) (ETuple (EApp (EApp (EVar "maximumOn") (EVar "fst")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 9))) (ETuple (ELit (LInt 3)) (ELit (LInt 0))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))) (ETuple (ELit (LInt 3)) (ELit (LInt 1))))) (EApp (EApp (EVar "minimumOn") (EVar "fst")) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))))))
+(DTest false "maximumOn computes the key once per element, in order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 5))))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 9))) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DTest false "minimumOn computes the key once per element, in order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 5))))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "maximumOn returns the first element holding the largest key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "key") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 7))))) (DoExpr (EMatch (EApp (EVar "maximum") (EApp (EApp (EVar "map") (EVar "key")) (EVar "xs"))) (arm (PCon "None") () (EApp (EVar "isNone") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EVar "xs")))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "eq") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EVar "xs"))) (EApp (EApp (EVar "find") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "key") (EVar "x")) (EVar "m")))) (EVar "xs"))))))))
+(DProp false "minimumOn returns the first element holding the smallest key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "key") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 7))))) (DoExpr (EMatch (EApp (EVar "minimum") (EApp (EApp (EVar "map") (EVar "key")) (EVar "xs"))) (arm (PCon "None") () (EApp (EVar "isNone") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EVar "xs")))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "eq") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EVar "xs"))) (EApp (EApp (EVar "find") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "key") (EVar "x")) (EVar "m")))) (EVar "xs"))))))))
+(DTest false "takeEnd and dropEnd split off the last n elements" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))))))
+(DTest false "takeEnd and dropEnd clamp when n is at least the length" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd with n of zero or below" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd clamp at the extremes of Int" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EVar "takeEnd") (EVar "minBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EVar "minBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (EVar "maxBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EVar "maxBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd of an empty list are empty" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 3))) (EListLit)) (EApp (EApp (EVar "dropEnd") (ELit (LInt 3))) (EListLit)))))
+(DProp false "dropEnd n ++ takeEnd n recovers the list" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EBinOp "++" (EApp (EApp (EVar "dropEnd") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs")))) (EVar "xs")))
+(DProp false "takeEnd n has min n length elements and is a suffix" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "t")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (EVar "n")) (EApp (EVar "length") (EVar "xs"))))) (EApp (EApp (EVar "eq") (EApp (EVar "reverse") (EApp (EApp (EVar "take") (EApp (EVar "length") (EVar "t"))) (EApp (EVar "reverse") (EVar "xs"))))) (EVar "t"))))))
+(DTest false "findLast returns the last match" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ELit (LInt 5))))) (ETuple (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 4))))) (EListLit (ELit (LInt 5)))))))
+(DTest false "findLast of an empty list is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTest false "findLast tries elements from the end and stops at the first match" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "isEven") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "findLast") (EVar "p")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 4))) (EListLit (ELit (LInt 5)) (ELit (LInt 4))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "findLast agrees with the last of the matches" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findLast") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))) (EApp (EVar "last") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs")))))
+(DTest false "stripPrefix removes a matching prefix and refuses any other" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit (LInt 3)))) (EVar "None") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "stripSuffix removes a matching suffix and refuses any other" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit (LInt 1)))) (EVar "None") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "stripPrefix and stripSuffix of an empty list" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None") (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripPrefix") (EListLit)) (EListLit)) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)))) (EListLit)) (EApp (EApp (EVar "stripSuffix") (EListLit)) (EListLit)) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)))) (EListLit)))))
+(DProp false "stripPrefix of the first n elements leaves the rest" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "stripPrefix") (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))))
+(DProp false "stripSuffix of the last n elements leaves the rest" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "stripSuffix") (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs"))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EVar "dropEnd") (EVar "n")) (EVar "xs")))))
+(DProp false "stripPrefix succeeds exactly when startsWith holds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "startsWith") (EVar "xs")) (EVar "ys"))))
+(DProp false "stripSuffix succeeds exactly when endsWith holds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "endsWith") (EVar "xs")) (EVar "ys"))))
+(DTest false "combinations lists the choices in order" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (EListLit (ELit (LInt 1))) (EListLit (ELit (LInt 2))) (EListLit (ELit (LInt 3)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (EListLit)) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "combinations") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "combinations of an empty list" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit)) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "combinations") (ELit (LInt 0))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "combinations") (ELit (LInt 1))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "combinations with a negative k is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "combinations") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))
+(DTest false "combinations with k beyond the length returns at once on a long list" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "combinations") (ELit (LInt 50))) (EApp (EApp (EVar "take") (ELit (LInt 40))) (ERangeList (ELit (LInt 0)) (ELit (LInt 100)) false)))))
+(DTypeSig false "choose" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "choose" ((PVar "n") (PVar "k")) (EIf (EBinOp "||" (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp ">" (EVar "k") (EVar "n"))) (ELit (LInt 0)) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (ELit (LInt 1)) (EIf (EVar "otherwise") (EBinOp "+" (EApp (EApp (EVar "choose") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "choose") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "k"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DProp false "combinations counts n choose k and each has k elements" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ys") (EApp (EApp (EVar "take") (ELit (LInt 8))) (EVar "xs"))) (DoLet false false (PVar "k") (EBinOp "%" (EApp (EVar "abs") (EVar "n")) (ELit (LInt 10)))) (DoLet false false (PVar "cs") (EApp (EApp (EVar "combinations") (EVar "k")) (EVar "ys"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "cs")) (EApp (EApp (EVar "choose") (EApp (EVar "length") (EVar "ys"))) (EVar "k"))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "length") (EVar "c")) (EVar "k")))) (EVar "cs"))))))
+(DProp false "combinations are the subsequences of length k, in order" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ys") (EApp (EApp (EVar "take") (ELit (LInt 7))) (EVar "xs"))) (DoLet false false (PVar "k") (EBinOp "%" (EApp (EVar "abs") (EVar "n")) (ELit (LInt 9)))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "sort") (EApp (EApp (EVar "combinations") (EVar "k")) (EVar "ys")))) (EApp (EVar "sort") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "length") (EVar "s")) (EVar "k")))) (EApp (EVar "subsequences") (EVar "ys"))))))))
+(DTest false "adjustAt applies the function at an index in range" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 10)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 20)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 30))))) (ETuple (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "adjustAt leaves the list as it is for an index out of range" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EListLit)))))
+(DTest false "adjustAt calls the function once in range and not at all out of range" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "f") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (DoLet false false (PVar "inRange") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "afterIn") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "outOfRange") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 3))) (ELit (LInt 1)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))) (ELit (LInt 1)))) (ETuple (EVar "inRange") (EVar "afterIn") (EVar "outOfRange") (EUnOp "!" (EVar "calls")))))))
+(DProp false "adjustAt agrees with mapping over the index" ((pp "i" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "i")) (EVar "xs"))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "j") (PVar "x")) (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EBinOp "+" (EVar "x") (ELit (LInt 7))) (EVar "x")))) (EVar "xs"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "sortBy" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "zip" false) (mem "zipExact" false) (mem "zipWithExact" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "adjustAt" false) (mem "combinations" false) (mem "drop" false) (mem "dropEnd" false) (mem "endsWith" false) (mem "findLast" false) (mem "head" false) (mem "isSorted" false) (mem "isSortedBy" false) (mem "last" false) (mem "mapWithIndex" false) (mem "maximumBy" false) (mem "maximumOn" false) (mem "minimumBy" false) (mem "minimumOn" false) (mem "reverse" false) (mem "sort" false) (mem "sortBy" false) (mem "sortOn" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "subsequences" false) (mem "take" false) (mem "takeEnd" false) (mem "unique" false) (mem "uniqueBy" false) (mem "uniqueOn" false) (mem "unsnoc" false) (mem "unzip" false) (mem "windows" false) (mem "zip" false) (mem "zipExact" false) (mem "zipLongest" false) (mem "zipWithExact" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "Down reverses every comparison operator" (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2)))) (EBinOp ">=" (EApp (EVar "Down") (ELit (LInt 1))) (EApp (EVar "Down") (ELit (LInt 2))))) (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1))))) (EBinOp "<=" (EApp (EVar "Down") (ELit (LInt 2))) (EApp (EVar "Down") (ELit (LInt 1)))))))
 (DTest false "Down of equal values is neither less nor greater" (EApp (EVar "expectFalse") (EBinOp "||" (EBinOp "<" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))) (EBinOp ">" (EApp (EVar "Down") (ELit (LInt 3))) (EApp (EVar "Down") (ELit (LInt 3)))))))
@@ -505,3 +878,53 @@ test "zipWithExact calls nothing when the lengths differ" =
 (DProp false "zipExact of equal lengths undoes unzip" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Bool"))))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (EApp (EVar "unzip") (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EVar "ys")) (EApp (EVar "Some") (EVar "pairs"))))))
 (DProp false "zipExact refuses lists of different lengths" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "y" (TyCon "Int"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "zipExact") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "None")) (EBinOp "==" (EApp (EApp (EVar "zipExact") (EBinOp "::" (EVar "y") (EVar "xs"))) (EVar "xs")) (EVar "None"))))
 (DTest false "zipWithExact calls nothing when the lengths differ" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "add") (ELam ((PVar "a")) (ELam ((PVar "b")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "a") (EVar "b"))))))) (DoLet false false (PVar "refused") (EApp (EApp (EApp (EVar "zipWithExact") (EMethodRef "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoLet false false (PVar "combined") (EApp (EApp (EApp (EVar "zipWithExact") (EMethodRef "add")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 10)) (ELit (LInt 20))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 11)) (ELit (LInt 22))))) (EVar "combined")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))))))))
+(DTest false "windows of every size over a four-element list" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit (ELit (LInt 1))) (EListLit (ELit (LInt 2))) (EListLit (ELit (LInt 3))) (EListLit (ELit (LInt 4)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 3)) (ELit (LInt 4)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "windows") (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "windows") (ELit (LInt 5))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))))))
+(DTest false "windows with n of zero or below is empty" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "windows") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "windows") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "windows of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "windows") (ELit (LInt 1))) (EListLit))))
+(DProp false "windows has length - n + 1 runs, each of n neighbours" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "k") (EBinOp "+" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "n")) (ELit (LInt 6))) (ELit (LInt 1)))) (DoLet false false (PVar "ws") (EApp (EApp (EVar "windows") (EVar "k")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "ws")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (EVar "k")) (ELit (LInt 1))))) (EApp (EApp (EDictApp "all") (ELam ((PVar "w")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "w")) (EVar "k")))) (EVar "ws"))))))
+(DProp false "windows are the slices starting at each index" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "k") (EBinOp "+" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "n")) (ELit (LInt 6))) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "windows") (EVar "k")) (EVar "xs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "take") (EVar "k")) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "xs"))))) (ERangeList (ELit (LInt 0)) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (EVar "k")) (ELit (LInt 1)))) false))))))
+(DTest false "zipLongest fills in for the shorter list on either side" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "-"))) (ETuple (ELit (LInt 3)) (ELit (LString "-")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 0)) (ELit (LString "b")))))) (ETuple (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LString "a")))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)))) (EListLit (ELit (LString "a")) (ELit (LString "b")))))))
+(DTest false "zipLongest of two empty lists is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit)) (EListLit))))
+(DTest false "zipLongest with one empty list fills every pair" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "a"))) (ETuple (ELit (LInt 0)) (ELit (LString "b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "-"))) (ETuple (ELit (LInt 2)) (ELit (LString "-")))))) (ETuple (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit)) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LString "-"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit)))))
+(DProp false "zipLongest is as long as the longer list and agrees with zip on the shared part" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "both") (EApp (EApp (EApp (EApp (EVar "zipLongest") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "xs")) (EVar "ys"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "both")) (EApp (EApp (EMethodRef "max") (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EMethodRef "length") (EVar "ys")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "take") (EApp (EApp (EMethodRef "min") (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EMethodRef "length") (EVar "ys")))) (EVar "both"))) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys")))))))
+(DTest false "maximumOn and minimumOn pick by key" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "ccc"))) (EApp (EVar "Some") (ELit (LString "a"))))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "w")) (EApp (EVar "stringLength") (EVar "w")))) (EListLit (ELit (LString "a")) (ELit (LString "ccc")) (ELit (LString "bb")))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "w")) (EApp (EVar "stringLength") (EVar "w")))) (EListLit (ELit (LString "bb")) (ELit (LString "a")) (ELit (LString "ccc")))))))
+(DTest false "maximumOn and minimumOn of an empty list are None" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "maximumOn and minimumOn of one element return it" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EApp (EVar "maximumOn") (ELam ((PVar "x")) (EVar "x"))) (EListLit (ELit (LInt 7)))) (EApp (EApp (EVar "minimumOn") (ELam ((PVar "x")) (EVar "x"))) (EListLit (ELit (LInt 7)))))))
+(DTest false "a tie goes to the first element, as in maximumBy and minimumBy" (EBlock (DoLet false false (PVar "pairs") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "x"))) (ETuple (ELit (LInt 1)) (ELit (LString "y"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EApp (EVar "maximumBy") (EVar "byFst")) (EVar "pairs")) (EApp (EApp (EVar "minimumBy") (EVar "byFst")) (EVar "pairs")))) (ETuple (EApp (EApp (EVar "maximumOn") (EVar "fst")) (EVar "pairs")) (EApp (EApp (EVar "minimumOn") (EVar "fst")) (EVar "pairs")))))))
+(DTypeSig false "byFst" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Ordering"))))
+(DFunDef false "byFst" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")))
+(DTest false "maximumOn keeps the first of several tied maxima in a longer list" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LInt 1)))))) (ETuple (EApp (EApp (EVar "maximumOn") (EVar "fst")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 9))) (ETuple (ELit (LInt 3)) (ELit (LInt 0))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))) (ETuple (ELit (LInt 3)) (ELit (LInt 1))))) (EApp (EApp (EVar "minimumOn") (EVar "fst")) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))))))
+(DTest false "maximumOn computes the key once per element, in order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 5))))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 9))) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DTest false "minimumOn computes the key once per element, in order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 5))))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 4)) (ELit (LInt 1))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "maximumOn returns the first element holding the largest key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "key") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 7))))) (DoExpr (EMatch (EApp (EDictApp "maximum") (EApp (EApp (EMethodRef "map") (EVar "key")) (EVar "xs"))) (arm (PCon "None") () (EApp (EVar "isNone") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EVar "xs")))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "maximumOn") (EVar "key")) (EVar "xs"))) (EApp (EApp (EDictApp "find") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "key") (EVar "x")) (EVar "m")))) (EVar "xs"))))))))
+(DProp false "minimumOn returns the first element holding the smallest key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "key") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 7))))) (DoExpr (EMatch (EApp (EDictApp "minimum") (EApp (EApp (EMethodRef "map") (EVar "key")) (EVar "xs"))) (arm (PCon "None") () (EApp (EVar "isNone") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EVar "xs")))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "minimumOn") (EVar "key")) (EVar "xs"))) (EApp (EApp (EDictApp "find") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "key") (EVar "x")) (EVar "m")))) (EVar "xs"))))))))
+(DTest false "takeEnd and dropEnd split off the last n elements" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))))))
+(DTest false "takeEnd and dropEnd clamp when n is at least the length" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd with n of zero or below" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 5)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd clamp at the extremes of Int" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EVar "takeEnd") (EMethodRef "minBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EMethodRef "minBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "takeEnd") (EMethodRef "maxBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "dropEnd") (EMethodRef "maxBound")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "takeEnd and dropEnd of an empty list are empty" (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EVar "takeEnd") (ELit (LInt 3))) (EListLit)) (EApp (EApp (EVar "dropEnd") (ELit (LInt 3))) (EListLit)))))
+(DProp false "dropEnd n ++ takeEnd n recovers the list" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EBinOp "++" (EApp (EApp (EVar "dropEnd") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs")))) (EVar "xs")))
+(DProp false "takeEnd n has min n length elements and is a suffix" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "t")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EApp (EMethodRef "length") (EVar "xs"))))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "reverse") (EApp (EApp (EVar "take") (EApp (EMethodRef "length") (EVar "t"))) (EApp (EVar "reverse") (EVar "xs"))))) (EVar "t"))))))
+(DTest false "findLast returns the last match" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ELit (LInt 5))))) (ETuple (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 4))))) (EListLit (ELit (LInt 5)))))))
+(DTest false "findLast of an empty list is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "findLast") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTest false "findLast tries elements from the end and stops at the first match" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "isEven") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EVar "findLast") (EVar "p")) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 4))) (EListLit (ELit (LInt 5)) (ELit (LInt 4))))) (ETuple (EVar "result") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "findLast agrees with the last of the matches" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findLast") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))) (EApp (EVar "last") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs")))))
+(DTest false "stripPrefix removes a matching prefix and refuses any other" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit (LInt 3)))) (EVar "None") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))
+(DTest false "stripSuffix removes a matching suffix and refuses any other" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit (LInt 1)))) (EVar "None") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "stripPrefix and stripSuffix of an empty list" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None") (EApp (EVar "Some") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "stripPrefix") (EListLit)) (EListLit)) (EApp (EApp (EVar "stripPrefix") (EListLit (ELit (LInt 1)))) (EListLit)) (EApp (EApp (EVar "stripSuffix") (EListLit)) (EListLit)) (EApp (EApp (EVar "stripSuffix") (EListLit (ELit (LInt 1)))) (EListLit)))))
+(DProp false "stripPrefix of the first n elements leaves the rest" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "stripPrefix") (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))))
+(DProp false "stripSuffix of the last n elements leaves the rest" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "stripSuffix") (EApp (EApp (EVar "takeEnd") (EVar "n")) (EVar "xs"))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EVar "dropEnd") (EVar "n")) (EVar "xs")))))
+(DProp false "stripPrefix succeeds exactly when startsWith holds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "startsWith") (EVar "xs")) (EVar "ys"))))
+(DProp false "stripSuffix succeeds exactly when endsWith holds" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "endsWith") (EVar "xs")) (EVar "ys"))))
+(DTest false "combinations lists the choices in order" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 3))) (EListLit (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (EListLit (ELit (LInt 1))) (EListLit (ELit (LInt 2))) (EListLit (ELit (LInt 3)))) (EListLit (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (EListLit)) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "combinations") (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EVar "combinations") (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "combinations of an empty list" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EListLit)) (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (ETuple (EApp (EApp (EVar "combinations") (ELit (LInt 0))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "combinations") (ELit (LInt 1))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "combinations with a negative k is empty" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "combinations") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))
+(DTest false "combinations with k beyond the length returns at once on a long list" (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "combinations") (ELit (LInt 50))) (EApp (EApp (EVar "take") (ELit (LInt 40))) (ERangeList (ELit (LInt 0)) (ELit (LInt 100)) false)))))
+(DTypeSig false "choose" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "choose" ((PVar "n") (PVar "k")) (EIf (EBinOp "||" (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp ">" (EVar "k") (EVar "n"))) (ELit (LInt 0)) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (ELit (LInt 1)) (EIf (EVar "otherwise") (EBinOp "+" (EApp (EApp (EVar "choose") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "choose") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "k"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DProp false "combinations counts n choose k and each has k elements" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ys") (EApp (EApp (EVar "take") (ELit (LInt 8))) (EVar "xs"))) (DoLet false false (PVar "k") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "n")) (ELit (LInt 10)))) (DoLet false false (PVar "cs") (EApp (EApp (EVar "combinations") (EVar "k")) (EVar "ys"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "cs")) (EApp (EApp (EVar "choose") (EApp (EMethodRef "length") (EVar "ys"))) (EVar "k"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "c")) (EVar "k")))) (EVar "cs"))))))
+(DProp false "combinations are the subsequences of length k, in order" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "ys") (EApp (EApp (EVar "take") (ELit (LInt 7))) (EVar "xs"))) (DoLet false false (PVar "k") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "n")) (ELit (LInt 9)))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EVar "sort") (EApp (EApp (EVar "combinations") (EVar "k")) (EVar "ys")))) (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "s")) (EVar "k")))) (EApp (EVar "subsequences") (EVar "ys"))))))))
+(DTest false "adjustAt applies the function at an index in range" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 10)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 20)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 30))))) (ETuple (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
+(DTest false "adjustAt leaves the list as it is for an index out of range" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EListLit)))))
+(DTest false "adjustAt calls the function once in range and not at all out of range" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "f") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (DoLet false false (PVar "inRange") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (ELit (LInt 1))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "afterIn") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "outOfRange") (EApp (EApp (EApp (EVar "adjustAt") (EVar "f")) (ELit (LInt 9))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 3))) (ELit (LInt 1)) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))) (ELit (LInt 1)))) (ETuple (EVar "inRange") (EVar "afterIn") (EVar "outOfRange") (EUnOp "!" (EVar "calls")))))))
+(DProp false "adjustAt agrees with mapping over the index" ((pp "i" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EApp (EVar "adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "i")) (EVar "xs"))) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "j") (PVar "x")) (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EBinOp "+" (EVar "x") (ELit (LInt 7))) (EVar "x")))) (EVar "xs"))))

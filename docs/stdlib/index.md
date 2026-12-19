@@ -63,6 +63,11 @@ Operations on `Array a`.
 - [`sliceClamped`](array.md#sliceclamped): `Int -> Int -> Array a -> Array a`
 - [`take`](array.md#take): `Int -> Array a -> Array a`
 - [`drop`](array.md#drop): `Int -> Array a -> Array a`
+- [`splitAt`](array.md#splitat): `Int -> Array a -> (Array a, Array a)`
+- [`takeWhile`](array.md#takewhile): `(a -> <e> Bool) -> Array a -> <e> Array a`
+- [`dropWhile`](array.md#dropwhile): `(a -> <e> Bool) -> Array a -> <e> Array a`
+- [`chunks`](array.md#chunks): `Int -> Array a -> Array (Array a)`
+- [`partition`](array.md#partition): `(a -> <e> Bool) -> Array a -> <e> (Array a, Array a)`
 - [`concat`](array.md#concat): `Array (Array a) -> Array a`
 - [`zip`](array.md#zip): `Array a -> Array b -> Array (a, b)`
 - [`zipWith`](array.md#zipwith): `(a -> b -> <e> c) -> Array a -> Array b -> <e> Array c`
@@ -70,6 +75,9 @@ Operations on `Array a`.
 - [`setInPlace`](array.md#setinplace): `Int -> a -> Array a -> Unit`
 - [`swapInPlace`](array.md#swapinplace): `Int -> Int -> Array a -> Unit`
 - [`fillInPlace`](array.md#fillinplace): `a -> Array a -> Unit`
+- [`reverseInPlace`](array.md#reverseinplace): `Array a -> Unit`
+- [`mapInPlace`](array.md#mapinplace): `(a -> <e> a) -> Array a -> <e> Unit`
+- [`adjustInPlace`](array.md#adjustinplace): `(a -> <e> a) -> Int -> Array a -> <e> Unit`
 - [`blitInPlace`](array.md#blitinplace): `Array a -> Int -> Array a -> Int -> Int -> Unit`
 - [`sortInPlaceBy`](array.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Array a -> <e> Unit`
 - [`sortInPlace`](array.md#sortinplace): `Ord a => Array a -> Unit`
@@ -78,10 +86,14 @@ Operations on `Array a`.
 - [`sortOn`](array.md#sorton): `Ord b => (a -> <e> b) -> Array a -> <e> Array a`
 - [`find`](array.md#find): `(a -> <e> Bool) -> Array a -> <e> Option a`
 - [`findIndex`](array.md#findindex): `(a -> <e> Bool) -> Array a -> <e> Option Int`
+- [`elemIndex`](array.md#elemindex): `Eq a => a -> Array a -> Option Int`
 - [`partitionPoint`](array.md#partitionpoint): `(a -> <e> Bool) -> Array a -> <e> Int`
+- [`binarySearch`](array.md#binarysearch): `Ord a => a -> Array a -> Option Int`
+- [`binarySearchOn`](array.md#binarysearchon): `Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int`
 - [`foldWithIndex`](array.md#foldwithindex): `(b -> Int -> a -> <e> b) -> b -> Array a -> <e> b`
 - [`eachWithIndex`](array.md#eachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
 - [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
+- [`indexed`](array.md#indexed): `Array a -> Array (Int, a)`
 
 ## [`async`](async.md)
 
@@ -668,6 +680,7 @@ A mutable hash table from keys to values.
 - [`HashMap`](hash_map.md#hashmap): `data HashMap k v`
 - [`new`](hash_map.md#new): `Unit -> HashMap k v`
 - [`fromList`](hash_map.md#fromlist): `(Eq k, Hashable k) => List (k, v) -> HashMap k v`
+- [`fromListWith`](hash_map.md#fromlistwith): `(Eq k, Hashable k) => (v -> v -> <e> v) -> List (k, v) -> <e> HashMap k v`
 - [`singleton`](hash_map.md#singleton): `(Eq k, Hashable k) => k -> v -> HashMap k v`
 - [`size`](hash_map.md#size): `HashMap k v -> Int`
 - [`isEmpty`](hash_map.md#isempty): `HashMap k v -> Bool`
@@ -677,7 +690,9 @@ A mutable hash table from keys to values.
 - [`insertInPlace`](hash_map.md#insertinplace): `(Eq k, Hashable k) => k -> v -> HashMap k v -> Unit`
 - [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit`
 - [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Unit`
+- [`alterInPlace`](hash_map.md#alterinplace): `(Eq k, Hashable k) => (Option v -> <e> Option v) -> k -> HashMap k v -> <e> Unit`
 - [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`
+- [`clearInPlace`](hash_map.md#clearinplace): `HashMap k v -> Unit`
 - [`union`](hash_map.md#union): `(Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v`
 - [`unionWith`](hash_map.md#unionwith): `(Eq k, Hashable k) => (v -> v -> <e> v) -> HashMap k v -> HashMap k v -> <e> HashMap k v`
 - [`difference`](hash_map.md#difference): `(Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v`
@@ -700,9 +715,12 @@ A mutable set of distinct elements, keyed by hash.
 - [`has`](hash_set.md#has): `(Eq a, Hashable a) => a -> HashSet a -> Bool`
 - [`insertInPlace`](hash_set.md#insertinplace): `(Eq a, Hashable a) => a -> HashSet a -> Unit`
 - [`deleteInPlace`](hash_set.md#deleteinplace): `(Eq a, Hashable a) => a -> HashSet a -> Unit`
+- [`clearInPlace`](hash_set.md#clearinplace): `HashSet a -> Unit`
 - [`union`](hash_set.md#union): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`intersection`](hash_set.md#intersection): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`difference`](hash_set.md#difference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`symmetricDifference`](hash_set.md#symmetricdifference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`isDisjoint`](hash_set.md#isdisjoint): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 - [`isSubsetOf`](hash_set.md#issubsetof): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 
 ## [`heap`](heap.md)
@@ -969,13 +987,17 @@ Operations on `List a`.
 - [`transpose`](list.md#transpose): `List (List a) -> List (List a)`
 - [`subsequences`](list.md#subsequences): `List a -> List (List a)`
 - [`permutations`](list.md#permutations): `List a -> List (List a)`
+- [`combinations`](list.md#combinations): `Int -> List a -> List (List a)`
 - [`scan`](list.md#scan): `(b -> a -> <e> b) -> b -> List a -> <e> List b`
 - [`scanRight`](list.md#scanright): `(a -> b -> <e> b) -> b -> List a -> <e> List b`
 - [`reduce`](list.md#reduce): `(a -> a -> <e> a) -> List a -> <e> Option a`
 - [`maximumBy`](list.md#maximumby): `(a -> a -> <e> Ordering) -> List a -> <e> Option a`
 - [`minimumBy`](list.md#minimumby): `(a -> a -> <e> Ordering) -> List a -> <e> Option a`
+- [`maximumOn`](list.md#maximumon): `Ord k => (a -> <e> k) -> List a -> <e> Option a`
+- [`minimumOn`](list.md#minimumon): `Ord k => (a -> <e> k) -> List a -> <e> Option a`
 - [`findIndex`](list.md#findindex): `(a -> <e> Bool) -> List a -> <e> Option Int`
 - [`findIndices`](list.md#findindices): `(a -> <e> Bool) -> List a -> <e> List Int`
+- [`findLast`](list.md#findlast): `(a -> <e> Bool) -> List a -> <e> Option a`
 - [`elemIndex`](list.md#elemindex): `Eq a => a -> List a -> Option Int`
 - [`elemIndices`](list.md#elemindices): `Eq a => a -> List a -> List Int`
 - [`lookup`](list.md#lookup): `Eq k => k -> List (k, v) -> Option v`
@@ -986,6 +1008,7 @@ Operations on `List a`.
 - [`mapAccumRight`](list.md#mapaccumright): `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`
 - [`insertAt`](list.md#insertat): `Int -> a -> List a -> List a`
 - [`updateAt`](list.md#updateat): `Int -> a -> List a -> List a`
+- [`adjustAt`](list.md#adjustat): `(a -> <e> a) -> Int -> List a -> <e> List a`
 - [`removeAt`](list.md#removeat): `Int -> List a -> List a`
 - [`take`](list.md#take): `Int -> List a -> List a`
 - [`drop`](list.md#drop): `Int -> List a -> List a`
@@ -996,11 +1019,16 @@ Operations on `List a`.
 - [`splitAt`](list.md#splitat): `Int -> List a -> (List a, List a)`
 - [`sliceClamped`](list.md#sliceclamped): `Int -> Int -> List a -> List a`
 - [`chunks`](list.md#chunks): `Int -> List a -> List (List a)`
+- [`takeEnd`](list.md#takeend): `Int -> List a -> List a`
+- [`dropEnd`](list.md#dropend): `Int -> List a -> List a`
+- [`windows`](list.md#windows): `Int -> List a -> List (List a)`
 - [`dropWhileEnd`](list.md#dropwhileend): `(a -> <e> Bool) -> List a -> <e> List a`
 - [`takeWhileEnd`](list.md#takewhileend): `(a -> <e> Bool) -> List a -> <e> List a`
 - [`split`](list.md#split): `Eq a => List a -> List a -> List (List a)`
 - [`startsWith`](list.md#startswith): `Eq a => List a -> List a -> Bool`
 - [`endsWith`](list.md#endswith): `Eq a => List a -> List a -> Bool`
+- [`stripPrefix`](list.md#stripprefix): `Eq a => List a -> List a -> Option (List a)`
+- [`stripSuffix`](list.md#stripsuffix): `Eq a => List a -> List a -> Option (List a)`
 - [`containsSub`](list.md#containssub): `Eq a => List a -> List a -> Bool`
 - [`sortBy`](list.md#sortby): `(a -> a -> <e> Ordering) -> List a -> <e> List a`
 - [`sort`](list.md#sort): `Ord a => List a -> List a`
@@ -1022,6 +1050,7 @@ Operations on `List a`.
 - [`partitionResults`](list.md#partitionresults): `List (Result e a) -> (List e, List a)`
 - [`tally`](list.md#tally): `Eq a => List a -> List (a, Int)`
 - [`zip`](list.md#zip): `List a -> List b -> List (a, b)`
+- [`zipLongest`](list.md#ziplongest): `a -> b -> List a -> List b -> List (a, b)`
 - [`zip3`](list.md#zip3): `List a -> List b -> List c -> List (a, b, c)`
 - [`zipWith`](list.md#zipwith): `(a -> b -> <e> c) -> List a -> List b -> <e> List c`
 - [`zipExact`](list.md#zipexact): `List a -> List b -> Option (List (a, b))`
@@ -1038,6 +1067,7 @@ An immutable map from keys to values, ordered by key.
 - [`Map`](map.md#map-1): `data Map k v`
 - [`singleton`](map.md#singleton): `k -> v -> Map k v`
 - [`fromList`](map.md#fromlist): `Ord k => List (k, v) -> Map k v`
+- [`fromListWith`](map.md#fromlistwith): `Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v`
 - [`size`](map.md#size): `Map k v -> Int`
 - [`isEmpty`](map.md#isempty): `Map k v -> Bool`
 - [`get`](map.md#get): `Ord k => k -> Map k v -> Option v`
@@ -1046,6 +1076,7 @@ An immutable map from keys to values, ordered by key.
 - [`insert`](map.md#insert): `Ord k => k -> v -> Map k v -> Map k v`
 - [`insertWith`](map.md#insertwith): `Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v`
 - [`adjust`](map.md#adjust): `Ord k => (v -> <e> v) -> k -> Map k v -> <e> Map k v`
+- [`alter`](map.md#alter): `Ord k => (Option v -> <e> Option v) -> k -> Map k v -> <e> Map k v`
 - [`delete`](map.md#delete): `Ord k => k -> Map k v -> Map k v`
 - [`minView`](map.md#minview): `Map k v -> Option (k, v, Map k v)`
 - [`maxView`](map.md#maxview): `Map k v -> Option (k, v, Map k v)`
@@ -1062,7 +1093,17 @@ An immutable map from keys to values, ordered by key.
 - [`keys`](map.md#keys): `Map k v -> List k`
 - [`values`](map.md#values): `Map k v -> List v`
 - [`mapWithKey`](map.md#mapwithkey): `(k -> v -> <e> w) -> Map k v -> <e> Map k w`
+- [`mapKeys`](map.md#mapkeys): `Ord j => (k -> <e> j) -> Map k v -> <e> Map j v`
+- [`split`](map.md#split): `Ord k => k -> Map k v -> (Map k v, Option v, Map k v)`
 - [`filterWithKey`](map.md#filterwithkey): `Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v`
+- [`partition`](map.md#partition): `Ord k => (v -> <e> Bool) -> Map k v -> <e> (Map k v, Map k v)`
+- [`partitionWithKey`](map.md#partitionwithkey): `Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> (Map k v, Map k v)`
+- [`restrictKeys`](map.md#restrictkeys): `(Foldable t, Ord k) => t k -> Map k v -> Map k v`
+- [`withoutKeys`](map.md#withoutkeys): `(Foldable t, Ord k) => t k -> Map k v -> Map k v`
+- [`getBelow`](map.md#getbelow): `Ord k => k -> Map k v -> Option (k, v)`
+- [`getAtMost`](map.md#getatmost): `Ord k => k -> Map k v -> Option (k, v)`
+- [`getAtLeast`](map.md#getatleast): `Ord k => k -> Map k v -> Option (k, v)`
+- [`getAbove`](map.md#getabove): `Ord k => k -> Map k v -> Option (k, v)`
 - [`union`](map.md#union): `Ord k => Map k v -> Map k v -> Map k v`
 - [`unions`](map.md#unions): `Ord k => List (Map k v) -> Map k v`
 - [`unionWith`](map.md#unionwith): `Ord k => (v -> v -> <e> v) -> Map k v -> Map k v -> <e> Map k v`
@@ -1155,6 +1196,7 @@ A list with at least one element.
 
 - [`NonEmpty`](non_empty.md#nonempty): `data NonEmpty a`
 - [`singleton`](non_empty.md#singleton): `a -> NonEmpty a`
+- [`cons`](non_empty.md#cons): `a -> NonEmpty a -> NonEmpty a`
 - [`fromList`](non_empty.md#fromlist): `List a -> Option (NonEmpty a)`
 - [`head`](non_empty.md#head): `NonEmpty a -> a`
 - [`last`](non_empty.md#last): `NonEmpty a -> a`
@@ -1162,6 +1204,13 @@ A list with at least one element.
 - [`reduce`](non_empty.md#reduce): `(a -> a -> <e> a) -> NonEmpty a -> <e> a`
 - [`maximum`](non_empty.md#maximum): `Ord a => NonEmpty a -> a`
 - [`minimum`](non_empty.md#minimum): `Ord a => NonEmpty a -> a`
+- [`reverse`](non_empty.md#reverse): `NonEmpty a -> NonEmpty a`
+- [`sort`](non_empty.md#sort): `Ord a => NonEmpty a -> NonEmpty a`
+- [`sortBy`](non_empty.md#sortby): `(a -> a -> <e> Ordering) -> NonEmpty a -> <e> NonEmpty a`
+- [`sortOn`](non_empty.md#sorton): `Ord b => (a -> <e> b) -> NonEmpty a -> <e> NonEmpty a`
+- [`zip`](non_empty.md#zip): `NonEmpty a -> NonEmpty b -> NonEmpty (a, b)`
+- [`groupBy`](non_empty.md#groupby): `(a -> a -> <e> Bool) -> List a -> <e> List (NonEmpty a)`
+- [`group`](non_empty.md#group): `Eq a => List a -> List (NonEmpty a)`
 
 ## [`path`](path.md)
 
@@ -1545,10 +1594,19 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`deleteMax`](set.md#deletemax): `Set a -> Set a`
 - [`toSeq`](set.md#toseq): `Set a -> Seq a`
 - [`toSeqFrom`](set.md#toseqfrom): `Ord a => a -> Set a -> Seq a`
+- [`split`](set.md#split): `Ord a => a -> Set a -> (Set a, Bool, Set a)`
+- [`getBelow`](set.md#getbelow): `Ord a => a -> Set a -> Option a`
+- [`getAtMost`](set.md#getatmost): `Ord a => a -> Set a -> Option a`
+- [`getAtLeast`](set.md#getatleast): `Ord a => a -> Set a -> Option a`
+- [`getAbove`](set.md#getabove): `Ord a => a -> Set a -> Option a`
 - [`filter`](set.md#filter): `(a -> <e> Bool) -> Set a -> <e> Set a`
+- [`partition`](set.md#partition): `Ord a => (a -> <e> Bool) -> Set a -> <e> (Set a, Set a)`
 - [`union`](set.md#union): `Ord a => Set a -> Set a -> Set a`
 - [`intersection`](set.md#intersection): `Ord a => Set a -> Set a -> Set a`
+- [`unions`](set.md#unions): `Ord a => List (Set a) -> Set a`
 - [`difference`](set.md#difference): `Ord a => Set a -> Set a -> Set a`
+- [`symmetricDifference`](set.md#symmetricdifference): `Ord a => Set a -> Set a -> Set a`
+- [`isDisjoint`](set.md#isdisjoint): `Ord a => Set a -> Set a -> Bool`
 - [`isSubsetOf`](set.md#issubsetof): `Ord a => Set a -> Set a -> Bool`
 - [`wellFormed`](set.md#wellformed): `Ord a => Set a -> Bool`
 
@@ -1908,6 +1966,7 @@ A growable, mutable array.
 - [`new`](vector.md#new): `Unit -> Vector a`
 - [`fromList`](vector.md#fromlist): `List a -> Vector a`
 - [`fromArray`](vector.md#fromarray): `Array a -> Vector a`
+- [`copy`](vector.md#copy): `Vector a -> Vector a`
 - [`capacity`](vector.md#capacity): `Vector a -> Int`
 - [`get`](vector.md#get): `Int -> Vector a -> Option a`
 - [`first`](vector.md#first): `Vector a -> Option a`
@@ -1918,7 +1977,11 @@ A growable, mutable array.
 - [`setInPlace`](vector.md#setinplace): `Int -> a -> Vector a -> Unit`
 - [`swapInPlace`](vector.md#swapinplace): `Int -> Int -> Vector a -> Unit`
 - [`clearInPlace`](vector.md#clearinplace): `Vector a -> Unit`
+- [`truncateInPlace`](vector.md#truncateinplace): `Int -> Vector a -> Unit`
 - [`mapInPlace`](vector.md#mapinplace): `(a -> <e> a) -> Vector a -> <e> Unit`
+- [`filterInPlace`](vector.md#filterinplace): `(a -> <e> Bool) -> Vector a -> <e> Unit`
+- [`adjustInPlace`](vector.md#adjustinplace): `(a -> <e> a) -> Int -> Vector a -> <e> Unit`
+- [`reverseInPlace`](vector.md#reverseinplace): `Vector a -> Unit`
 - [`insertAtInPlace`](vector.md#insertatinplace): `Int -> a -> Vector a -> Unit`
 - [`removeAtInPlace`](vector.md#removeatinplace): `Int -> Vector a -> Unit`
 - [`sortInPlaceBy`](vector.md#sortinplaceby): `(a -> a -> <e> Ordering) -> Vector a -> <e> Unit`

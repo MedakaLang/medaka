@@ -66,6 +66,18 @@ would call them: `map.alter`, `update`, `mapKeys`, `partition`, `fromListWith`, 
 `list.windows`, `zipLongest`, `maximumOn`, `minimumOn`. `set.isDisjoint` is the first to
 add when a caller appears.
 
+Built on 2026-12-19, from a surface table written under the 2026-12-17 naming rulings: the
+names above, with the nearest-key lookups `getBelow`, `getAtMost`, `getAtLeast` and
+`getAbove` of `map` and `set`, `map.restrictKeys` and `withoutKeys`, the `hash_map` and
+`hash_set` counterparts (`alterInPlace`, `clearInPlace`, `fromListWith`, `isDisjoint`,
+`symmetricDifference`), and for `list` `takeEnd`, `dropEnd`, `findLast`, `stripPrefix`,
+`stripSuffix`, `combinations` and `adjustAt`. `vector.truncate` is `truncateInPlace`, and
+`map.update` is not built because `alter` covers it. Not built: `set.map` and
+`hash_set.filter`, which wait on a compiler defect (a module's own constrained function
+named like a prelude method misruns when called inside that module), and `map.keySet`,
+which would make every program that imports `map` load `set`. For the same reason
+`restrictKeys` and `withoutKeys` take any `Foldable` of keys, not a `Set`.
+
 ### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on

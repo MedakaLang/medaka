@@ -193,3 +193,80 @@ test "isSubsetOf of two sets of 12,000 elements" = expectAll [
   expectFalse (HS.isSubsetOf (bigSet 1 big) (bigSet 1 (big / 2))),
   expectTrue (HS.isSubsetOf (bigSet 1 big) (bigSet 1 big)),
 ]
+
+-- # clearInPlace, isDisjoint and symmetricDifference
+
+test "clearInPlace empties a set" =
+  let s = HS.fromList [1, 2, 3]
+  HS.clearInPlace s
+  expectEqual (0, False, True) (HS.size s, HS.has 1 s, isEmpty s)
+
+test "clearInPlace on an empty set changes nothing" =
+  let s : HS.HashSet Int = HS.new ()
+  HS.clearInPlace s
+  expectEqual 0 (HS.size s)
+
+test "a set grows past its starting capacity after clearInPlace" =
+  let s = HS.fromList [1..=100]
+  HS.clearInPlace s
+  each (i => HS.insertInPlace i s) [1..=200]
+  expectEqual (200, True) (HS.size s, HS.has 150 s)
+
+test "clearInPlace leaves a union's result untouched" =
+  let a = HS.fromList [1]
+  let u = HS.union a (HS.fromList [2])
+  HS.clearInPlace a
+  expectEqual [1, 2] (sortedElems u)
+
+test "isDisjoint holds with an empty set on either side" =
+  let e : HS.HashSet Int = HS.new ()
+  expectEqual
+    (True, True, True)
+    (
+      HS.isDisjoint e (HS.fromList [1]),
+      HS.isDisjoint (HS.fromList [1]) e,
+      HS.isDisjoint e e,
+    )
+
+test "isDisjoint is false on a shared element and true otherwise, whichever set is larger" =
+  expectEqual
+    (False, False, True, True)
+    (
+      HS.isDisjoint (HS.fromList [1, 2, 3]) (HS.fromList [3]),
+      HS.isDisjoint (HS.fromList [3]) (HS.fromList [1, 2, 3]),
+      HS.isDisjoint (HS.fromList [1, 2, 3]) (HS.fromList [4]),
+      HS.isDisjoint (HS.fromList [4]) (HS.fromList [1, 2, 3]),
+    )
+
+prop "isDisjoint agrees with an empty intersection" (xs : List Int) (ys : List Int) =
+  let a = HS.fromList xs
+  let b = HS.fromList ys
+  HS.isDisjoint a b == (HS.size (HS.intersection a b) == 0)
+
+test "symmetricDifference with an empty set is a copy of the other" =
+  let e : HS.HashSet Int = HS.new ()
+  expectEqual
+    ([1, 2], [1, 2], [])
+    (
+      sortedElems (HS.symmetricDifference e (HS.fromList [1, 2])),
+      sortedElems (HS.symmetricDifference (HS.fromList [1, 2]) e),
+      sortedElems (HS.symmetricDifference e e),
+    )
+
+test "symmetricDifference keeps the elements in exactly one set" =
+  expectEqual
+    [1, 4]
+    (sortedElems
+      (HS.symmetricDifference (HS.fromList [1, 2, 3]) (HS.fromList [2, 3, 4])))
+
+test "symmetricDifference is a new set sharing nothing with either argument" =
+  let a = HS.fromList [1, 2]
+  let b = HS.fromList [2, 3]
+  let d = HS.symmetricDifference a b
+  HS.insertInPlace 100 d
+  HS.deleteInPlace 1 d
+  expectEqual ([1, 2], [2, 3]) (sortedElems a, sortedElems b)
+
+prop "symmetricDifference agrees with set.symmetricDifference" (xs : List Int) (ys : List Int) =
+  sortedElems (HS.symmetricDifference (HS.fromList xs) (HS.fromList ys))
+    == toList (S.symmetricDifference (S.fromList xs) (S.fromList ys))

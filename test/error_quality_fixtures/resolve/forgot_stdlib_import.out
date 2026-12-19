@@ -5,4 +5,4 @@ error: test/error_quality_fixtures/resolve/forgot_stdlib_import.mdk:3:16: unboun
   |
 3 | main = println (reverse nums)
   |                 ^
-  help: add `import array.{reverse}`, `import list.{reverse}` or `import string.{reverse}`
+  help: add `import array.{reverse}`, `import list.{reverse}`, `import non_empty.{reverse}` or `import string.{reverse}`

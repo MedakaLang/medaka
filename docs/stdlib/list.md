@@ -349,6 +349,26 @@ lexicographic order of the original positions.
 [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
 ```
 
+### `combinations`
+
+```
+combinations : Int -> List a -> List (List a)
+combinations k xs
+```
+
+Every way to choose `k` elements of the list, each keeping the order the
+elements have in the list.
+
+`[[]]` when `k` is `0`. Empty when `k` is negative or exceeds the length.
+A list of `n` elements has `n` choose `k` combinations.
+
+```medaka
+> combinations 2 [1, 2, 3]
+[[1, 2], [1, 3], [2, 3]]
+> combinations 0 [1, 2, 3]
+[[]]
+```
+
 ## Folds and scans
 
 ### `scan`
@@ -433,6 +453,40 @@ form that uses the `Ord` instance.
 Some 23
 ```
 
+### `maximumOn`
+
+```
+maximumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+maximumOn key xs
+```
+
+The element with the largest `key`, or `None` when the list is empty.
+
+When several elements have the same largest key, the first one wins, as in
+`maximumBy`. `key` is computed once per element.
+
+```medaka
+> maximumOn (w => stringLength w) ["a", "ccc", "bb", "ddd"]
+Some "ccc"
+```
+
+### `minimumOn`
+
+```
+minimumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+minimumOn key xs
+```
+
+The element with the smallest `key`, or `None` when the list is empty.
+
+When several elements have the same smallest key, the first one wins, as in
+`minimumBy`. `key` is computed once per element.
+
+```medaka
+> minimumOn (w => stringLength w) ["ccc", "a", "bb", "d"]
+Some "a"
+```
+
 ## Search
 
 ### `findIndex`
@@ -461,6 +515,24 @@ The indices of every element satisfying `p`.
 ```medaka
 > findIndices (x => x > 2) [1, 3, 2, 4]
 [1, 3]
+```
+
+### `findLast`
+
+```
+findLast : (a -> <e> Bool) -> List a -> <e> Option a
+findLast p xs
+```
+
+The last element satisfying `p`, or `None`.
+
+`p` is tried from the last element backwards and not again after a match.
+
+```medaka
+> findLast (x => x < 3) [1, 2, 3, 4]
+Some 2
+> findLast (x => x > 9) [1, 2, 3, 4]
+None
 ```
 
 ### `elemIndex`
@@ -627,6 +699,22 @@ Unchanged when `i` is out of range.
 [1, 9, 3]
 ```
 
+### `adjustAt`
+
+```
+adjustAt : (a -> <e> a) -> Int -> List a -> <e> List a
+adjustAt f i _
+```
+
+The list with the element at index `i` replaced by `f` applied to it.
+
+Unchanged when `i` is out of range, and then `f` is not called.
+
+```medaka
+> adjustAt (x => x * 10) 1 [1, 2, 3]
+[1, 20, 3]
+```
+
 ### `removeAt`
 
 ```
@@ -784,6 +872,56 @@ The last group holds whatever remains, so it may be shorter. Empty when
 [[1, 2], [3, 4], [5]]
 ```
 
+### `takeEnd`
+
+```
+takeEnd : Int -> List a -> List a
+takeEnd n xs
+```
+
+The last `n` elements, or the whole list when it has fewer.
+
+Empty when `n <= 0`.
+
+```medaka
+> takeEnd 2 [1, 2, 3, 4]
+[3, 4]
+```
+
+### `dropEnd`
+
+```
+dropEnd : Int -> List a -> List a
+dropEnd n xs
+```
+
+Everything except the last `n` elements.
+
+Empty when `n` is at least the length, and the whole list when `n <= 0`.
+
+```medaka
+> dropEnd 2 [1, 2, 3, 4]
+[1, 2]
+```
+
+### `windows`
+
+```
+windows : Int -> List a -> List (List a)
+windows n xs
+```
+
+Every run of `n` neighbouring elements, in order.
+
+Empty when the list has fewer than `n` elements or when `n <= 0`.
+
+```medaka
+> windows 2 [1, 2, 3, 4]
+[[1, 2], [2, 3], [3, 4]]
+> windows 5 [1, 2, 3]
+[]
+```
+
 ### `dropWhileEnd`
 
 ```
@@ -867,6 +1005,45 @@ Whether the list ends with `suffix`.
 True
 > endsWith [1, 2] [1, 2, 3]
 False
+```
+
+### `stripPrefix`
+
+```
+stripPrefix : Eq a => List a -> List a -> Option (List a)
+stripPrefix _prefix xs
+```
+
+The second list after the first is removed from its front, or `None` when
+it does not begin with the first.
+
+Every list begins with the empty list, so an empty prefix returns the list
+unchanged. `string.stripPrefix` is the string form.
+
+```medaka
+> stripPrefix [1, 2] [1, 2, 3]
+Some [3]
+> stripPrefix [2] [1, 2, 3]
+None
+```
+
+### `stripSuffix`
+
+```
+stripSuffix : Eq a => List a -> List a -> Option (List a)
+stripSuffix suffix xs
+```
+
+The list after `suffix` is removed from its end, or `None` when it does
+not end with `suffix`.
+
+An empty `suffix` returns the list unchanged.
+
+```medaka
+> stripSuffix [2, 3] [1, 2, 3]
+Some [1]
+> stripSuffix [2] [1, 2, 3]
+None
 ```
 
 ### `containsSub`
@@ -1218,6 +1395,26 @@ one are dropped; `zipExact` refuses lists of different lengths instead.
 ```medaka
 > zip [1, 2, 3] [10, 20]
 [(1, 10), (2, 20)]
+```
+
+### `zipLongest`
+
+```
+zipLongest : a -> b -> List a -> List b -> List (a, b)
+zipLongest a b xs ys
+```
+
+The elements of two lists paired up by position, as long as the longer
+list.
+
+Where one list runs out, `a` stands in for its missing elements if it is the
+first list, and `b` if it is the second.
+
+```medaka
+> zipLongest 0 "-" [1, 2, 3] ["a"]
+[(1, "a"), (2, "-"), (3, "-")]
+> zipLongest 0 "-" [1] ["a", "b"]
+[(1, "a"), (0, "b")]
 ```
 
 ### `zip3`

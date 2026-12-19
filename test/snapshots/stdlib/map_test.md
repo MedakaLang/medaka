@@ -1,5 +1,5 @@
 # META
-source_lines=503
+source_lines=786
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `countOn`, `groupOn`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
@@ -14,6 +14,7 @@ import test.{
 import map as M
 import hash_map as HM
 import seq as Q
+import set as S
 
 test "countOn of an empty list is empty" =
   expectEqual [] (entries (countOn (x => x) ([] : List Int)))
@@ -505,6 +506,288 @@ test "countOn and groupOn call the key function once per element, in list order"
   expectEqual
     ([(0, 1), (1, 2)], [(0, [2]), (1, [3])], [5, 4, 1, 2, 3])
     (entries counted, entries grouped, reverse !seen)
+
+-- # alter
+
+test "alter inserts, changes and deletes through one function" =
+  let m = M.fromList [(1, 10), (2, 20)]
+  expectEqual
+    ([(1, 10), (2, 20), (3, 0)], [(1, 11), (2, 20)], [(2, 20)])
+    (
+      entries (M.alter (_ => Some 0) 3 m),
+      entries (M.alter (o => map (+ 1) o) 1 m),
+      entries (M.alter (_ => None) 1 m),
+    )
+
+test "alter on an empty map and on an absent key with None leaves the map alone" =
+  expectEqual
+    ([(5, 1)], [(1, 10)])
+    (
+      entries (M.alter (_ => Some 1) 5 (M.fromList [])),
+      entries (M.alter (_ => None) 9 (M.fromList [(1, 10)])),
+    )
+
+test "alter calls the function once, with the old value or None" =
+  let seen : Ref (List (Option Int)) = Ref []
+  let step o =
+    sleepMs 0
+    seen := o :: !seen
+    o
+  let m = M.fromList [(1, 10)]
+  let a = M.alter step 1 m
+  let b = M.alter step 2 m
+  expectEqual
+    ([(1, 10)], [(1, 10)], [None, Some 10])
+    (entries a, entries b, !seen)
+
+prop "alter keeps the map well formed and agrees with insert and delete" (k : Int) (v : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let ins = M.alter (_ => Some v) k m
+  let del = M.alter (_ => None) k m
+  M.wellFormed ins
+    && M.wellFormed del
+    && entries ins == entries (M.insert k v m)
+    && entries del == entries (M.delete k m)
+
+-- # mapKeys
+
+test "mapKeys of an empty map is empty" =
+  expectEqual [] (entries (M.mapKeys (+ 1) (M.fromList [] : M.Map Int Int)))
+
+test "mapKeys renames every key" =
+  expectEqual
+    [(11, "a"), (12, "b")]
+    (entries (M.mapKeys (+ 10) (M.fromList [(1, "a"), (2, "b")])))
+
+test "mapKeys keeps the value of the greater original key when two keys collide" =
+  expectEqual
+    [(0, "b"), (1, "d")]
+    (entries
+      (M.mapKeys (/ 2) (M.fromList [(0, "a"), (1, "b"), (2, "c"), (3, "d")])))
+
+test "mapKeys with a decreasing function still yields an ordered map" =
+  let got = M.mapKeys (0 - _) (M.fromList (map (i => (i, i)) [1..=40]))
+  expectEqual (True, [-40, -39, -38]) (M.wellFormed got, take 3 (M.keys got))
+
+test "mapKeys runs its function once per entry, in ascending key order" =
+  let seen : Ref (List Int) = Ref []
+  let rename k =
+    sleepMs 0
+    seen := k :: !seen
+    k % 2
+  let got = M.mapKeys rename (M.fromList [(3, "c"), (1, "a"), (2, "b")])
+  expectEqual ([(0, "b"), (1, "c")], [1, 2, 3]) (entries got, reverse !seen)
+
+prop "mapKeys keeps the map well formed and sorted" (xs : List (Int, Int)) =
+  let got = M.mapKeys (k => k % 5) (M.fromList xs)
+  M.wellFormed got && M.size got <= 9
+
+-- # partition and partitionWithKey
+
+test "partition of an empty map is two empty maps" =
+  let (a, b) = M.partition (> 0) (M.fromList [] : M.Map Int Int)
+  expectEqual ([], []) (entries a, entries b)
+
+test "partition of a single entry puts it on the side the predicate names" =
+  let one = M.fromList [(1, 5)]
+  let (yes, no) = M.partition (> 0) one
+  let (yes2, no2) = M.partition (> 9) one
+  expectEqual
+    ([(1, 5)], [], [], [(1, 5)])
+    (entries yes, entries no, entries yes2, entries no2)
+
+test "partition splits the entries by value" =
+  let (yes, no) = M.partition isEven (M.fromList [(1, 10), (2, 11), (3, 12)])
+  expectEqual ([(1, 10), (3, 12)], [(2, 11)]) (entries yes, entries no)
+
+test "partitionWithKey splits the entries by key and value" =
+  let (yes, no) =
+    M.partitionWithKey
+      (k v => k + v > 12)
+      (M.fromList [(1, 10), (2, 11), (3, 12)])
+  expectEqual ([(2, 11), (3, 12)], [(1, 10)]) (entries yes, entries no)
+
+test "partitionWithKey runs its predicate once per entry, in ascending key order" =
+  let seen : Ref (List Int) = Ref []
+  let p k _ =
+    sleepMs 0
+    seen := k :: !seen
+    k > 2
+  let (yes, no) =
+    M.partitionWithKey p (M.fromList (map (i => (i, i)) [4, 1, 3, 2]))
+  expectEqual
+    ([3, 4], [1, 2], [1, 2, 3, 4])
+    (M.keys yes, M.keys no, reverse !seen)
+
+prop "partition halves are well formed and agree with filter" (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let (yes, no) = M.partition (> 0) m
+  M.wellFormed yes
+    && M.wellFormed no
+    && entries yes == entries (M.filterWithKey (_ v => v > 0) m)
+    && entries no == entries (M.filterWithKey (_ v => not (v > 0)) m)
+    && M.size yes + M.size no == M.size m
+
+-- # fromListWith
+
+test "fromListWith of an empty list is empty" =
+  expectEqual [] (entries (M.fromListWith (+) ([] : List (Int, Int))))
+
+test "fromListWith of a single pair is that pair" =
+  expectEqual [(1, 7)] (entries (M.fromListWith (+) [(1, 7)]))
+
+test "fromListWith gives the function the later value first, as insertWith does" =
+  expectEqual
+    [("a", "zyx"), ("b", "w")]
+    (entries
+      (M.fromListWith (++) [("a", "x"), ("b", "w"), ("a", "y"), ("a", "z")]))
+
+prop "fromListWith agrees with a fold of insertWith and stays well formed" (xs : List (Int, Int)) =
+  let got = M.fromListWith (n o => n * 3 - o) xs
+  let model =
+    fold (m (k, v) => M.insertWith (n o => n * 3 - o) k v m) M.empty xs
+  M.wellFormed got && entries got == entries model
+
+-- # split
+
+test "split of an empty map is two empty maps and None" =
+  let (below, found, above) = M.split 1 (M.fromList [] : M.Map Int Int)
+  expectEqual ([], None, []) (entries below, found, entries above)
+
+test "split around a present key returns its value" =
+  let (below, found, above) =
+    M.split 2 (M.fromList [(1, "a"), (2, "b"), (3, "c")])
+  expectEqual
+    ([(1, "a")], Some "b", [(3, "c")])
+    (entries below, found, entries above)
+
+test "split around an absent key keeps every entry" =
+  let (below, found, above) = M.split 2 (M.fromList [(1, "a"), (3, "c")])
+  expectEqual
+    ([(1, "a")], None, [(3, "c")])
+    (entries below, found, entries above)
+
+prop "split halves are well formed and partition around the key" (k : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let (below, found, above) = M.split k m
+  M.wellFormed below
+    && M.wellFormed above
+    && eq found (M.get k m)
+    && all (< k) (M.keys below)
+    && all (> k) (M.keys above)
+    && M.size below + M.size above + (if isSome found then 1 else 0) == M.size m
+
+-- # Neighbours
+
+test "neighbour lookups on an empty map are None" =
+  let m : M.Map Int Int = M.fromList []
+  expectEqual
+    (None, None, None, None)
+    (M.getBelow 1 m, M.getAtMost 1 m, M.getAtLeast 1 m, M.getAbove 1 m)
+
+test "neighbour lookups on a single entry" =
+  let m = M.fromList [(5, "e")]
+  expectEqual
+    (
+      [None, None, Some (5, "e"), Some (5, "e")],
+      [Some (5, "e"), Some (5, "e"), Some (5, "e"), None],
+    )
+    (
+      [M.getBelow 5 m, M.getBelow 1 m, M.getAtMost 5 m, M.getAtMost 9 m],
+      [M.getAtLeast 5 m, M.getAtLeast 1 m, M.getAbove 1 m, M.getAbove 5 m],
+    )
+
+test "neighbour lookups distinguish a present key from an absent one" =
+  let m = M.fromList [(1, "a"), (3, "c"), (5, "e")]
+  expectEqual
+    [
+      Some (1, "a"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (3, "c"),
+      Some (5, "e"),
+      Some (5, "e"),
+      Some (5, "e"),
+    ]
+    [
+      M.getBelow 3 m,
+      M.getBelow 4 m,
+      M.getAtMost 3 m,
+      M.getAtMost 4 m,
+      M.getAtLeast 3 m,
+      M.getAtLeast 4 m,
+      M.getAbove 3 m,
+      M.getAbove 4 m,
+    ]
+
+test "neighbour lookups past either end are None or the extreme entry" =
+  let m = M.fromList [(1, "a"), (3, "c")]
+  expectEqual
+    (None, Some (3, "c"), Some (1, "a"), None)
+    (M.getBelow 1 m, M.getBelow 9 m, M.getAbove 0 m, M.getAbove 3 m)
+
+prop "neighbour lookups agree with the entry list" (k : Int) (xs : List (Int, Int)) =
+  let m = M.fromList xs
+  let es = entries m
+  let lastOf =
+    ys => match reverse ys
+      [] => None
+      y :: _ => Some y
+  let firstOf =
+    ys => match ys
+      [] => None
+      y :: _ => Some y
+  eq (M.getBelow k m) (lastOf (filter ((a, _) => a < k) es))
+    && eq (M.getAtMost k m) (lastOf (filter ((a, _) => a <= k) es))
+    && eq (M.getAtLeast k m) (firstOf (filter ((a, _) => a >= k) es))
+    && eq (M.getAbove k m) (firstOf (filter ((a, _) => a > k) es))
+
+-- # restrictKeys and withoutKeys
+
+test "restrictKeys and withoutKeys on an empty map are empty" =
+  let m : M.Map Int Int = M.fromList []
+  expectEqual
+    ([], [])
+    (
+      entries (M.restrictKeys (S.fromList [1, 2]) m),
+      entries (M.withoutKeys (S.fromList [1, 2]) m),
+    )
+
+test "restrictKeys with an empty set is empty and withoutKeys with an empty set is the map" =
+  let m = M.fromList [(1, "a"), (2, "b")]
+  expectEqual
+    ([], [(1, "a"), (2, "b")])
+    (
+      entries (M.restrictKeys (S.fromList [] : S.Set Int) m),
+      entries (M.withoutKeys (S.fromList [] : S.Set Int) m),
+    )
+
+test "restrictKeys keeps only the keys in the set, ignoring set elements the map lacks" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual
+    [(1, "a"), (3, "c")]
+    (entries (M.restrictKeys (S.fromList [3, 9, 1]) m))
+
+test "withoutKeys drops the keys in the set, ignoring set elements the map lacks" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual [(2, "b")] (entries (M.withoutKeys (S.fromList [3, 9, 1]) m))
+
+test "restrictKeys and withoutKeys take a list, repeated keys included" =
+  let m = M.fromList [(1, "a"), (2, "b"), (3, "c")]
+  expectEqual
+    ([(1, "a"), (3, "c")], [(2, "b")])
+    (entries (M.restrictKeys [3, 1, 3] m), entries (M.withoutKeys [3, 1, 3] m))
+
+prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List (Int, Int)) (ks : List Int) =
+  let m = M.fromList xs
+  let s = S.fromList ks
+  let kept = M.restrictKeys s m
+  let dropped = M.withoutKeys s m
+  M.wellFormed kept
+    && M.wellFormed dropped
+    && entries kept == filter ((k, _) => S.has k s) (entries m)
+    && entries dropped == filter ((k, _) => not (S.has k s)) (entries m)
 # DESUGAR
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "countOn" false) (mem "entries" false) (mem "groupOn" false))))
@@ -512,6 +795,7 @@ test "countOn and groupOn call the key function once per element, in list order"
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("seq") "Q"))
+(DUse false (UseAlias ("set") "S"))
 (DTest false "countOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countOn counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -616,6 +900,41 @@ test "countOn and groupOn call the key function once per element, in list order"
 (DTest false "intersectionWith runs its function once per shared key, in ascending key order" (EBlock (DoLet false false (PVar "evens") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 200)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "evens")) (EApp (EVar "combinedKeys") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "M.intersectionWith") (EVar "f")) (EApp (EVar "keyed") (ERangeList (ELit (LInt 1)) (ELit (LInt 400)) true))) (EApp (EVar "keyed") (EVar "evens")))))))))
 (DTest false "insertWith and adjust run an effectful function once, on the stored value" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "v")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "v") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "v") (ELit (LInt 1))))))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EVar "M.adjust") (EVar "noting")) (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EApp (EVar "noting") (EVar "old")) (EVar "new")))) (ELit (LInt 1))) (ELit (LInt 5))) (EApp (EVar "keyed") (EListLit (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 8)))) (EListLit (ELit (LInt 7)) (ELit (LInt 1))))) (ETuple (EApp (EVar "entries") (EVar "m")) (EUnOp "!" (EVar "calls")))))))
 (DTest false "countOn and groupOn call the key function once per element, in list order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 2))))))) (DoLet false false (PVar "counted") (EApp (EApp (EVar "countOn") (EVar "key")) (EListLit (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupOn") (EVar "key")) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 1))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ETuple (ELit (LInt 0)) (EListLit (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (EListLit (ELit (LInt 3))))) (EListLit (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "entries") (EVar "counted")) (EApp (EVar "entries") (EVar "grouped")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DTest false "alter inserts, changes and deletes through one function" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (ELit (LInt 0))))) (ELit (LInt 3))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam ((PVar "o")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "o")))) (ELit (LInt 1))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (ELit (LInt 1))) (EVar "m"))))))))
+(DTest false "alter on an empty map and on an absent key with None leaves the map alone" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 5)) (ELit (LInt 1)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (ELit (LInt 1))))) (ELit (LInt 5))) (EApp (EVar "M.fromList") (EListLit)))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (ELit (LInt 9))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))))))))))
+(DTest false "alter calls the function once, with the old value or None" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int")))))) (DoLet false true (PVar "step") (ELam ((PVar "o")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "o") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "o"))))) (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "M.alter") (EVar "step")) (ELit (LInt 1))) (EVar "m"))) (DoLet false false (PVar "b") (EApp (EApp (EApp (EVar "M.alter") (EVar "step")) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))) (EListLit (EVar "None") (EApp (EVar "Some") (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "alter keeps the map well formed and agrees with insert and delete" ((pp "k" (TyCon "Int")) (pp "v" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "ins") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (EVar "v")))) (EVar "k")) (EVar "m"))) (DoLet false false (PVar "del") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "ins")) (EApp (EVar "M.wellFormed") (EVar "del"))) (EBinOp "==" (EApp (EVar "entries") (EVar "ins")) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "v")) (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "del")) (EApp (EVar "entries") (EApp (EApp (EVar "M.delete") (EVar "k")) (EVar "m"))))))))
+(DTest false "mapKeys of an empty map is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))))))
+(DTest false "mapKeys renames every key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 11)) (ELit (LString "a"))) (ETuple (ELit (LInt 12)) (ELit (LString "b"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 10))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))))))
+(DTest false "mapKeys keeps the value of the greater original key when two keys collide" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "d"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "/" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "a"))) (ETuple (ELit (LInt 1)) (ELit (LString "b"))) (ETuple (ELit (LInt 2)) (ELit (LString "c"))) (ETuple (ELit (LInt 3)) (ELit (LString "d")))))))))
+(DTest false "mapKeys with a decreasing function still yields an ordered map" (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "-" (ELit (LInt 0)) (EVar "$sec$s")))) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EVar "i")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (EUnOp "-" (ELit (LInt 40))) (EUnOp "-" (ELit (LInt 39))) (EUnOp "-" (ELit (LInt 38)))))) (ETuple (EApp (EVar "M.wellFormed") (EVar "got")) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EApp (EVar "M.keys") (EVar "got"))))))))
+(DTest false "mapKeys runs its function once per entry, in ascending key order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "rename") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "k") (ELit (LInt 2))))))) (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (EVar "rename")) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "c")))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "entries") (EVar "got")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "mapKeys keeps the map well formed and sorted" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "k")) (EBinOp "%" (EVar "k") (ELit (LInt 5))))) (EApp (EVar "M.fromList") (EVar "xs")))) (DoExpr (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "got")) (EBinOp "<=" (EApp (EVar "M.size") (EVar "got")) (ELit (LInt 9)))))))
+(DTest false "partition of an empty map is two empty maps" (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")))))))
+(DTest false "partition of a single entry puts it on the side the predicate names" (EBlock (DoLet false false (PVar "one") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "one"))) (DoLet false false (PTuple (PVar "yes2") (PVar "no2")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EVar "one"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))) (EListLit) (EListLit) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")) (EApp (EVar "entries") (EVar "yes2")) (EApp (EVar "entries") (EVar "no2")))))))
+(DTest false "partition splits the entries by value" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (EVar "isEven")) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 3)) (ELit (LInt 12)))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 11)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")))))))
+(DTest false "partitionWithKey splits the entries by key and value" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partitionWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp ">" (EBinOp "+" (EVar "k") (EVar "v")) (ELit (LInt 12))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")))))))
+(DTest false "partitionWithKey runs its predicate once per entry, in ascending key order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "k")) (ELam (PWild) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp ">" (EVar "k") (ELit (LInt 2)))))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partitionWithKey") (EVar "p")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EVar "i")))) (EListLit (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EVar "M.keys") (EVar "yes")) (EApp (EVar "M.keys") (EVar "no")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "partition halves are well formed and agree with filter" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "yes")) (EApp (EVar "M.wellFormed") (EVar "no"))) (EBinOp "==" (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EApp (EApp (EVar "M.filterWithKey") (ELam (PWild (PVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 0))))) (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "no")) (EApp (EVar "entries") (EApp (EApp (EVar "M.filterWithKey") (ELam (PWild (PVar "v")) (EApp (EVar "not") (EBinOp ">" (EVar "v") (ELit (LInt 0)))))) (EVar "m"))))) (EBinOp "==" (EBinOp "+" (EApp (EVar "M.size") (EVar "yes")) (EApp (EVar "M.size") (EVar "no"))) (EApp (EVar "M.size") (EVar "m")))))))
+(DTest false "fromListWith of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
+(DTest false "fromListWith of a single pair is that pair" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))))))
+(DTest false "fromListWith gives the function the later value first, as insertWith does" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "zyx"))) (ETuple (ELit (LString "b")) (ELit (LString "w"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LString "a")) (ELit (LString "x"))) (ETuple (ELit (LString "b")) (ELit (LString "w"))) (ETuple (ELit (LString "a")) (ELit (LString "y"))) (ETuple (ELit (LString "a")) (ELit (LString "z"))))))))
+(DProp false "fromListWith agrees with a fold of insertWith and stays well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "M.empty")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EVar "entries") (EVar "got")) (EApp (EVar "entries") (EVar "model")))))))
+(DTest false "split of an empty map is two empty maps and None" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 1))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EVar "None") (EListLit))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DTest false "split around a present key returns its value" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 2))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EApp (EVar "Some") (ELit (LString "b"))) (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DTest false "split around an absent key keeps every entry" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 2))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EVar "None") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DProp false "split halves are well formed and partition around the key" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "below")) (EApp (EVar "M.wellFormed") (EVar "above"))) (EApp (EApp (EVar "eq") (EVar "found")) (EApp (EApp (EVar "M.get") (EVar "k")) (EVar "m")))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EApp (EVar "M.keys") (EVar "below")))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EApp (EVar "M.keys") (EVar "above")))) (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "M.size") (EVar "below")) (EApp (EVar "M.size") (EVar "above"))) (EIf (EApp (EVar "isSome") (EVar "found")) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "M.size") (EVar "m")))))))
+(DTest false "neighbour lookups on an empty map are None" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 1))) (EVar "m")))))))
+(DTest false "neighbour lookups on a single entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EVar "None") (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EVar "None")))) (ETuple (EListLit (EApp (EApp (EVar "M.getBelow") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 9))) (EVar "m"))) (EListLit (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 5))) (EVar "m"))))))))
+(DTest false "neighbour lookups distinguish a present key from an absent one" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (EListLit (EApp (EApp (EVar "M.getBelow") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 4))) (EVar "m")))))))
+(DTest false "neighbour lookups past either end are None or the extreme entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 9))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 0))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 3))) (EVar "m")))))))
+(DProp false "neighbour lookups agree with the entry list" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "es") (EApp (EVar "entries") (EVar "m"))) (DoLet false false (PVar "lastOf") (ELam ((PVar "ys")) (EMatch (EApp (EVar "reverse") (EVar "ys")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoLet false false (PVar "firstOf") (ELam ((PVar "ys")) (EMatch (EVar "ys") (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EApp (EVar "M.getBelow") (EVar "k")) (EVar "m"))) (EApp (EVar "lastOf") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp "<" (EVar "a") (EVar "k")))) (EVar "es")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "M.getAtMost") (EVar "k")) (EVar "m"))) (EApp (EVar "lastOf") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp "<=" (EVar "a") (EVar "k")))) (EVar "es"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "M.getAtLeast") (EVar "k")) (EVar "m"))) (EApp (EVar "firstOf") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp ">=" (EVar "a") (EVar "k")))) (EVar "es"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "M.getAbove") (EVar "k")) (EVar "m"))) (EApp (EVar "firstOf") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp ">" (EVar "a") (EVar "k")))) (EVar "es"))))))))
+(DTest false "restrictKeys and withoutKeys on an empty map are empty" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m"))))))))
+(DTest false "restrictKeys with an empty set is empty and withoutKeys with an empty set is the map" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (EVar "m"))))))))
+(DTest false "restrictKeys keeps only the keys in the set, ignoring set elements the map lacks" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))) (EVar "m")))))))
+(DTest false "withoutKeys drops the keys in the set, ignoring set elements the map lacks" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))) (EVar "m")))))))
+(DTest false "restrictKeys and withoutKeys take a list, repeated keys included" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)))) (EVar "m"))))))))
+(DProp false "restrictKeys and withoutKeys split a map and stay well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "ks"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "M.restrictKeys") (EVar "s")) (EVar "m"))) (DoLet false false (PVar "dropped") (EApp (EApp (EVar "M.withoutKeys") (EVar "s")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "kept")) (EApp (EVar "M.wellFormed") (EVar "dropped"))) (EBinOp "==" (EApp (EVar "entries") (EVar "kept")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EApp (EVar "S.has") (EVar "k")) (EVar "s")))) (EApp (EVar "entries") (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "dropped")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "k")) (EVar "s"))))) (EApp (EVar "entries") (EVar "m"))))))))
 # MARK
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "countOn" false) (mem "entries" false) (mem "groupOn" false))))
@@ -623,6 +942,7 @@ test "countOn and groupOn call the key function once per element, in list order"
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("seq") "Q"))
+(DUse false (UseAlias ("set") "S"))
 (DTest false "countOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countOn counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -727,3 +1047,38 @@ test "countOn and groupOn call the key function once per element, in list order"
 (DTest false "intersectionWith runs its function once per shared key, in ascending key order" (EBlock (DoLet false false (PVar "evens") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 200)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "evens")) (EApp (EVar "combinedKeys") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "M.intersectionWith") (EVar "f")) (EApp (EVar "keyed") (ERangeList (ELit (LInt 1)) (ELit (LInt 400)) true))) (EApp (EVar "keyed") (EVar "evens")))))))))
 (DTest false "insertWith and adjust run an effectful function once, on the stored value" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "v")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "v") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "v") (ELit (LInt 1))))))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EVar "M.adjust") (EVar "noting")) (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EApp (EVar "noting") (EVar "old")) (EVar "new")))) (ELit (LInt 1))) (ELit (LInt 5))) (EApp (EVar "keyed") (EListLit (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 8)))) (EListLit (ELit (LInt 7)) (ELit (LInt 1))))) (ETuple (EApp (EVar "entries") (EVar "m")) (EUnOp "!" (EVar "calls")))))))
 (DTest false "countOn and groupOn call the key function once per element, in list order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "x") (ELit (LInt 2))))))) (DoLet false false (PVar "counted") (EApp (EApp (EVar "countOn") (EVar "key")) (EListLit (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 1))))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "groupOn") (EVar "key")) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 1))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EListLit (ETuple (ELit (LInt 0)) (EListLit (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (EListLit (ELit (LInt 3))))) (EListLit (ELit (LInt 5)) (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "entries") (EVar "counted")) (EApp (EVar "entries") (EVar "grouped")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DTest false "alter inserts, changes and deletes through one function" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (ELit (LInt 0))))) (ELit (LInt 3))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam ((PVar "o")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "o")))) (ELit (LInt 1))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (ELit (LInt 1))) (EVar "m"))))))))
+(DTest false "alter on an empty map and on an absent key with None leaves the map alone" (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 5)) (ELit (LInt 1)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (ELit (LInt 1))))) (ELit (LInt 5))) (EApp (EVar "M.fromList") (EListLit)))) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (ELit (LInt 9))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))))))))))
+(DTest false "alter calls the function once, with the old value or None" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int")))))) (DoLet false true (PVar "step") (ELam ((PVar "o")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "o") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "o"))))) (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "M.alter") (EVar "step")) (ELit (LInt 1))) (EVar "m"))) (DoLet false false (PVar "b") (EApp (EApp (EApp (EVar "M.alter") (EVar "step")) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))) (EListLit (EVar "None") (EApp (EVar "Some") (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "alter keeps the map well formed and agrees with insert and delete" ((pp "k" (TyCon "Int")) (pp "v" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "ins") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EApp (EVar "Some") (EVar "v")))) (EVar "k")) (EVar "m"))) (DoLet false false (PVar "del") (EApp (EApp (EApp (EVar "M.alter") (ELam (PWild) (EVar "None"))) (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "ins")) (EApp (EVar "M.wellFormed") (EVar "del"))) (EBinOp "==" (EApp (EVar "entries") (EVar "ins")) (EApp (EVar "entries") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "v")) (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "del")) (EApp (EVar "entries") (EApp (EApp (EVar "M.delete") (EVar "k")) (EVar "m"))))))))
+(DTest false "mapKeys of an empty map is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))))))
+(DTest false "mapKeys renames every key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 11)) (ELit (LString "a"))) (ETuple (ELit (LInt 12)) (ELit (LString "b"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 10))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))))))
+(DTest false "mapKeys keeps the value of the greater original key when two keys collide" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "d"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "/" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "a"))) (ETuple (ELit (LInt 1)) (ELit (LString "b"))) (ETuple (ELit (LInt 2)) (ELit (LString "c"))) (ETuple (ELit (LInt 3)) (ELit (LString "d")))))))))
+(DTest false "mapKeys with a decreasing function still yields an ordered map" (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "$sec$s")) (EBinOp "-" (ELit (LInt 0)) (EVar "$sec$s")))) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EVar "i")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (EUnOp "-" (ELit (LInt 40))) (EUnOp "-" (ELit (LInt 39))) (EUnOp "-" (ELit (LInt 38)))))) (ETuple (EApp (EVar "M.wellFormed") (EVar "got")) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EApp (EVar "M.keys") (EVar "got"))))))))
+(DTest false "mapKeys runs its function once per entry, in ascending key order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "rename") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "%" (EVar "k") (ELit (LInt 2))))))) (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (EVar "rename")) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "c")))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EApp (EVar "entries") (EVar "got")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "mapKeys keeps the map well formed and sorted" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.mapKeys") (ELam ((PVar "k")) (EBinOp "%" (EVar "k") (ELit (LInt 5))))) (EApp (EVar "M.fromList") (EVar "xs")))) (DoExpr (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "got")) (EBinOp "<=" (EApp (EVar "M.size") (EVar "got")) (ELit (LInt 9)))))))
+(DTest false "partition of an empty map is two empty maps" (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")))))))
+(DTest false "partition of a single entry puts it on the side the predicate names" (EBlock (DoLet false false (PVar "one") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "one"))) (DoLet false false (PTuple (PVar "yes2") (PVar "no2")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 9))))) (EVar "one"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))) (EListLit) (EListLit) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 5)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")) (EApp (EVar "entries") (EVar "yes2")) (EApp (EVar "entries") (EVar "no2")))))))
+(DTest false "partition splits the entries by value" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (EVar "isEven")) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 3)) (ELit (LInt 12)))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 11)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")))))))
+(DTest false "partitionWithKey splits the entries by key and value" (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partitionWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp ">" (EBinOp "+" (EVar "k") (EVar "v")) (ELit (LInt 12))))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 11))) (ETuple (ELit (LInt 3)) (ELit (LInt 12)))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EVar "no")))))))
+(DTest false "partitionWithKey runs its predicate once per entry, in ascending key order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "p") (ELam ((PVar "k")) (ELam (PWild) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp ">" (EVar "k") (ELit (LInt 2)))))))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partitionWithKey") (EVar "p")) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EVar "i")))) (EListLit (ELit (LInt 4)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4))) (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EVar "M.keys") (EVar "yes")) (EApp (EVar "M.keys") (EVar "no")) (EApp (EVar "reverse") (EUnOp "!" (EVar "seen"))))))))
+(DProp false "partition halves are well formed and agree with filter" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "M.partition") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "yes")) (EApp (EVar "M.wellFormed") (EVar "no"))) (EBinOp "==" (EApp (EVar "entries") (EVar "yes")) (EApp (EVar "entries") (EApp (EApp (EVar "M.filterWithKey") (ELam (PWild (PVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 0))))) (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "no")) (EApp (EVar "entries") (EApp (EApp (EVar "M.filterWithKey") (ELam (PWild (PVar "v")) (EApp (EVar "not") (EBinOp ">" (EVar "v") (ELit (LInt 0)))))) (EVar "m"))))) (EBinOp "==" (EBinOp "+" (EApp (EVar "M.size") (EVar "yes")) (EApp (EVar "M.size") (EVar "no"))) (EApp (EVar "M.size") (EVar "m")))))))
+(DTest false "fromListWith of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
+(DTest false "fromListWith of a single pair is that pair" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))))))
+(DTest false "fromListWith gives the function the later value first, as insertWith does" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "zyx"))) (ETuple (ELit (LString "b")) (ELit (LString "w"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LString "a")) (ELit (LString "x"))) (ETuple (ELit (LString "b")) (ELit (LString "w"))) (ETuple (ELit (LString "a")) (ELit (LString "y"))) (ETuple (ELit (LString "a")) (ELit (LString "z"))))))))
+(DProp false "fromListWith agrees with a fold of insertWith and stays well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "M.empty")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "got")) (EBinOp "==" (EApp (EVar "entries") (EVar "got")) (EApp (EVar "entries") (EVar "model")))))))
+(DTest false "split of an empty map is two empty maps and None" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 1))) (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EVar "None") (EListLit))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DTest false "split around a present key returns its value" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 2))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EApp (EVar "Some") (ELit (LString "b"))) (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DTest false "split around an absent key keeps every entry" (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (ELit (LInt 2))) (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EVar "None") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "entries") (EVar "below")) (EVar "found") (EApp (EVar "entries") (EVar "above")))))))
+(DProp false "split halves are well formed and partition around the key" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "M.split") (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "below")) (EApp (EVar "M.wellFormed") (EVar "above"))) (EApp (EApp (EMethodRef "eq") (EVar "found")) (EApp (EApp (EVar "M.get") (EVar "k")) (EVar "m")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EApp (EVar "M.keys") (EVar "below")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EApp (EVar "M.keys") (EVar "above")))) (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "M.size") (EVar "below")) (EApp (EVar "M.size") (EVar "above"))) (EIf (EApp (EVar "isSome") (EVar "found")) (ELit (LInt 1)) (ELit (LInt 0)))) (EApp (EVar "M.size") (EVar "m")))))))
+(DTest false "neighbour lookups on an empty map are None" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 1))) (EVar "m")))))))
+(DTest false "neighbour lookups on a single entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (EVar "None") (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EVar "None")))) (ETuple (EListLit (EApp (EApp (EVar "M.getBelow") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 9))) (EVar "m"))) (EListLit (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 5))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 5))) (EVar "m"))))))))
+(DTest false "neighbour lookups distinguish a present key from an absent one" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))) (EApp (EVar "Some") (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (EListLit (EApp (EApp (EVar "M.getBelow") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAtMost") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAtLeast") (ELit (LInt 4))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 3))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 4))) (EVar "m")))))))
+(DTest false "neighbour lookups past either end are None or the extreme entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EApp (EVar "Some") (ETuple (ELit (LInt 1)) (ELit (LString "a")))) (EVar "None"))) (ETuple (EApp (EApp (EVar "M.getBelow") (ELit (LInt 1))) (EVar "m")) (EApp (EApp (EVar "M.getBelow") (ELit (LInt 9))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 0))) (EVar "m")) (EApp (EApp (EVar "M.getAbove") (ELit (LInt 3))) (EVar "m")))))))
+(DProp false "neighbour lookups agree with the entry list" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "es") (EApp (EVar "entries") (EVar "m"))) (DoLet false false (PVar "lastOf") (ELam ((PVar "ys")) (EMatch (EApp (EVar "reverse") (EVar "ys")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoLet false false (PVar "firstOf") (ELam ((PVar "ys")) (EMatch (EVar "ys") (arm (PList) () (EVar "None")) (arm (PCons (PVar "y") PWild) () (EApp (EVar "Some") (EVar "y")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "M.getBelow") (EVar "k")) (EVar "m"))) (EApp (EVar "lastOf") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp "<" (EVar "a") (EVar "k")))) (EVar "es")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "M.getAtMost") (EVar "k")) (EVar "m"))) (EApp (EVar "lastOf") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp "<=" (EVar "a") (EVar "k")))) (EVar "es"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "M.getAtLeast") (EVar "k")) (EVar "m"))) (EApp (EVar "firstOf") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp ">=" (EVar "a") (EVar "k")))) (EVar "es"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "M.getAbove") (EVar "k")) (EVar "m"))) (EApp (EVar "firstOf") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "a") PWild)) (EBinOp ">" (EVar "a") (EVar "k")))) (EVar "es"))))))))
+(DTest false "restrictKeys and withoutKeys on an empty map are empty" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit)) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m"))))))))
+(DTest false "restrictKeys with an empty set is empty and withoutKeys with an empty set is the map" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EAnnot (EApp (EVar "S.fromList") (EListLit)) (TyApp (TyCon "S.Set") (TyCon "Int")))) (EVar "m"))))))))
+(DTest false "restrictKeys keeps only the keys in the set, ignoring set elements the map lacks" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))) (EVar "m")))))))
+(DTest false "withoutKeys drops the keys in the set, ignoring set elements the map lacks" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 9)) (ELit (LInt 1))))) (EVar "m")))))))
+(DTest false "restrictKeys and withoutKeys take a list, repeated keys included" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 3)) (ELit (LString "c")))) (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (ETuple (EApp (EVar "entries") (EApp (EApp (EVar "M.restrictKeys") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)))) (EVar "m"))) (EApp (EVar "entries") (EApp (EApp (EVar "M.withoutKeys") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)))) (EVar "m"))))))))
+(DProp false "restrictKeys and withoutKeys split a map and stay well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "s") (EApp (EVar "S.fromList") (EVar "ks"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "M.restrictKeys") (EVar "s")) (EVar "m"))) (DoLet false false (PVar "dropped") (EApp (EApp (EVar "M.withoutKeys") (EVar "s")) (EVar "m"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "M.wellFormed") (EVar "kept")) (EApp (EVar "M.wellFormed") (EVar "dropped"))) (EBinOp "==" (EApp (EVar "entries") (EVar "kept")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EApp (EVar "S.has") (EVar "k")) (EVar "s")))) (EApp (EVar "entries") (EVar "m"))))) (EBinOp "==" (EApp (EVar "entries") (EVar "dropped")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "k") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "k")) (EVar "s"))))) (EApp (EVar "entries") (EVar "m"))))))))

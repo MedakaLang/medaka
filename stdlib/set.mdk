@@ -439,7 +439,7 @@ link2 (l@(Bin sl xl ll rl)) (r@(Bin sr xr lr rr))
   | otherwise = glue l r
 
 -- Split a set around an element: everything below it, everything above it.
--- The element itself (if present) is dropped -- `splitMember` reports it.
+-- The element itself (if present) is dropped -- `split` reports it.
 splitAt : Ord a => a -> Set a -> (Set a, Set a)
 splitAt _x Tip = (Tip, Tip)
 splitAt x (Bin _ y l r) = match compare x y
@@ -451,17 +451,91 @@ splitAt x (Bin _ y l r) = match compare x y
     (link y l below, above)
   Eq => (l, r)
 
--- `splitAt` that also reports whether the split element was present.
-splitMember : Ord a => a -> Set a -> (Set a, Bool, Set a)
-splitMember _x Tip = (Tip, False, Tip)
-splitMember x (Bin _ y l r) = match compare x y
+{- | The elements below `x`, whether `x` is a member, and the elements above `x`.
+
+   > split 2 (fromList [1, 2, 3])
+   (fromList [1], True, fromList [3])
+   > split 5 (fromList [1, 3])
+   (fromList [1, 3], False, fromList []) -}
+export
+split : Ord a => a -> Set a -> (Set a, Bool, Set a)
+split _x Tip = (Tip, False, Tip)
+split x (Bin _ y l r) = match compare x y
   Lt =>
-    let (below, found, above) = splitMember x l
+    let (below, found, above) = split x l
     (below, found, link y above r)
   Gt =>
-    let (below, found, above) = splitMember x r
+    let (below, found, above) = split x r
     (link y l below, found, above)
   Eq => (l, True, r)
+
+-- # Neighbours
+
+{- | The greatest element below `x`, or `None` when there is none.
+
+   `x` itself does not count.
+
+   > getBelow 3 (fromList [1, 3, 5])
+   Some 1
+   > getBelow 1 (fromList [1, 3, 5])
+   None -}
+export
+getBelow : Ord a => a -> Set a -> Option a
+getBelow x s = go None s
+  where
+    go best Tip = best
+    go best (Bin _ y l r) = match compare x y
+      Gt => go (Some y) r
+      _ => go best l
+
+{- | The greatest element at or below `x`, or `None` when there is none.
+
+   > getAtMost 3 (fromList [1, 3, 5])
+   Some 3
+   > getAtMost 4 (fromList [1, 3, 5])
+   Some 3 -}
+export
+getAtMost : Ord a => a -> Set a -> Option a
+getAtMost x s = go None s
+  where
+    go best Tip = best
+    go best (Bin _ y l r) = match compare x y
+      Lt => go best l
+      Eq => Some y
+      Gt => go (Some y) r
+
+{- | The least element at or above `x`, or `None` when there is none.
+
+   > getAtLeast 3 (fromList [1, 3, 5])
+   Some 3
+   > getAtLeast 4 (fromList [1, 3, 5])
+   Some 5 -}
+export
+getAtLeast : Ord a => a -> Set a -> Option a
+getAtLeast x s = go None s
+  where
+    go best Tip = best
+    go best (Bin _ y l r) = match compare x y
+      Lt => go (Some y) l
+      Eq => Some y
+      Gt => go best r
+
+{- | The least element above `x`, or `None` when there is none.
+
+   `x` itself does not count.
+
+   > getAbove 3 (fromList [1, 3, 5])
+   Some 5
+   > getAbove 5 (fromList [1, 3, 5])
+   None -}
+export
+getAbove : Ord a => a -> Set a -> Option a
+getAbove x s = go None s
+  where
+    go best Tip = best
+    go best (Bin _ y l r) = match compare x y
+      Lt => go (Some y) l
+      _ => go best r
 
 -- # Filtering
 
@@ -487,6 +561,25 @@ filter p (Bin _ x l r) =
   let keep = p x
   let r2 = filter p r
   if keep then link x l2 r2 else link2 l2 r2
+
+{- | The elements that satisfy the predicate, and the elements that do not, as
+   `(accepted, rejected)`. The predicate is called once per element, in
+   ascending order.
+
+   > partition (n => n % 2 == 0) (fromList [1, 2, 3, 4])
+   (fromList [2, 4], fromList [1, 3]) -}
+export
+partition : Ord a => (a -> <e> Bool) -> Set a -> <e> (Set a, Set a)
+-- Same order, same reason as `filter`: left, this element, right.
+partition _p Tip = (Tip, Tip)
+partition p (Bin _ x l r) =
+  let (lyes, lno) = partition p l
+  let keep = p x
+  let (ryes, rno) = partition p r
+  if keep then
+    (link x lyes ryes, link2 lno rno)
+  else
+    (link2 lyes ryes, link x lno rno)
 
 -- # Set algebra
 
@@ -522,7 +615,7 @@ intersection : Ord a => Set a -> Set a -> Set a
 intersection Tip _b = Tip
 intersection _a Tip = Tip
 intersection (Bin _ x l r) b =
-  let (bl, found, br) = splitMember x b
+  let (bl, found, br) = split x b
   let l2 = intersection l bl
   let r2 = intersection r br
   if found then link x l2 r2 else link2 l2 r2
@@ -531,6 +624,26 @@ intersection (Bin _ x l r) b =
 -- []
 -- > toList (intersection (fromList [1, 2, 3]) (fromList [2]))
 -- [2]
+
+{- | The elements of every set in the list.
+
+   > toList (unions [fromList [1, 2], fromList [2, 3], fromList [5]])
+   [1, 2, 3, 5] -}
+export
+unions : Ord a => List (Set a) -> Set a
+unions ss = unionsFrom Tip ss
+
+-- The list is walked in chunks of 1024 sets, so a list of `n` sets costs at
+-- most `n / 1024 + 1024` frames on an evaluator with no tail calls.
+unionsFrom : Ord a => Set a -> List (Set a) -> Set a
+unionsFrom acc [] = acc
+unionsFrom acc ss = match unionsChunk 1024 acc ss
+  (acc2, rest) => unionsFrom acc2 rest
+
+unionsChunk : Ord a => Int -> Set a -> List (Set a) -> (Set a, List (Set a))
+unionsChunk _ acc [] = (acc, [])
+unionsChunk 0 acc ss = (acc, ss)
+unionsChunk k acc (s :: rest) = unionsChunk (k - 1) (union acc s) rest
 
 {- | The elements of the first set that are not in the second.
 
@@ -549,6 +662,34 @@ difference a (Bin _ x l r) =
 -- [1, 2]
 -- > toList (difference (fromList [1, 2, 3]) (fromList [1, 2, 3]))
 -- []
+
+{- | The elements that are in exactly one of the two sets.
+
+   > toList (symmetricDifference (fromList [1, 2, 3]) (fromList [2, 3, 4]))
+   [1, 4] -}
+export
+symmetricDifference : Ord a => Set a -> Set a -> Set a
+symmetricDifference Tip b = b
+symmetricDifference a Tip = a
+symmetricDifference (Bin _ x l r) b =
+  let (bl, found, br) = split x b
+  let l2 = symmetricDifference l bl
+  let r2 = symmetricDifference r br
+  if found then link2 l2 r2 else link x l2 r2
+
+{- | Whether the two sets have no element in common.
+
+   > isDisjoint (fromList [1, 2]) (fromList [3, 4])
+   True
+   > isDisjoint (fromList [1, 2]) (fromList [2, 3])
+   False -}
+export
+isDisjoint : Ord a => Set a -> Set a -> Bool
+isDisjoint Tip _b = True
+isDisjoint _a Tip = True
+isDisjoint (Bin _ x l r) b =
+  let (bl, found, br) = split x b
+  not found && isDisjoint l bl && isDisjoint r br
 
 {- | Whether every element of the first set is in the second.
 
@@ -572,7 +713,7 @@ subsetGo : Ord a => Set a -> Set a -> Bool
 subsetGo Tip _b = True
 subsetGo _a Tip = False
 subsetGo (Bin _ x l r) b =
-  let (bl, found, br) = splitMember x b
+  let (bl, found, br) = split x b
   found && subsetGo l bl && subsetGo r br
 
 -- ── Typeclass instances ─────────────────────────────────────────────────

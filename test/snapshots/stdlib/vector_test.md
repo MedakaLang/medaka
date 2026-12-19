@@ -1,9 +1,10 @@
 # META
-source_lines=226
+source_lines=395
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `insertAtInPlace`, `removeAtInPlace`, the `Foldable` `foldUntil`
--- and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
+-- Tests for `insertAtInPlace`, `removeAtInPlace`, `copy`, `truncateInPlace`,
+-- `filterInPlace`, `adjustInPlace`, `reverseInPlace`, the `Foldable`
+-- `foldUntil` and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
 --
 -- The reference answers are written on lists, apart from the vector, so the
 -- shifts are checked element for element rather than only by round trip.
@@ -12,6 +13,7 @@ import test.{expectEach, expectEqual, expectFalse, expectTrue}
 import vector as V
 import map as M
 import hash_map as HM
+import list as L
 
 -- # The reference reading
 
@@ -228,11 +230,179 @@ test "mapInPlace runs an effectful function once per element, in index order" =
     x * 10
   V.mapInPlace noting v
   expectEqual ([30, 10, 20], [2, 1, 3]) (toList v, !seen)
+
+-- # copy
+
+test "copy holds the same elements and is independent of the original" =
+  let v = V.fromList [1, 2, 3]
+  let w = V.copy v
+  V.pushInPlace 4 w
+  V.setInPlace 0 9 w
+  V.setInPlace 1 8 v
+  expectEqual ([1, 8, 3], [9, 2, 3, 4]) (toList v, toList w)
+
+test "copy of an empty vector is an empty vector that can grow" =
+  let v : V.Vector Int = V.new ()
+  let w = V.copy v
+  V.pushInPlace 1 w
+  expectEqual ([], [1]) (toList v, toList w)
+
+test "copy of a vector with spare capacity copies only the live elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  let _ = V.popInPlace v
+  let _ = V.popInPlace v
+  let w = V.copy v
+  expectEqual
+    ([1, 2], 2, True)
+    (toList w, length w, V.capacity v >= V.capacity w)
+
+prop "copy equals the original" (xs : List Int) =
+  V.copy (V.fromList xs) == V.fromList xs
+
+-- # truncateInPlace
+
+test "truncateInPlace keeps the first n elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 2 v
+  expectEqual [1, 2] (toList v)
+
+test "truncateInPlace at or past the length changes nothing" =
+  let v = V.fromList [1, 2, 3]
+  V.truncateInPlace 3 v
+  let atLength = toList v
+  V.truncateInPlace 99 v
+  V.truncateInPlace maxBound v
+  expectEqual ([1, 2, 3], [1, 2, 3]) (atLength, toList v)
+
+test "truncateInPlace of zero or below empties the vector" =
+  let v = V.fromList [1, 2, 3]
+  V.truncateInPlace 0 v
+  let w = V.fromList [1, 2, 3]
+  V.truncateInPlace minBound w
+  expectEqual ([] : List Int, [] : List Int) (toList v, toList w)
+
+test "truncateInPlace keeps the capacity and the vector can grow again" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 1 v
+  V.pushInPlace 9 v
+  expectEqual ([1, 9], 4) (toList v, V.capacity v)
+
+test "truncateInPlace of an empty vector is a no-op" =
+  let v : V.Vector Int = V.new ()
+  V.truncateInPlace 3 v
+  expectEqual [] (toList v)
+
+prop "truncateInPlace n agrees with list take" (n : Int) (xs : List Int) =
+  let v = V.fromList xs
+  V.truncateInPlace n v
+  eq (toList v) (L.take n xs)
+
+-- # filterInPlace
+
+test "filterInPlace keeps the accepted elements in order" =
+  let v = V.fromList [1, 2, 3, 4, 5, 6]
+  V.filterInPlace isEven v
+  expectEqual ([2, 4, 6], 3) (toList v, length v)
+
+test "filterInPlace of an empty vector, and of all or none accepted" =
+  let empty : V.Vector Int = V.new ()
+  V.filterInPlace isEven empty
+  let all = V.fromList [2, 4]
+  V.filterInPlace isEven all
+  let none = V.fromList [1, 3]
+  V.filterInPlace isEven none
+  expectEqual ([], [2, 4], []) (toList empty, toList all, toList none)
+
+test "filterInPlace keeps the capacity and later pushes land after the kept elements" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.filterInPlace (> 2) v
+  V.pushInPlace 9 v
+  expectEqual ([3, 4, 9], 4) (toList v, V.capacity v)
+
+test "filterInPlace runs an effectful predicate once per element, in index order" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [3, 1, 2]
+  -- Sleeping for no time gives the predicate an effect its type shows.
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x > 1
+  V.filterInPlace noting v
+  expectEqual ([3, 2], [2, 1, 3]) (toList v, !seen)
+
+prop "filterInPlace agrees with filter on the list" (xs : List Int) =
+  let v = V.fromList xs
+  V.filterInPlace (x => x % 3 == 0) v
+  eq (toList v) (filter (x => x % 3 == 0) xs)
+
+-- # adjustInPlace
+
+test "adjustInPlace changes only the element at the index" =
+  let v = V.fromList [1, 2, 3]
+  V.adjustInPlace (* 10) 0 v
+  V.adjustInPlace (* 10) 2 v
+  expectEqual [10, 2, 30] (toList v)
+
+test "adjustInPlace sees the live range after a truncate" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 2 v
+  V.adjustInPlace (+ 1) 1 v
+  expectEqual [1, 3] (toList v)
+
+test "adjustInPlace runs an effectful function once" =
+  let seen : Ref (List Int) = Ref []
+  let v = V.fromList [5, 6, 7]
+  let noting x =
+    sleepMs 0
+    seen := x :: !seen
+    x + 1
+  V.adjustInPlace noting 1 v
+  expectEqual ([5, 7, 7], [6]) (toList v, !seen)
+
+prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (xs : List Int) =
+  match xs
+    [] => True
+    _ =>
+      let k = abs i % length xs
+      let v = V.fromList xs
+      V.adjustInPlace (+ 7) k v
+      eq (toList v) (L.adjustAt (+ 7) k xs)
+
+-- # reverseInPlace
+
+test "reverseInPlace reverses even, odd, empty and one-element vectors" =
+  let reversed xs =
+    let v = V.fromList xs
+    V.reverseInPlace v
+    toList v
+  expectEqual
+    [[4, 3, 2, 1], [3, 2, 1], [], [7]]
+    [
+      reversed [1, 2, 3, 4],
+      reversed [1, 2, 3],
+      reversed ([] : List Int),
+      reversed [7],
+    ]
+
+test "reverseInPlace touches only the live range" =
+  let v = V.fromList [1, 2, 3, 4]
+  V.truncateInPlace 3 v
+  V.reverseInPlace v
+  V.pushInPlace 9 v
+  expectEqual [3, 2, 1, 9] (toList v)
+
+prop "reverseInPlace agrees with reverse and twice is the identity" (xs : List Int) =
+  let v = V.fromList xs
+  V.reverseInPlace v
+  let once = toList v
+  V.reverseInPlace v
+  eq once (L.reverse xs) && eq (toList v) xs
 # DESUGAR
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("vector") "V"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("list") "L"))
 (DTypeSig false "insertSpec" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "insertSpec" (PWild (PVar "x") (PList)) (EListLit (EVar "x")))
 (DFunDef false "insertSpec" ((PVar "i") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys"))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "insertSpec") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "x")) (EVar "ys")))))
@@ -273,11 +443,34 @@ test "mapInPlace runs an effectful function once per element, in index order" =
 (DTest false "a HashMap keyed by vectors finds an equal vector built another way" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ELit (LString "x"))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ELit (LString "y"))) (EVar "m"))) (DoLet false false (PVar "probe") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 2))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 3))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "x"))) (EVar "None"))) (ETuple (EApp (EApp (EVar "HM.get") (EVar "probe")) (EVar "m")) (EApp (EApp (EVar "HM.get") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m")))))))
 (DProp false "a vector hashes as the list and the array of its elements do" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "hash") (EVar "xs"))) (EBinOp "==" (EApp (EVar "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "hash") (EApp (EVar "arrayFromList") (EVar "xs"))))))
 (DTest false "mapInPlace runs an effectful function once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "*" (EVar "x") (ELit (LInt 10))))))) (DoExpr (EApp (EApp (EVar "V.mapInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 30)) (ELit (LInt 10)) (ELit (LInt 20))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DTest false "copy holds the same elements and is independent of the original" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 4))) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "V.setInPlace") (ELit (LInt 0))) (ELit (LInt 9))) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "V.setInPlace") (ELit (LInt 1))) (ELit (LInt 8))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 8)) (ELit (LInt 3))) (EListLit (ELit (LInt 9)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "toList") (EVar "w")))))))
+(DTest false "copy of an empty vector is an empty vector that can grow" (EBlock (DoLet false false (PVar "v") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 1))) (EVar "w"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "toList") (EVar "w")))))))
+(DTest false "copy of a vector with spare capacity copies only the live elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoLet false false PWild (EApp (EVar "V.popInPlace") (EVar "v"))) (DoLet false false PWild (EApp (EVar "V.popInPlace") (EVar "v"))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (ELit (LInt 2)) (EVar "True"))) (ETuple (EApp (EVar "toList") (EVar "w")) (EApp (EVar "length") (EVar "w")) (EBinOp ">=" (EApp (EVar "V.capacity") (EVar "v")) (EApp (EVar "V.capacity") (EVar "w"))))))))
+(DProp false "copy equals the original" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "V.copy") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "V.fromList") (EVar "xs"))))
+(DTest false "truncateInPlace keeps the first n elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "toList") (EVar "v"))))))
+(DTest false "truncateInPlace at or past the length changes nothing" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoLet false false (PVar "atLength") (EApp (EVar "toList") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 99))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EVar "maxBound")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EVar "atLength") (EApp (EVar "toList") (EVar "v")))))))
+(DTest false "truncateInPlace of zero or below empties the vector" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 0))) (EVar "v"))) (DoLet false false (PVar "w") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EVar "minBound")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "toList") (EVar "w")))))))
+(DTest false "truncateInPlace keeps the capacity and the vector can grow again" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 9))) (ELit (LInt 4)))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "V.capacity") (EVar "v")))))))
+(DTest false "truncateInPlace of an empty vector is a no-op" (EBlock (DoLet false false (PVar "v") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EVar "v"))))))
+(DProp false "truncateInPlace n agrees with list take" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EVar "n")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EVar "v"))) (EApp (EApp (EVar "L.take") (EVar "n")) (EVar "xs"))))))
+(DTest false "filterInPlace keeps the accepted elements in order" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6))) (ELit (LInt 3)))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "length") (EVar "v")))))))
+(DTest false "filterInPlace of an empty vector, and of all or none accepted" (EBlock (DoLet false false (PVar "empty") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "empty"))) (DoLet false false (PVar "all") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "all"))) (DoLet false false (PVar "none") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "none"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 2)) (ELit (LInt 4))) (EListLit))) (ETuple (EApp (EVar "toList") (EVar "empty")) (EApp (EVar "toList") (EVar "all")) (EApp (EVar "toList") (EVar "none")))))))
+(DTest false "filterInPlace keeps the capacity and later pushes land after the kept elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 9))) (ELit (LInt 4)))) (ETuple (EApp (EVar "toList") (EVar "v")) (EApp (EVar "V.capacity") (EVar "v")))))))
+(DTest false "filterInPlace runs an effectful predicate once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp ">" (EVar "x") (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "filterInPlace agrees with filter on the list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EVar "v"))) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))))))
+(DTest false "adjustInPlace changes only the element at the index" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EVar "v"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 10)) (ELit (LInt 2)) (ELit (LInt 30)))) (EApp (EVar "toList") (EVar "v"))))))
+(DTest false "adjustInPlace sees the live range after a truncate" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EVar "toList") (EVar "v"))))))
+(DTest false "adjustInPlace runs an effectful function once" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (EVar "noting")) (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 7))) (EListLit (ELit (LInt 6))))) (ETuple (EApp (EVar "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "adjustInPlace agrees with list.adjustAt for an index in range" ((pp "i" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EMatch (EVar "xs") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoLet false false (PVar "k") (EBinOp "%" (EApp (EVar "abs") (EVar "i")) (EApp (EVar "length") (EVar "xs")))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "k")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EVar "v"))) (EApp (EApp (EApp (EVar "L.adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "k")) (EVar "xs"))))))))
+(DTest false "reverseInPlace reverses even, odd, empty and one-element vectors" (EBlock (DoLet false true (PVar "reversed") (ELam ((PVar "xs")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EApp (EVar "toList") (EVar "v")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 4)) (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))) (EListLit) (EListLit (ELit (LInt 7))))) (EListLit (EApp (EVar "reversed") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "reversed") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "reversed") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "reversed") (EListLit (ELit (LInt 7)))))))))
+(DTest false "reverseInPlace touches only the live range" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 9)))) (EApp (EVar "toList") (EVar "v"))))))
+(DProp false "reverseInPlace agrees with reverse and twice is the identity" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoLet false false (PVar "once") (EApp (EVar "toList") (EVar "v"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "eq") (EVar "once")) (EApp (EVar "L.reverse") (EVar "xs"))) (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EVar "v"))) (EVar "xs"))))))
 # MARK
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("vector") "V"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("list") "L"))
 (DTypeSig false "insertSpec" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "insertSpec" (PWild (PVar "x") (PList)) (EListLit (EVar "x")))
 (DFunDef false "insertSpec" ((PVar "i") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys"))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "insertSpec") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "x")) (EVar "ys")))))
@@ -318,3 +511,25 @@ test "mapInPlace runs an effectful function once per element, in index order" =
 (DTest false "a HashMap keyed by vectors finds an equal vector built another way" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ELit (LString "x"))) (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ELit (LString "y"))) (EVar "m"))) (DoLet false false (PVar "probe") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 2))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 3))) (EVar "probe"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LString "x"))) (EVar "None"))) (ETuple (EApp (EApp (EVar "HM.get") (EVar "probe")) (EVar "m")) (EApp (EApp (EVar "HM.get") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "m")))))))
 (DProp false "a vector hashes as the list and the array of its elements do" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EMethodRef "hash") (EVar "xs"))) (EBinOp "==" (EApp (EMethodRef "hash") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EMethodRef "hash") (EApp (EVar "arrayFromList") (EVar "xs"))))))
 (DTest false "mapInPlace runs an effectful function once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "*" (EVar "x") (ELit (LInt 10))))))) (DoExpr (EApp (EApp (EVar "V.mapInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 30)) (ELit (LInt 10)) (ELit (LInt 20))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DTest false "copy holds the same elements and is independent of the original" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 4))) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "V.setInPlace") (ELit (LInt 0))) (ELit (LInt 9))) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "V.setInPlace") (ELit (LInt 1))) (ELit (LInt 8))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 8)) (ELit (LInt 3))) (EListLit (ELit (LInt 9)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EMethodRef "toList") (EVar "w")))))))
+(DTest false "copy of an empty vector is an empty vector that can grow" (EBlock (DoLet false false (PVar "v") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 1))) (EVar "w"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 1))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EMethodRef "toList") (EVar "w")))))))
+(DTest false "copy of a vector with spare capacity copies only the live elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoLet false false PWild (EApp (EVar "V.popInPlace") (EVar "v"))) (DoLet false false PWild (EApp (EVar "V.popInPlace") (EVar "v"))) (DoLet false false (PVar "w") (EApp (EVar "V.copy") (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2))) (ELit (LInt 2)) (EVar "True"))) (ETuple (EApp (EMethodRef "toList") (EVar "w")) (EApp (EMethodRef "length") (EVar "w")) (EBinOp ">=" (EApp (EVar "V.capacity") (EVar "v")) (EApp (EVar "V.capacity") (EVar "w"))))))))
+(DProp false "copy equals the original" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "V.copy") (EApp (EVar "V.fromList") (EVar "xs"))) (EApp (EVar "V.fromList") (EVar "xs"))))
+(DTest false "truncateInPlace keeps the first n elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EMethodRef "toList") (EVar "v"))))))
+(DTest false "truncateInPlace at or past the length changes nothing" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoLet false false (PVar "atLength") (EApp (EMethodRef "toList") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 99))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EMethodRef "maxBound")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (ETuple (EVar "atLength") (EApp (EMethodRef "toList") (EVar "v")))))))
+(DTest false "truncateInPlace of zero or below empties the vector" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 0))) (EVar "v"))) (DoLet false false (PVar "w") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EMethodRef "minBound")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EMethodRef "toList") (EVar "w")))))))
+(DTest false "truncateInPlace keeps the capacity and the vector can grow again" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 1)) (ELit (LInt 9))) (ELit (LInt 4)))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EVar "V.capacity") (EVar "v")))))))
+(DTest false "truncateInPlace of an empty vector is a no-op" (EBlock (DoLet false false (PVar "v") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EVar "v"))))))
+(DProp false "truncateInPlace n agrees with list take" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (EVar "n")) (EVar "v"))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EVar "v"))) (EApp (EApp (EVar "L.take") (EVar "n")) (EVar "xs"))))))
+(DTest false "filterInPlace keeps the accepted elements in order" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6))) (ELit (LInt 3)))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EMethodRef "length") (EVar "v")))))))
+(DTest false "filterInPlace of an empty vector, and of all or none accepted" (EBlock (DoLet false false (PVar "empty") (EAnnot (EApp (EVar "V.new") (ELit LUnit)) (TyApp (TyCon "V.Vector") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EMethodRef "empty"))) (DoLet false false (PVar "all") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EDictApp "all"))) (DoLet false false (PVar "none") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "isEven")) (EVar "none"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit) (EListLit (ELit (LInt 2)) (ELit (LInt 4))) (EListLit))) (ETuple (EApp (EMethodRef "toList") (EMethodRef "empty")) (EApp (EMethodRef "toList") (EDictApp "all")) (EApp (EMethodRef "toList") (EVar "none")))))))
+(DTest false "filterInPlace keeps the capacity and later pushes land after the kept elements" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 9))) (ELit (LInt 4)))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EApp (EVar "V.capacity") (EVar "v")))))))
+(DTest false "filterInPlace runs an effectful predicate once per element, in index order" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp ">" (EVar "x") (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (EVar "noting")) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 3)) (ELit (LInt 2))) (EListLit (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 3))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "filterInPlace agrees with filter on the list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "V.filterInPlace") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "v"))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EVar "v"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))))))
+(DTest false "adjustInPlace changes only the element at the index" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 0))) (EVar "v"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 10))))) (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 10)) (ELit (LInt 2)) (ELit (LInt 30)))) (EApp (EMethodRef "toList") (EVar "v"))))))
+(DTest false "adjustInPlace sees the live range after a truncate" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 2))) (EVar "v"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EMethodRef "toList") (EVar "v"))))))
+(DTest false "adjustInPlace runs an effectful function once" (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7))))) (DoLet false true (PVar "noting") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (EVar "noting")) (ELit (LInt 1))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 7))) (EListLit (ELit (LInt 6))))) (ETuple (EApp (EMethodRef "toList") (EVar "v")) (EUnOp "!" (EVar "seen")))))))
+(DProp false "adjustInPlace agrees with list.adjustAt for an index in range" ((pp "i" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EMatch (EVar "xs") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoLet false false (PVar "k") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "i")) (EApp (EMethodRef "length") (EVar "xs")))) (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "V.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "k")) (EVar "v"))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EVar "v"))) (EApp (EApp (EApp (EVar "L.adjustAt") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 7))))) (EVar "k")) (EVar "xs"))))))))
+(DTest false "reverseInPlace reverses even, odd, empty and one-element vectors" (EBlock (DoLet false true (PVar "reversed") (ELam ((PVar "xs")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EApp (EMethodRef "toList") (EVar "v")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LInt 4)) (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))) (EListLit) (EListLit (ELit (LInt 7))))) (EListLit (EApp (EVar "reversed") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "reversed") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "reversed") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "reversed") (EListLit (ELit (LInt 7)))))))))
+(DTest false "reverseInPlace touches only the live range" (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))) (DoExpr (EApp (EApp (EVar "V.truncateInPlace") (ELit (LInt 3))) (EVar "v"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EApp (EApp (EVar "V.pushInPlace") (ELit (LInt 9))) (EVar "v"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 9)))) (EApp (EMethodRef "toList") (EVar "v"))))))
+(DProp false "reverseInPlace agrees with reverse and twice is the identity" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "v") (EApp (EVar "V.fromList") (EVar "xs"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoLet false false (PVar "once") (EApp (EMethodRef "toList") (EVar "v"))) (DoExpr (EApp (EVar "V.reverseInPlace") (EVar "v"))) (DoExpr (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EVar "once")) (EApp (EVar "L.reverse") (EVar "xs"))) (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EVar "v"))) (EVar "xs"))))))

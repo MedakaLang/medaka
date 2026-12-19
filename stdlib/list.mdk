@@ -344,6 +344,40 @@ selections : List a -> List (a, List a)
 selections [] = []
 selections (x :: xs) = (x, xs) :: map ((y, ys) => (y, x :: ys)) (selections xs)
 
+{- | Every way to choose `k` elements of the list, each keeping the order the
+   elements have in the list.
+
+   `[[]]` when `k` is `0`. Empty when `k` is negative or exceeds the length.
+   A list of `n` elements has `n` choose `k` combinations.
+
+   > combinations 2 [1, 2, 3]
+   [[1, 2], [1, 3], [2, 3]]
+   > combinations 0 [1, 2, 3]
+   [[]] -}
+export
+combinations : Int -> List a -> List (List a)
+combinations k xs = combinationsGo k (length xs) xs
+
+-- `n` is the length of the list; a request for more than remains is empty at once.
+combinationsGo : Int -> Int -> List a -> List (List a)
+combinationsGo k n xs
+  | k < 0 || k > n = []
+  | k == 0 = [[]]
+  | otherwise = match xs
+    [] => []
+    x :: rest =>
+      map (x :: _) (combinationsGo (k - 1) (n - 1) rest)
+        ++ combinationsGo k (n - 1) rest
+
+-- > combinations 3 [1, 2]
+-- []
+-- > combinations (-1) [1, 2]
+-- []
+-- > combinations 1 ([] : List Int)
+-- []
+-- > combinations 0 ([] : List Int)
+-- [[]]
+
 -- # Folds and scans
 
 {- | Every intermediate value of a left fold, starting with the seed.
@@ -427,6 +461,38 @@ minimumBy cmp xs = reduce pick xs
 -- > minimumBy compare ([] : List Int)
 -- None
 
+{- | The element with the largest `key`, or `None` when the list is empty.
+
+   When several elements have the same largest key, the first one wins, as in
+   `maximumBy`. `key` is computed once per element.
+
+   > maximumOn (w => stringLength w) ["a", "ccc", "bb", "ddd"]
+   Some "ccc" -}
+export
+maximumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+maximumOn key xs =
+  let keyed = map (x => (key x, x)) xs
+  map snd (maximumBy ((k1, _) (k2, _) => compare k1 k2) keyed)
+
+-- > maximumOn (x => x) ([] : List Int)
+-- None
+
+{- | The element with the smallest `key`, or `None` when the list is empty.
+
+   When several elements have the same smallest key, the first one wins, as in
+   `minimumBy`. `key` is computed once per element.
+
+   > minimumOn (w => stringLength w) ["ccc", "a", "bb", "d"]
+   Some "a" -}
+export
+minimumOn : Ord k => (a -> <e> k) -> List a -> <e> Option a
+minimumOn key xs =
+  let keyed = map (x => (key x, x)) xs
+  map snd (minimumBy ((k1, _) (k2, _) => compare k1 k2) keyed)
+
+-- > minimumOn (x => x) ([] : List Int)
+-- None
+
 -- # Search
 
 {- | The index of the first element satisfying `p`, or `None`.
@@ -454,6 +520,18 @@ findIndices p xs = go 0 xs []
     go i (x :: rest) acc
       | p x = go (i + 1) rest (i :: acc)
       | otherwise = go (i + 1) rest acc
+
+{- | The last element satisfying `p`, or `None`.
+
+   `p` is tried from the last element backwards and not again after a match.
+
+   > findLast (x => x < 3) [1, 2, 3, 4]
+   Some 2
+   > findLast (x => x > 9) [1, 2, 3, 4]
+   None -}
+export
+findLast : (a -> <e> Bool) -> List a -> <e> Option a
+findLast p xs = find p (reverse xs)
 
 {- | The index of the first element equal to `x`, or `None`.
 
@@ -603,6 +681,25 @@ updateAt i x (y :: rest)
   | otherwise = y :: updateAt (i - 1) x rest
 
 -- > updateAt 7 9 [1, 2]
+-- [1, 2]
+
+{- | The list with the element at index `i` replaced by `f` applied to it.
+
+   Unchanged when `i` is out of range, and then `f` is not called.
+
+   > adjustAt (x => x * 10) 1 [1, 2, 3]
+   [1, 20, 3] -}
+export
+adjustAt : (a -> <e> a) -> Int -> List a -> <e> List a
+adjustAt _ _ [] = []
+adjustAt f i (y :: rest)
+  | i < 0 = y :: rest
+  | i == 0 = f y :: rest
+  | otherwise = y :: adjustAt f (i - 1) rest
+
+-- > adjustAt (x => x * 10) 7 [1, 2]
+-- [1, 2]
+-- > adjustAt (x => x * 10) (-1) [1, 2]
 -- [1, 2]
 
 {- | The list without the element at index `i`.
@@ -766,6 +863,66 @@ chunks n (xs@(_ :: _))
 -- > chunks 0 [1, 2]
 -- []
 
+{- | The last `n` elements, or the whole list when it has fewer.
+
+   Empty when `n <= 0`.
+
+   > takeEnd 2 [1, 2, 3, 4]
+   [3, 4] -}
+export
+takeEnd : Int -> List a -> List a
+takeEnd n xs
+  | n <= 0 = []
+  | otherwise = drop (length xs - n) xs
+
+-- > takeEnd 9 [1, 2]
+-- [1, 2]
+-- > takeEnd 0 [1, 2]
+-- []
+
+{- | Everything except the last `n` elements.
+
+   Empty when `n` is at least the length, and the whole list when `n <= 0`.
+
+   > dropEnd 2 [1, 2, 3, 4]
+   [1, 2] -}
+export
+dropEnd : Int -> List a -> List a
+dropEnd n xs
+  | n <= 0 = xs
+  | otherwise = take (length xs - n) xs
+
+-- > dropEnd 9 [1, 2]
+-- []
+-- > dropEnd 0 [1, 2]
+-- [1, 2]
+
+{- | Every run of `n` neighbouring elements, in order.
+
+   Empty when the list has fewer than `n` elements or when `n <= 0`.
+
+   > windows 2 [1, 2, 3, 4]
+   [[1, 2], [2, 3], [3, 4]]
+   > windows 5 [1, 2, 3]
+   [] -}
+export
+windows : Int -> List a -> List (List a)
+windows n xs
+  | n <= 0 = []
+  | otherwise = windowsGo n xs
+
+windowsGo : Int -> List a -> List (List a)
+windowsGo n xs =
+  let w = take n xs
+  if length w < n then [] else w :: windowsGo n (drop 1 xs)
+
+-- > windows 1 [1, 2]
+-- [[1], [2]]
+-- > windows 0 [1, 2]
+-- []
+-- > windows 2 ([] : List Int)
+-- []
+
 {- | The list without its longest suffix of elements satisfying `p`.
 
    > dropWhileEnd (x => x == 0) [1, 2, 0, 0]
@@ -857,6 +1014,47 @@ startsWith (p :: ps) (x :: xs) = p == x && startsWith ps xs
 export
 endsWith : Eq a => List a -> List a -> Bool
 endsWith suffix xs = startsWith (reverse suffix) (reverse xs)
+
+{- | The second list after the first is removed from its front, or `None` when
+   it does not begin with the first.
+
+   Every list begins with the empty list, so an empty prefix returns the list
+   unchanged. `string.stripPrefix` is the string form.
+
+   > stripPrefix [1, 2] [1, 2, 3]
+   Some [3]
+   > stripPrefix [2] [1, 2, 3]
+   None -}
+export
+stripPrefix : Eq a => List a -> List a -> Option (List a)
+stripPrefix [] xs = Some xs
+stripPrefix _prefix [] = None
+stripPrefix (p :: ps) (x :: xs)
+  | p == x = stripPrefix ps xs
+  | otherwise = None
+
+-- > stripPrefix [1, 2, 3] [1, 2]
+-- None
+-- > stripPrefix [1, 2] [1, 2]
+-- Some []
+
+{- | The list after `suffix` is removed from its end, or `None` when it does
+   not end with `suffix`.
+
+   An empty `suffix` returns the list unchanged.
+
+   > stripSuffix [2, 3] [1, 2, 3]
+   Some [1]
+   > stripSuffix [2] [1, 2, 3]
+   None -}
+export
+stripSuffix : Eq a => List a -> List a -> Option (List a)
+stripSuffix suffix xs = map reverse (stripPrefix (reverse suffix) (reverse xs))
+
+-- > stripSuffix [1, 2, 3] [2, 3]
+-- None
+-- > stripSuffix [1, 2] [1, 2]
+-- Some []
 
 {- | Whether `sub` occurs as a contiguous run anywhere in the list.
 
@@ -1409,6 +1607,27 @@ zip _ [] = []
 zip (x :: xs) (y :: ys) = (x, y) :: zip xs ys
 
 -- > zip ([] : List Int) [1, 2]
+-- []
+
+{- | The elements of two lists paired up by position, as long as the longer
+   list.
+
+   Where one list runs out, `a` stands in for its missing elements if it is the
+   first list, and `b` if it is the second.
+
+   > zipLongest 0 "-" [1, 2, 3] ["a"]
+   [(1, "a"), (2, "-"), (3, "-")]
+   > zipLongest 0 "-" [1] ["a", "b"]
+   [(1, "a"), (0, "b")] -}
+export
+zipLongest : a -> b -> List a -> List b -> List (a, b)
+zipLongest a b xs ys = go xs ys
+  where
+    go [] rest = map (y => (a, y)) rest
+    go rest [] = map (x => (x, b)) rest
+    go (x :: xs2) (y :: ys2) = (x, y) :: go xs2 ys2
+
+-- > zipLongest 0 "-" ([] : List Int) ([] : List String)
 -- []
 
 {- | The elements of three lists grouped into triples by position.

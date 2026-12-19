@@ -37,6 +37,20 @@ A list holding one element.
 [9]
 ```
 
+### `cons`
+
+```
+cons : a -> NonEmpty a -> NonEmpty a
+cons x _
+```
+
+The list with `x` added at the front.
+
+```medaka
+> toList (cons 0 (NonEmpty 1 [2]))
+[0, 1, 2]
+```
+
 ### `fromList`
 
 ```
@@ -136,6 +150,121 @@ The smallest element.
 ```medaka
 > minimum (NonEmpty 3 [1, 4, 1, 5])
 1
+```
+
+## Transformation
+
+### `reverse`
+
+```
+reverse : NonEmpty a -> NonEmpty a
+reverse ne
+```
+
+The elements in reverse order.
+
+```medaka
+> toList (reverse (NonEmpty 1 [2, 3]))
+[3, 2, 1]
+```
+
+### `sort`
+
+```
+sort : Ord a => NonEmpty a -> NonEmpty a
+sort ne
+```
+
+The elements sorted in ascending order.
+
+The sort is stable.
+
+```medaka
+> toList (sort (NonEmpty 3 [1, 2, 1]))
+[1, 1, 2, 3]
+```
+
+### `sortBy`
+
+```
+sortBy : (a -> a -> <e> Ordering) -> NonEmpty a -> <e> NonEmpty a
+sortBy cmp ne
+```
+
+The elements sorted by `cmp`.
+
+The sort is stable: elements that compare equal keep their original order.
+
+```medaka
+> toList (sortBy (x y => compare y x) (NonEmpty 3 [1, 2]))
+[3, 2, 1]
+```
+
+### `sortOn`
+
+```
+sortOn : Ord b => (a -> <e> b) -> NonEmpty a -> <e> NonEmpty a
+sortOn key ne
+```
+
+The elements sorted in ascending order of `key`.
+
+`key` is computed once per element, so it may be expensive. The sort is
+stable.
+
+```medaka
+> toList (sortOn (x => 0 - x) (NonEmpty 1 [3, 2]))
+[3, 2, 1]
+```
+
+### `zip`
+
+```
+zip : NonEmpty a -> NonEmpty b -> NonEmpty (a, b)
+```
+
+The elements of two non-empty lists paired up by position.
+
+The result is as long as the shorter input.
+
+```medaka
+> toList (zip (NonEmpty 1 [2, 3]) (NonEmpty "a" ["b"]))
+[(1, "a"), (2, "b")]
+```
+
+## Grouping
+
+### `groupBy`
+
+```
+groupBy : (a -> a -> <e> Bool) -> List a -> <e> List (NonEmpty a)
+groupBy same _
+```
+
+The list split into runs of adjacent elements that `same` considers
+equivalent, each run known to be non-empty.
+
+Each element is compared with the first of its run. The result is empty for
+an empty list.
+
+```medaka
+> map toList (groupBy (x y => x == y) [1, 1, 2, 3, 3, 3])
+[[1, 1], [2], [3, 3, 3]]
+```
+
+### `group`
+
+```
+group : Eq a => List a -> List (NonEmpty a)
+group xs
+```
+
+The list split into runs of adjacent equal elements, each run known to be
+non-empty.
+
+```medaka
+> map toList (group [1, 1, 2, 3, 3])
+[[1, 1], [2], [3, 3]]
 ```
 
 ## Instances
