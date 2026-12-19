@@ -1,8 +1,8 @@
 exit=1
 --- stdout
 --- stderr
-error: <root>/stdlib/io.mdk:75:0: the built-in `runCommand` is reached via `main → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+error: <root>/stdlib/io.mdk:74:0: the built-in `runCommand` is reached via `main → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
   |
-75 | runCommandOk cmd args = match runCommand cmd args
+74 | runCommandOk cmd args = match runCommand cmd args
   | ^
   help: run it under a policy that grants it, `medaka run --policy <file> <fixtures>/via_stdlib_body.mdk`, or build it with `medaka build <fixtures>/via_stdlib_body.mdk -o <bin>`, then run `<bin>`
