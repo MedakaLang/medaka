@@ -5,6 +5,7 @@
 
 import grapheme as G
 import file as F
+import io_error.{IoError}
 import seq as Seq
 import list.{reverse}
 import string as S
@@ -68,9 +69,7 @@ row number tokens =
     ],
   )
 
-gradeLine : (Int, Expectation) ->
-  String ->
-  Result F.FileError (Int, Expectation)
+gradeLine : (Int, Expectation) -> String -> Result IoError (Int, Expectation)
 gradeLine (count, firstFailure) line =
   let tokens = words (caseText line)
   if isEmpty tokens then

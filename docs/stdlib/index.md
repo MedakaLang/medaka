@@ -482,28 +482,25 @@ Differences between two sequences, and between two texts in the unified format t
 
 Scoped binary file access with explicit read and write failures.
 
-- [`FileErrorKind`](file.md#fileerrorkind): `data FileErrorKind`
-- [`FileError`](file.md#fileerror): `data FileError`
 - [`Reader`](file.md#reader): `data Reader (path : Authority FileRead)  -- abstract: the constructors are not exported`
 - [`Writer`](file.md#writer): `data Writer (path : Authority FileWrite)  -- abstract: the constructors are not exported`
-- [`openReader`](file.md#openreader): `(path : String) -> <FileRead path> Result FileError (Reader path)`
-- [`openWriter`](file.md#openwriter): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
-- [`openAppender`](file.md#openappender): `(path : String) -> <FileWrite path> Result FileError (Writer path)`
-- [`read`](file.md#read): `Reader p -> Int -> <FileRead p> Result FileError Bytes`
-- [`readUntil`](file.md#readuntil): `Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)`
-- [`readLine`](file.md#readline): `Reader p -> <FileRead p> Result FileError (Option String)`
-- [`foldLines`](file.md#foldlines): `Reader p -> (a -> String -> <FileRead p | e> Result FileError a) -> a -> <FileRead p | e> Result FileError a`
-- [`write`](file.md#write): `Writer p -> Bytes -> <FileWrite p> Result FileError Unit`
-- [`flush`](file.md#flush): `Writer p -> <FileWrite p> Result FileError Unit`
-- [`seekReader`](file.md#seekreader): `Reader p -> Int -> <FileRead p> Result FileError Unit`
-- [`seekWriter`](file.md#seekwriter): `Writer p -> Int -> <FileWrite p> Result FileError Unit`
-- [`closeReader`](file.md#closereader): `Reader p -> <FileRead p> Result FileError Unit`
-- [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result FileError Unit`
-- [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a`
-- [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
-- [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a`
-- [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool`
-- [`readBytes`](file.md#readbytes): `(path : String) -> <FileRead path> Result FileError Bytes`
+- [`openReader`](file.md#openreader): `(path : String) -> <FileRead path> Result IoError (Reader path)`
+- [`openWriter`](file.md#openwriter): `(path : String) -> <FileWrite path> Result IoError (Writer path)`
+- [`openAppender`](file.md#openappender): `(path : String) -> <FileWrite path> Result IoError (Writer path)`
+- [`read`](file.md#read): `Reader p -> Int -> <FileRead p> Result IoError Bytes`
+- [`readUntil`](file.md#readuntil): `Reader p -> U8 -> <FileRead p> Result IoError (Option Bytes)`
+- [`readLine`](file.md#readline): `Reader p -> <FileRead p> Result IoError (Option String)`
+- [`foldLines`](file.md#foldlines): `Reader p -> (a -> String -> <FileRead p | e> Result IoError a) -> a -> <FileRead p | e> Result IoError a`
+- [`write`](file.md#write): `Writer p -> Bytes -> <FileWrite p> Result IoError Unit`
+- [`flush`](file.md#flush): `Writer p -> <FileWrite p> Result IoError Unit`
+- [`seekReader`](file.md#seekreader): `Reader p -> Int -> <FileRead p> Result IoError Unit`
+- [`seekWriter`](file.md#seekwriter): `Writer p -> Int -> <FileWrite p> Result IoError Unit`
+- [`closeReader`](file.md#closereader): `Reader p -> <FileRead p> Result IoError Unit`
+- [`closeWriter`](file.md#closewriter): `Writer p -> <FileWrite p> Result IoError Unit`
+- [`withReader`](file.md#withreader): `(path : String) -> (Reader path -> <FileRead path | e> Result IoError a) -> <FileRead path | e> Result IoError a`
+- [`withWriter`](file.md#withwriter): `(path : String) -> (Writer path -> <FileWrite path | e> Result IoError a) -> <FileWrite path | e> Result IoError a`
+- [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result IoError a) -> <FileWrite path | e> Result IoError a`
+- [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result IoError Bool`
 
 ## [`file_mode`](file_mode.md)
 

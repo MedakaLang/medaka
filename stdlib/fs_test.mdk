@@ -9,7 +9,7 @@ import fs.{
   replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
   walkFilesLenient, walkFilesLenientSkipping, walkFilesSkipping, walkTree
 }
-import io_error.{IoError(..), Kind(..), fromHostTextAt, toHostText}
+import io_error.{IoError(..), Kind(..), fromHostTextAt, newAt, toHostText}
 import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, join, matchGlob}
@@ -1258,8 +1258,8 @@ test "rename refuses a path holding a NUL, as source or as destination" = nulFix
     nulUntouched dir,
   ])
 
--- The kind a stream opener's `FileError` carries, `"Ok"` for a success.
-openKind : Result F.FileError a -> String
+-- The kind a stream opener's error carries, `"Ok"` for a success.
+openKind : Result IoError a -> String
 openKind (Ok _) = "Ok"
 openKind (Err e) = debug e.kind
 
@@ -1372,18 +1372,14 @@ test "readFile and readFileBytes of a named pipe read what was written to it" = 
 
 -- Here and not with the other `file.sameContent` tests, which start no
 -- subprocess and so also run where one is refused.
-test "sameContent of a named pipe is a WrongKind Err and does not block" = withScratchDir
+test "sameContent of a named pipe is an InvalidInput Err and does not block" = withScratchDir
   (dir =>
     let pipe = join dir "pipe"
     let path = join dir "a.bin"
     match (writeFileBytes path [||], runVerb "mkfifo" [pipe])
       (Ok _, Ok (0, _, _)) =>
         expectEqual
-          (Err F.FileError {
-            kind = F.WrongKind,
-            path = pipe,
-            message = "Not a regular file",
-          })
+          (Err (newAt pipe InvalidInput "Not a regular file"))
           (F.sameContent path pipe)
       other => fail "setup failed: \{debug other}")
 

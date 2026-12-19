@@ -315,7 +315,7 @@ Approved or already filed. No placement question remains; only signatures. State
 | A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, `nowEpochSeconds`, `nowEpochMillis` |
 | A3 | Working directory, symlink read and create, permission read and set, recursive remove, `copyTree` | `MedakaLang/medaka#430` (fs batteries), `MedakaLang/medaka#4635` (fs traversal) | `copyTree` is built. The rest are new externs on three engines; do after A5 so they are born with the typed error |
 | A4 | Instance holes; `Enum` | `MedakaLang/medaka#425` (instance matrix), `MedakaLang/medaka#83` (Enum for ranges) | The instances are **built** and `MedakaLang/medaka#425` is closed. `Enum` is open |
-| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`), `fs`, `temp`, `net` and `net_async` return it, and `fs` has a typed form of each file primitive; `file` and `process` do not return it yet. Every I/O function added before it lands is one more signature to migrate |
+| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`), `fs`, `temp`, `net`, `net_async` and `file` return it, and `fs` has a typed form of each file primitive; `process` does not return it yet. Every I/O function added before it lands is one more signature to migrate |
 | A6 | The one-call process record: stdin, timeout with a distinct `TimedOut`, inherited or captured output | `MedakaLang/medaka#4626` (process-spawn record) | |
 
 ### Phase B: finish the thin modules
@@ -505,6 +505,14 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
   kind `TimedOut`, where it was the text `EAGAIN: timed out`. The body of
   `withConnection` and `withListener` returns `Result IoError`, as the body of
   `temp.withFileIn` does.
+- In `file` (2026-12-18): `FileError` and `FileErrorKind` are gone and every operation
+  returns `IoError`, with the path as its subject. `WrongKind` had no one counterpart: a
+  directory where a file was wanted is `IsADirectory`, a path that runs through a file is
+  `NotADirectory` (the runtime reports the two apart), and a path that is not a regular
+  file, a pipe or a socket, is `InvalidInput`. A line that is not UTF-8 is `InvalidData`,
+  as in `fs`. `file.readBytes` is removed (Val, 2026-12-18): `fs.readFileBytes` is the one
+  whole-file binary read. It still goes through the primitive's `Array Int`; a primitive
+  that returns `Bytes` is a separate runtime change.
 
 Adopted under decision triage while building, and still overturnable: `medaka test
 --engines wasm` as an opt-in engine, which amends the deferral in

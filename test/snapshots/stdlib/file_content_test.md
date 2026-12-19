@@ -1,5 +1,5 @@
 # META
-source_lines=189
+source_lines=186
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `file.sameContent`.
@@ -8,7 +8,8 @@ stages=DESUGAR,MARK
 -- different lengths, are in `stdlib/file_test.mdk`.
 
 import array as A
-import file.{FileError(..), FileErrorKind(..), sameContent}
+import file.{sameContent}
+import io_error.{IoError, Kind(..), newAt}
 import list.{replicate}
 import path.{join}
 import string.{startsWith}
@@ -28,25 +29,21 @@ changedAt at arr =
 sameContentOf : String ->
   Array Int ->
   Array Int ->
-  <FileRead, FileWrite> Result FileError Bool
+  <FileRead, FileWrite> Result IoError Bool
 sameContentOf dir x y =
   let a = join dir "a.bin"
   let b = join dir "b.bin"
   match (writeFileBytes a x, writeFileBytes b y)
     (Ok _, Ok _) => sameContent a b
-    other => Err FileError {
-      kind = Other,
-      path = dir,
-      message = "setup failed: \{debug other}",
-    }
+    other => Err (newAt dir Other "setup failed: \{debug other}")
 
 -- An `Err` of `kind` about `path`, whose message does not repeat the path.
-expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
+expectErrAbout : Kind -> String -> Result IoError Bool -> Expectation
 expectErrAbout _ path (Ok verdict) =
   fail "expected an Err about \{path}, got Ok \{debug verdict}"
 expectErrAbout kind path (Err e) = expectAll [
   expectEqual kind e.kind,
-  expectEqual path e.path,
+  expectEqual (Some path) e.subject,
   expectFalse (startsWith path e.message),
 ]
 
@@ -139,14 +136,14 @@ test "sameContent of a file against a link to it is Ok True" = withScratchDir
       ]
       other => fail "setup failed: \{debug other}")
 
-test "sameContent of a directory is a WrongKind Err naming it, on either side" = withScratchDir
+test "sameContent of a directory is an IsADirectory Err naming it, on either side" = withScratchDir
   (dir =>
     let path = join dir "a.bin"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectErrAbout WrongKind dir (sameContent dir path),
-        expectErrAbout WrongKind dir (sameContent path dir),
+        expectErrAbout IsADirectory dir (sameContent dir path),
+        expectErrAbout IsADirectory dir (sameContent path dir),
       ])
 
 test "sameContent of a missing path is a NotFound Err naming it, on either side" = withScratchDir
@@ -194,7 +191,8 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
-(DUse false (UseGroup ("file") ((mem "FileError" true) (mem "FileErrorKind" true) (mem "sameContent" false))))
+(DUse false (UseGroup ("file") ((mem "sameContent" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "newAt" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("path") ((mem "join" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
@@ -204,11 +202,11 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DFunDef false "patterned" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 251))))))
 (DTypeSig false "changedAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "changedAt" ((PVar "at") (PVar "arr")) (EApp (EApp (EVar "A.mapWithIndex") (ELam ((PVar "i") (PVar "x")) (EIf (EBinOp "==" (EVar "i") (EVar "at")) (EBinOp "%" (EBinOp "+" (EVar "x") (ELit (LInt 1))) (ELit (LInt 256))) (EVar "x")))) (EVar "arr")))
-(DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")))))))
-(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "path" (EVar "dir")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString ""))))))))))))
-(DTypeSig false "expectErrAbout" (TyFun (TyCon "FileErrorKind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")) (TyCon "Expectation")))))
+(DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))))
+(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dir")) (EVar "Other")) (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString ""))))))))))
+(DTypeSig false "expectErrAbout" (TyFun (TyCon "Kind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")) (TyCon "Expectation")))))
 (DFunDef false "expectErrAbout" (PWild (PVar "path") (PCon "Ok" (PVar "verdict"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected an Err about ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ", got Ok "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "verdict")))) (ELit (LString "")))))
-(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EVar "path")) (EFieldAccess (EVar "e") "path")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
+(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "path"))) (EFieldAccess (EVar "e") "subject")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
 (DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
 (DFunDef false "bigBytes" () (EApp (EVar "patterned") (ELit (LInt 200000))))
 (DTest false "sameContent of two files with equal bytes is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EVar "bigBytes"))))))
@@ -224,7 +222,7 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DTest false "sameContent of an empty file and a file of one byte is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 0)))) (EArrayLit))))))))
 (DTest false "sameContent of a file against itself is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "path"))))))))))
 (DTest false "sameContent of a file against a link to it is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (EApp (EApp (EVar "makeSymlink") (EVar "path")) (EVar "link"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "link"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "link")) (EVar "path")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))))))
-(DTest false "sameContent of a directory is a WrongKind Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "WrongKind")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "dir")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "WrongKind")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "dir"))))))))))))
+(DTest false "sameContent of a directory is an IsADirectory Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "IsADirectory")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "dir")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "IsADirectory")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "dir"))))))))))))
 (DTest false "sameContent of a missing path is a NotFound Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "absent") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "NotFound")) (EVar "absent")) (EApp (EApp (EVar "sameContent") (EVar "absent")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "NotFound")) (EVar "absent")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "absent"))))))))))))
 (DTypeSig false "openDescriptors" (TyFun (TyCon "Unit") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "openDescriptors" ((PLit LUnit)) (EMatch (EApp (EVar "listDir") (ELit (LString "/proc/self/fd"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EVar "Some") (EApp (EVar "length") (EVar "names")))) (arm (PCon "Err" PWild) () (EVar "None"))))
@@ -233,7 +231,8 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
-(DUse false (UseGroup ("file") ((mem "FileError" true) (mem "FileErrorKind" true) (mem "sameContent" false))))
+(DUse false (UseGroup ("file") ((mem "sameContent" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "newAt" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("path") ((mem "join" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
@@ -243,11 +242,11 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DFunDef false "patterned" ((PVar "n")) (EApp (EApp (EVar "A.makeWith") (EVar "n")) (ELam ((PVar "i")) (EBinOp "%" (EVar "i") (ELit (LInt 251))))))
 (DTypeSig false "changedAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "changedAt" ((PVar "at") (PVar "arr")) (EApp (EApp (EVar "A.mapWithIndex") (ELam ((PVar "i") (PVar "x")) (EIf (EBinOp "==" (EVar "i") (EVar "at")) (EBinOp "%" (EBinOp "+" (EVar "x") (ELit (LInt 1))) (ELit (LInt 256))) (EVar "x")))) (EVar "arr")))
-(DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")))))))
-(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (ERecordCreate "FileError" ((fa "kind" (EVar "Other")) (fa "path" (EVar "dir")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString ""))))))))))))
-(DTypeSig false "expectErrAbout" (TyFun (TyCon "FileErrorKind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "FileError")) (TyCon "Bool")) (TyCon "Expectation")))))
+(DTypeSig false "sameContentOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))))
+(DFunDef false "sameContentOf" ((PVar "dir") (PVar "x") (PVar "y")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.bin")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "a")) (EVar "x")) (EApp (EApp (EVar "writeFileBytes") (EVar "b")) (EVar "y"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "sameContent") (EVar "a")) (EVar "b"))) (arm (PVar "other") () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dir")) (EVar "Other")) (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString ""))))))))))
+(DTypeSig false "expectErrAbout" (TyFun (TyCon "Kind") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")) (TyCon "Expectation")))))
 (DFunDef false "expectErrAbout" (PWild (PVar "path") (PCon "Ok" (PVar "verdict"))) (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected an Err about ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ", got Ok "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "verdict")))) (ELit (LString "")))))
-(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EVar "path")) (EFieldAccess (EVar "e") "path")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
+(DFunDef false "expectErrAbout" ((PVar "kind") (PVar "path") (PCon "Err" (PVar "e"))) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "kind")) (EFieldAccess (EVar "e") "kind")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "path"))) (EFieldAccess (EVar "e") "subject")) (EApp (EVar "expectFalse") (EApp (EApp (EVar "startsWith") (EVar "path")) (EFieldAccess (EVar "e") "message"))))))
 (DTypeSig false "bigBytes" (TyApp (TyCon "Array") (TyCon "Int")))
 (DFunDef false "bigBytes" () (EApp (EVar "patterned") (ELit (LInt 200000))))
 (DTest false "sameContent of two files with equal bytes is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EVar "bigBytes"))))))
@@ -263,7 +262,7 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DTest false "sameContent of an empty file and a file of one byte is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 0)))) (EArrayLit))))))))
 (DTest false "sameContent of a file against itself is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "path"))))))))))
 (DTest false "sameContent of a file against a link to it is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "link") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (EApp (EApp (EVar "makeSymlink") (EVar "path")) (EVar "link"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "link"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "link")) (EVar "path")))))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))))))
-(DTest false "sameContent of a directory is a WrongKind Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "WrongKind")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "dir")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "WrongKind")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "dir"))))))))))))
+(DTest false "sameContent of a directory is an IsADirectory Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "IsADirectory")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "dir")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "IsADirectory")) (EVar "dir")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "dir"))))))))))))
 (DTest false "sameContent of a missing path is a NotFound Err naming it, on either side" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.bin")))) (DoLet false false (PVar "absent") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "absent")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 1)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "NotFound")) (EVar "absent")) (EApp (EApp (EVar "sameContent") (EVar "absent")) (EVar "path"))) (EApp (EApp (EApp (EVar "expectErrAbout") (EVar "NotFound")) (EVar "absent")) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "absent"))))))))))))
 (DTypeSig false "openDescriptors" (TyFun (TyCon "Unit") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "openDescriptors" ((PLit LUnit)) (EMatch (EApp (EVar "listDir") (ELit (LString "/proc/self/fd"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EVar "Some") (EApp (EMethodRef "length") (EVar "names")))) (arm (PCon "Err" PWild) () (EVar "None"))))

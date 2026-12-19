@@ -4,7 +4,8 @@
 -- different lengths, are in `stdlib/file_test.mdk`.
 
 import array as A
-import file.{FileError(..), FileErrorKind(..), sameContent}
+import file.{sameContent}
+import io_error.{IoError, Kind(..), newAt}
 import list.{replicate}
 import path.{join}
 import string.{startsWith}
@@ -24,25 +25,21 @@ changedAt at arr =
 sameContentOf : String ->
   Array Int ->
   Array Int ->
-  <FileRead, FileWrite> Result FileError Bool
+  <FileRead, FileWrite> Result IoError Bool
 sameContentOf dir x y =
   let a = join dir "a.bin"
   let b = join dir "b.bin"
   match (writeFileBytes a x, writeFileBytes b y)
     (Ok _, Ok _) => sameContent a b
-    other => Err FileError {
-      kind = Other,
-      path = dir,
-      message = "setup failed: \{debug other}",
-    }
+    other => Err (newAt dir Other "setup failed: \{debug other}")
 
 -- An `Err` of `kind` about `path`, whose message does not repeat the path.
-expectErrAbout : FileErrorKind -> String -> Result FileError Bool -> Expectation
+expectErrAbout : Kind -> String -> Result IoError Bool -> Expectation
 expectErrAbout _ path (Ok verdict) =
   fail "expected an Err about \{path}, got Ok \{debug verdict}"
 expectErrAbout kind path (Err e) = expectAll [
   expectEqual kind e.kind,
-  expectEqual path e.path,
+  expectEqual (Some path) e.subject,
   expectFalse (startsWith path e.message),
 ]
 
@@ -135,14 +132,14 @@ test "sameContent of a file against a link to it is Ok True" = withScratchDir
       ]
       other => fail "setup failed: \{debug other}")
 
-test "sameContent of a directory is a WrongKind Err naming it, on either side" = withScratchDir
+test "sameContent of a directory is an IsADirectory Err naming it, on either side" = withScratchDir
   (dir =>
     let path = join dir "a.bin"
     match writeFileBytes path [|1|]
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectErrAbout WrongKind dir (sameContent dir path),
-        expectErrAbout WrongKind dir (sameContent path dir),
+        expectErrAbout IsADirectory dir (sameContent dir path),
+        expectErrAbout IsADirectory dir (sameContent path dir),
       ])
 
 test "sameContent of a missing path is a NotFound Err naming it, on either side" = withScratchDir

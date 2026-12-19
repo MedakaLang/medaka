@@ -4,6 +4,7 @@
 -- Nothing here starts a process, so the file runs under `medaka test` on the VM, on the
 -- tree evaluator and natively.
 
+import array as A
 import bytes as B
 import fs as Fs
 import fs.{errCode}
@@ -92,6 +93,39 @@ test "readFile refuses a file that is not UTF-8 and readFileBytes reads it" = wi
           expectEqual (Some path) (failureSubject (Fs.readFile path)),
         ])
     settled run)
+
+test "readFileBytes gives a whole file of many blocks, and the empty bytes of an empty one" = withScratchDir
+  (dir =>
+    let big = join dir "whole.bin"
+    let empty = join dir "empty.bin"
+    let payload =
+      B.fromArrayAssumeByteDomain (A.makeWith 200005 (i => i * 7 % 256))
+    let run = do
+      () <- Fs.writeFileBytes big payload
+      () <- Fs.writeFileBytes empty (B.fromArrayAssumeByteDomain [||])
+      whole <- Fs.readFileBytes big
+      none <- Fs.readFileBytes empty
+      Ok
+        (expectAll [
+          expectEqual (B.length payload) (B.length whole),
+          expectEqual None (firstDifference payload whole),
+          expectEqual 0 (B.length none),
+        ])
+    settled run)
+
+-- The first index at which two byte strings differ. The whole-file test
+-- compares 200005 bytes this way because a failure of `expectEqual` on them
+-- would render both.
+firstDifference : B.Bytes -> B.Bytes -> Option Int
+firstDifference a b = go 0
+  where
+    go i =
+      if i >= B.length a then
+        None
+      else if B.get i a == B.get i b then
+        go (i + 1)
+      else
+        Some i
 
 test "writeFile does not make the directory of its file" = withScratchDir
   (dir =>
