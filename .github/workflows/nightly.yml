@@ -757,6 +757,40 @@ jobs:
   # (Whether each fixture still REPRODUCES is the gate's job, on every PR — the census
   # asks the API what the tracker CLAIMS, and pairs it with the fact that the gate is
   # green, which by construction means every pin still holds.)
+  # Charter clause: N1 (docs/ops/CI-ARCHITECTURE.md §3.6 — cost above threshold — process_authority scratch-builds two compilers, 405 s on a merge row) + N2 (both replay the scripts/mcp_bench/prototypes experiments, "prototypes, not a production service"; Val moved them here 2026-12-19).
+  mcp-prototype-replays:
+    name: "process_authority + diff_compiler_mcp_prototypes (MCP prototype replays)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+
+      - name: Replay the authority controls and the supervisor experiment
+        env:
+          MEDAKA_ROOT: ${{ github.workspace }}
+        run: |
+          set -u
+          rc=0
+          ./medaka test --native test/process_authority_test.mdk || rc=1
+          sh test/diff_compiler_mcp_prototypes.sh || rc=1
+          exit $rc
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "process_authority + diff_compiler_mcp_prototypes (MCP prototype replays)"
+          gate-label: "MCP prototype replays"
+
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   must-fail-census:
     name: "must_fail_census (tracker vs corpus; findings are FILED, not failed — #569)"
