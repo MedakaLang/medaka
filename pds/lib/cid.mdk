@@ -16,7 +16,7 @@ import lib.multiformats.{
 }
 import bytes.{Bytes}
 import bytes as B
-import crypto.sha256.{sha256}
+import crypto.sha256
 
 -- | An admitted atproto CID. Its constructor is private to this module.
 export data Cid = Cid Int Bytes
@@ -38,12 +38,12 @@ cidFromDigest codec digest =
 -- | Content-address a structured DAG-CBOR/DRISL block.
 export
 cidForDagCbor : Bytes -> Cid
-cidForDagCbor content = Cid multicodecDagCbor (sha256 content)
+cidForDagCbor content = Cid multicodecDagCbor (Sha256.digest content)
 
 -- | Content-address a raw blob.
 export
 cidForRaw : Bytes -> Cid
-cidForRaw content = Cid multicodecRaw (sha256 content)
+cidForRaw content = Cid multicodecRaw (Sha256.digest content)
 
 -- | The admitted codec code.
 export

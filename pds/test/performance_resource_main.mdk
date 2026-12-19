@@ -63,7 +63,7 @@ import lib.store.{
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import list.{reverse}
-import crypto.sha256.{sha256}
+import crypto.sha256
 import string.{contains, toInt}
 import test.fixture_support.{testKey, testNonce}
 import test.response_support.{firstLineText}
@@ -192,7 +192,7 @@ perfUnsignedValue dataCid = DcMap [
 perfSignedCommit : Cid -> <Sign "commit"> (Cid, Bytes)
 perfSignedCommit dataCid =
   let unsigned = mustBytes (dagCborEncode (perfUnsignedValue dataCid))
-  let digest = sha256 unsigned
+  let digest = Sha256.digest unsigned
   let signature = match signCommitDigest perfSecret digest
     Ok value => value
     Err message => panic "performance_resource: signing failed: \{message}"

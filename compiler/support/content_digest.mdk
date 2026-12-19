@@ -1,8 +1,8 @@
 import bytes.{encodeUtf8}
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import hex as Hex
 
 -- Interface and package identities hash the exact UTF-8 bytes of their input.
 export
 sha256Hex : String -> String
-sha256Hex text = Hex.encode (sha256Fast (encodeUtf8 text))
+sha256Hex text = Hex.encode (Sha256Fast.digest (encodeUtf8 text))

@@ -26,7 +26,7 @@ import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
-import crypto.sha1.{sha1}
+import crypto.sha1
 import u8 as U8
 import u64 as U64
 
@@ -57,7 +57,7 @@ handshakeAccept key = match decode key
       Err
         "Sec-WebSocket-Key decodes to \{intToString (B.length nonce)} bytes, expected \{intToString keyNonceBytes}"
     else
-      Ok (encode (sha1 (encodeUtf8 "\{key}\{handshakeGuid}")))
+      Ok (encode (Sha1.digest (encodeUtf8 "\{key}\{handshakeGuid}")))
 
 {- | The complete bytes of the opening handshake's `101 Switching Protocols`
    response, answering a client whose `Sec-WebSocket-Key` computed `accept`

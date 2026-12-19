@@ -31,7 +31,7 @@ import lib.resource_limits.{
   checkMstTraversalDepth,
   maxMstTraversalDepth,
 }
-import crypto.sha256.{sha256}
+import crypto.sha256
 import u8 as U8
 
 -- ── types ───────────────────────────────────────────────────────────────────
@@ -127,7 +127,7 @@ mstKeyDepth key =
   if B.isEmpty key then
     Err "mst: empty key is not allowed"
   else
-    Ok (leadingZeroBits (sha256 key) 0 / 2)
+    Ok (leadingZeroBits (Sha256.digest key) 0 / 2)
 
 -- ── building a tree ─────────────────────────────────────────────────────────
 
@@ -1226,7 +1226,7 @@ entryItems layer ((NodeSubtree child) :: entries) rest =
 nodeLayer : MstNode -> Int
 nodeLayer (MstNode _ _ []) = 0
 nodeLayer (MstNode _ _ ((NodeLeaf key _) :: _)) =
-  leadingZeroBits (sha256 key) 0 / 2
+  leadingZeroBits (Sha256.digest key) 0 / 2
 nodeLayer (MstNode _ _ ((NodeSubtree child) :: _)) = nodeLayer child + 1
 
 rootItems : Mst -> List DiffItem

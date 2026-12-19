@@ -86,7 +86,7 @@ copyBytesInto input out offset i =
 filledBytes : U8 -> B.Bytes
 filledBytes byte =
   let out = MB.make rfc6979ByteCount
-  let () = MB.fill byte out
+  let () = MB.fillInPlace byte out
   MB.freeze out
 
 rfc6979Message97 : B.Bytes -> U8 -> B.Bytes -> B.Bytes -> B.Bytes

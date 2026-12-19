@@ -222,8 +222,8 @@ digestBytes (h0, h1, h2, h3, h4) = B.concat [
 
 {- | The 20-byte SHA-1 digest of `msg`. -}
 export
-sha1 : Bytes -> Bytes
-sha1 msg =
+digest : Bytes -> Bytes
+digest msg =
   let len = B.length msg
   let numFull = len / 64
   let tailLen = len - numFull * 64
@@ -269,8 +269,8 @@ sha1 msg =
 (DFunDef false "processTail" ((PVar "tail") (PVar "st")) (EBlock (DoLet false false (PVar "numBlocks") (EBinOp "/" (EApp (EVar "B.length") (EVar "tail")) (ELit (LInt 64)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "tail")) (EVar "numBlocks")) (EVar "st")) (ELit (LInt 0))))))
 (DTypeSig false "digestBytes" (TyFun (TyCon "State") (TyCon "Bytes")))
 (DFunDef false "digestBytes" ((PTuple (PVar "h0") (PVar "h1") (PVar "h2") (PVar "h3") (PVar "h4"))) (EApp (EVar "B.concat") (EListLit (EApp (EVar "U32.toBytesBE") (EVar "h0")) (EApp (EVar "U32.toBytesBE") (EVar "h1")) (EApp (EVar "U32.toBytesBE") (EVar "h2")) (EApp (EVar "U32.toBytesBE") (EVar "h3")) (EApp (EVar "U32.toBytesBE") (EVar "h4")))))
-(DTypeSig true "sha1" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
-(DFunDef false "sha1" ((PVar "msg")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "B.length") (EVar "msg"))) (DoLet false false (PVar "numFull") (EBinOp "/" (EVar "len") (ELit (LInt 64)))) (DoLet false false (PVar "tailLen") (EBinOp "-" (EVar "len") (EBinOp "*" (EVar "numFull") (ELit (LInt 64))))) (DoLet false false (PVar "afterFull") (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "msg")) (EVar "numFull")) (EVar "h0Init")) (ELit (LInt 0)))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "buildTail") (EVar "msg")) (EVar "len")) (EVar "tailLen"))) (DoExpr (EApp (EVar "digestBytes") (EApp (EApp (EVar "processTail") (EVar "tail")) (EVar "afterFull"))))))
+(DTypeSig true "digest" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
+(DFunDef false "digest" ((PVar "msg")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "B.length") (EVar "msg"))) (DoLet false false (PVar "numFull") (EBinOp "/" (EVar "len") (ELit (LInt 64)))) (DoLet false false (PVar "tailLen") (EBinOp "-" (EVar "len") (EBinOp "*" (EVar "numFull") (ELit (LInt 64))))) (DoLet false false (PVar "afterFull") (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "msg")) (EVar "numFull")) (EVar "h0Init")) (ELit (LInt 0)))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "buildTail") (EVar "msg")) (EVar "len")) (EVar "tailLen"))) (DoExpr (EApp (EVar "digestBytes") (EApp (EApp (EVar "processTail") (EVar "tail")) (EVar "afterFull"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "make" false) (mem "setInPlace" false))))
@@ -310,5 +310,5 @@ sha1 msg =
 (DFunDef false "processTail" ((PVar "tail") (PVar "st")) (EBlock (DoLet false false (PVar "numBlocks") (EBinOp "/" (EApp (EVar "B.length") (EVar "tail")) (ELit (LInt 64)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "tail")) (EVar "numBlocks")) (EVar "st")) (ELit (LInt 0))))))
 (DTypeSig false "digestBytes" (TyFun (TyCon "State") (TyCon "Bytes")))
 (DFunDef false "digestBytes" ((PTuple (PVar "h0") (PVar "h1") (PVar "h2") (PVar "h3") (PVar "h4"))) (EApp (EVar "B.concat") (EListLit (EApp (EVar "U32.toBytesBE") (EVar "h0")) (EApp (EVar "U32.toBytesBE") (EVar "h1")) (EApp (EVar "U32.toBytesBE") (EVar "h2")) (EApp (EVar "U32.toBytesBE") (EVar "h3")) (EApp (EVar "U32.toBytesBE") (EVar "h4")))))
-(DTypeSig true "sha1" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
-(DFunDef false "sha1" ((PVar "msg")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "B.length") (EVar "msg"))) (DoLet false false (PVar "numFull") (EBinOp "/" (EVar "len") (ELit (LInt 64)))) (DoLet false false (PVar "tailLen") (EBinOp "-" (EVar "len") (EBinOp "*" (EVar "numFull") (ELit (LInt 64))))) (DoLet false false (PVar "afterFull") (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "msg")) (EVar "numFull")) (EVar "h0Init")) (ELit (LInt 0)))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "buildTail") (EVar "msg")) (EVar "len")) (EVar "tailLen"))) (DoExpr (EApp (EVar "digestBytes") (EApp (EApp (EVar "processTail") (EVar "tail")) (EVar "afterFull"))))))
+(DTypeSig true "digest" (TyFun (TyCon "Bytes") (TyCon "Bytes")))
+(DFunDef false "digest" ((PVar "msg")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "B.length") (EVar "msg"))) (DoLet false false (PVar "numFull") (EBinOp "/" (EVar "len") (ELit (LInt 64)))) (DoLet false false (PVar "tailLen") (EBinOp "-" (EVar "len") (EBinOp "*" (EVar "numFull") (ELit (LInt 64))))) (DoLet false false (PVar "afterFull") (EApp (EApp (EApp (EApp (EVar "processFullBlocks") (EVar "msg")) (EVar "numFull")) (EVar "h0Init")) (ELit (LInt 0)))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "buildTail") (EVar "msg")) (EVar "len")) (EVar "tailLen"))) (DoExpr (EApp (EVar "digestBytes") (EApp (EApp (EVar "processTail") (EVar "tail")) (EVar "afterFull"))))))

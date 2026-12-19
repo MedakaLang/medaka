@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 import support.path.{hostText, joinPath, chopExt}
 import io.{runCommandOk}
 import driver.cc_version.{ccVersionText}
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import bytes.{encodeUtf8, fromArray}
 import hex as Hex
 import list.{sort}
@@ -31,7 +31,7 @@ export
 inputDigest : String -> String -> List String -> <IO> Result String String
 inputDigest prefix directory names = do
   sources <- inputText directory names
-  Ok (Hex.encode (sha256Fast (encodeUtf8 (prefix ++ sources))))
+  Ok (Hex.encode (Sha256Fast.digest (encodeUtf8 (prefix ++ sources))))
 
 -- The hex SHA-256 of a file's bytes.
 export
@@ -39,7 +39,7 @@ fileDigest : String -> <IO> Result String String
 fileDigest path = do
   octets <- readFileBytes path
   match fromArray octets
-    Some bytes => Ok (Hex.encode (sha256Fast bytes))
+    Some bytes => Ok (Hex.encode (Sha256Fast.digest bytes))
     None => Err "\{path}: a read byte is outside 0..255"
 
 cacheKey : String -> String -> List String -> <IO> Result String String
@@ -208,7 +208,7 @@ runtimeUnitArchive cc runtime unit flags cache temporary = do
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false))))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
+(DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "fromArray" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
@@ -220,9 +220,9 @@ runtimeUnitArchive cc runtime unit flags cache temporary = do
 (DFunDef false "inputText" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "inputText" ((PVar "directory") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EVar "name"))))) (ELam ((PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "rest"))) (ELam ((PVar "tail")) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "stringLength") (EVar "content"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))
 (DTypeSig true "inputDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
+(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
 (DTypeSig true "fileDigest" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
+(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
 (DTypeSig false "cacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EBinOp "++" (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources"))) (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))))))
 (DTypeSig false "objectName" (TyFun (TyCon "String") (TyCon "String")))
@@ -250,7 +250,7 @@ runtimeUnitArchive cc runtime unit flags cache temporary = do
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false))))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
+(DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "fromArray" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
@@ -262,9 +262,9 @@ runtimeUnitArchive cc runtime unit flags cache temporary = do
 (DFunDef false "inputText" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "inputText" ((PVar "directory") (PCons (PVar "name") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "directory")) (EVar "name"))))) (ELam ((PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "rest"))) (ELam ((PVar "tail")) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "stringLength") (EVar "content"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "content"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))))
 (DTypeSig true "inputDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
+(DFunDef false "inputDigest" ((PVar "prefix") (PVar "directory") (PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EVar "names"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EApp (EVar "encodeUtf8") (EBinOp "++" (EVar "prefix") (EVar "sources")))))))))
 (DTypeSig true "fileDigest" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
+(DFunDef false "fileDigest" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFileBytes") (EVar "path"))) (ELam ((PVar "octets")) (EMatch (EApp (EVar "fromArray") (EVar "octets")) (arm (PCon "Some" (PVar "bytes")) () (EApp (EVar "Ok") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "bytes"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": a read byte is outside 0..255")))))))))
 (DTypeSig false "cacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "cacheKey" ((PVar "cc") (PVar "runtime") (PVar "flags")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "inputText") (EVar "directory")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".c"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString ".h"))) (EVar "name"))))) (EVar "files"))))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (EApp (EApp (EApp (EVar "inputDigest") (EBinOp "++" (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags"))) (EVar "sources"))) (EVar "runtime")) (EListLit (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))))))
 (DTypeSig false "objectName" (TyFun (TyCon "String") (TyCon "String")))

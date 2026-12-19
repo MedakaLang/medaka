@@ -1,7 +1,7 @@
 import support.path.{hostText, joinPath, chopExt}
 import io.{runCommandOk}
 import driver.cc_version.{ccVersionText}
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import bytes.{encodeUtf8, fromArray}
 import hex as Hex
 import list.{sort}
@@ -27,7 +27,7 @@ export
 inputDigest : String -> String -> List String -> <IO> Result String String
 inputDigest prefix directory names = do
   sources <- inputText directory names
-  Ok (Hex.encode (sha256Fast (encodeUtf8 (prefix ++ sources))))
+  Ok (Hex.encode (Sha256Fast.digest (encodeUtf8 (prefix ++ sources))))
 
 -- The hex SHA-256 of a file's bytes.
 export
@@ -35,7 +35,7 @@ fileDigest : String -> <IO> Result String String
 fileDigest path = do
   octets <- readFileBytes path
   match fromArray octets
-    Some bytes => Ok (Hex.encode (sha256Fast bytes))
+    Some bytes => Ok (Hex.encode (Sha256Fast.digest bytes))
     None => Err "\{path}: a read byte is outside 0..255"
 
 cacheKey : String -> String -> List String -> <IO> Result String String

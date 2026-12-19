@@ -645,7 +645,7 @@ else
   # ── build: MutBytes/Builder panic messages (stdlib/mut_bytes.mdk,
   # stdlib/byte_builder.mdk) ──────────────────────────────────────────────────
   # Seven `panic` arms that no other vehicle reaches: MutBytes.setInPlace's
-  # bounds check, MutBytes.make's negative-length check, and MutBytes.blit's
+  # bounds check, MutBytes.make's negative-length check, and MutBytes.blitInPlace's
   # three negative-argument checks and two bounds checks. Pin the runtime abort
   # text and exit code for each so a change to any of the seven messages, or a
   # regression that drops the guard entirely, is caught. A byte VALUE out of
@@ -673,11 +673,11 @@ else
   }
   mb_case mutbytes_set_oob   "MutBytes.setInPlace: index out of bounds"
   mb_case mutbytes_make_neg  "MutBytes.make: negative length"
-  mb_case mutbytes_blit_neg_len "MutBytes.blit: negative length"
-  mb_case mutbytes_blit_neg_srcoff "MutBytes.blit: negative srcOff"
-  mb_case mutbytes_blit_neg_dstoff "MutBytes.blit: negative dstOff"
-  mb_case mutbytes_blit_src_oob "MutBytes.blit: source out of bounds"
-  mb_case mutbytes_blit_dst_oob "MutBytes.blit: destination out of bounds"
+  mb_case mutbytes_blit_neg_len "MutBytes.blitInPlace: negative length"
+  mb_case mutbytes_blit_neg_srcoff "MutBytes.blitInPlace: negative srcOff"
+  mb_case mutbytes_blit_neg_dstoff "MutBytes.blitInPlace: negative dstOff"
+  mb_case mutbytes_blit_src_oob "MutBytes.blitInPlace: source out of bounds"
+  mb_case mutbytes_blit_dst_oob "MutBytes.blitInPlace: destination out of bounds"
 
   # ── build: sequence bounds guards (#3267, #3192, #3256) ─────────────────
   # The built-binary arm of the `sl_run_case` rows above, on the same ten

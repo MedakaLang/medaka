@@ -30,7 +30,7 @@ import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts}
 import support.ordmap.{omLookup, omInsert}
 import backend.runtime_layout.{reservedTypeBase, abiVersion, siteFileBits}
 import support.sexp_value.{SExp(..), renderSExp}
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import bytes.{encodeUtf8}
 import hex as Hex
 import test.{expectAll, expectEqual, expectErrContains, expectOkThen}
@@ -186,7 +186,7 @@ framed body =
   renderSExp
     (SList [
       SAtom "medaka-package-abi",
-      SAtom (Hex.encode (sha256Fast (encodeUtf8 (renderSExp body)))),
+      SAtom (Hex.encode (Sha256Fast.digest (encodeUtf8 (renderSExp body)))),
       body,
     ])
 

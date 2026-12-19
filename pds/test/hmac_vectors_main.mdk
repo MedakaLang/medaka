@@ -1,5 +1,5 @@
 {- | Driver for the Wycheproof HMAC-SHA256 corpus (S-hmac, #3362
-   S-more-answer-keys round 2). Grades `stdlib/crypto/hmac.mdk`'s `hmacSha256`
+   S-more-answer-keys round 2). Grades `stdlib/crypto/hmac.mdk`'s `sha256`
    against `pds/test/vectors/wycheproof_hmac_sha256.txt` — never a
    self-captured golden (G5).
 
@@ -15,11 +15,11 @@
    project's truncated-tag case.
 
    Every row also computes the untruncated tag a second way, through
-   `hmacSha256Key`/`hmacSha256WithKey`, and requires it byte-for-byte equal
-   to `hmacSha256`'s result on the same key and message (S-hmac-
+   `sha256Key`/`sha256WithKey`, and requires it byte-for-byte equal
+   to `sha256`'s result on the same key and message (S-hmac-
    midstate, #3371 Part B). -}
 
-import crypto.hmac.{ctEq, hmacSha256, hmacSha256Key, hmacSha256WithKey}
+import crypto.hmac.{ctEq}
 import bytes as B
 import bytes.{Bytes}
 import hex.{decode}
@@ -69,8 +69,8 @@ parseRows lns = filterMap parseLine lns
 -- untruncated tag.
 rowHolds : Row -> Bool
 rowHolds r =
-  let full = hmacSha256 r.key r.msg
-  let keyed = hmacSha256WithKey (hmacSha256Key r.key) r.msg
+  let full = Hmac.sha256 r.key r.msg
+  let keyed = Hmac.sha256WithKey (Hmac.sha256Key r.key) r.msg
   let truncated = B.take (r.tagBits / 8) full
   ctEq truncated r.tag == r.expectedValid && keyed == full
 

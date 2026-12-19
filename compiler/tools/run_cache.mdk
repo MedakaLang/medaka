@@ -18,7 +18,7 @@
 
 import bytes as B
 import hex as Hex
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
@@ -93,7 +93,7 @@ formatTag : String
 formatTag = "medaka-run-1"
 
 digestOf : B.Bytes -> String
-digestOf object = Hex.encode (sha256Fast object)
+digestOf object = Hex.encode (Sha256Fast.digest object)
 
 -- The entry [dir] holds under [key], or None when it holds none that is whole.
 export

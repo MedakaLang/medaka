@@ -1,4 +1,4 @@
--- Tests for `crypto.sha1.sha1` against published SHA-1 digests. The message
+-- Tests for `crypto.sha1.digest` against published SHA-1 digests. The message
 -- "abc" and the 448-bit two-block message are the SHA-1 examples in RFC 3174
 -- §7.3 and in NIST's published SHA-1 examples. The digest of the empty message
 -- is the `Len = 0` vector of NIST CAVP `SHA1ShortMsg.rsp` (SHAVS). Every
@@ -6,12 +6,12 @@
 -- implementation.
 
 import bytes.{encodeUtf8}
-import crypto.sha1.{sha1}
+import crypto.sha1 as Sha1
 import hex as Hex
 import test.{expectEqual}
 
 digestHex : String -> String
-digestHex s = Hex.encode (sha1 (encodeUtf8 s))
+digestHex s = Hex.encode (Sha1.digest (encodeUtf8 s))
 
 test "sha1 of the empty message" =
   expectEqual "da39a3ee5e6b4b0d3255bfef95601890afd80709" (digestHex "")

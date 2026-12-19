@@ -233,10 +233,8 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     bare name never mutates: `heap.push` and `map.insert` return a new
     container. Mutation carries no effect label, so the name is the
     reader's only signal. There is no exception for a container whose whole
-    purpose is mutation. Two names are still owed, `mut_bytes.fill` and
-    `mut_bytes.blit`: `fill` is called from a file that
-    `pds/test/constant_time_signing.sh` compares byte for byte, and the
-    module's names move together.
+    purpose is mutation: `mut_bytes.fillInPlace` and `mut_bytes.blitInPlace`
+    follow the rule.
 11. **`repeat` and `replicate` are a ratified same-English-word exception,
     not drift.** `string.repeat` (concatenation) and `<container>.replicate`
     (element repetition into a container) are different operations that

@@ -35,7 +35,7 @@ import string.{
   contains, drop, replaceOnce, indexOf, toUpperAscii, toLowerAscii, toChars
 }
 import list.{sort, lookup, last, unsnoc}
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast
 import bytes.{encodeUtf8}
 import hex as Hex
 
@@ -908,7 +908,7 @@ rewrittenInterface text old new =
       Some inner => do
         space <- okOr "interface file has no digest" (indexOf " " inner)
         body <- replaceOnce old new (drop (space + 1) inner)
-        let digest = Hex.encode (sha256Fast (encodeUtf8 body))
+        let digest = Hex.encode (Sha256Fast.digest (encodeUtf8 body))
         Ok "\{header}\{digest} \{body})"
 
 -- The global symbols of the package module [packageLl] compiled at -O0 into
