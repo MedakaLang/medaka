@@ -150,5 +150,18 @@ on the same tree, or at paths of equal length.
 - Emptying the lists at collection start assumes only the thread that allocates
   can start a collection; today only the main worker allocates. A second
   allocating thread needs the lists made safe first.
-- `listsum`'s remaining collector cost is block reuse: a collection returns
-  every empty block to the block free list, and the next refill carves it again.
+- `listsum`'s largest remaining collector cost is taking a block (callgrind,
+  candidate build). A collection returns every empty block to libgc's block
+  free lists, where they coalesce into one large chunk. A refill then misses the
+  exact-size list, and `GC_allochblk` probes the lists one index at a time:
+  4,656,272 `GC_allochblk_nth` calls for 156,980 refills, about 30 each.
+  Taking blocks (`GC_generic_malloc_many` and below) is 18.4% of `listsum`'s
+  1,603 M instructions. The loop is inside libgc, which builds link from the
+  system's copy; fixing it means patching or vendoring libgc.
+- In `listsum`'s summing loop, 9 of the 14 instructions per element find which
+  constructor the list holds. `List` lowers as `RepTwoSplit`: a compare against
+  Nil's word, the guarded header load, a `select`, then one test per
+  constructor. A list is Nil's word or a Cons pointer, so two instructions could
+  decide it. Every discriminant is total on an arbitrary word by design
+  (#2848), so a representation proof is never a soundness premise; a shorter
+  lowering must keep that, or change it deliberately.
