@@ -808,3 +808,27 @@ project can break that project's gates. The known ones: a `stdlib/crypto/sha256.
 `hmac.mdk`, `u32.mdk` or `u64.mdk` edit against the checksums
 `pds/test/constant_time_signing.sh` pins; and a change to `test/wasm/run.js`, which pds's
 wasm-engine gates run their modules through.
+
+## A tree that already passed is not run twice (2026-12-19)
+
+Measured over the 40 merge-queue runs before 2026-12-19: 20 tested a tree byte-identical to the
+merge-ref tree of a green `pull_request` run of the same PR (the PR was up to date with `main` at
+its last push, and `main` did not move before it was queued). Each repeat cost ~8,500 job-seconds
+for no new signal; PR runs cost the same as queue runs, so this was about a quarter of all CI
+compute.
+
+`detect`'s `id: verified` step looks up an artifact `verified-tree-<tree>`; the `verified-tree`
+job at the end of `ci.yml` uploads one (7-day retention) when a run was `wide` (docs_only=false,
+compiler_touched=true, narrow=false: the whole compiler suite ran) and every other job passed. A
+record covers a run when its project reach includes the run's. A covered run makes `docs_only`
+read `true`, so it reuses the docs-only fast path's guards and its required contexts still report.
+
+Why this does not break the queue's purpose (T-15 above, "the queue tests the MERGED result"): the
+merged tree is exactly the tree that was tested, with the same workflow file, since the workflow
+is part of the tree. What it does not re-check is drift outside the tree (runner image, apt
+packages, time); the daily `schedule` run never reuses and still grades `main` in full.
+
+Fails closed to a full run on every fault (lookup or download error, fork or foreign artifact,
+expired, wrong tree, not wide, uncovered reach); `test/diff_compiler_verified_tree.sh` runs the
+step body under each. The producer refuses (red) when its `needs:` list and the workflow's jobs
+differ, so a job added later is never left out of what a record vouches for.
