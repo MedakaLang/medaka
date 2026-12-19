@@ -10,7 +10,7 @@
 
 import array as A
 import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain, toArray}
-import io.{getEnvOr}
+import env
 import lib.db.{
   Db, changes, close, exec, execRows, execScript, executeMany, fold,
   lastInsertRowid, open, query, transaction, withDb
@@ -964,4 +964,4 @@ runCase "withdbtx" = caseWithdbtx ()
 runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Exec "sqlite3", Stdout, Env "PROBE_CASE"> Unit
-main = runCase (getEnvOr "PROBE_CASE" "")
+main = runCase (Env.getOr "PROBE_CASE" "")
