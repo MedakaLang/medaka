@@ -13,6 +13,18 @@ IDENT "fromArrayAssumeByteDomain"
 RBRACE
 NEWLINE
 IMPORT
+IDENT "io_error"
+DOT_LBRACE
+UPPER "IoError"
+COMMA
+IDENT "fromHostText"
+COMMA
+IDENT "fromHostTextAt"
+COMMA
+IDENT "toHostText"
+RBRACE
+NEWLINE
+IMPORT
 IDENT "list"
 DOT_LBRACE
 IDENT "drop"
@@ -37,6 +49,8 @@ NEWLINE
 IMPORT
 IDENT "string"
 DOT_LBRACE
+IDENT "contains"
+COMMA
 IDENT "fromUtf8"
 RBRACE
 NEWLINE
@@ -100,6 +114,40 @@ UPPER "ShutdownBoth"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "joinHostPort"
+COLON
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "joinHostPort"
+IDENT "host"
+IDENT "port"
+EQUAL
+INDENT
+IF
+IDENT "contains"
+STRING ":"
+IDENT "host"
+THEN
+INTERP_OPEN "["
+IDENT "host"
+INTERP_MID "]:"
+IDENT "port"
+INTERP_END ""
+ELSE
+INTERP_OPEN ""
+IDENT "host"
+INTERP_MID ":"
+IDENT "port"
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "resolve"
 COLON
 LPAREN
@@ -113,7 +161,7 @@ UPPER "Net"
 IDENT "host"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "List"
 UPPER "String"
@@ -122,8 +170,15 @@ NEWLINE
 IDENT "resolve"
 IDENT "host"
 EQUAL
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+IDENT "host"
+RPAREN
+LPAREN
 IDENT "netResolve"
 IDENT "host"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -142,7 +197,7 @@ UPPER "Net"
 IDENT "host"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "Connection"
 IDENT "host"
@@ -152,9 +207,23 @@ IDENT "connect"
 IDENT "host"
 IDENT "port"
 EQUAL
+INDENT
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+LPAREN
+IDENT "joinHostPort"
+IDENT "host"
+IDENT "port"
+RPAREN
+RPAREN
+LPAREN
 IDENT "netTcpConnect"
 IDENT "host"
 IDENT "port"
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -173,7 +242,7 @@ UPPER "Net"
 IDENT "addr"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "Listener"
 IDENT "addr"
@@ -183,9 +252,23 @@ IDENT "listen"
 IDENT "addr"
 IDENT "port"
 EQUAL
+INDENT
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+LPAREN
+IDENT "joinHostPort"
+IDENT "addr"
+IDENT "port"
+RPAREN
+RPAREN
+LPAREN
 IDENT "netTcpListen"
 IDENT "addr"
 IDENT "port"
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -199,14 +282,18 @@ UPPER "Net"
 IDENT "a"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 NEWLINE
 IDENT "listenPort"
 IDENT "lis"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netListenPort"
 IDENT "lis"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -220,7 +307,7 @@ UPPER "Net"
 IDENT "a"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "Connection"
 IDENT "a"
@@ -229,8 +316,12 @@ NEWLINE
 IDENT "accept"
 IDENT "lis"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netTcpAccept"
 IDENT "lis"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -246,13 +337,17 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 NEWLINE
 IDENT "send"
 IDENT "conn"
 IDENT "bs"
 EQUAL
+INDENT
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netSendBytesFrom"
 IDENT "conn"
 LPAREN
@@ -268,6 +363,9 @@ DOT
 IDENT "length"
 IDENT "bs"
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -283,20 +381,27 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Bytes"
 NEWLINE
 IDENT "recv"
 IDENT "conn"
 IDENT "n"
 EQUAL
+INDENT
 IDENT "map"
 IDENT "fromArrayAssumeByteDomain"
+LPAREN
+IDENT "mapErr"
+IDENT "fromHostText"
 LPAREN
 IDENT "netRecv"
 IDENT "conn"
 IDENT "n"
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -312,7 +417,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "sendAll"
@@ -340,14 +445,30 @@ IDENT "sendAllFrom"
 LPAREN
 IDENT "off"
 FAT_ARROW
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netSendBytesFrom"
 IDENT "conn"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
 RPAREN
+RPAREN
 IDENT "end"
 INT 0
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "stalledError"
+COLON
+UPPER "IoError"
+NEWLINE
+IDENT "stalledError"
+EQUAL
+INDENT
+IDENT "fromHostText"
+STRING "EIO: net.sendAll: 0 bytes written (connection stalled)"
 NEWLINE
 DEDENT
 NEWLINE
@@ -360,7 +481,7 @@ LT
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 RPAREN
 ARROW
@@ -374,7 +495,7 @@ LT
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT
@@ -419,7 +540,7 @@ UPPER "Ok"
 INT 0
 FAT_ARROW
 UPPER "Err"
-STRING "EIO: net.sendAll: 0 bytes written (connection stalled)"
+IDENT "stalledError"
 NEWLINE
 UPPER "Ok"
 IDENT "n"
@@ -467,7 +588,7 @@ UPPER "Int"
 ARROW
 NEWLINE
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 NEWLINE
 DEDENT
@@ -508,7 +629,10 @@ INT 3
 THEN
 INDENT
 UPPER "Err"
+LPAREN
+IDENT "fromHostText"
 STRING "unexpected fourth send"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
@@ -662,6 +786,9 @@ UPPER "Err"
 STRING "EIO: net.sendAll: 0 bytes written (connection stalled)"
 RPAREN
 LPAREN
+IDENT "mapErr"
+IDENT "toHostText"
+LPAREN
 IDENT "sendAllFrom"
 LPAREN
 UNDERSCORE
@@ -671,6 +798,7 @@ INT 0
 RPAREN
 INT 1
 INT 0
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -689,7 +817,7 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Int"
 NEWLINE
 IDENT "testFirstErrorSend"
@@ -724,19 +852,34 @@ IDENT "call"
 EQ_EQ
 INT 0
 THEN
+INDENT
 UPPER "Ok"
 INT 2
+NEWLINE
+DEDENT
 ELSE
 IF
 IDENT "call"
 EQ_EQ
 INT 1
 THEN
+INDENT
 UPPER "Err"
+LPAREN
+IDENT "fromHostText"
 STRING "boom"
+RPAREN
+NEWLINE
+DEDENT
 ELSE
+INDENT
 UPPER "Err"
+LPAREN
+IDENT "fromHostText"
 STRING "late call"
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -774,7 +917,10 @@ LBRACKET
 IDENT "expectEqual"
 LPAREN
 UPPER "Err"
+LPAREN
+IDENT "fromHostText"
 STRING "boom"
+RPAREN
 RPAREN
 IDENT "result"
 COMMA
@@ -809,7 +955,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Bytes"
 NEWLINE
 IDENT "recvAllLoop"
@@ -878,7 +1024,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Bytes"
 NEWLINE
 IDENT "recvAll"
@@ -903,7 +1049,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "sendString"
@@ -931,7 +1077,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "String"
 NEWLINE
 IDENT "recvString"
@@ -968,7 +1114,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "sendLine"
@@ -997,7 +1143,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "Option"
 UPPER "String"
@@ -1127,7 +1273,7 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 LPAREN
 UPPER "Option"
 UPPER "String"
@@ -1158,18 +1304,22 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "shutdown"
 IDENT "conn"
 IDENT "how"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netShutdown"
 IDENT "conn"
 LPAREN
 IDENT "shutdownCode"
 IDENT "how"
+RPAREN
 RPAREN
 NEWLINE
 IDENT "shutdownCode"
@@ -1205,14 +1355,18 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "close"
 IDENT "conn"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netClose"
 IDENT "conn"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -1226,14 +1380,18 @@ UPPER "Net"
 IDENT "a"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "closeListener"
 IDENT "lis"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netCloseListener"
 IDENT "lis"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -1249,18 +1407,22 @@ UPPER "Net"
 IDENT "h"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 IDENT "setTimeout"
 IDENT "conn"
 IDENT "d"
 EQUAL
+IDENT "mapErr"
+IDENT "fromHostText"
+LPAREN
 IDENT "netSetTimeout"
 IDENT "conn"
 LPAREN
 IDENT "toMillis"
 IDENT "d"
+RPAREN
 RPAREN
 NEWLINE
 EXPORT
@@ -1288,7 +1450,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 IDENT "a"
 RPAREN
 ARROW
@@ -1299,7 +1461,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 IDENT "a"
 NEWLINE
 DEDENT
@@ -1365,7 +1527,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 IDENT "a"
 RPAREN
 ARROW
@@ -1376,7 +1538,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 IDENT "a"
 NEWLINE
 DEDENT
@@ -1436,7 +1598,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 RPAREN
 ARROW
@@ -1447,7 +1609,7 @@ PIPE
 IDENT "e"
 GT
 UPPER "Result"
-UPPER "String"
+UPPER "IoError"
 UPPER "Unit"
 NEWLINE
 DEDENT

@@ -1,0 +1,47 @@
+{- | The `net` operations the PDS test programs use, with a failure as text.
+
+   A test program reports a failure by printing it, next to failures of its
+   own that are text already, so it keeps `Result String`. The text is the
+   one `io_error.toHostText` gives: the host's code, then the message. -}
+
+import bytes.{Bytes}
+import io_error.{toHostText}
+import net as N
+import net.{Connection, Listener}
+import time.{Duration}
+
+export
+connect : (host : String) -> Int -> <Net host> Result String (Connection host)
+connect host port = mapErr toHostText (N.connect host port)
+
+export
+listen : (addr : String) -> Int -> <Net addr> Result String (Listener addr)
+listen addr port = mapErr toHostText (N.listen addr port)
+
+export
+listenPort : Listener a -> <Net a> Result String Int
+listenPort lis = mapErr toHostText (N.listenPort lis)
+
+export
+accept : Listener a -> <Net a> Result String (Connection a)
+accept lis = mapErr toHostText (N.accept lis)
+
+export
+recv : Connection h -> Int -> <Net h> Result String Bytes
+recv conn n = mapErr toHostText (N.recv conn n)
+
+export
+recvAll : Connection h -> <Net h> Result String Bytes
+recvAll conn = mapErr toHostText (N.recvAll conn)
+
+export
+sendAll : Connection h -> Bytes -> <Net h> Result String Unit
+sendAll conn bytes = mapErr toHostText (N.sendAll conn bytes)
+
+export
+setTimeout : Connection h -> Duration -> <Net h> Result String Unit
+setTimeout conn d = mapErr toHostText (N.setTimeout conn d)
+
+export
+close : Connection h -> <Net h> Result String Unit
+close conn = mapErr toHostText (N.close conn)

@@ -83,17 +83,8 @@ import http.{
 }
 import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
-import net.{
-  Connection,
-  Listener,
-  accept,
-  close,
-  listen,
-  listenPort,
-  recv,
-  recvAll,
-  sendAll,
-}
+import net.{Connection, Listener}
+import test.net_text.{accept, close, listen, listenPort, recv, recvAll, sendAll}
 import string.{drop, split, startsWith, toInt}
 import test.response_support.{textOrHex}
 

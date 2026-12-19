@@ -8,10 +8,13 @@
    `withListener`, and `serve` close their handle when the body
    finishes, on the `Ok` and `Err` paths alike.
 
-   Every operation returns `Result String a`, with the host's error message
-   in `Err`. Networking works only in a program built for the native
-   backend: the interpreter does not bind the `net` primitives, and the
-   WebAssembly backend rejects a program that imports this module. -}
+   Every operation returns `Result IoError a`. A failed `connect` or
+   `listen` names the host and port it was given as the error's subject;
+   a failed operation on a handle has no subject.
+
+   Networking works only in a program built for the native backend: the
+   interpreter does not bind the `net` primitives, and the WebAssembly
+   backend rejects a program that imports this module. -}
 
 -- Medaka has no RAII / "finally" / catchable panics: a bracket acquires,
 -- runs the body, and closes unconditionally, then returns the body's
@@ -23,9 +26,10 @@
 
 import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain}
+import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import vector.{Vector, new, pushInPlace, toArray}
-import string.{fromUtf8}
+import string.{contains, fromUtf8}
 import time.{Duration, toMillis}
 import u8 as U8
 import test.{expectAll, expectEqual}
@@ -48,20 +52,35 @@ public export data Shutdown = ShutdownRead | ShutdownWrite | ShutdownBoth
 
 -- # Clients
 
+{- | A host and a port as one text, `host:port`.
+
+   A host with a colon in it, an IPv6 address, goes in brackets so that
+   its colons are not read as the port's.
+
+   > joinHostPort "example.com" 443
+   "example.com:443"
+   > joinHostPort "::1" 8080
+   "[::1]:8080" -}
+export
+joinHostPort : String -> Int -> String
+joinHostPort host port =
+  if contains ":" host then "[\{host}]:\{port}" else "\{host}:\{port}"
+
 {- | The numeric addresses a host name resolves to.
 
    `resolve "localhost"` gives `Ok ["127.0.0.1"]` or similar. -}
 export
-resolve : (host : String) -> <Net host> Result String (List String)
-resolve host = netResolve host
+resolve : (host : String) -> <Net host> Result IoError (List String)
+resolve host = mapErr (fromHostTextAt host) (netResolve host)
 
 {- | A connection to `host` on `port`.
 
    The host name is resolved first. `withConnection` is the form that
    closes the connection for you. -}
 export
-connect : (host : String) -> Int -> <Net host> Result String (Connection host)
-connect host port = netTcpConnect host port
+connect : (host : String) -> Int -> <Net host> Result IoError (Connection host)
+connect host port =
+  mapErr (fromHostTextAt (joinHostPort host port)) (netTcpConnect host port)
 
 -- # Servers
 
@@ -69,21 +88,22 @@ connect host port = netTcpConnect host port
 
    Port `0` lets the system pick a free port; `listenPort` reports which. -}
 export
-listen : (addr : String) -> Int -> <Net addr> Result String (Listener addr)
-listen addr port = netTcpListen addr port
+listen : (addr : String) -> Int -> <Net addr> Result IoError (Listener addr)
+listen addr port =
+  mapErr (fromHostTextAt (joinHostPort addr port)) (netTcpListen addr port)
 
 -- | The port a listener is bound to.
 export
-listenPort : Listener a -> <Net a> Result String Int
-listenPort lis = netListenPort lis
+listenPort : Listener a -> <Net a> Result IoError Int
+listenPort lis = mapErr fromHostText (netListenPort lis)
 
 {- | Waits for the next connection to a listener.
 
    The connection is at the listener's authority: it is reached through the
    address the listener was granted. -}
 export
-accept : Listener a -> <Net a> Result String (Connection a)
-accept lis = netTcpAccept lis
+accept : Listener a -> <Net a> Result IoError (Connection a)
+accept lis = mapErr fromHostText (netTcpAccept lis)
 
 -- # Transfer
 
@@ -92,35 +112,47 @@ accept lis = netTcpAccept lis
 
    `sendAll` is the form that sends everything. -}
 export
-send : Connection h -> Bytes -> <Net h> Result String Int
-send conn bs = netSendBytesFrom conn (B.lendByteBlockUnsafe bs) 0 (B.length bs)
+send : Connection h -> Bytes -> <Net h> Result IoError Int
+send conn bs =
+  mapErr
+    fromHostText
+    (netSendBytesFrom conn (B.lendByteBlockUnsafe bs) 0 (B.length bs))
 
 {- | Receives up to `n` bytes in one call.
 
    An empty result means the peer has closed the connection. `recvAll` is
    the form that reads to the end. -}
 export
-recv : Connection h -> Int -> <Net h> Result String Bytes
-recv conn n = map fromArrayAssumeByteDomain (netRecv conn n)
+recv : Connection h -> Int -> <Net h> Result IoError Bytes
+recv conn n =
+  map fromArrayAssumeByteDomain (mapErr fromHostText (netRecv conn n))
 
 {- | Sends every byte, looping over `send` as needed.
 
    `Err` on the first failed send, or when a send writes nothing, which is
    treated as a stalled connection. -}
 export
-sendAll : Connection h -> Bytes -> <Net h> Result String Unit
+sendAll : Connection h -> Bytes -> <Net h> Result IoError Unit
 sendAll conn bs =
   let bb = B.lendByteBlockUnsafe bs
   let end = B.length bs
-  sendAllFrom (off => netSendBytesFrom conn bb off end) end 0
+  sendAllFrom
+    (off => mapErr fromHostText (netSendBytesFrom conn bb off end))
+    end
+    0
 
 -- The loop advances an offset through the payload's own block, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
 -- length, not its length squared.
-sendAllFrom : (Int -> <e> Result String Int) ->
+-- A send that writes nothing would repeat forever, so it is a failure.
+stalledError : IoError
+stalledError =
+  fromHostText "EIO: net.sendAll: 0 bytes written (connection stalled)"
+
+sendAllFrom : (Int -> <e> Result IoError Int) ->
   Int ->
   Int ->
-  <e> Result String Unit
+  <e> Result IoError Unit
 sendAllFrom write end off0 = go off0
   where
     go off =
@@ -128,7 +160,7 @@ sendAllFrom write end off0 = go off0
         Ok ()
       else match write off
         Err e => Err e
-        Ok 0 => Err "EIO: net.sendAll: 0 bytes written (connection stalled)"
+        Ok 0 => Err stalledError
         Ok n => go (off + n)
 
 testScriptedSend : Ref Int ->
@@ -136,13 +168,13 @@ testScriptedSend : Ref Int ->
   Ref (List Int) ->
   List Int ->
   Int ->
-  Result String Int
+  Result IoError Int
 testScriptedSend calls offsets sent payload off =
   let call = !calls
   calls := call + 1
   offsets := !offsets ++ [off]
   if call >= 3 then
-    Err "unexpected fourth send"
+    Err (fromHostText "unexpected fourth send")
   else
     let n =
       if call == 0 then 2 else if call == 1 then 3 else length payload - off
@@ -165,26 +197,31 @@ test "sendAll advances one offset and covers exact bytes" =
 test "sendAll rejects a zero-byte write exactly" =
   expectEqual
     (Err "EIO: net.sendAll: 0 bytes written (connection stalled)")
-    (sendAllFrom (_ => Ok 0) 1 0)
+    (mapErr toHostText (sendAllFrom (_ => Ok 0) 1 0))
 
-testFirstErrorSend : Ref Int -> Ref (List Int) -> Int -> Result String Int
+testFirstErrorSend : Ref Int -> Ref (List Int) -> Int -> Result IoError Int
 testFirstErrorSend calls offsets off =
   let call = !calls
   calls := call + 1
   offsets := !offsets ++ [off]
-  if call == 0 then Ok 2 else if call == 1 then Err "boom" else Err "late call"
+  if call == 0 then
+    Ok 2
+  else if call == 1 then
+    Err (fromHostText "boom")
+  else
+    Err (fromHostText "late call")
 
 test "sendAll returns the first host error without another write" =
   let calls = Ref 0
   let offsets = Ref []
   let result = sendAllFrom (testFirstErrorSend calls offsets) 4 0
   expectAll [
-    expectEqual (Err "boom") result,
+    expectEqual (Err (fromHostText "boom")) result,
     expectEqual 2 !calls,
     expectEqual [0, 2] !offsets,
   ]
 
-recvAllLoop : Connection h -> List Bytes -> <Net h> Result String Bytes
+recvAllLoop : Connection h -> List Bytes -> <Net h> Result IoError Bytes
 recvAllLoop conn chunks = match recv conn 4096
   Err e => Err e
   Ok chunk =>
@@ -198,14 +235,14 @@ recvAllLoop conn chunks = match recv conn 4096
    `Err` on the first failed receive; whatever was read before it is
    discarded. -}
 export
-recvAll : Connection h -> <Net h> Result String Bytes
+recvAll : Connection h -> <Net h> Result IoError Bytes
 recvAll conn = recvAllLoop conn []
 
 -- # Text
 
 -- | Sends a string as UTF-8, every byte of it.
 export
-sendString : Connection h -> String -> <Net h> Result String Unit
+sendString : Connection h -> String -> <Net h> Result IoError Unit
 sendString conn s = sendAll conn (B.encodeUtf8 s)
 
 {- | Receives everything until the peer closes the connection, decoded as
@@ -214,17 +251,17 @@ sendString conn s = sendAll conn (B.encodeUtf8 s)
    For a connection that stays open, read a line at a time with `recvLine`
    or a bounded amount with `recv`. -}
 export
-recvString : Connection h -> <Net h> Result String String
+recvString : Connection h -> <Net h> Result IoError String
 recvString conn = map (bs => fromUtf8 (B.toArray bs)) (recvAll conn)
 
 -- | Sends a string as UTF-8 followed by a newline.
 export
-sendLine : Connection h -> String -> <Net h> Result String Unit
+sendLine : Connection h -> String -> <Net h> Result IoError Unit
 sendLine conn s = sendString conn (s ++ "\n")
 
 recvLineLoop : Connection h ->
   Vector Int ->
-  <Net h> Result String (Option String)
+  <Net h> Result IoError (Option String)
 recvLineLoop conn buf = go ()
   where
     go () = match recv conn 1
@@ -247,15 +284,15 @@ recvLineLoop conn buf = go ()
    A final line with no newline is still returned. Reads one byte per call,
    so it suits small line-based messages, not bulk transfer. -}
 export
-recvLine : Connection h -> <Net h> Result String (Option String)
+recvLine : Connection h -> <Net h> Result IoError (Option String)
 recvLine conn = recvLineLoop conn (new ())
 
 -- # Lifecycle
 
 -- | Shuts down one or both directions of a connection without closing it.
 export
-shutdown : Connection h -> Shutdown -> <Net h> Result String Unit
-shutdown conn how = netShutdown conn (shutdownCode how)
+shutdown : Connection h -> Shutdown -> <Net h> Result IoError Unit
+shutdown conn how = mapErr fromHostText (netShutdown conn (shutdownCode how))
 
 shutdownCode : Shutdown -> Int
 shutdownCode ShutdownRead = 0
@@ -266,21 +303,21 @@ shutdownCode ShutdownBoth = 2
 
    Closing twice is not an error. `withConnection` closes for you. -}
 export
-close : Connection h -> <Net h> Result String Unit
-close conn = netClose conn
+close : Connection h -> <Net h> Result IoError Unit
+close conn = mapErr fromHostText (netClose conn)
 
 -- | Closes a listener.
 export
-closeListener : Listener a -> <Net a> Result String Unit
-closeListener lis = netCloseListener lis
+closeListener : Listener a -> <Net a> Result IoError Unit
+closeListener lis = mapErr fromHostText (netCloseListener lis)
 
 {- | Sets a connection's send and receive timeout.
 
    A zero duration means no timeout. Set one on any long-lived connection
    so a stalled peer cannot block forever. -}
 export
-setTimeout : Connection h -> Duration -> <Net h> Result String Unit
-setTimeout conn d = netSetTimeout conn (toMillis d)
+setTimeout : Connection h -> Duration -> <Net h> Result IoError Unit
+setTimeout conn d = mapErr fromHostText (netSetTimeout conn (toMillis d))
 
 {- | Connects to `host` on `port`, runs `body` on the connection, and closes
    it whatever `body` returns.
@@ -292,8 +329,8 @@ setTimeout conn d = netSetTimeout conn (toMillis d)
 export
 withConnection : (host : String) ->
   Int ->
-  (Connection host -> <Net host | e> Result String a) ->
-  <Net host | e> Result String a
+  (Connection host -> <Net host | e> Result IoError a) ->
+  <Net host | e> Result IoError a
 withConnection host port body = do
   conn <- connect host port
   let r = body conn
@@ -310,8 +347,8 @@ withConnection host port body = do
 export
 withListener : (addr : String) ->
   Int ->
-  (Listener addr -> <Net addr | e> Result String a) ->
-  <Net addr | e> Result String a
+  (Listener addr -> <Net addr | e> Result IoError a) ->
+  <Net addr | e> Result IoError a
 withListener addr port body = do
   lis <- listen addr port
   let r = body lis
@@ -329,8 +366,8 @@ withListener addr port body = do
    `withListener` to close the listener when the loop ends. -}
 export
 serve : Listener a ->
-  (Connection a -> <Net a | e> Result String Unit) ->
-  <Net a | e> Result String Unit
+  (Connection a -> <Net a | e> Result IoError Unit) ->
+  <Net a | e> Result IoError Unit
 serve lis handle = go ()
   where
     go () = match accept lis

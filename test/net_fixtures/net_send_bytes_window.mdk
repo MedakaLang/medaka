@@ -4,6 +4,7 @@
 -- end and compared with the bytes of that window.
 import bytes as B
 import bytes.{Bytes}
+import io_error.{toHostText}
 import list.{reverse}
 import net.{
   Connection, listen, listenPort, connect, accept, recv, close, closeListener
@@ -33,7 +34,7 @@ recvExactly conn n acc =
   if n <= 0 then
     Ok (B.concat (reverse acc))
   else match recv conn n
-    Err e => Err e
+    Err e => Err (toHostText e)
     Ok chunk =>
       if B.isEmpty chunk then
         Err "peer closed early"

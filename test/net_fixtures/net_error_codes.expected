@@ -1,2 +1,5 @@
 connect: ECONNREFUSED
+connect kind: ConnectionRefused
+connect subject: Some "127.0.0.1:1"
 resolve: EAI_ token True
+resolve subject: Some "no-such-host.invalid"
