@@ -1,0 +1,27 @@
+#!/bin/sh
+# fast_suite.sh: for each ccsuite program, link main's kept IR (ccsuite/<p>.ll) and the
+# new emitter's kept IR the same way, and compare instructions (GC_MARKERS=1) and output.
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+P=$W/runtime/bdwgc/prefix
+O=$S/fastsuite; mkdir -p "$O"
+cd "$W" || exit 1
+for src in "$S"/ccsuite/*.mdk; do
+  p=$(basename "$src" .mdk)
+  [ -f "$S/ccsuite/$p.ll" ] || continue
+  MEDAKA_KEEP_IR=1 ./medaka build "$src" -o "$O/$p.new.bin" > "$O/$p.build.log" 2>&1 || { echo "$p: build failed"; continue; }
+  cp "$O/$p.new.bin.ll" "$O/$p.new.ll" 2>/dev/null || cp "$(dirname "$src")/$p.ll.new" "$O/$p.new.ll" 2>/dev/null
+  kept=$(sed -n 's/^kept IR: //p' "$O/$p.build.log")
+  cp "$kept" "$O/$p.new.ll"
+  cp "$S/ccsuite/$p.ll" "$O/$p.old.ll"
+  for arm in old new; do
+    clang -O2 -pthread -w -I"$P/include" -I"$W/runtime" "$O/$p.$arm.ll" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c \
+      "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" "$P/lib/libgc.a" -lm -o "$O/$p.$arm" 2> "$O/$p.$arm.err" \
+      || { echo "$p $arm: link failed"; continue 2; }
+  done
+  a=$(GC_MARKERS=1 setarch -R perf stat -x, -e instructions:u "$O/$p.old" 2>"$O/$p.old.perf" >"$O/$p.old.out"; awk -F, '/instructions/{print $1}' "$O/$p.old.perf")
+  b=$(GC_MARKERS=1 setarch -R perf stat -x, -e instructions:u "$O/$p.new" 2>"$O/$p.new.perf" >"$O/$p.new.out"; awk -F, '/instructions/{print $1}' "$O/$p.new.perf")
+  cmp -s "$O/$p.old.out" "$O/$p.new.out" && same=same || same=DIFFERS
+  nf=$(grep -c "^define internal fastcc" "$O/$p.new.ll"); nt=$(grep -c "^define internal tailcc" "$O/$p.new.ll")
+  awk -v p="$p" -v a="$a" -v b="$b" -v s="$same" -v nf="$nf" -v nt="$nt" 'BEGIN{printf "%-14s %14d %14d %+7.2f%%  output %s  fastcc %d / tailcc %d\n", p, a, b, 100*(b-a)/a, s, nf, nt}'
+done

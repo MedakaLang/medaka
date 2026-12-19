@@ -1,14 +1,17 @@
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
   checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
-  emptyCoverage, finishCheckedText
+  emptyCoverage, enterDefine, fastDefines, finishCheckedText, retuneCoverage
 }
 import backend.llvm_symbols.{
   CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
   ModuleScope(..), SymbolDefect(..), SymbolDeclaration(..), SymbolLinkage(..),
   declarations, defectOrigin, defectMessage, SymbolRegistry, emptyRegistry,
-  defineSymbol, declareSymbol, excuseSymbol, defectCode
+  defineSymbol, declareSymbol, excuseSymbol, defectCode, checkRef,
+  retuneRegistry
 }
+import support.ordmap.{omEmpty, omFromNames}
+import list.{sort}
 import support.diag_codes.{codeText}
 import support.symbol_origin.{SymbolOrigin(..)}
 import string.{replaceFirst, repeat, contains}
@@ -928,3 +931,141 @@ test "LLVM typed native bridges preserve raw return and operand types" =
             (emptyRegistry WholeModule)),
       ))
       ["i64", "double", "void"])
+
+-- ── fastcc ──────────────────────────────────────────────────────────────────
+
+wordFn : Int -> Prototype
+wordFn n =
+  FuncProto
+    TailCC
+    "i64"
+    (map (i => LlvmParam "i64" "%a\{intToString i}") [1..=n])
+    ""
+
+defineWords : List (String, Int) ->
+  SymbolRegistry ->
+  Result SymbolDefect SymbolRegistry
+defineWords [] reg = Ok reg
+defineWords ((name, n) :: rest) reg = do
+  next <- defineSymbol (Generated name) (wordFn n) at reg
+  defineWords rest next
+
+callIn : String ->
+  CallModifier ->
+  String ->
+  Int ->
+  (SymbolRegistry, CallCoverage) ->
+  Result SymbolDefect (SymbolRegistry, CallCoverage)
+callIn caller modifier callee n (reg, coverage) = do
+  (reg2, coverage2, _) <- checkedCallWithConvention
+    reg
+    modifier
+    TailCC
+    (Generated callee)
+    "i64"
+    (map (_ => ("i64", "%x")) [1..=n])
+    at
+    (enterDefine caller coverage)
+  Ok (reg2, coverage2)
+
+-- f calls g; h and j are musttail partners of different arity; p and q are
+-- musttail partners of one arity; r makes a musttail call through a pointer;
+-- s's address is used; t is not internal.
+fastModule : Result SymbolDefect (SymbolRegistry, CallCoverage)
+fastModule = do
+  reg <- defineWords
+    [
+      ("f", 1),
+      ("g", 1),
+      ("h", 1),
+      ("j", 2),
+      ("p", 1),
+      ("q", 1),
+      ("r", 1),
+      ("s", 1),
+      ("t", 1),
+    ]
+    (emptyRegistry WholeModule)
+  s1 <- callIn "f" NoTailCall "g" 1 (reg, emptyCoverage)
+  s2 <- callIn "h" MustTailCall "j" 2 s1
+  s3 <- callIn "j" MustTailCall "h" 1 s2
+  (reg4, coverage4) <- callIn "p" MustTailCall "q" 1 s3
+  (coverage5, _) <- checkedClosureCall
+    MustTailCall
+    "%fn"
+    ["%x"]
+    at
+    (enterDefine "r" coverage4)
+  reg6 <- checkRef (Generated "s") at reg4
+  Ok (reg6, coverage5)
+
+test "LLVM fastcc goes to internal functions called only directly, with musttail partners of one prototype" =
+  expectStep
+    ((reg, coverage) =>
+      expectEqual
+        ["f", "g", "p", "q"]
+        (sort
+          (fastDefines reg ["f", "g", "h", "j", "p", "q", "r", "s"] coverage)))
+    fastModule
+
+fastPair : Result SymbolDefect (SymbolRegistry, CallCoverage)
+fastPair = do
+  reg <- defineWords [("g", 1), ("f", 1)] (emptyRegistry WholeModule)
+  callIn "f" NoTailCall "g" 1 (reg, emptyCoverage)
+
+-- the module [fastPair] receipts, with the call of g as [fragment] and [extra]
+-- after it
+fastText : String -> String -> String -> String
+fastText convention fragment extra =
+  "define internal \{convention} i64 @g(i64 %a1) {\n  ret i64 %a1\n}\ndefine internal fastcc i64 @f(i64 %a1) {\n  %r = \{fragment}\n\{extra}  ret i64 %r\n}\n"
+
+test "LLVM retuned receipts and headers pass the final audit as fastcc" =
+  expectStep
+    ((reg, coverage) =>
+      let fast = fastDefines reg ["f", "g"] coverage
+      let reg2 = retuneRegistry fast reg
+      let coverage2 = retuneCoverage (omFromNames fast omEmpty) coverage
+      let fragment = resultOr "" fastPairCall
+      expectAll [
+        expectEqual ["f", "g"] (sort fast),
+        expectEqual
+          (Ok (fastText "fastcc" "notail call fastcc i64 @g(i64 %x)" ""))
+          (codes
+            (finishCheckedText
+              ClosedOutput
+              reg2
+              coverage2
+              (fastText "fastcc" fragment ""))),
+        expectErrContains
+          "E-PHYS-SHAPE"
+          (codes
+            (finishCheckedText
+              ClosedOutput
+              reg2
+              coverage2
+              (fastText "tailcc" fragment ""))),
+        expectErrContains
+          "E-PHYS-UNCHECKED"
+          (codes
+            (finishCheckedText
+              ClosedOutput
+              reg2
+              coverage2
+              (fastText "fastcc" fragment "  store ptr @g, ptr null\n"))),
+      ])
+    fastPair
+
+-- the marked text of [fastPair]'s one receipt, as the emitter wrote it
+fastPairCall : Result SymbolDefect String
+fastPairCall = do
+  reg <- defineWords [("g", 1), ("f", 1)] (emptyRegistry WholeModule)
+  (_, _, text) <- checkedCallWithConvention
+    reg
+    NoTailCall
+    TailCC
+    (Generated "g")
+    "i64"
+    [("i64", "%x")]
+    at
+    (enterDefine "f" emptyCoverage)
+  Ok text

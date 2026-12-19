@@ -221,11 +221,13 @@ import backend.llvm_symbols.{
   emptyRegistry,
   excuseSymbol,
   prototypeText,
+  retuneRegistry,
   unresolved,
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
-  checkedNativeIndirectCall, emptyCoverage, finishCheckedText
+  checkedNativeIndirectCall, currentDefine, emptyCoverage, enterDefine,
+  fastDefines, finishCheckedText, retuneCoverage
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -891,6 +893,8 @@ data Emit = Emit {
   symOrigin : Ref SymbolOrigin,
   -- inside `emitAsDeclares`: the top-level defines its walk wrote, latest first
   hiddenDefines : Ref (Option (List (String, Prototype))),
+  -- each `define internal` header written, by name: its prototype
+  internalDefines : Ref (OrdMap Prototype),
   -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
   orScope : Ref (Option OrScope),
 }
@@ -1032,7 +1036,7 @@ freshReg e = "%t" ++ intToString (freshLocal e)
 --
 -- Tail contexts contain labels and slots belonging to their own define.
 data DefScope =
-  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx ClauseReturn CallModifier
+  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx ClauseReturn CallModifier String
 
 -- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
 --
@@ -1054,6 +1058,7 @@ beginDefine e =
       !e.gDispCtx
       !e.clauseReturn
       !e.nativeCallModifier
+      (currentDefine !e.coverage)
   markScope e
   e.defineCounter := 0
   e.entryAllocas := []
@@ -1068,7 +1073,8 @@ beginDefine e =
 -- restore the enclosing `define` scope (only needed where a define NESTS inside
 -- another's emission, i.e. at each bufRef save/restore swap).
 endDefine : Emit -> DefScope -> Unit
-endDefine e (DefScope n al rt df trmc gd st modifier) =
+endDefine e (DefScope n al rt df trmc gd st modifier caller) =
+  e.coverage := enterDefine caller !e.coverage
   e.defineCounter := n
   e.entryAllocas := al
   e.closureRetTy := rt
@@ -1105,11 +1111,15 @@ defineHeader e site sym proto = defineHeaderAs e (defineHead e) site sym proto
 defineHeaderAs : Emit -> String -> DefineSite -> String -> Prototype -> Unit
 defineHeaderAs e head site sym proto =
   let origin = !e.symOrigin
+  e.coverage := enterDefine sym !e.coverage
   let _ = match (site, !e.hiddenDefines)
     (TopLevelDefine, Some walked) =>
       registerL e (declareSymbol (Generated sym) proto origin)
       e.hiddenDefines := Some ((sym, proto) :: walked)
-    _ => registerL e (defineSymbol (Generated sym) proto origin)
+    _ =>
+      registerL e (defineSymbol (Generated sym) proto origin)
+      if head == "define internal" then
+        e.internalDefines := omInsert sym proto !e.internalDefines
   emit e "\{head} \{prototypeText sym proto} {"
 
 -- A function returning an i64 word, with no attributes.
@@ -14696,16 +14706,44 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   let siteFiles = siteFileTable e
   match symbolDefectsL e True
     [] =>
+      let fast = fastDefines !e.symbols (omKeys !e.internalDefines) !e.coverage
+      let fastSet = omFromNames fast omEmpty
+      let headers = fastHeaders fast !e.internalDefines omEmpty
       finishCheckedText
         (RecordedGaps !e.excusedCalls)
-        !e.symbols
-        !e.coverage
+        (retuneRegistry fast !e.symbols)
+        (retuneCoverage fastSet !e.coverage)
         (joinNl
           (["; mdk-abi-version \{intToString abiVersion}"]
             ++ siteTrapDeclares e
-            ++ (reverseL !e.buf ++ reverseL !e.lams)
+            ++ map (retuneHeader headers) (reverseL !e.buf ++ reverseL !e.lams)
             ++ siteFiles))
     defects => Err defects
+
+-- The `define internal` line of each function in [names] as written, mapped to
+-- the same line with fastcc in place of tailcc.
+fastHeaders : List String -> OrdMap Prototype -> OrdMap String -> OrdMap String
+fastHeaders [] _ acc = acc
+fastHeaders (name :: rest) protos acc = match omLookup name protos
+  Some (proto@(FuncProto TailCC ret ps attrs)) =>
+    fastHeaders
+      rest
+      protos
+      (omInsert
+        "define internal \{prototypeText name proto} {"
+        "define internal \{prototypeText name (FuncProto FastCC ret ps attrs)} {"
+        acc)
+  _ => fastHeaders rest protos acc
+
+-- A header line [headers] names, rewritten; any other line as it is. The final
+-- audit compares every header with the registry, so a header this misses is a
+-- defect rather than a silent mismatch.
+retuneHeader : OrdMap String -> String -> String
+retuneHeader headers line =
+  if startsWith "define internal tailcc " line then
+    optionOr line (omLookup line headers)
+  else
+    line
 
 -- Same emission as `emitProgram`, plus a pure table-cardinality snapshot (see
 -- the block comment above `tableStats`). Never used by the default `medaka
@@ -15248,6 +15286,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     symbolDefects = Ref [],
     symOrigin = Ref moduleOrigin,
     hiddenDefines = Ref None,
+    internalDefines = Ref omEmpty,
     orScope = Ref None,
   }
   e.dictConstCache := []

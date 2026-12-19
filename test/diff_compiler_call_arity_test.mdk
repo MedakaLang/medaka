@@ -214,7 +214,13 @@ buildIR work stem = match boundedInTree 600 (medakaBin ()) [
     if code /= 0 then
       Err "build exited \{intToString code}"
     else
-      readFile "\{work}/\{stem}.bin.ll"
+      map conventionBlind (readFile "\{work}/\{stem}.bin.ll")
+
+-- These rows judge call shapes, not calling conventions: a function only this
+-- module calls directly is emitted fastcc (`fastDefines`,
+-- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
+conventionBlind : String -> String
+conventionBlind ir = S.replaceAll "fastcc " "tailcc " ir
 
 -- One corpus row. Only the two regression fixtures are graded, so the other
 -- rows are not built: their verdict is `pass` whatever the build would do.

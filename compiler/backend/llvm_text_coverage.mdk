@@ -17,10 +17,13 @@ import backend.llvm_symbols.{
   symbolName,
   declarations,
   isExcused,
+  isReferenced,
 }
 import support.ordmap.{
-  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys, omFromNames
+  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys, omFromNames,
+  omFromPairs, omMapValues
 }
+import map.{values}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{joinWith, reverseL}
 import string.{startsWith}
@@ -39,22 +42,38 @@ public export data CoveragePolicy =
   | RecordedGaps (List LlvmSymbol)
 
 data Token = Token String Bool SymbolOrigin
+-- `text` is the instruction as emitted and as its marker encloses it; `output` is
+-- what the module's text carries in its place, which differs from `text` only
+-- for a call of a function `fastDefines` chose. `caller` is the define the call
+-- sits in.
 data Receipt = Receipt {
   text : String,
+  output : String,
   sym : Option LlvmSymbol,
   shape : CallShape,
   modifier : CallModifier,
   origin : SymbolOrigin,
   tokens : List Token,
+  caller : String,
 }
 
-export data CallCoverage = CallCoverage Int (OrdMap Receipt)
+-- The receipts written so far, and the define being written now.
+export data CallCoverage = CallCoverage Int (OrdMap Receipt) String
 
 export
 emptyCoverage : CallCoverage
 -- Empty ledgers have distinct nominal receipt types on the two targets.
 -- lint-disable-next-line rule-duplicate-body
-emptyCoverage = CallCoverage 0 omEmpty
+emptyCoverage = CallCoverage 0 omEmpty ""
+
+-- The coverage with [name] as the define that later calls sit in.
+export
+enterDefine : String -> CallCoverage -> CallCoverage
+enterDefine name (CallCoverage next entries _) = CallCoverage next entries name
+
+export
+currentDefine : CallCoverage -> String
+currentDefine (CallCoverage _ _ name) = name
 
 moduleOrigin : SymbolOrigin
 -- The no-binding origin keeps the documented physical diagnostic sentinel.
@@ -88,7 +107,7 @@ checkedCallWithConvention : SymbolRegistry ->
   SymbolOrigin ->
   CallCoverage ->
   Result SymbolDefect (SymbolRegistry, CallCoverage, String)
-checkedCallWithConvention reg modifier convention sym ret ops origin (CallCoverage next entries) =
+checkedCallWithConvention reg modifier convention sym ret ops origin (CallCoverage next entries caller) =
   do
     let shape = CallShape convention ret (map fst ops)
     reg2 <- checkCall sym shape origin reg
@@ -111,15 +130,17 @@ checkedCallWithConvention reg modifier convention sym ret ops origin (CallCovera
       let key = intToString next
       let receipt = Receipt {
         text = text,
+        output = text,
         sym = Some sym,
         shape = shape,
         modifier = modifier,
         origin = origin,
         tokens = tokens,
+        caller = caller,
       }
       Ok (
         reg2,
-        CallCoverage (next + 1) (omInsert key receipt entries),
+        CallCoverage (next + 1) (omInsert key receipt entries) caller,
         "\u{1e}L\{key}:\{text}\u{1f}",
       )
 
@@ -147,7 +168,7 @@ checkedNativeIndirectCall : CallModifier ->
   SymbolOrigin ->
   CallCoverage ->
   Result SymbolDefect (CallCoverage, String)
-checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next entries) =
+checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next entries caller) =
   do
     let arguments = joinWith ", " (map ((ty, value) => "\{ty} \{value}") ops)
     let text =
@@ -171,14 +192,16 @@ checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next ent
       let key = intToString next
       let receipt = Receipt {
         text = text,
+        output = text,
         sym = None,
         shape = CallShape TailCC ret (map fst ops),
         modifier = modifier,
         origin = origin,
         tokens = tokens,
+        caller = caller,
       }
       Ok (
-        CallCoverage (next + 1) (omInsert key receipt entries),
+        CallCoverage (next + 1) (omInsert key receipt entries) caller,
         "\u{1e}L\{key}:\{text}\u{1f}",
       )
 
@@ -347,7 +370,7 @@ scan text bytes entries markers registry i copied tokens chunks =
                 (end + 1)
                 (end + 1)
                 (prependChecked receipt.tokens receipt.origin tokens)
-                (receipt.text :: stringSliceBytes copied i text :: chunks)
+                (receipt.output :: stringSliceBytes copied i text :: chunks)
   else if c == 31 then
     Err (UncheckedText "unmatched receipt end" moduleOrigin)
   else if space c then
@@ -561,6 +584,7 @@ modifierOf _ = OrdinaryCall
 conventionOf : List String -> Option CallConvention
 conventionOf [] = Some CCall
 conventionOf ("tailcc" :: _) = Some TailCC
+conventionOf ("fastcc" :: _) = Some FastCC
 conventionOf ("ccc" :: _) = Some CCall
 conventionOf (token :: rest)
   | token == "cc" || stringEndsWith "cc" token && not (startsWith "%" token) =
@@ -572,6 +596,7 @@ callConventionOf : List Token -> Option CallConvention
 callConventionOf [] = Some CCall
 callConventionOf ((Token text _ _) :: rest)
   | text == "tailcc" = Some TailCC
+  | text == "fastcc" = Some FastCC
   | text == "ccc" = Some CCall
   | text == "cc" || stringEndsWith "cc" text && not (isLocal text) = None
   | isGlobal text || isLocal text || text == "(" = Some CCall
@@ -863,32 +888,53 @@ useDefects : List Token ->
   OrdMap Expected ->
   OrdMap Unit ->
   OrdMap Unit ->
+  OrdMap Unit ->
   SymbolOrigin ->
   List SymbolDefect ->
   List SymbolDefect ->
   UseDefects
 -- Bound: token traversal avoids a recursive closure until lambda lifting (#4878).
 -- lint-disable-next-line rule-threaded-invariant
-useDefects [] _ _ _ _ uncovered undefined =
+useDefects [] _ _ _ _ _ uncovered undefined =
   UseDefects (reverseL uncovered) (reverseL undefined)
-useDefects ((Token text checked receiptOrigin) :: rest) expected seen gaps current uncovered undefined =
+useDefects ((Token text checked receiptOrigin) :: rest) expected seen gaps fastNamed current uncovered undefined =
   let next = useOrigin text rest expected current
   let origin = if checked then receiptOrigin else next
   let direct =
     (text == "call" || text == "invoke" || text == "callbr")
       && isSome (namedCallee rest)
   let modifier = text == "tail" || text == "musttail" || text == "notail"
-  let uncoveredNext =
-    if (direct || modifier) && not checked then
-      UncheckedText "uncovered named call or call modifier" origin :: uncovered
+  -- A `fastcc` function's name stands outside a receipt once, in its own
+  -- `define`; any other such use passes its address to code that would call
+  -- it as `tailcc`.
+  let fast = not checked && isFastFunction text expected
+  let escaped = fast && omHasKey text fastNamed
+  let fastNext = if fast then omInsert text () fastNamed else fastNamed
+  let uncoveredFast =
+    if escaped then
+      UncheckedText
+          "a fastcc function used other than as a direct callee"
+          origin
+        :: uncovered
     else
       uncovered
+  let uncoveredNext =
+    if (direct || modifier) && not checked then
+      UncheckedText "uncovered named call or call modifier" origin
+        :: uncoveredFast
+    else
+      uncoveredFast
   let undefinedNext =
     if isGlobal text && not (omHasKey text seen || omHasKey text gaps) then
       UndefinedReference (errorName text) origin :: undefined
     else
       undefined
-  useDefects rest expected seen gaps next uncoveredNext undefinedNext
+  useDefects rest expected seen gaps fastNext next uncoveredNext undefinedNext
+
+isFastFunction : String -> OrdMap Expected -> Bool
+isFastFunction name expected = match omLookup name expected
+  Some (Expected _ (FuncProto FastCC _ _ _) _ _) => True
+  _ => False
 
 export
 finishCheckedText : CoveragePolicy ->
@@ -896,7 +942,7 @@ finishCheckedText : CoveragePolicy ->
   CallCoverage ->
   String ->
   Result (List SymbolDefect) String
-finishCheckedText policy reg (CallCoverage _ entries) text =
+finishCheckedText policy reg (CallCoverage _ entries _) text =
   match expectedMap (declarations reg) omEmpty
     Err d => Err [d]
     Ok expected =>
@@ -915,10 +961,133 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
           Err d => Err [d]
           Ok seen =>
             let gaps = gapNames policy reg
-            let uses = useDefects raw expected seen gaps moduleOrigin [] []
+            let uses =
+              useDefects raw expected seen gaps omEmpty moduleOrigin [] []
             let defects =
               uses.uncovered
                 ++ missingDeclarations expected seen gaps
                 ++ uses.undefined
                 ++ wholeDeclarations (registryScope reg) (declarations reg) gaps
             if isEmpty defects then Ok stripped else Err defects
+
+-- ── fastcc for functions only this module calls ─────────────────────────────
+
+-- A `tailcc` callee pops its own argument area, and x86-64 pads that area to 8
+-- bytes when it is empty: the callee returns with `ret $8` and every caller
+-- follows the call with `sub $8, %rsp`. `fastcc` has no such padding. A
+-- function may take it when every caller is a direct call in this module and
+-- its `musttail` transfers survive: LLVM requires one convention on both sides
+-- of a `musttail` call and, outside `tailcc`, one prototype.
+--
+-- The functions chosen from [internal], the module's `define internal` names.
+-- A candidate is defined here as `tailcc`, its address is never used, and it
+-- makes no `musttail` call through a pointer. Functions joined by `musttail`
+-- calls are chosen together, when all are candidates with one signature.
+export
+fastDefines : SymbolRegistry -> List String -> CallCoverage -> List String
+fastDefines reg internal (CallCoverage _ entries _) =
+  let receipts = values entries
+  let pointerTails =
+    omFromNames (map (r => r.caller) (filter isPointerTail receipts)) omEmpty
+  let signatures =
+    fastSignatures
+      reg
+      (omFromNames internal omEmpty)
+      pointerTails
+      (declarations reg)
+  chooseFast (tailGraph receipts omEmpty) signatures (omKeys signatures)
+
+isPointerTail : Receipt -> Bool
+isPointerTail r = r.modifier == MustTailCall && isNone r.sym
+
+-- Each candidate's signature: its return type and parameter types.
+fastSignatures : SymbolRegistry ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  List SymbolDeclaration ->
+  OrdMap String
+fastSignatures reg internal pointerTails declared = omFromPairs (flatMap candidate declared) omEmpty
+  where
+    candidate (SymbolDeclaration (Generated name) (FuncProto TailCC ret ps _) SymbolDefined _) =
+      if omHasKey name internal
+        && not (omHasKey name pointerTails)
+        && not (isReferenced name reg) then
+        [(name, "\{ret} (\{joinWith ", " (map ((LlvmParam t _) => t) ps)})")]
+      else
+        []
+    candidate _ = []
+
+-- The `musttail` edges between named functions, in both directions.
+tailGraph : List Receipt -> OrdMap (List String) -> OrdMap (List String)
+tailGraph [] graph = graph
+tailGraph (r :: rest) graph = match (r.modifier, r.sym)
+  (MustTailCall, Some sym) =>
+    let callee = symbolName sym
+    tailGraph rest (linkTo callee r.caller (linkTo r.caller callee graph))
+  _ => tailGraph rest graph
+
+linkTo : String -> String -> OrdMap (List String) -> OrdMap (List String)
+linkTo from to graph =
+  omInsert from (to :: optionOr [] (omLookup from graph)) graph
+
+-- Each function in [names] whose `musttail` component has one signature.
+chooseFast : OrdMap (List String) -> OrdMap String -> List String -> List String
+chooseFast graph signatures names = go names omEmpty []
+  where
+    go [] _ acc = acc
+    go (name :: rest) seen acc =
+      if omHasKey name seen then
+        go rest seen acc
+      else
+        let (seen2, members) = tailComponent graph [name] seen []
+        let signature = omLookup name signatures
+        if all (m => omLookup m signatures == signature) members then
+          go rest seen2 (members ++ acc)
+        else
+          go rest seen2 acc
+
+-- The functions reachable from [stack] over `musttail` edges.
+tailComponent : OrdMap (List String) ->
+  List String ->
+  OrdMap Unit ->
+  List String ->
+  (OrdMap Unit, List String)
+tailComponent _ [] seen acc = (seen, acc)
+tailComponent graph (name :: stack) seen acc =
+  if omHasKey name seen then
+    tailComponent graph stack seen acc
+  else
+    tailComponent
+      graph
+      (optionOr [] (omLookup name graph) ++ stack)
+      (omInsert name () seen)
+      (name :: acc)
+
+-- The coverage with every direct call of a function in [fast] written as a
+-- `fastcc` call; the receipt's `text`, which its marker encloses, is unchanged.
+export
+retuneCoverage : OrdMap Unit -> CallCoverage -> CallCoverage
+retuneCoverage fast (CallCoverage next entries caller) =
+  CallCoverage next (omMapValues (retuneReceipt fast) entries) caller
+
+retuneReceipt : OrdMap Unit -> Receipt -> Receipt
+retuneReceipt fast r = match (r.sym, r.shape)
+  (Some (Generated name), CallShape TailCC ret operands) if omHasKey
+    name
+    fast =>
+    let before = "\{modifierText r.modifier}call tailcc "
+    { r |
+      output =
+        "\{modifierText r.modifier}call fastcc "
+          ++ stringSliceBytes
+            (stringByteLength before)
+            (stringByteLength r.text)
+            r.text,
+      shape = CallShape FastCC ret operands,
+      tokens = map retuneToken r.tokens,
+    }
+  _ => r
+
+retuneToken : Token -> Token
+retuneToken (Token "tailcc" checked at) = Token "fastcc" checked at
+retuneToken token = token
