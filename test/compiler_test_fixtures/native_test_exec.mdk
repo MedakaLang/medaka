@@ -15,21 +15,22 @@
 -- below needs the exit code and both streams to tell "never ran" apart from
 -- "ran and rejected."
 
-import io.{getEnvOr, runVerb}
+import env
+import io.{runVerb}
 import test.{fail, pass, Expectation}
 
 -- `${MEDAKA:-$ROOT/medaka}`: a bare "medaka" fallback spawns whatever is on
 -- PATH, or nothing at all (exit 127) when the tree's binary is the only one
 -- that exists.
 medakaBin : Unit -> <IO> String
-medakaBin () = getEnvOr "MEDAKA" "\{getEnvOr "MEDAKA_ROOT" "."}/medaka"
+medakaBin () = Env.getOr "MEDAKA" "\{Env.getOr "MEDAKA_ROOT" "."}/medaka"
 
 -- Reads the subject first so a missing fixture fails as a missing fixture,
 -- not as a confusing `medaka check` error about a path that is not there.
 checkPasses : Unit -> <Exec, IO> Expectation
 checkPasses () =
   let subject =
-    getEnvOr
+    Env.getOr
       "MEDAKA_TEST_SUBJECT"
       "test/compiler_test_fixtures/native_test_subject.mdk"
   match readFile subject

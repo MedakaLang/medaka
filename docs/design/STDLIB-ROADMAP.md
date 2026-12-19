@@ -505,6 +505,11 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
   kind `TimedOut`, where it was the text `EAGAIN: timed out`. The body of
   `withConnection` and `withListener` returns `Result IoError`, as the body of
   `temp.withFileIn` does.
+- In `env` (Val, 2026-12-18): a new module gives the environment primitives qualified
+  names: `Env.get`, `Env.getOr` (was `io.getEnvOr`, which is removed), `Env.vars`,
+  `Env.args`, `Env.currentDir` (returns `IoError`) and `Env.executablePath`. The primitives
+  stay in scope bare. Setting a variable, changing directory, process id, host name,
+  platform and home directory need new primitives and stay with unit C5.
 - In `file` (2026-12-18): `FileError` and `FileErrorKind` are gone and every operation
   returns `IoError`, with the path as its subject. `WrongKind` had no one counterpart: a
   directory where a file was wanted is `IsADirectory`, a path that runs through a file is

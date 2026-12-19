@@ -11,7 +11,7 @@
 
 import test_process.{medakaBin, medakaRoot, underRoot, boundedVerb}
 import test.{Expectation, expectEach, expectGolden, fail}
-import io.{getEnvOr}
+import env
 import string.{replaceAll, startsWith}
 
 fixtureDir : Unit -> <Env {"MEDAKA_ROOT"}> String
@@ -77,7 +77,7 @@ emitterCase : String ->
   String ->
   <Exec, IO, FileRead> (String, Expectation)
 emitterCase stem profile fixture =
-  let emitter = getEnvOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
+  let emitter = Env.getOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
   let stdlib = underRoot "stdlib"
   (
     stem,

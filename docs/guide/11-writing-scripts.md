@@ -726,8 +726,8 @@ a helper with a signature names its effects!
 ```
 
 A top-level value performs no effect, because it is initialised once, at startup.
-`home = getEnvOr "HOME" "/"` is rejected with `` top-level value `home` performs <Env {"HOME"}> when it is initialised ``.
-Make it a function of `()`, `home () = getEnvOr "HOME" "/"`, and call it as `home ()`.
+`home = Env.getOr "HOME" "/"` is rejected with `` top-level value `home` performs <Env {"HOME"}> when it is initialised ``.
+Make it a function of `()`, `home () = Env.getOr "HOME" "/"`, and call it as `home ()`.
 
 ### Imports
 
@@ -1479,7 +1479,7 @@ FileWrite = true
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
 import diff.{unified}
 import fs.{copyFile, makeDirAll, readLines}
-import io.{getEnvOr}
+import env
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
@@ -1515,7 +1515,7 @@ main =
 
 | Python or shell | scripts | Medaka |
 |---|---:|---|
-| `os.environ.get("K", "d")`, `${K:-d}` | 7,176 | `println (getEnvOr "NO_SUCH_VARIABLE" "default")` |
+| `os.environ.get("K", "d")`, `${K:-d}` | 7,176 | `println (Env.getOr "NO_SUCH_VARIABLE" "default")` |
 | `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` | 6,557 | `println "total: \{1 + 2}"` |
 | `open(p, "w").write(t)`, `echo t > p` | 6,176 | `resultOrPanic "write" (writeFile "out.txt" "hello\n")` |
 | `s.replace("a", "o")` | 6,165 | `println (replaceAll "a" "o" s)` |

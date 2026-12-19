@@ -30,7 +30,7 @@
 
    Import what you need: `import test.oracle_support.{OracleRow(..), Step(..)}`. -}
 
-import io.{getEnvOr}
+import env
 import list.{dropWhileEnd, indexed, intercalate, lookup, zipWith3}
 import string.{lines, split, trim, unwords}
 import test_process.{
@@ -151,7 +151,7 @@ flatLines parts = intercalate [] parts
    binary. -}
 export
 emitterBin : Unit -> <IO> String
-emitterBin () = getEnvOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
+emitterBin () = Env.getOr "MEDAKA_EMITTER" "\{medakaRoot ()}/medaka_emitter"
 
 {- | `MEDAKA_ROOT` and `MEDAKA_EMITTER`, exported the way the retired shell
    oracles did: a gate shard exports neither on its own, and a `medaka

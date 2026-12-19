@@ -42,7 +42,7 @@ import test.{
   pass,
 }
 import fs.{fixtureFiles, makeDirAll}
-import io.{getEnvOr}
+import env
 import string.{
   contains, startsWith, stripSuffix, take, replaceAll, trim, words, lines
 }
@@ -150,7 +150,7 @@ gate : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 gate dir medaka rows =
   let root = medakaRoot ()
-  let emitter = getEnvOr "MEDAKA_EMITTER" "\{root}/medaka_emitter"
+  let emitter = Env.getOr "MEDAKA_EMITTER" "\{root}/medaka_emitter"
   let argvs =
     map
       ((label, src) => buildArgv root emitter (binOf dir label) src medaka)
@@ -267,7 +267,7 @@ gcBuildType : String ->
   <Exec, IO, FileRead, FileWrite> Result String String
 gcBuildType bin prefix =
   let root = medakaRoot ()
-  let emitter = getEnvOr "MEDAKA_EMITTER" "\{root}/medaka_emitter"
+  let emitter = Env.getOr "MEDAKA_EMITTER" "\{root}/medaka_emitter"
   let src = gcFixture ()
   let argv =
     "GC_PREFIX=\{prefix}" :: buildArgv root emitter bin src (medakaBin ())

@@ -238,6 +238,7 @@ suites = [
   ("diff", (7, EvalAndNative)),
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, EvalAndNative)),
+  ("env", (2, VmAndNative)),
   ("file", (1, NativeCapability)),
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (19, NativeCapability)),
@@ -342,6 +343,7 @@ zeroAssertionModules = [
   ("crypto/sha1", Eval),
   ("crypto/sha256", Eval),
   ("crypto/sha256_fast", Eval),
+  ("env_host", NativeCapability),
   ("fs_host", NativeCapability),
   ("grapheme_data", Eval),
   ("net_async", Eval),
@@ -661,6 +663,8 @@ test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
+test "stdlib/env.mdk executed >= 2 assertions" = floorExpectation "env"
+
 test "stdlib/file.mdk executed >= 1 assertions" = floorExpectation "file"
 
 test "stdlib/file_mode.mdk executed >= 3 assertions" =
@@ -886,6 +890,8 @@ test "stdlib/crypto/sha256.mdk runs 0 assertions" =
 
 test "stdlib/crypto/sha256_fast.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256_fast"
+
+test "stdlib/env_host.mdk runs 0 assertions" = zeroExpectation "env_host"
 
 test "stdlib/fs_host.mdk runs 0 assertions" = zeroExpectation "fs_host"
 

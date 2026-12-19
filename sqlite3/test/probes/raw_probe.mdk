@@ -12,7 +12,7 @@ import bytes.{
 }
 import bytes as B
 import i32 as I32
-import io.{getEnvOr}
+import env
 import lib.cmem.{peekBytes, peekCString, withCopy}
 import lib.raw.{
   c32, orFlags, sqlite3BindBlob64, sqlite3BindDouble, sqlite3BindInt64,
@@ -395,4 +395,4 @@ runCase "ctl" = caseCtl ()
 runCase other = println "unknown case \{other}"
 
 main : <Stdout, Env "PROBE_CASE", FFI "c/sqlite3", FFI "c/libc"> Unit
-main = runCase (getEnvOr "PROBE_CASE" "")
+main = runCase (Env.getOr "PROBE_CASE" "")

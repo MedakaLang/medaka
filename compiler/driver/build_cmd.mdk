@@ -465,10 +465,10 @@ scratchProbeManifest probe =
               (deps ++ [(probe.spRuntimeDep, shimDir)])
               libs)
 
--- The package a probe reaches the stdlib's `runtime` and `io` through, written
+-- The package a probe reaches the stdlib's `runtime` and `env` through, written
 -- as the directory `spRuntimeDep` of the scratch directory and returned as that
 -- directory's absolute path.  Its modules are named `rt` and `sys`
--- (`runtimeShimModule`, `ioShimModule`) and never `runtime` or `io`: the
+-- (`runtimeShimModule`, `envShimModule`) and never `runtime` or `env`: the
 -- package's own root is searched before the stdlib, so a module of either name
 -- would re-export itself.  The package re-exports rather than copies, so a type
 -- of `runtime` has the one identity it has everywhere.
@@ -483,7 +483,7 @@ writeProbeShim probe =
         "[package]\nname = \"\{probe.spRuntimeDep}\"\n",
       ),
       (joinPath dir "rt.mdk", "export import runtime.*\n"),
-      (joinPath dir "sys.mdk", "export import io.*\n"),
+      (joinPath dir "sys.mdk", "export import env.*\n"),
     ]
       Some e => Err e
       None => Ok (canonicalOrSelf dir)

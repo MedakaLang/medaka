@@ -21,7 +21,8 @@
    spawn, `FileRead` and `FileWrite` for a scratch directory. -}
 
 import fs.{removeTree}
-import io.{getEnvOr, runVerb}
+import env as Env
+import io.{runVerb}
 import json.{asInt, get, parse}
 import list.{findMap, zipWith3}
 import string.{
@@ -49,7 +50,7 @@ import test.{Expectation(..), expectTrue, pass}
    directory, which a test does not control. -}
 export
 medakaRoot : Unit -> <Env "MEDAKA_ROOT"> String
-medakaRoot () = getEnvOr "MEDAKA_ROOT" "."
+medakaRoot () = Env.getOr "MEDAKA_ROOT" "."
 
 -- | The path `rel`, relative to the tree root, resolved under `medakaRoot`.
 export
@@ -63,7 +64,7 @@ underRoot rel = "\{medakaRoot ()}/\{rel}"
    build on `PATH`. -}
 export
 medakaBin : Unit -> <Env "MEDAKA_ROOT", Env "MEDAKA"> String
-medakaBin () = getEnvOr "MEDAKA" "\{medakaRoot ()}/medaka"
+medakaBin () = Env.getOr "MEDAKA" "\{medakaRoot ()}/medaka"
 
 -- # Spawning
 

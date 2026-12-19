@@ -10,7 +10,7 @@
    Does NOT prove: that a fresh make_dist.sh tarball equals the shipped bytes (only
    the DIST_TARBALL arm does that); anything about platforms other than the host. -}
 
-import io.{getEnvOr}
+import env
 import fs.{isDir, isFile, makeDirAll}
 import string.{trimRight}
 import test_process.{underRoot, boundedVerb, withScratchDir}
@@ -53,7 +53,7 @@ makeDist distDir =
 
 resolveTarball : String ->
   <Exec, IO, FileRead, Env "DIST_TARBALL"> Result String String
-resolveTarball distDir = match getEnvOr "DIST_TARBALL" ""
+resolveTarball distDir = match Env.getOr "DIST_TARBALL" ""
   "" => makeDist distDir
   given => existingFile given
 

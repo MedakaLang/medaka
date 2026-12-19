@@ -1,8 +1,8 @@
-import io.{getEnvOr}
+import env
 import fs.{writeFilePrivate}
 
 main = do
-  let path = "\{getEnvOr "VMP_SCRATCH" "/vmp-scratch-unset"}/private.txt"
+  let path = "\{Env.getOr "VMP_SCRATCH" "/vmp-scratch-unset"}/private.txt"
   match writeFilePrivate path "secret"
     Ok () => println (readFile path)
     Err e => println "err \{e}"

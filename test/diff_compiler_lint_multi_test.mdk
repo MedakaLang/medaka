@@ -21,7 +21,7 @@ import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
 import regex.{compileOrPanic, isMatch}
 import fs.{makeDirAll}
 import string.{contains, lines, replaceAll, startsWith, unwords}
-import io.{getEnvOr}
+import env
 import test_process.{medakaBin, medakaRoot, underRoot}
 import test.{
   Expectation,
@@ -48,7 +48,7 @@ crossfileFixtures () = underRoot "test/lint_crossfile_fixtures"
 -- working directory's absolute path is normalised too. Both become `ROOT/`, so
 -- goldens are machine-portable.
 rootNorm : String -> <IO> String
-rootNorm s = normRoot (getEnvOr "PWD" (medakaRoot ())) s
+rootNorm s = normRoot (Env.getOr "PWD" (medakaRoot ())) s
 
 normRoot : String -> String -> <IO> String
 normRoot cwd s =

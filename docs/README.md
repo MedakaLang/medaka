@@ -199,6 +199,8 @@ What's in the standard library, what's planned, module-by-module status.
 | [`csv.md`](stdlib/csv.md) | csv | — |
 | [`deque.md`](stdlib/deque.md) | deque | — |
 | [`diff.md`](stdlib/diff.md) | diff | — |
+| [`env.md`](stdlib/env.md) | env | — |
+| [`env_host.md`](stdlib/env_host.md) | env_host | — |
 | [`file.md`](stdlib/file.md) | file | — |
 | [`file_mode.md`](stdlib/file_mode.md) | file_mode | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |

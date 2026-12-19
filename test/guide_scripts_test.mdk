@@ -765,7 +765,7 @@ test "test/guide_scripts holds exactly the programs this test names" =
 cheatRowsText : String
 cheatRowsText =
   r"""
-  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (getEnvOr "NO_SUCH_VARIABLE" "default")`
+  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (Env.getOr "NO_SUCH_VARIABLE" "default")`
   `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` ==> `println "total: \{1 + 2}"`
   `open(p, "w").write(t)`, `echo t > p` ==> `resultOrPanic "write" (writeFile "out.txt" "hello\n")`
   `s.replace("a", "o")` ==> `println (replaceAll "a" "o" s)`

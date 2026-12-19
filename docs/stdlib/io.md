@@ -1,17 +1,16 @@
 # io
 
-Output to standard error, debug printing, running programs, and the
-environment.
+Output to standard error, debug printing, and running programs.
 
 The primitive operations are in scope without an import: `readFile`,
 `writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
 `getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
 `ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
 This module adds the convenience layer on top of them: `eprint`,
-`eprintln`, `inspect`, `runCommandOk`, `runVerb`, and `getEnvOr`, and it
-re-exports `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file
-operations with a typed error, `fs.readLines` and `fs.writeFilePrivate`
-among them, are in `fs`.
+`eprintln`, `inspect`, `runCommandOk` and `runVerb`, and it re-exports
+`ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file operations
+with a typed error, `fs.readLines` and `fs.writeFilePrivate` among them,
+are in `fs`, and the environment, `env.getOr` among it, is in `env`.
 
 The file primitives return `Result String a`, with the host's error
 message in `Err`. An action runs where it is written, so `match readFile
@@ -118,16 +117,4 @@ Ok (0, "", "")
 > runVerb "sh" ["-c", "printf err >&2; exit 3"]
 Ok (3, "", "err")
 ```
-
-## Environment
-
-### `getEnvOr`
-
-```
-getEnvOr : (name : String) -> String -> <Env name> String
-getEnvOr name fallback
-```
-
-The value of the environment variable `name`, or `fallback` when it is
-unset.
 

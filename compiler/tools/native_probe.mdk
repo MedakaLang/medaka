@@ -59,8 +59,8 @@ import tools.probe_transcript.{
   runtimeAlias,
   runtimeDependencyName,
   runtimeShimModule,
-  ioAlias,
-  ioShimModule,
+  envAlias,
+  envShimModule,
   spliceAfter,
   withRegions,
   withTarget,
@@ -213,7 +213,7 @@ mergedPrefixes =
   doctestProbePrefixes
     ++ testProbePrefixes
     ++ propProbePrefixes
-    ++ ["__nps_", "NpIo_"]
+    ++ ["__nps_", "NpEnv_"]
 
 runMerged : ProbeBackend ->
   String ->
@@ -293,9 +293,7 @@ mergedSource nonce tsrc sections =
     (withTarget (mergedHeader nonce sections) tsrc
       ++ flatMap sectionDecls sections
       ++ entryLines nonce 0 sections
-      ++ [
-        "main = match \{ioAlias nonce}.getEnvOr \"\{selectorVar nonce}\" \"\"",
-      ]
+      ++ ["main = match \{envAlias nonce}.getOr \"\{selectorVar nonce}\" \"\""]
       ++ dispatchLines nonce 0 sections
       ++ ["  _ => ()", ""])
 
@@ -305,7 +303,7 @@ mergedHeader nonce sections =
   distinctLines
     ([
         "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
-        "import \{ioShimModule nonce} as \{ioAlias nonce}",
+        "import \{envShimModule nonce} as \{envAlias nonce}",
       ]
       ++ flatMap sectionImports sections)
     omEmpty

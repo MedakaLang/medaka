@@ -1,6 +1,6 @@
 import diff.{unified}
 import fs.{copyFile, makeDirAll, readLines}
-import io.{getEnvOr}
+import env
 import json.{atPath, parse}
 import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
@@ -18,7 +18,7 @@ main =
   let s = "  banana split  "
   resultOrPanic "setup" (writeFile "notes.txt" text)
   -- cells
-  println (getEnvOr "NO_SUCH_VARIABLE" "default")
+  println (Env.getOr "NO_SUCH_VARIABLE" "default")
   println "total: \{1 + 2}"
   resultOrPanic "write" (writeFile "out.txt" "hello\n")
   println (replaceAll "a" "o" s)

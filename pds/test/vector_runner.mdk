@@ -39,7 +39,7 @@
    interpreter binds no subprocess extern. -}
 
 import test.vector_ledger.{filesForConsumer, validatePaths}
-import io.{getEnvOr}
+import env
 import list.{get, head, last, unique, reverse, somes, zipWith}
 import path.{stem}
 import string.{
@@ -552,7 +552,7 @@ runWasm secs wasm args =
 -- `wasmUnavailable` grades its presence rather than assuming it.
 wasmEmitter : Unit -> <IO> String
 wasmEmitter () =
-  getEnvOr
+  Env.getOr
     "MEDAKA_WASM_EMITTER"
     "\{medakaRoot ()}/test/bin/wasm_emit_modules_main"
 
