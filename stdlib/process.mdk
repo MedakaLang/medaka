@@ -27,6 +27,7 @@
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
+import io_error.{IoError(..), kindOf}
 import list.{reverse}
 
 -- # Spawn options
@@ -125,12 +126,11 @@ public export data ProcessOperation =
 
 {- | Why a process operation failed.
 
-   Where an `Int` and a `String` are carried, the `Int` is the host's error
-   number (`0` when there is none) and the `String` names the step or host
-   call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
-   after `launchPaths` the path that call was given, as in
-   `"chdir /no/such"`. It is not the host's message text: read the number
-   for the reason.
+   `SpawnFailed`, `WaitFailed`, `CloseFailed` and `StreamFailed` carry the
+   host's failure as an `io_error.IoError`. Its kind is the portable reason,
+   such as `io_error.NotFound` for a program that does not exist, and its
+   code is the host's name for it, `"EUNKNOWN"` when the host gave none.
+   After `launchPaths` its subject is the path the failed step was given.
 
    - `InvalidSpawn`: the options were refused before any child was created.
    - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -150,15 +150,15 @@ public export data ProcessOperation =
    - `ProcessBusy`: another operation on the same process is in progress. -}
 public export data ProcessError =
   | InvalidSpawn String
-  | SpawnFailed ProcessOperation Int String
+  | SpawnFailed ProcessOperation IoError
   | ProcessClosed
   | StillRunning
-  | WaitFailed Int String
-  | CloseFailed Int String
+  | WaitFailed IoError
+  | CloseFailed IoError
   | Unsupported String
   | LaunchCancelled
   | InvalidIO String
-  | StreamFailed ProcessOperation Int String
+  | StreamFailed ProcessOperation IoError
   | SubmissionQueueFull
   | ProcessBusy
   deriving (Eq, Debug)
@@ -209,25 +209,23 @@ export impl Debug (LaunchProgress process) where
 {- | The error as a sentence: the step that failed and, where the host gave
    one, its reason.
 
-   > display (SpawnFailed ExecImage 2 "child setup")
-   "could not start the program: running it failed (child setup): no such file or directory"
+   > display (SpawnFailed ExecImage (IoError.new IoError.NotFound "no such file or directory"))
+   "could not start the program: running it failed: no such file or directory"
    > display ProcessBusy
    "another operation on this process is in progress" -}
 export impl Display ProcessError where
   display (InvalidSpawn why) = "the process options were refused: \{why}"
-  display (SpawnFailed op number what) =
-    "could not start the program: \{stepText op} failed (\{what})\{reasonText number}"
+  display (SpawnFailed op e) =
+    "could not start the program: \{stepText op} failed: \{display e}"
   display ProcessClosed = "the process handle is closed"
   display StillRunning = "the process is still running"
-  display (WaitFailed number what) =
-    "could not collect the exit status (\{what})\{reasonText number}"
-  display (CloseFailed number what) =
-    "could not close a process stream (\{what})\{reasonText number}"
+  display (WaitFailed e) = "could not collect the exit status: \{display e}"
+  display (CloseFailed e) = "could not close a process stream: \{display e}"
   display (Unsupported why) = "child processes are not supported here: \{why}"
   display LaunchCancelled = "the launch was cancelled"
   display (InvalidIO why) = "a process stream request was out of range: \{why}"
-  display (StreamFailed op number what) =
-    "\{stepText op} on a process stream failed (\{what})\{reasonText number}"
+  display (StreamFailed op e) =
+    "\{stepText op} on a process stream failed: \{display e}"
   display SubmissionQueueFull = "too many launches are pending"
   display ProcessBusy = "another operation on this process is in progress"
 
@@ -257,10 +255,47 @@ stepText Read = "reading"
 stepText Write = "writing"
 stepText StreamLookup = "finding a stream"
 
--- The host's error numbers are Linux's, the only host that runs children.
-reasonText : Int -> String
-reasonText 0 = ""
-reasonText number = ": " ++ errnoText number
+-- The failure the runtime reported as an error number and the name of the
+-- step it was in. The numbers are Linux's, the only host that runs children.
+-- With no number, the step's name is all there is to say.
+hostError : Int -> String -> IoError
+hostError number step =
+  let code = errnoCode number
+  IoError {
+    kind = kindOf code,
+    code = code,
+    subject = None,
+    message = hostMessage number step,
+  }
+
+hostMessage : Int -> String -> String
+hostMessage 0 step = step
+hostMessage _ "interpreter missing" =
+  "the file exists; the interpreter its #! line names was not found"
+hostMessage number _ = errnoText number
+
+errnoCode : Int -> String
+errnoCode 1 = "EPERM"
+errnoCode 2 = "ENOENT"
+errnoCode 4 = "EINTR"
+errnoCode 5 = "EIO"
+errnoCode 7 = "E2BIG"
+errnoCode 8 = "ENOEXEC"
+errnoCode 9 = "EBADF"
+errnoCode 10 = "ECHILD"
+errnoCode 11 = "EAGAIN"
+errnoCode 12 = "ENOMEM"
+errnoCode 13 = "EACCES"
+errnoCode 20 = "ENOTDIR"
+errnoCode 21 = "EISDIR"
+errnoCode 22 = "EINVAL"
+errnoCode 23 = "ENFILE"
+errnoCode 24 = "EMFILE"
+errnoCode 26 = "ETXTBSY"
+errnoCode 32 = "EPIPE"
+errnoCode 36 = "ENAMETOOLONG"
+errnoCode 40 = "ELOOP"
+errnoCode _ = "EUNKNOWN"
 
 errnoText : Int -> String
 errnoText 1 = "operation not permitted"
@@ -270,6 +305,7 @@ errnoText 5 = "input/output error"
 errnoText 7 = "argument list too long"
 errnoText 8 = "not an executable format"
 errnoText 9 = "bad file descriptor"
+errnoText 10 = "no child processes"
 errnoText 11 = "resource temporarily unavailable"
 errnoText 12 = "out of memory"
 errnoText 13 = "permission denied"
@@ -299,21 +335,21 @@ signalCode Kill = 1
 
 rawError : (Int, Int, String) -> ProcessError
 rawError (0, _, msg) = InvalidSpawn msg
-rawError (1, e, msg) = SpawnFailed Pipe e msg
-rawError (2, e, msg) = SpawnFailed Fork e msg
-rawError (3, e, msg) = SpawnFailed Chdir e msg
-rawError (4, e, msg) = SpawnFailed ExecImage e msg
-rawError (5, e, msg) = WaitFailed e msg
-rawError (6, e, msg) = CloseFailed e msg
+rawError (1, e, msg) = SpawnFailed Pipe (hostError e msg)
+rawError (2, e, msg) = SpawnFailed Fork (hostError e msg)
+rawError (3, e, msg) = SpawnFailed Chdir (hostError e msg)
+rawError (4, e, msg) = SpawnFailed ExecImage (hostError e msg)
+rawError (5, e, msg) = WaitFailed (hostError e msg)
+rawError (6, e, msg) = CloseFailed (hostError e msg)
 rawError (7, _, msg) = Unsupported msg
 rawError (8, _, _) = ProcessClosed
 rawError (9, _, _) = StillRunning
 rawError (10, _, msg) = Unsupported msg
-rawError (11, e, msg) = SpawnFailed LaunchHandshake e msg
+rawError (11, e, msg) = SpawnFailed LaunchHandshake (hostError e msg)
 rawError (12, _, _) = LaunchCancelled
 rawError (13, _, msg) = InvalidIO msg
-rawError (14, e, msg) = StreamFailed Read e msg
-rawError (15, e, msg) = StreamFailed Write e msg
+rawError (14, e, msg) = StreamFailed Read (hostError e msg)
+rawError (15, e, msg) = StreamFailed Write (hostError e msg)
 rawError (16, _, _) = SubmissionQueueFull
 rawError (17, _, _) = ProcessBusy
 rawError _ = panic "process: invalid error code"
@@ -334,19 +370,14 @@ startResult named (Err (op, err, msg, Some ticket)) =
    `start` and `run` already name them; this is for a launch whose outcome
    came from `checkStart`, which does not hold the options.
 
-   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
-   "could not start the program: entering its working directory failed (chdir /no/such): no such file or directory" -}
+   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
+   "could not start the program: entering its working directory failed: /no/such: no such file or directory" -}
 export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
-launchPaths _ opts (SpawnFailed Chdir number _) =
-  SpawnFailed Chdir number "chdir \{opts.workDir}"
-launchPaths program _ (SpawnFailed ExecImage number "interpreter missing") =
-  SpawnFailed
-    ExecImage
-    number
-    "execve \{program}: the file exists; the interpreter its #! line names was not found"
-launchPaths program _ (SpawnFailed ExecImage number _) =
-  SpawnFailed ExecImage number "execve \{program}"
+launchPaths _ opts (SpawnFailed Chdir e) =
+  SpawnFailed Chdir ({ e | subject = Some opts.workDir })
+launchPaths program _ (SpawnFailed ExecImage e) =
+  SpawnFailed ExecImage ({ e | subject = Some program })
 launchPaths _ _ e = e
 
 progressResult : Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String)) ->
@@ -837,7 +868,7 @@ feed child w = match w.pending
     else match tryWrite child bytes offset (min 65536 (B.length bytes - offset))
       Ok (Some n) => Ok ({ w | pending = Some (bytes, offset + n) })
       Ok None => Ok w
-      Err (StreamFailed Write _ _) => endInput child w
+      Err (StreamFailed Write _) => endInput child w
       Err e => Err e
 
 endInput : Process p -> Watch -> <Exec p> Result ProcessError Watch
@@ -1133,7 +1164,7 @@ runStreaming program opts onOutput =
    gives `Ended`, and whatever it left running in its group is killed with
    it.
 
-   `Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+   `Err (SpawnFailed ExecImage _)` when the program does not exist, and
    another `Err` when the options are refused or a pipe fails. The child's
    handle is released on every path. Output that is not UTF-8 is decoded
    with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
@@ -1198,6 +1229,6 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
   rawError (15, 32, "write"),
   rawError (17, 0, "busy"),
 )
-  (InvalidIO "bad", StreamFailed Read 5 "read", StreamFailed Write 32 "write", ProcessBusy) =>
-    True
+  (InvalidIO "bad", StreamFailed Read readError, StreamFailed Write writeError, ProcessBusy) =>
+    (readError.code, writeError.code) == ("EIO", "EPIPE")
   _ => False)

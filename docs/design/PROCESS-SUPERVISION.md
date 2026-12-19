@@ -29,11 +29,11 @@ data SpawnOptions = SpawnOptions {
 data ProcessOperation = Validate | Pipe | Fork | Chdir | ExecImage | Wait | Close | LaunchHandshake
 data ProcessError =
   | InvalidSpawn String
-  | SpawnFailed ProcessOperation Int String
+  | SpawnFailed ProcessOperation IoError
   | ProcessClosed
   | StillRunning
-  | WaitFailed Int String
-  | CloseFailed Int String
+  | WaitFailed IoError
+  | CloseFailed IoError
   | Unsupported String
   | LaunchCancelled
 data ExitStatus = Exited Int | Signalled Int Bool
