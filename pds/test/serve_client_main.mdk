@@ -23,7 +23,8 @@ import lib.credential.{
 }
 import crypto.sha256.{sha256}
 import json.{Json(..), get, jArray, jObject, parse, render}
-import net.{Connection, close, connect, recv, sendAll, setTimeout}
+import net.{Connection}
+import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import regex.{Regex, find, compileOrPanic}
 import string.{
   contains,

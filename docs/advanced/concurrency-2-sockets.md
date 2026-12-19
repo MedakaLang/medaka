@@ -33,6 +33,7 @@ both modules, so a listener opened with `net.listen` can be served with
 import async.{Async, await, concurrent, liftIO, sleep, spawnTask}
 import bytes as B
 import bytes.{Bytes}
+import io_error.{IoError}
 import net.{Connection, listen, listenPort}
 import net_async as A
 import time.{millis}
@@ -40,7 +41,7 @@ import time.{millis}
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)
 
-echo : Connection h -> Async <Clock, Net h | e> (Result String Unit)
+echo : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
 echo conn = deferThen (A.recv conn 64) (received => match received
   Err e => deferPure (Err e)
   Ok bytes =>
@@ -49,7 +50,7 @@ echo conn = deferThen (A.recv conn 64) (received => match received
     else
       deferThen (A.sendAll conn bytes) (_ => echo conn))
 
-textOf : Result String Bytes -> String
+textOf : Result IoError Bytes -> String
 textOf (Ok bytes) = optionOr "(not text)" (B.decodeUtf8 bytes)
 textOf (Err e) = "error: \{e}"
 
@@ -151,7 +152,8 @@ something later. Network waits need a limit.
 | `recv` | `recvWithin` |
 | `sendAll` | `sendAllWithin` |
 
-Each takes a `Duration` first and returns `Err "EAGAIN: timed out"` when it passes. The
+Each takes a `Duration` first and returns an error whose `kind` is `TimedOut` when it
+passes. The
 clients above use `recvWithin (millis 2000)`, so a server that never replied
 would cost each client two seconds and an error, and the program would still
 end.

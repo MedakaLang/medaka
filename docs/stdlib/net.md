@@ -10,10 +10,13 @@ loop until every byte is transferred, and `sendString`, `recvString`,
 `withListener`, and `serve` close their handle when the body
 finishes, on the `Ok` and `Err` paths alike.
 
-Every operation returns `Result String a`, with the host's error message
-in `Err`. Networking works only in a program built for the native
-backend: the interpreter does not bind the `net` primitives, and the
-WebAssembly backend rejects a program that imports this module.
+Every operation returns `Result IoError a`. A failed `connect` or
+`listen` names the host and port it was given as the error's subject;
+a failed operation on a handle has no subject.
+
+Networking works only in a program built for the native backend: the
+interpreter does not bind the `net` primitives, and the WebAssembly
+backend rejects a program that imports this module.
 
 ## Handles
 
@@ -47,10 +50,29 @@ Which direction of a connection `shutdown` closes.
 
 ## Clients
 
+### `joinHostPort`
+
+```
+joinHostPort : String -> Int -> String
+joinHostPort host port
+```
+
+A host and a port as one text, `host:port`.
+
+A host with a colon in it, an IPv6 address, goes in brackets so that
+its colons are not read as the port's.
+
+```medaka
+> joinHostPort "example.com" 443
+"example.com:443"
+> joinHostPort "::1" 8080
+"[::1]:8080"
+```
+
 ### `resolve`
 
 ```
-resolve : (host : String) -> <Net host> Result String (List String)
+resolve : (host : String) -> <Net host> Result IoError (List String)
 resolve host
 ```
 
@@ -61,7 +83,7 @@ The numeric addresses a host name resolves to.
 ### `connect`
 
 ```
-connect : (host : String) -> Int -> <Net host> Result String (Connection host)
+connect : (host : String) -> Int -> <Net host> Result IoError (Connection host)
 connect host port
 ```
 
@@ -75,7 +97,7 @@ closes the connection for you.
 ### `listen`
 
 ```
-listen : (addr : String) -> Int -> <Net addr> Result String (Listener addr)
+listen : (addr : String) -> Int -> <Net addr> Result IoError (Listener addr)
 listen addr port
 ```
 
@@ -86,7 +108,7 @@ Port `0` lets the system pick a free port; `listenPort` reports which.
 ### `listenPort`
 
 ```
-listenPort : Listener a -> <Net a> Result String Int
+listenPort : Listener a -> <Net a> Result IoError Int
 listenPort lis
 ```
 
@@ -95,7 +117,7 @@ The port a listener is bound to.
 ### `accept`
 
 ```
-accept : Listener a -> <Net a> Result String (Connection a)
+accept : Listener a -> <Net a> Result IoError (Connection a)
 accept lis
 ```
 
@@ -109,7 +131,7 @@ address the listener was granted.
 ### `send`
 
 ```
-send : Connection h -> Bytes -> <Net h> Result String Int
+send : Connection h -> Bytes -> <Net h> Result IoError Int
 send conn bs
 ```
 
@@ -121,7 +143,7 @@ which may be fewer than given.
 ### `recv`
 
 ```
-recv : Connection h -> Int -> <Net h> Result String Bytes
+recv : Connection h -> Int -> <Net h> Result IoError Bytes
 recv conn n
 ```
 
@@ -133,7 +155,7 @@ the form that reads to the end.
 ### `sendAll`
 
 ```
-sendAll : Connection h -> Bytes -> <Net h> Result String Unit
+sendAll : Connection h -> Bytes -> <Net h> Result IoError Unit
 sendAll conn bs
 ```
 
@@ -145,7 +167,7 @@ treated as a stalled connection.
 ### `recvAll`
 
 ```
-recvAll : Connection h -> <Net h> Result String Bytes
+recvAll : Connection h -> <Net h> Result IoError Bytes
 recvAll conn
 ```
 
@@ -159,7 +181,7 @@ discarded.
 ### `sendString`
 
 ```
-sendString : Connection h -> String -> <Net h> Result String Unit
+sendString : Connection h -> String -> <Net h> Result IoError Unit
 sendString conn s
 ```
 
@@ -168,7 +190,7 @@ Sends a string as UTF-8, every byte of it.
 ### `recvString`
 
 ```
-recvString : Connection h -> <Net h> Result String String
+recvString : Connection h -> <Net h> Result IoError String
 recvString conn
 ```
 
@@ -181,7 +203,7 @@ or a bounded amount with `recv`.
 ### `sendLine`
 
 ```
-sendLine : Connection h -> String -> <Net h> Result String Unit
+sendLine : Connection h -> String -> <Net h> Result IoError Unit
 sendLine conn s
 ```
 
@@ -190,7 +212,7 @@ Sends a string as UTF-8 followed by a newline.
 ### `recvLine`
 
 ```
-recvLine : Connection h -> <Net h> Result String (Option String)
+recvLine : Connection h -> <Net h> Result IoError (Option String)
 recvLine conn
 ```
 
@@ -205,7 +227,7 @@ so it suits small line-based messages, not bulk transfer.
 ### `shutdown`
 
 ```
-shutdown : Connection h -> Shutdown -> <Net h> Result String Unit
+shutdown : Connection h -> Shutdown -> <Net h> Result IoError Unit
 shutdown conn how
 ```
 
@@ -214,7 +236,7 @@ Shuts down one or both directions of a connection without closing it.
 ### `close`
 
 ```
-close : Connection h -> <Net h> Result String Unit
+close : Connection h -> <Net h> Result IoError Unit
 close conn
 ```
 
@@ -225,7 +247,7 @@ Closing twice is not an error. `withConnection` closes for you.
 ### `closeListener`
 
 ```
-closeListener : Listener a -> <Net a> Result String Unit
+closeListener : Listener a -> <Net a> Result IoError Unit
 closeListener lis
 ```
 
@@ -234,7 +256,7 @@ Closes a listener.
 ### `setTimeout`
 
 ```
-setTimeout : Connection h -> Duration -> <Net h> Result String Unit
+setTimeout : Connection h -> Duration -> <Net h> Result IoError Unit
 setTimeout conn d
 ```
 
@@ -246,7 +268,7 @@ so a stalled peer cannot block forever.
 ### `withConnection`
 
 ```
-withConnection : (host : String) -> Int -> (Connection host -> <Net host | e> Result String a) -> <Net host | e> Result String a
+withConnection : (host : String) -> Int -> (Connection host -> <Net host | e> Result IoError a) -> <Net host | e> Result IoError a
 withConnection host port body
 ```
 
@@ -261,7 +283,7 @@ fails, in which case `body` does not run.
 ### `withListener`
 
 ```
-withListener : (addr : String) -> Int -> (Listener addr -> <Net addr | e> Result String a) -> <Net addr | e> Result String a
+withListener : (addr : String) -> Int -> (Listener addr -> <Net addr | e> Result IoError a) -> <Net addr | e> Result IoError a
 withListener addr port body
 ```
 
@@ -273,7 +295,7 @@ The result is `body`'s result, or the error when listening fails.
 ### `serve`
 
 ```
-serve : Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit
+serve : Listener a -> (Connection a -> <Net a | e> Result IoError Unit) -> <Net a | e> Result IoError Unit
 serve lis handle
 ```
 

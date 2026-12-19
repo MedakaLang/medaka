@@ -1,0 +1,72 @@
+-- Builds, differentiates and simplifies 500 expression trees, dropping each, so
+-- little is live at once.  A 24-byte cell sits in a 32-byte block slot whose last
+-- word no field owns, and freed blocks are reused for cells of other sizes, so
+-- that word can hold a pointer left by an earlier cell.  Were it left unwritten,
+-- old trees would stay reachable through it and the heap would grow round by
+-- round.  diff_compiler_gc_stress.sh runs this with a bound on the heap.
+data Expr = Num Int | Var | Add Expr Expr | Mul Expr Expr | Neg Expr
+
+build : Int -> Int -> Expr
+build d s =
+  if d == 0 then
+    if isEven s then Var else Num (s % 10)
+  else
+    let l = build (d - 1) ((s * 7 + 1) % 1009)
+    let r = build (d - 1) ((s * 11 + 5) % 1013)
+    match s % 3
+      0 => Add l r
+      1 => Mul l r
+      _ => Neg (Add l r)
+
+deriv : Expr -> Expr
+deriv e = match e
+  Num _ => Num 0
+  Var => Num 1
+  Add a b => Add (deriv a) (deriv b)
+  Mul a b => Add (Mul (deriv a) b) (Mul a (deriv b))
+  Neg a => Neg (deriv a)
+
+simpAdd : Expr -> Expr -> Expr
+simpAdd (Num 0) b = b
+simpAdd a (Num 0) = a
+simpAdd (Num x) (Num y) = Num ((x + y) % 1000003)
+simpAdd a b = Add a b
+
+simpMul : Expr -> Expr -> Expr
+simpMul (Num 0) _ = Num 0
+simpMul _ (Num 0) = Num 0
+simpMul (Num 1) b = b
+simpMul a (Num 1) = a
+simpMul (Num x) (Num y) = Num (x * y % 1000003)
+simpMul a b = Mul a b
+
+simpNeg : Expr -> Expr
+simpNeg (Num 0) = Num 0
+simpNeg (Neg a) = a
+simpNeg a = Neg a
+
+simp : Expr -> Expr
+simp e = match e
+  Add a b => simpAdd (simp a) (simp b)
+  Mul a b => simpMul (simp a) (simp b)
+  Neg a => simpNeg (simp a)
+  _ => e
+
+eval : Expr -> Int -> Int
+eval e x = match e
+  Num n => n
+  Var => x
+  Add a b => (eval a x + eval b x) % 1000003
+  Mul a b => eval a x * eval b x % 1000003
+  Neg a => (1000003 - eval a x) % 1000003
+
+loop : Int -> Int -> Int
+loop i acc =
+  if i == 0 then
+    acc
+  else
+    let d = simp (deriv (build 10 i))
+    loop (i - 1) ((acc + eval d (i % 17)) % 1000003)
+
+main : <IO> Unit
+main = putStrLn (intToString (loop 500 0))

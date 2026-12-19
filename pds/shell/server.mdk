@@ -168,6 +168,7 @@ import lib.xrpc.{
   xrpcErrorResponse,
   xrpcFailureResponse,
 }
+import io_error.{IoError, toHostText}
 import net.{Connection, Listener, listen}
 import net_async as A
 import shell.blobfile.{blobFileCount, blobFileWrite}
@@ -509,7 +510,7 @@ listenAddress = "127.0.0.1"
 -- | Bind the listening socket to `listenAddress` on `port`.
 export
 bindAddress : Int -> <Net "127.0.0.1"> Result String (Listener "127.0.0.1")
-bindAddress port = listen listenAddress port
+bindAddress port = mapErr toHostText (listen listenAddress port)
 
 -- ── applying a request and persisting the store ─────────────────────────────
 
@@ -2440,7 +2441,7 @@ readMore server dir storeRef limiterRef census serving conn slot deadlines buf s
       let want = readSizeFor scan buf
       received <- A.recvWithin (silenceBudget scan) conn want
       match received
-        Err message => deferPure (Err message)
+        Err why => deferPure (Err (toHostText why))
         Ok bytes =>
           if B.length bytes == 0 then
             deferPure (endOfStream buf)
@@ -3574,7 +3575,7 @@ continueAfterSend : Server e ->
   RequestTrace ->
   Int ->
   Int ->
-  Result String Unit ->
+  Result IoError Unit ->
   Serve h d e (Result String Unit)
 continueAfterSend server dir storeRef limiterRef census serving conn slot rest keepAlive trace statusCode byteLength sent =
   defer
@@ -3584,7 +3585,7 @@ continueAfterSend server dir storeRef limiterRef census serving conn slot rest k
     -- healthier server than the one that is running.
     _ <- liftIO (u => logAccess trace statusCode byteLength)
     match sent
-      Err message => deferPure (Err message)
+      Err why => deferPure (Err (toHostText why))
       Ok () =>
         if keepAlive then
           connectionLoop
@@ -3660,10 +3661,10 @@ rejectBufferAt server dir storeRef limiterRef conn buf firstRequest nowSeconds s
       defer
         sent <- A.sendAllWithin writeTimeout conn bytes
         _ <- liftIO (u => logAccessBytes trace bytes)
-        deferPure sent
+        deferPure (mapErr toHostText sent)
     None => defer
       response <- liftIO (u =>
         applyRequest server dir storeRef limiterRef None (readBufferLive buf))
       sent <- A.sendAllWithin writeTimeout conn response
       _ <- liftIO (u => logAccessBytes trace response)
-      deferPure sent
+      deferPure (mapErr toHostText sent)

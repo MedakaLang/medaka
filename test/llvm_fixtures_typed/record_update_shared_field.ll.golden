@@ -2,6 +2,7 @@
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
+declare noalias align 8 ptr @mdk_alloc_fields(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
 declare i64 @mdk_apply_at(i64, i64, ptr, ptr, i64)
@@ -358,7 +359,7 @@ entry:
   %t0 = inttoptr i64 %arg1 to ptr
   %t1 = getelementptr i8, ptr %t0, i64 16
   %t2 = load i64, ptr %t1
-  %t3 = notail call ptr @mdk_alloc(i64 24)
+  %t3 = notail call ptr @mdk_alloc_fields(i64 24)
   store i64 4294967296, ptr %t3
   %t4 = getelementptr i8, ptr %t3, i64 8
   store i64 %arg0, ptr %t4

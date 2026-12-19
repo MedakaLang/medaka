@@ -24,13 +24,18 @@
 #                            [word_counts.golden, recomputed outside Medaka]
 #   test/gc_stress_fixtures  string_sizes: live strings of every length 0..420, so
 #                            pointer-free cells in every size class up to 384 bytes,
-#                            at N=3; red if any one class's list is not pushed
+#                            at N=4, 5 and 6; red if any one class's list is not pushed
 #                            [string_sizes.golden, derived in the fixture's header]
 #   test/gc_stress_fixtures  pap_heap: 20k partial applications held only in a list
 #                            while the collector runs; each PAP cell is the sole
 #                            holder of its closure, so a heap-stored interior pointer
 #                            in a PAP is freed once interior pointers are off
 #                            [pap_heap.golden, computed by hand], N=20
+#   test/gc_stress_fixtures  stale_words: expression trees built, differentiated,
+#                            simplified and dropped; run once, not under the knob,
+#                            with a bound on the heap, red if mdk_alloc_fields leaves
+#                            a cell's unowned last word unwritten
+#                            [stale_words.golden, recomputed outside Medaka]
 #   test/process_runtime_fixtures/submission_typed.mdk
 #                            launches a process through the submission worker, the
 #                            second GC_pthread_create thread kind; the worker itself
@@ -45,8 +50,10 @@
 #
 # Seeded mutants (scripts/perf_alloc/arms.py) that this gate must show RED:
 # mut_ptrfree_roots_unpushed (pointer-free free lists without the push-other-roots
-# callback), mut_ptrfree_skip_top (the callback never pushes the 369..384 byte class)
-# and mut_interior_pap.
+# callback), mut_ptrfree_skip_top (the callback never pushes the 369..384 byte class),
+# mut_interior_pap, mut_fields_lists_kept (mdk_alloc_fields's lists survive a
+# collection whose sweep frees their cells) and mut_fields_padding_kept (the
+# stale_words heap bound).
 #
 # Overrides: MEDAKA_BIN (compiler, default ./medaka), MEDAKA_ROOT (runtime tree the
 # compiler builds against: the seeded-mutant check in scripts/perf_alloc points it
@@ -124,11 +131,49 @@ row bintrees "$BF/bintrees.mdk" "inline:13107000" 200
 
 row word_counts "$ROOT/test/gc_stress_fixtures/word_counts.mdk" "$ROOT/test/gc_stress_fixtures/word_counts.golden" 20
 
-row string_sizes "$ROOT/test/gc_stress_fixtures/string_sizes.mdk" "$ROOT/test/gc_stress_fixtures/string_sizes.golden" 3
+row string_sizes "$ROOT/test/gc_stress_fixtures/string_sizes.mdk" "$ROOT/test/gc_stress_fixtures/string_sizes.golden" 4
+# A size class left off the pushed lists is caught only when a collection lands
+# while that class's list holds cells, and the refill cadence decides where
+# collections land; a single cadence misses it at some allocator layouts.
+run_cmp string_sizes "as built" 5
+run_cmp string_sizes "as built" 6
 
 row pap_heap "$ROOT/test/gc_stress_fixtures/pap_heap.mdk" "$ROOT/test/gc_stress_fixtures/pap_heap.golden" 20
 
 row submission_typed "$ROOT/test/process_runtime_fixtures/submission_typed.mdk" "inline:submitted native passed" 1
+
+# heap_row <name> <source> <golden> <max KiB>: build and run once with
+# GC_PRINT_STATS=1; count a failure on a non-zero exit, stdout that differs from
+# the golden, or a heap that ever exceeds <max KiB>.  The stale_words row keeps
+# little live, and its heap stays near 2 MiB; an mdk_alloc_fields that leaves a
+# cell slot's unowned last word unwritten lets stale pointers retain old trees,
+# and the heap passes 24 MiB.
+heap_row() {
+  name="$1"; src="$2"; golden="$3"; max="$4"
+  checked=$((checked + 1))
+  run_t 120 "$MEDAKA" build "$src" -o "$WORK/$name" >"$WORK/$name.build" 2>&1
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail=$((fail + 1)); echo "FAIL $name: build rc=$rc: $(tail -1 "$WORK/$name.build")"; return
+  fi
+  run_t 120 env GC_PRINT_STATS=1 "$WORK/$name" >"$WORK/$name.out" 2>"$WORK/$name.err"
+  rc=$?
+  heap=$(sed -n 's/.*, heap \([0-9][0-9]*\) KiB.*/\1/p' "$WORK/$name.err" | sort -n | tail -1)
+  if [ "$rc" -ne 0 ]; then
+    fail=$((fail + 1)); echo "FAIL $name: exit $rc: $(tail -1 "$WORK/$name.err")"
+  elif ! cmp -s "$WORK/$name.out" "$golden"; then
+    fail=$((fail + 1)); echo "FAIL $name: stdout differs from golden"
+    diff "$golden" "$WORK/$name.out" | head -6
+  elif [ -z "$heap" ]; then
+    fail=$((fail + 1)); echo "FAIL $name: GC_PRINT_STATS printed no heap size"
+  elif [ "$heap" -gt "$max" ]; then
+    fail=$((fail + 1)); echo "FAIL $name: heap reached $heap KiB, over $max KiB"
+  else
+    echo "ok   $name (heap at most $heap KiB, bound $max KiB)"
+  fi
+}
+
+heap_row stale_words "$ROOT/test/gc_stress_fixtures/stale_words.mdk" "$ROOT/test/gc_stress_fixtures/stale_words.golden" 8192
 
 echo "$checked rows, $fail failing"
 [ "$fail" -eq 0 ]

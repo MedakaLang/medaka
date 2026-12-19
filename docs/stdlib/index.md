@@ -1056,43 +1056,44 @@ TCP connections and name resolution.
 - [`Connection`](net.md#connection): `type Connection (h : Authority Net) = Socket h`
 - [`Listener`](net.md#listener): `type Listener (a : Authority Net) = ListenSocket a`
 - [`Shutdown`](net.md#shutdown): `data Shutdown`
-- [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result String (List String)`
-- [`connect`](net.md#connect): `(host : String) -> Int -> <Net host> Result String (Connection host)`
-- [`listen`](net.md#listen): `(addr : String) -> Int -> <Net addr> Result String (Listener addr)`
-- [`listenPort`](net.md#listenport): `Listener a -> <Net a> Result String Int`
-- [`accept`](net.md#accept): `Listener a -> <Net a> Result String (Connection a)`
-- [`send`](net.md#send): `Connection h -> Bytes -> <Net h> Result String Int`
-- [`recv`](net.md#recv): `Connection h -> Int -> <Net h> Result String Bytes`
-- [`sendAll`](net.md#sendall): `Connection h -> Bytes -> <Net h> Result String Unit`
-- [`recvAll`](net.md#recvall): `Connection h -> <Net h> Result String Bytes`
-- [`sendString`](net.md#sendstring): `Connection h -> String -> <Net h> Result String Unit`
-- [`recvString`](net.md#recvstring): `Connection h -> <Net h> Result String String`
-- [`sendLine`](net.md#sendline): `Connection h -> String -> <Net h> Result String Unit`
-- [`recvLine`](net.md#recvline): `Connection h -> <Net h> Result String (Option String)`
-- [`shutdown`](net.md#shutdown-1): `Connection h -> Shutdown -> <Net h> Result String Unit`
-- [`close`](net.md#close): `Connection h -> <Net h> Result String Unit`
-- [`closeListener`](net.md#closelistener): `Listener a -> <Net a> Result String Unit`
-- [`setTimeout`](net.md#settimeout): `Connection h -> Duration -> <Net h> Result String Unit`
-- [`withConnection`](net.md#withconnection): `(host : String) -> Int -> (Connection host -> <Net host | e> Result String a) -> <Net host | e> Result String a`
-- [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result String a) -> <Net addr | e> Result String a`
-- [`serve`](net.md#serve): `Listener a -> (Connection a -> <Net a | e> Result String Unit) -> <Net a | e> Result String Unit`
+- [`joinHostPort`](net.md#joinhostport): `String -> Int -> String`
+- [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result IoError (List String)`
+- [`connect`](net.md#connect): `(host : String) -> Int -> <Net host> Result IoError (Connection host)`
+- [`listen`](net.md#listen): `(addr : String) -> Int -> <Net addr> Result IoError (Listener addr)`
+- [`listenPort`](net.md#listenport): `Listener a -> <Net a> Result IoError Int`
+- [`accept`](net.md#accept): `Listener a -> <Net a> Result IoError (Connection a)`
+- [`send`](net.md#send): `Connection h -> Bytes -> <Net h> Result IoError Int`
+- [`recv`](net.md#recv): `Connection h -> Int -> <Net h> Result IoError Bytes`
+- [`sendAll`](net.md#sendall): `Connection h -> Bytes -> <Net h> Result IoError Unit`
+- [`recvAll`](net.md#recvall): `Connection h -> <Net h> Result IoError Bytes`
+- [`sendString`](net.md#sendstring): `Connection h -> String -> <Net h> Result IoError Unit`
+- [`recvString`](net.md#recvstring): `Connection h -> <Net h> Result IoError String`
+- [`sendLine`](net.md#sendline): `Connection h -> String -> <Net h> Result IoError Unit`
+- [`recvLine`](net.md#recvline): `Connection h -> <Net h> Result IoError (Option String)`
+- [`shutdown`](net.md#shutdown-1): `Connection h -> Shutdown -> <Net h> Result IoError Unit`
+- [`close`](net.md#close): `Connection h -> <Net h> Result IoError Unit`
+- [`closeListener`](net.md#closelistener): `Listener a -> <Net a> Result IoError Unit`
+- [`setTimeout`](net.md#settimeout): `Connection h -> Duration -> <Net h> Result IoError Unit`
+- [`withConnection`](net.md#withconnection): `(host : String) -> Int -> (Connection host -> <Net host | e> Result IoError a) -> <Net host | e> Result IoError a`
+- [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result IoError a) -> <Net addr | e> Result IoError a`
+- [`serve`](net.md#serve): `Listener a -> (Connection a -> <Net a | e> Result IoError Unit) -> <Net a | e> Result IoError Unit`
 
 ## [`net_async`](net_async.md)
 
 TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
 
-- [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))`
-- [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))`
-- [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result String (Connection a))`
-- [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)`
-- [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)`
-- [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Int)`
-- [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)`
-- [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)`
-- [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result String Unit)`
-- [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result String Unit)`
-- [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result String Unit)`
-- [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result String Unit)) -> Async <Clock, Net a | e> (Result String Unit)`
+- [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
+- [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
+- [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))`
+- [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
+- [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
+- [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)`
+- [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
+- [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
+- [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result IoError Unit)`
+- [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result IoError Unit)`
+- [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result IoError Unit)`
+- [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)`
 
 ## [`non_empty`](non_empty.md)
 

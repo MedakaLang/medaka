@@ -7,6 +7,7 @@
 -- observations are reported by name, not by order, because which of them
 -- lands first is timing.
 import async.{Async, liftIO, spawn, spawnTask, await, sleep, yield}
+import io_error.{IoError, toHostText}
 import net_async as A
 import net.{Connection, Listener, listen, listenPort, connect}
 import time.{millis}
@@ -28,7 +29,7 @@ sleeper n = defer
   _ <- sleep (millis 1)
   deferPure (!n < spins)
 
-echo : Connection * -> Async <Clock, Net, Stdout | e> (Result String Unit)
+echo : Connection * -> Async <Clock, Net, Stdout | e> (Result IoError Unit)
 echo c = deferThen (A.recv c 64) (r => match r
   Ok bs => A.sendAll c bs
   Err e => deferPure (Err e))
@@ -38,26 +39,26 @@ client : Int -> Ref Int -> Async <Clock, Net, Stdout | e> String
 client port n = defer
   cr <- liftIO (u => connect "127.0.0.1" port)
   match cr
-    Err e => deferPure ("connect failed " ++ e)
+    Err e => deferPure ("connect failed " ++ toHostText e)
     Ok c => defer
       _ <- A.sendString c "ping"
       rr <- A.recvWithin (millis 200) c 64
       _ <- A.close c
       deferPure (showR rr ++ " early=" ++ display (!n < spins))
 
-showR : Result String Bytes -> String
+showR : Result IoError Bytes -> String
 showR (Ok bs) = fromUtf8 (toArray bs)
-showR (Err e) = "Err " ++ e
+showR (Err e) = "Err " ++ toHostText e
 
 main : Async <Clock, Net, Stdout> Unit
 main = defer
   lr <- liftIO (u => listen "127.0.0.1" 0)
   match lr
-    Err e => liftIO (u => putStrLn ("listen failed: " ++ e))
+    Err e => liftIO (u => putStrLn ("listen failed: " ++ toHostText e))
     Ok lis => defer
       pr <- liftIO (u => listenPort lis)
       match pr
-        Err e => liftIO (u => putStrLn ("port failed: " ++ e))
+        Err e => liftIO (u => putStrLn ("port failed: " ++ toHostText e))
         Ok port => defer
           n <- liftIO (u => Ref 0)
           server <- spawnTask (A.serve lis echo)

@@ -33,7 +33,8 @@ import lib.blob.{blobCid}
 import lib.cid.{cidToString}
 import lib.resource_limits.{maxWritesPerWindow, rateLimitWindowSeconds}
 import io.{eprintln}
-import net.{Connection, close, connect, recv, sendAll, setTimeout}
+import net.{Connection}
+import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import string.{join, lines, padLeft, split, startsWith, toInt, trim}
 import time.{Duration, elapsedSince, millis, monotonic, seconds, sleep}
 import test.response_support.{findHeaderEnd, recvChunks}

@@ -3,7 +3,7 @@
 
 usage: escape.py <in.opt.ll> <out.instrumented.ll> <sites.tsv>
 
-For every `call ptr @mdk_alloc[_atomic](i64 N)` in the optimized IR, follow the
+For every `call ptr @mdk_alloc[_fields|_atomic](i64 N)` in the optimized IR, follow the
 returned pointer through derived values and classify where it goes.  Per-param
 escape summaries for every defined function are solved to a fixpoint
 (NOESC < RETURNED < ESC) so passing a cell to a callee that only reads it does not
@@ -27,7 +27,7 @@ from collections import defaultdict
 VAL = re.compile(r'%(?:"[^"]*"|[-\w.$]+)')
 DEFINE = re.compile(r'^define [^@]*@("[^"]*"|[-\w.$]+)\((.*)\)')
 CALL = re.compile(r'\b(musttail |tail |notail )?call\b')
-ALLOC = re.compile(r'call (?:[^@]*? )?ptr @(mdk_alloc|mdk_alloc_atomic)\(i64 ([^)]*)\)')
+ALLOC = re.compile(r'call (?:[^@]*? )?ptr @(mdk_alloc|mdk_alloc_fields|mdk_alloc_atomic)\(i64 ([^)]*)\)')
 
 TUPLE_TAG = 6950939912435
 REF_TAG = 6382862214

@@ -38,7 +38,8 @@ import lib.websocket.{
   handshakeAccept,
   parseClosePayload,
 }
-import net.{Connection, close, connect, recv, sendAll, setTimeout}
+import net.{Connection}
+import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import regex.{Regex, find, compileOrPanic}
 import string.{
   contains,

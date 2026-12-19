@@ -8,7 +8,8 @@ import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import hex as Hex
 import json.{Json(..), get, parse}
 import list.{reverse}
-import net.{Connection, close, recv}
+import net.{Connection}
+import test.net_text.{close, recv}
 import string.{contains, drop, indexOf, split, startsWith, toInt, trim}
 import lib.credential.{
   LoginCheck, LoginVerdict, loginCheckAdvance, loginCheckVerdict

@@ -26,8 +26,8 @@
 import async.{Async, liftIO}
 import bytes as B
 import bytes.{Bytes}
-import fs.{errCode}
 import hex as Hex
+import io_error.{IoError, Kind(..), toHostText}
 import lib.event_log_record.{EventLogEntry(..)}
 import lib.sync_event.{syncErrorFrame, syncInfoFrame}
 import lib.websocket.{
@@ -137,7 +137,7 @@ runSubscription : DataDir d ->
 runSubscription dir budget conn accept cursor pending = defer
   opened <- A.sendAllWithin budget conn (handshakeResponseBytes accept)
   match opened
-    Err message => deferPure (Err message)
+    Err why => deferPure (Err (toHostText why))
     Ok () => openStream dir budget conn cursor pending
 
 -- The newest sequence number the log has ever promoted, which is what a
@@ -235,7 +235,7 @@ announceOutdated dir budget conn wanted pending replay =
     Ok payload => defer
       sent <- sendPayload budget conn payload
       match sent
-        Err message => deferPure (Err message)
+        Err why => deferPure (Err (toHostText why))
         Ok () => replayThenTail dir budget conn wanted pending replay
 
 replayThenTail : DataDir d ->
@@ -275,7 +275,7 @@ sendEntries budget conn delivered0 entries0 = go delivered0 entries0
       Ok payload => defer
         sent <- sendPayload budget conn payload
         match sent
-          Err message => deferPure (Err message)
+          Err why => deferPure (Err (toHostText why))
           Ok () => go entry.seq rest
 
 -- One atproto event-stream message, as one unfragmented binary WebSocket
@@ -284,7 +284,7 @@ sendEntries budget conn delivered0 entries0 = go delivered0 entries0
 sendPayload : Duration ->
   Connection h ->
   Bytes ->
-  Async <Clock, Net h | e> (Result String Unit)
+  Async <Clock, Net h | e> (Result IoError Unit)
 sendPayload budget conn payload =
   A.sendAllWithin budget conn (encodeServerFrame (Frame True Binary payload))
 
@@ -295,7 +295,7 @@ sendPayloadThenClose : Duration ->
 sendPayloadThenClose budget conn payload = defer
   sent <- sendPayload budget conn payload
   match sent
-    Err message => deferPure (Err message)
+    Err why => deferPure (Err (toHostText why))
     Ok () => sendClose budget conn normalCloseCode
 
 sendClose : Duration ->
@@ -342,7 +342,7 @@ tailStep dir budget conn lastSeq pending buffered =
     ClientReply next reply rest => defer
       sent <- A.sendAllWithin budget conn reply
       match sent
-        Err message => deferPure (Err message)
+        Err why => deferPure (Err (toHostText why))
         Ok () => tailFrom dir budget conn lastSeq next rest
     ClientNeedMore next rest => defer
       received <- A.recvWithin
@@ -355,17 +355,15 @@ tailStep dir budget conn lastSeq pending buffered =
             deferPure (Ok ())
           else
             tailFrom dir budget conn lastSeq next (rest ++ bytes)
-        -- `EAGAIN` is `recvWithin`'s answer when the budget passed with no
-        -- bytes: a poll tick, not a failure. A host would-block never reaches
-        -- here as an `Err` (the try-externs turn it into `Ok None`), while a
-        -- loop that carried on after every `Err` would never notice a dead
-        -- peer and would hold a subscription slot against a socket nothing
-        -- reads.
-        Err message =>
-          if errCode message == "EAGAIN" then
+        -- `TimedOut` is `recvWithin`'s answer when the budget passed with no
+        -- bytes: a poll tick, not a failure. A loop that carried on after
+        -- every `Err` would never notice a dead peer and would hold a
+        -- subscription slot against a socket nothing reads.
+        Err why =>
+          if why.kind == TimedOut then
             pollLog dir budget conn lastSeq next rest
           else
-            deferPure (Err message)
+            deferPure (Err (toHostText why))
 
 pollLog : DataDir d ->
   Duration ->

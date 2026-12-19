@@ -48,6 +48,7 @@ import byte_builder.{Builder, buildBytes, partsUnsafe, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
 import http.{Header}
+import io_error.{IoError, toHostText}
 import lib.httpclient.{
   findHeader,
   makeRequestHeader,
@@ -262,10 +263,10 @@ collectStep : WireDeadline h e ->
   (Int -> Wire h e Bool) ->
   Connection h ->
   Builder ->
-  Result String Bytes ->
+  Result IoError Bytes ->
   Wire h e (Result String UpstreamAnswer)
-collectStep _ _ _ _ (Err message) =
-  deferPure (Err "egress: upstream read failed: \{message}")
+collectStep _ _ _ _ (Err why) =
+  deferPure (Err "egress: upstream read failed: \{toHostText why}")
 collectStep deadline mayHold conn acc (Ok bytes) =
   if B.length bytes == 0 then
     deferPure (decodeUpstream (buildBytes acc))
