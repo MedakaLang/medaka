@@ -70,8 +70,9 @@ add when a caller appears.
 
 - The `IoError` type (`MedakaLang/medaka#3756`): first placed after 0.1.0; ruled by Val on
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
-  module, and `fs`, `temp`, `io.readLines` and `io.writeFilePrivate` return it. The
-  `runtime` primitives, `net`, `file` and `process` do not yet.
+  module, and `fs`, `temp`, `io.readLines` and `io.writeFilePrivate` return it. Each file
+  primitive has a typed form of its own name in `fs` (`Fs.readFile`); the primitive keeps
+  its `Result String`. `net`, `file` and `process` do not return it yet.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -314,7 +315,7 @@ Approved or already filed. No placement question remains; only signatures. State
 | A2 | `DateTime` plus and minus `Duration`, difference of two `DateTime`s, scale and negate; integer clock (`nowEpochSeconds`, `nowMillis`) | `MedakaLang/medaka#428` (time arithmetic); shortlist item 6 | **Built**, as `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, `nowEpochSeconds`, `nowEpochMillis` |
 | A3 | Working directory, symlink read and create, permission read and set, recursive remove, `copyTree` | `MedakaLang/medaka#430` (fs batteries), `MedakaLang/medaka#4635` (fs traversal) | `copyTree` is built. The rest are new externs on three engines; do after A5 so they are born with the typed error |
 | A4 | Instance holes; `Enum` | `MedakaLang/medaka#425` (instance matrix), `MedakaLang/medaka#83` (Enum for ranges) | The instances are **built** and `MedakaLang/medaka#425` is closed. `Enum` is open |
-| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`) and `fs` and `temp` return it; the `runtime` primitives, `net`, `file` and `process` do not yet. Every I/O function added before it lands is one more signature to migrate |
+| A5 | One `IoError` (kind, message, path) for every file, network and process extern | `MedakaLang/medaka#3756` (IoError), successor to `MedakaLang/medaka#429` (stringly errors) | First step **built**: a code token on every `Err` string and `fs.errCode`. The type is built (`io_error`), `fs` and `temp` return it, and `fs` has a typed form of each file primitive; `net`, `file` and `process` do not return it yet. Every I/O function added before it lands is one more signature to migrate |
 | A6 | The one-call process record: stdin, timeout with a distinct `TimedOut`, inherited or captured output | `MedakaLang/medaka#4626` (process-spawn record) | |
 
 ### Phase B: finish the thin modules
@@ -401,8 +402,8 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 
 Steps 1, 3 and 5 are done, and step 2's first half. What is left, in order: the design
 notes of step 4 (D1 and D2 are written; D2 is ruled), then steps 6 and 7; the second half of step 2
-is under way: the type is built and the `fs` and `temp` functions return it; the
-`runtime` primitives, `net`, `file` and `process` are left.
+is under way: the type is built, the `fs` and `temp` functions return it, and `fs` has a
+typed form of each file primitive; `net`, `file` and `process` are left.
 
 1. **A1 and A2.** Done. Approved, pure, small, and they cleared the oldest promises.
 2. **A5 in two steps.** First the step Val ruled for before 0.1.0 on
@@ -471,6 +472,8 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | In a name, `By` takes a binary function (a comparator or a relation) and `On` takes a key: `map.countBy` and `groupByKey` become `countOn` and `groupOn` | the same audit |
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
+| 2026-12-18 | `IoError` says what a call was about in one field, `subject`, a path or a `host:port`; `io_error.toHostText` is exported | the same audit |
+| 2026-12-18 | A file primitive's typed form keeps the primitive's name, in `fs`: `Fs.readFile`, `Fs.writeFile`, `Fs.listDir`. The primitive stays, with its `Result String` | the same audit |
 
 Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
 Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,

@@ -186,7 +186,11 @@ reasoning and the counter-example each rule exists to protect: PR #2429
 4. **A `runtime` extern returning a raw tuple should have a typed library
    peer** returning a named record (`fs.stat` over
    `runtime.statFile`'s tuple) — the extern stays; the pair is not
-   duplication, it's the primitive layer doing its job.
+   duplication, it's the primitive layer doing its job. The same holds for a
+   file primitive that returns `Result String`: its typed peer has the
+   primitive's own name in `fs` and returns `io_error.IoError`
+   (`Fs.readFile` over `readFile`). A module that defines a primitive's name
+   cannot write the primitive, so `fs` reaches each one through `fs_host`.
 5. **Hash containers carry only the order-independent operations of their
    ordered peers.** `hash_map` has `union`/`unionWith`/`difference`/
    `intersectionWith`/`filterWithKey`/`mapWithKey`/`singleton`, and

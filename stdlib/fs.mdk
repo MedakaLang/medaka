@@ -1,13 +1,17 @@
-{- | Filesystem helpers built on the host file primitives.
+{- | Files and directories: reading, writing, listing, walking and removing
+   them.
 
-   The primitives are in scope without an import: `readFile`, `writeFile`,
-   `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
-   `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
-   `canonicalizePath`, and for links, permission bits and file times
-   `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
-   `setFileMode` and `setModifiedTime`. This module adds a `FileStat` record
-   over `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is,
-   and the composed operations `copyFile`, `editFile`, `replaceDurably`,
+   `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
+   `listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`,
+   `canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
+   `setModifiedTime` and `fsync` are the file primitives with a typed error.
+   A primitive of the same name is in scope without an import and returns
+   `Result String a`; a name imported from this module, or written with the
+   module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
+   `statFile` and `isSymlink` are primitives only. This module also has a
+   `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
+   what an entry is, and the composed operations `copyFile`, `editFile`,
+   `replaceDurably`,
    `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
    `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
@@ -40,8 +44,10 @@
    eval` do not bind the file primitives, so a doctest that reaches one is
    rejected there; see [ENGINES](ENGINES.md) for every engine. -}
 
+import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
 import core.{Result(..)}
 import file_mode.{ownerOnlyMode}
+import fs_host as Host
 import io_error.{
   IoError, Kind(..), fromHostText, fromHostTextAt, new, newAt, toHostText
 }
@@ -51,6 +57,172 @@ import string.{
   contains, drop, endsWith, indexOf, lastIndexOf, split, startsWith,
   stripPrefix, stripSuffix, take
 }
+
+-- # Files and directories
+
+{- | The contents of a file as a string, or `Err` when it cannot be read.
+
+   A file that is not valid UTF-8 is an `Err`; read it with `readFileBytes`.
+
+   > mapErr (e => e.kind) (readFile "stdlib/no-such-entry-doctest")
+   Err NotFound
+   > mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
+   Err (Some "stdlib/no-such-entry-doctest") -}
+export
+readFile : (path : String) -> <FileRead path> Result IoError String
+readFile path = mapErr (fromHostTextAt path) (Host.readFileRaw path)
+
+{- | The contents of a file as bytes, or `Err` when it cannot be read.
+
+   > mapErr (e => e.kind) (readFileBytes "stdlib/no-such-entry-doctest")
+   Err NotFound -}
+export
+readFileBytes : (path : String) -> <FileRead path> Result IoError Bytes
+readFileBytes path =
+  map
+    fromArrayAssumeByteDomain
+    (mapErr (fromHostTextAt path) (Host.readFileBytesRaw path))
+
+{- | Writes a string to a file, replacing any existing contents.
+
+   The file is made when it does not exist; its directory is not. The write
+   is not atomic: use `replaceDurably` where a reader must never see half of
+   it. -}
+export
+writeFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
+writeFile path text = mapErr (fromHostTextAt path) (Host.writeFileRaw path text)
+
+{- | Writes bytes to a file, replacing any existing contents.
+
+   The file is made when it does not exist; its directory is not. -}
+export
+writeFileBytes : (path : String) ->
+  Bytes ->
+  <FileWrite path> Result IoError Unit
+writeFileBytes path content =
+  mapErr (fromHostTextAt path) (Host.writeFileBytesRaw path (toArray content))
+
+{- | Appends a string to a file, making the file when it does not exist. -}
+export
+appendFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
+appendFile path text =
+  mapErr (fromHostTextAt path) (Host.appendFileRaw path text)
+
+{- | The names of the entries in a directory, in no particular order.
+
+   The names are bare, without the directory in front. A name whose bytes are
+   not valid UTF-8 reads with U+FFFD in their place, so it may not open the
+   entry it came from. Sort the names, or walk with `walkFiles`, for a stable
+   order.
+
+   > mapErr (e => e.kind) (listDir "stdlib/fs.mdk")
+   Err NotADirectory -}
+export
+listDir : (path : String) -> <FileRead path> Result IoError (List String)
+listDir path = mapErr (fromHostTextAt path) (Host.listDirRaw path)
+
+{- | Makes a directory.
+
+   The parent must exist, and a path that exists already is an `Err` of kind
+   `io_error.AlreadyExists`. `mkdirAll` makes the parents too and accepts a
+   directory that is already there. -}
+export
+makeDir : (path : String) -> <FileWrite path> Result IoError Unit
+makeDir path = mapErr (fromHostTextAt path) (Host.makeDirRaw path)
+
+{- | Deletes a file.
+
+   A directory is an `Err`: `removeDir` deletes an empty one and `removeTree`
+   a whole tree. -}
+export
+removeFile : (path : String) -> <FileWrite path> Result IoError Unit
+removeFile path = mapErr (fromHostTextAt path) (Host.removeFileRaw path)
+
+{- | Deletes an empty directory.
+
+   A directory that still has entries is an `Err` of kind
+   `io_error.DirectoryNotEmpty`; `removeTree` deletes one with its contents. -}
+export
+removeDir : (path : String) -> <FileWrite path> Result IoError Unit
+removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
+
+{- | Moves or renames a path, replacing a file that is already at the
+   destination.
+
+   A failure is about the source path. -}
+export
+rename : (src : String) ->
+  (dst : String) ->
+  <FileWrite src, FileWrite dst> Result IoError Unit
+rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
+
+{- | The absolute path with `.`, `..` and symbolic links resolved.
+
+   The path must exist: a missing one is an `Err` of kind `io_error.NotFound`.
+
+   > mapErr (e => e.kind) (canonicalizePath "stdlib/no-such-entry-doctest")
+   Err NotFound -}
+export
+canonicalizePath : (path : String) -> <FileRead path> Result IoError String
+canonicalizePath path =
+  mapErr (fromHostTextAt path) (Host.canonicalizePathRaw path)
+
+{- | The text a symbolic link holds, as it was stored.
+
+   A relative target stays relative and is not resolved. A path that is not a
+   link is an `Err` of kind `io_error.InvalidInput`.
+
+   > mapErr (e => e.kind) (readLink "stdlib/fs.mdk")
+   Err InvalidInput -}
+export
+readLink : (path : String) -> <FileRead path> Result IoError String
+readLink path = mapErr (fromHostTextAt path) (Host.readLinkRaw path)
+
+{- | Makes `path` a symbolic link that holds `target`.
+
+   The target is stored as written and need not exist. Nothing is replaced: a
+   `path` that exists, of any kind, is an `Err` of kind
+   `io_error.AlreadyExists`. -}
+export
+createSymlink : (target : String) ->
+  (path : String) ->
+  <FileWrite path> Result IoError Unit
+createSymlink target path =
+  mapErr (fromHostTextAt path) (Host.createSymlinkRaw target path)
+
+{- | A path's permission bits, `0` to `4095`.
+
+   `0o600` is `rw-------`. A symbolic link is followed. -}
+export
+fileMode : (path : String) -> <FileRead path> Result IoError Int
+fileMode path = mapErr (fromHostTextAt path) (Host.fileModeRaw path)
+
+{- | Sets a path's permission bits.
+
+   The mode must lie in `0` to `4095`: `0o755` is `rwxr-xr-x`. A symbolic
+   link is not followed. -}
+export
+setFileMode : (path : String) -> Int -> <FileWrite path> Result IoError Unit
+setFileMode path mode =
+  mapErr (fromHostTextAt path) (Host.setFileModeRaw path mode)
+
+{- | Sets a file's modification time, in seconds since the Unix epoch.
+
+   The access time is set to the same instant, and a symbolic link is
+   followed. A time that is negative or not finite is an `Err`. -}
+export
+setModifiedTime : (path : String) ->
+  Float ->
+  <FileWrite path> Result IoError Unit
+setModifiedTime path seconds =
+  mapErr (fromHostTextAt path) (Host.setModifiedTimeRaw path seconds)
+
+{- | Flushes a file's or a directory's contents to durable storage.
+
+   A `rename` is durable once its containing directory is flushed. -}
+export
+fsync : (path : String) -> <FileWrite path> Result IoError Unit
+fsync path = mapErr (fromHostTextAt path) (Host.fsyncRaw path)
 
 -- # Metadata
 
@@ -165,7 +337,7 @@ findProgram name =
 -- A file that is a regular file and has an execute bit set for someone.
 isProgramFile : (path : String) -> <FileRead path> Bool
 isProgramFile path = match statFile path
-  Ok (_, _, True, _) => match fileMode path
+  Ok (_, _, True, _) => match Host.fileModeRaw path
     Ok mode => bitAnd mode 73 /= 0
     Err _ => False
   _ => False
@@ -235,12 +407,9 @@ editFile : (path : String) ->
   (String -> Result String String) ->
   <FileRead path, FileWrite path> Result IoError Unit
 editFile path f = do
-  text <- mapErr (fromHostTextAt path) (readFile path)
+  text <- readFile path
   edited <- mapErr (newAt path InvalidData) (f text)
-  if edited == text then
-    Ok ()
-  else
-    mapErr (fromHostTextAt path) (writeFile path edited)
+  if edited == text then Ok () else writeFile path edited
 
 {- | Copies the directory `src` to a new directory `dst`, every regular file
    and every directory under it, empty ones included. Other entries (named
@@ -286,7 +455,7 @@ copyTree src dst =
 listedInParent : String -> <FileRead> Bool
 listedInParent path =
   let bare = withoutTrailingSlashes path
-  match listDir (dirname bare)
+  match Host.listDirRaw (dirname bare)
     Ok names => elem (basename bare) names
     Err _ => False
 
@@ -321,7 +490,7 @@ copyEntry : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyEntry from to =
   if endsWith "/" from then
     let dir = optionOr to (stripSuffix "/" to)
-    mapErr (fromHostTextAt dir) (makeDir dir)
+    makeDir dir
   else
     copyFile from to
 
@@ -414,17 +583,17 @@ replaceDurablyBytes staged target content = do
   () <- mapErr
     (fromHostTextAt staged)
     (writeFileMode staged (keptMode target) "")
-  () <- mapErr (fromHostTextAt staged) (writeFileBytes staged content)
+  () <- mapErr (fromHostTextAt staged) (Host.writeFileBytesRaw staged content)
   commitStaged staged target
 
 -- Flushes `staged`, renames it onto `target` and flushes `target`'s
 -- directory. A failed rename names both paths, as `staged -> target`.
 commitStaged : String -> String -> <FileRead, FileWrite> Result IoError Unit
 commitStaged staged target = do
-  () <- mapErr (fromHostTextAt staged) (fsync staged)
-  () <- mapErr (renameError staged target) (rename staged target)
+  () <- fsync staged
+  () <- mapErr (renameError staged target) (Host.renameRaw staged target)
   let dir = dirname target
-  mapErr (fromHostTextAt dir) (fsync dir)
+  fsync dir
 
 -- A failed `rename` of `staged` onto `target`: the host names `staged`, and
 -- the error is about both, as `staged -> target`.
@@ -446,7 +615,7 @@ textAfterLastColon rest = match lastIndexOf ": " rest
 
 -- The permission bits of `target`, or the owner-only mode for a new file.
 keptMode : String -> <FileRead> Int
-keptMode target = match fileMode target
+keptMode target = match Host.fileModeRaw target
   Ok mode => bitAnd mode 511
   Err _ => ownerOnlyMode
 
@@ -469,12 +638,12 @@ makeDirs : String -> <FileRead, FileWrite> Result String Unit
 makeDirs path =
   if path == "" || path == "." || path == "/" then
     Ok ()
-  else match makeDir path
+  else match Host.makeDirRaw path
     Ok _ => Ok ()
     Err e => match errCode e
       "EEXIST" => existingDir path e
       "ENOENT" => match makeDirs (dirname path)
-        Ok _ => match makeDir path
+        Ok _ => match Host.makeDirRaw path
           Ok _ => Ok ()
           Err e2 =>
             if errCode e2 == "EEXIST" then existingDir path e2 else Err e2
@@ -523,7 +692,7 @@ durableWalk path =
   else match durableWalk (dirname path)
     Ok () => match mkdirAll path
       Err e => Err (Unmade e)
-      Ok () => match fsync (dirname path)
+      Ok () => match Host.fsyncRaw (dirname path)
         Err e => Err (Unflushed (fromHostTextAt (dirname path) e))
         Ok () => Ok ()
     Err (Unflushed e) => Err (Unflushed e)
@@ -540,7 +709,7 @@ durableWalk path =
 export
 walkDir : String -> <FileRead> Result IoError (List String)
 walkDir root = do
-  entries <- mapErr (fromHostTextAt root) (listDir root)
+  entries <- listDir root
   walkEntries root entries
 
 -- Each directory's result is built forward, so no pass is as deep as the
@@ -559,7 +728,7 @@ walkEntries root (name :: rest) =
     Err e => Err e
     Ok st =>
       -- Bound: a `do` bind on the `stat` result adds one frame for every entry of the directory.
-      if st.isDir then match listDir full
+      if st.isDir then match Host.listDirRaw full
         Err e => Err (fromHostTextAt full e)
         -- Bound: a `do` bind on the `listDir` result adds one frame for every nested directory.
         -- lint-disable-next-line rule-passthrough-arm
@@ -627,7 +796,7 @@ walkFilesTo : WalkKind ->
   (String -> Bool) ->
   String ->
   <FileRead> Result IoError (List String)
-walkFilesTo kind levels skip root = match listDir root
+walkFilesTo kind levels skip root = match Host.listDirRaw root
   Err e => Err (fromHostTextAt root e)
   Ok names => walkDirSorted kind levels skip root names
 
@@ -701,7 +870,7 @@ walkSorted kind levels skip xs0 = go xs0
       if isDirectory then
         if listsDirs kind && levels == 1 then
           map ("\{full}/" :: _) (go rest)
-        else match listDir full
+        else match Host.listDirRaw full
           Err e => Err (fromHostTextAt full e)
           -- Bound: a `do` bind on the recursive `walkDirSorted` result adds one frame per directory level.
           -- lint-disable-next-line rule-passthrough-arm
@@ -749,7 +918,7 @@ export
 walkFilesLenientSkipping : (String -> Bool) ->
   String ->
   <FileRead> (List String, List IoError)
-walkFilesLenientSkipping skip root = match listDir root
+walkFilesLenientSkipping skip root = match Host.listDirRaw root
   Err e => ([], [fromHostTextAt root e])
   Ok names => lenientDir skip root names
 
@@ -811,7 +980,7 @@ lenientSorted skip ((_, full, kind) :: rest) =
     LenientFile => (full :: files, notes)
     LenientBad note => (files, note :: notes)
     LenientSkip => (files, notes)
-    LenientDir => match listDir full
+    LenientDir => match Host.listDirRaw full
       Err e => (files, fromHostTextAt full e :: notes)
       Ok subs =>
         let (innerFiles, innerNotes) = lenientDir skip full subs
@@ -846,7 +1015,7 @@ export
 walkTree : (String -> Bool) ->
   String ->
   <FileRead> (List (String, FileKind), List IoError)
-walkTree keep root = match listDir root
+walkTree keep root = match Host.listDirRaw root
   Err e => ([], [entryError root e])
   Ok names => treeDir keep root names
 
@@ -885,7 +1054,7 @@ treeSorted keep ((_, full, item) :: rest) =
   let (entries, problems) = treeSorted keep rest
   match item
     Err problem => (entries, problem :: problems)
-    Ok Directory => match listDir full
+    Ok Directory => match Host.listDirRaw full
       Err e => ((full, Directory) :: entries, entryError full e :: problems)
       Ok subs =>
         let (innerEntries, innerProblems) = treeDir keep full subs
@@ -943,21 +1112,17 @@ treeRefusal path =
 removeEntry : String -> <FileRead, FileWrite> Result IoError Unit
 removeEntry path = match isSymlink path
   Err e => if errCode e == "ENOENT" then Ok () else Err (fromHostTextAt path e)
-  Ok True => mapErr (fromHostTextAt path) (removeFile path)
+  Ok True => removeFile path
   Ok False => match stat path
     Err e => if e.kind == NotFound then Ok () else Err e
-    Ok st =>
-      if st.isDir then
-        removeDirTree path
-      else
-        mapErr (fromHostTextAt path) (removeFile path)
+    Ok st => if st.isDir then removeDirTree path else removeFile path
 
 removeDirTree : String -> <FileRead, FileWrite> Result IoError Unit
 removeDirTree path = do
   () <- grantOwner path
-  names <- mapErr (fromHostTextAt path) (listDir path)
+  names <- listDir path
   () <- removeEntries path names
-  mapErr (leftBehind path names) (removeDir path)
+  mapErr (leftBehind path names) (Host.removeDirRaw path)
 
 -- A name that is not UTF-8 is listed with U+FFFD for its bad bytes. The path
 -- that spells is not the entry, which therefore read as already removed and
@@ -985,11 +1150,11 @@ removeEntries dir (name :: rest) = do
 -- The owner needs read, write and search on a directory to empty it.
 grantOwner : String -> <FileRead, FileWrite> Result IoError Unit
 grantOwner path = do
-  mode <- mapErr (fromHostTextAt path) (fileMode path)
+  mode <- fileMode path
   if bitAnd mode 0o700 == 0o700 then
     Ok ()
   else
-    mapErr (fromHostTextAt path) (setFileMode path (bitOr mode 0o700))
+    setFileMode path (bitOr mode 0o700)
 
 {- | Runs `body` with the path of a new, empty directory, removes the directory
    and everything `body` left in it, and returns what `body` returned.
@@ -1166,7 +1331,7 @@ nonEmptyFiles root paths = match filesOnly paths
 export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
-  names <- mapErr (e => toHostText (fromHostTextAt root e)) (listDir root)
+  names <- mapErr toHostText (listDir root)
   nonEmptyFiles root (sort (map (join root) names))
 
 dirsOnly : List String -> <FileRead> Result IoError (List String)
@@ -1190,7 +1355,7 @@ dirsOnly (p :: rest) = match isDir p
 export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do
-  names <- mapErr (e => toHostText (fromHostTextAt root e)) (listDir root)
+  names <- mapErr toHostText (listDir root)
   match dirsOnly (map (join root) names)
     Err e => Err (toHostText e)
     Ok [] => Err "ENOENT: \{root}: no fixture directories found"

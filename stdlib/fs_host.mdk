@@ -1,0 +1,99 @@
+{- | The file primitives under a second name, for `fs` to call.
+
+   `fs` defines `readFile`, `writeFile` and the rest with a typed error, so
+   inside `fs` those names are its own and the primitives cannot be written.
+   Each function here is the primitive, with its `Result String`. A program
+   calls `fs`, or the primitive by its own name. -}
+
+{- | The primitive `readFile`. -}
+export
+readFileRaw : (path : String) -> <FileRead path> Result String String
+readFileRaw path = readFile path
+
+{- | The primitive `readFileBytes`. -}
+export
+readFileBytesRaw : (path : String) -> <FileRead path> Result String (Array Int)
+readFileBytesRaw path = readFileBytes path
+
+{- | The primitive `writeFile`. -}
+export
+writeFileRaw : (path : String) -> String -> <FileWrite path> Result String Unit
+writeFileRaw path text = writeFile path text
+
+{- | The primitive `writeFileBytes`. -}
+export
+writeFileBytesRaw : (path : String) ->
+  Array Int ->
+  <FileWrite path> Result String Unit
+writeFileBytesRaw path content = writeFileBytes path content
+
+{- | The primitive `appendFile`. -}
+export
+appendFileRaw : (path : String) -> String -> <FileWrite path> Result String Unit
+appendFileRaw path text = appendFile path text
+
+{- | The primitive `listDir`. -}
+export
+listDirRaw : (path : String) -> <FileRead path> Result String (List String)
+listDirRaw path = listDir path
+
+{- | The primitive `makeDir`. -}
+export
+makeDirRaw : (path : String) -> <FileWrite path> Result String Unit
+makeDirRaw path = makeDir path
+
+{- | The primitive `removeFile`. -}
+export
+removeFileRaw : (path : String) -> <FileWrite path> Result String Unit
+removeFileRaw path = removeFile path
+
+{- | The primitive `removeDir`. -}
+export
+removeDirRaw : (path : String) -> <FileWrite path> Result String Unit
+removeDirRaw path = removeDir path
+
+{- | The primitive `rename`. -}
+export
+renameRaw : (src : String) ->
+  (dst : String) ->
+  <FileWrite src, FileWrite dst> Result String Unit
+renameRaw src dst = rename src dst
+
+{- | The primitive `canonicalizePath`. -}
+export
+canonicalizePathRaw : (path : String) -> <FileRead path> Result String String
+canonicalizePathRaw path = canonicalizePath path
+
+{- | The primitive `readLink`. -}
+export
+readLinkRaw : (path : String) -> <FileRead path> Result String String
+readLinkRaw path = readLink path
+
+{- | The primitive `createSymlink`. -}
+export
+createSymlinkRaw : (target : String) ->
+  (path : String) ->
+  <FileWrite path> Result String Unit
+createSymlinkRaw target path = createSymlink target path
+
+{- | The primitive `fileMode`. -}
+export
+fileModeRaw : (path : String) -> <FileRead path> Result String Int
+fileModeRaw path = fileMode path
+
+{- | The primitive `setFileMode`. -}
+export
+setFileModeRaw : (path : String) -> Int -> <FileWrite path> Result String Unit
+setFileModeRaw path mode = setFileMode path mode
+
+{- | The primitive `setModifiedTime`. -}
+export
+setModifiedTimeRaw : (path : String) ->
+  Float ->
+  <FileWrite path> Result String Unit
+setModifiedTimeRaw path seconds = setModifiedTime path seconds
+
+{- | The primitive `fsync`. -}
+export
+fsyncRaw : (path : String) -> <FileWrite path> Result String Unit
+fsyncRaw path = fsync path

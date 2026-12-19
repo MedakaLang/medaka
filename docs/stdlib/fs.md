@@ -1,15 +1,19 @@
 # fs
 
-Filesystem helpers built on the host file primitives.
+Files and directories: reading, writing, listing, walking and removing
+them.
 
-The primitives are in scope without an import: `readFile`, `writeFile`,
-`appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
-`makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
-`canonicalizePath`, and for links, permission bits and file times
-`isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `fileMode`,
-`setFileMode` and `setModifiedTime`. This module adds a `FileStat` record
-over `statFile`'s tuple, `FileKind` and `entryKind` for what an entry is,
-and the composed operations `copyFile`, `editFile`, `replaceDurably`,
+`readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
+`listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`,
+`canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
+`setModifiedTime` and `fsync` are the file primitives with a typed error.
+A primitive of the same name is in scope without an import and returns
+`Result String a`; a name imported from this module, or written with the
+module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
+`statFile` and `isSymlink` are primitives only. This module also has a
+`FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
+what an entry is, and the composed operations `copyFile`, `editFile`,
+`replaceDurably`,
 `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
 `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
 `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
@@ -41,6 +45,233 @@ from a primitive) before any grant is judged or any file is touched, and
 real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
 eval` do not bind the file primitives, so a doctest that reaches one is
 rejected there; see [ENGINES](ENGINES.md) for every engine.
+
+## Files and directories
+
+### `readFile`
+
+```
+readFile : (path : String) -> <FileRead path> Result IoError String
+readFile path
+```
+
+The contents of a file as a string, or `Err` when it cannot be read.
+
+A file that is not valid UTF-8 is an `Err`; read it with `readFileBytes`.
+
+```medaka
+> mapErr (e => e.kind) (readFile "stdlib/no-such-entry-doctest")
+Err NotFound
+> mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
+Err (Some "stdlib/no-such-entry-doctest")
+```
+
+### `readFileBytes`
+
+```
+readFileBytes : (path : String) -> <FileRead path> Result IoError Bytes
+readFileBytes path
+```
+
+The contents of a file as bytes, or `Err` when it cannot be read.
+
+```medaka
+> mapErr (e => e.kind) (readFileBytes "stdlib/no-such-entry-doctest")
+Err NotFound
+```
+
+### `writeFile`
+
+```
+writeFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
+writeFile path text
+```
+
+Writes a string to a file, replacing any existing contents.
+
+The file is made when it does not exist; its directory is not. The write
+is not atomic: use `replaceDurably` where a reader must never see half of
+it.
+
+### `writeFileBytes`
+
+```
+writeFileBytes : (path : String) -> Bytes -> <FileWrite path> Result IoError Unit
+writeFileBytes path content
+```
+
+Writes bytes to a file, replacing any existing contents.
+
+The file is made when it does not exist; its directory is not.
+
+### `appendFile`
+
+```
+appendFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
+appendFile path text
+```
+
+Appends a string to a file, making the file when it does not exist.
+
+### `listDir`
+
+```
+listDir : (path : String) -> <FileRead path> Result IoError (List String)
+listDir path
+```
+
+The names of the entries in a directory, in no particular order.
+
+The names are bare, without the directory in front. A name whose bytes are
+not valid UTF-8 reads with U+FFFD in their place, so it may not open the
+entry it came from. Sort the names, or walk with `walkFiles`, for a stable
+order.
+
+```medaka
+> mapErr (e => e.kind) (listDir "stdlib/fs.mdk")
+Err NotADirectory
+```
+
+### `makeDir`
+
+```
+makeDir : (path : String) -> <FileWrite path> Result IoError Unit
+makeDir path
+```
+
+Makes a directory.
+
+The parent must exist, and a path that exists already is an `Err` of kind
+`io_error.AlreadyExists`. `mkdirAll` makes the parents too and accepts a
+directory that is already there.
+
+### `removeFile`
+
+```
+removeFile : (path : String) -> <FileWrite path> Result IoError Unit
+removeFile path
+```
+
+Deletes a file.
+
+A directory is an `Err`: `removeDir` deletes an empty one and `removeTree`
+a whole tree.
+
+### `removeDir`
+
+```
+removeDir : (path : String) -> <FileWrite path> Result IoError Unit
+removeDir path
+```
+
+Deletes an empty directory.
+
+A directory that still has entries is an `Err` of kind
+`io_error.DirectoryNotEmpty`; `removeTree` deletes one with its contents.
+
+### `rename`
+
+```
+rename : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result IoError Unit
+rename src dst
+```
+
+Moves or renames a path, replacing a file that is already at the
+destination.
+
+A failure is about the source path.
+
+### `canonicalizePath`
+
+```
+canonicalizePath : (path : String) -> <FileRead path> Result IoError String
+canonicalizePath path
+```
+
+The absolute path with `.`, `..` and symbolic links resolved.
+
+The path must exist: a missing one is an `Err` of kind `io_error.NotFound`.
+
+```medaka
+> mapErr (e => e.kind) (canonicalizePath "stdlib/no-such-entry-doctest")
+Err NotFound
+```
+
+### `readLink`
+
+```
+readLink : (path : String) -> <FileRead path> Result IoError String
+readLink path
+```
+
+The text a symbolic link holds, as it was stored.
+
+A relative target stays relative and is not resolved. A path that is not a
+link is an `Err` of kind `io_error.InvalidInput`.
+
+```medaka
+> mapErr (e => e.kind) (readLink "stdlib/fs.mdk")
+Err InvalidInput
+```
+
+### `createSymlink`
+
+```
+createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result IoError Unit
+createSymlink target path
+```
+
+Makes `path` a symbolic link that holds `target`.
+
+The target is stored as written and need not exist. Nothing is replaced: a
+`path` that exists, of any kind, is an `Err` of kind
+`io_error.AlreadyExists`.
+
+### `fileMode`
+
+```
+fileMode : (path : String) -> <FileRead path> Result IoError Int
+fileMode path
+```
+
+A path's permission bits, `0` to `4095`.
+
+`0o600` is `rw-------`. A symbolic link is followed.
+
+### `setFileMode`
+
+```
+setFileMode : (path : String) -> Int -> <FileWrite path> Result IoError Unit
+setFileMode path mode
+```
+
+Sets a path's permission bits.
+
+The mode must lie in `0` to `4095`: `0o755` is `rwxr-xr-x`. A symbolic
+link is not followed.
+
+### `setModifiedTime`
+
+```
+setModifiedTime : (path : String) -> Float -> <FileWrite path> Result IoError Unit
+setModifiedTime path seconds
+```
+
+Sets a file's modification time, in seconds since the Unix epoch.
+
+The access time is set to the same instant, and a symbolic link is
+followed. A time that is negative or not finite is an `Err`.
+
+### `fsync`
+
+```
+fsync : (path : String) -> <FileWrite path> Result IoError Unit
+fsync path
+```
+
+Flushes a file's or a directory's contents to durable storage.
+
+A `rename` is durable once its containing directory is flushed.
 
 ## Metadata
 
