@@ -1,0 +1,17 @@
+-- #5294: the argument of an applied type variable flowed covariantly, so
+-- `keep` at `f := Ref` aliased a pure-callback cell at an effectful one.  The
+-- row here is `Stderr`, which `main` does not otherwise have.
+keep : f a -> f a -> f a
+keep x y = x
+
+pureCaller : Unit -> Unit
+pureCaller u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w : Ref (Unit -> <Stderr> Unit) = Ref (v => ())
+  let both = keep r w
+  both := (v => ePutStr "LEAK\n")
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

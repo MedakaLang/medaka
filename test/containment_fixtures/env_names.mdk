@@ -1,0 +1,12 @@
+-- Variables read by a literal name, by a name out of a declared set, and
+-- through a helper whose parameter is its caller's name.
+lookupVar : (name : String) -> <Env name> Bool
+lookupVar name = isSome (getEnv name)
+
+either : Bool -> <Env {"HOME", "PATH"}> Bool
+either first = lookupVar (if first then "HOME" else "PATH")
+
+main =
+  println (lookupVar "LANG")
+  println (either True)
+  println (either False)

@@ -1,0 +1,30 @@
+-- Effects that arrive through an interface: a method whose row is part of
+-- its signature, impls at two types, and a constrained caller.
+interface Sink s where
+  emit : s -> String -> <Stdout, Stderr> Unit
+
+data ToOut = ToOut
+data ToErr = ToErr
+
+impl Sink ToOut where
+  emit _ text = putStrLn text
+
+impl Sink ToErr where
+  emit _ text = ePutStrLn text
+
+both : Sink s => s -> List String -> <Stdout, Stderr> Unit
+both _ [] = ()
+both sink (line :: rest) =
+  emit sink line
+  both sink rest
+
+interface Runner f where
+  runIt : f -> <Clock> Float
+
+impl Runner (Unit -> <Clock> Float) where
+  runIt f = f ()
+
+main =
+  both ToOut ["a", "b"]
+  both ToErr ["c"]
+  println (runIt (_ => monotonicSec ()) >= 0.0)

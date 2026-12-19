@@ -930,6 +930,7 @@ void mdk_process_submission_init(void) {
 }
 long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, long long group) {
+  mdk_performed_extern("processSubmitRaw", 1, program);
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
 #ifndef __linux__
@@ -975,6 +976,7 @@ long long mdk_process_submit(long long program, long long argv, long long cwd, l
 
 long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
                                  long long in, long long out, long long err, long long group) {
+  mdk_performed_extern("processStartRaw", 1, program);
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
   MdkSpawnSpec spec = {0};
@@ -1002,6 +1004,7 @@ long long mdk_process_start(long long program, long long argv, long long cwd, lo
   return mdk_process_start_group(program, argv, cwd, env, in, out, err, 1);
 }
 long long mdk_process_retry_start(long long word) {
+  mdk_performed_extern("processRetryStartRaw", 0);
 #ifndef __linux__
   (void)word;
   return start_error((MdkProcessError){10, 0, "native process unsupported"}, NULL);
@@ -1017,6 +1020,7 @@ long long mdk_process_retry_start(long long word) {
 #endif
 }
 long long mdk_process_check_start(long long word) {
+  mdk_performed_extern("processCheckStartRaw", 0);
 #ifndef __linux__
   (void)word;
   return error_result(10, 0, "native process unsupported");
@@ -1030,6 +1034,7 @@ long long mdk_process_check_start(long long word) {
 #endif
 }
 long long mdk_process_abort_start(long long word) {
+  mdk_performed_extern("processAbortStartRaw", 0);
 #ifndef __linux__
   (void)word;
   return error_result(10, 0, "native process unsupported");
@@ -1043,6 +1048,7 @@ long long mdk_process_abort_start(long long word) {
 #endif
 }
 long long mdk_process_poll_exit(long long word) {
+  mdk_performed_extern("processPollExitRaw", 0);
   MdkProcess *p = (MdkProcess *)word;
   if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
   if (p->launch_step != MDK_LAUNCH_OWNED) { pthread_mutex_unlock(&process_lock); return error_result(0, 0, "launch ownership not transferred"); }
@@ -1062,6 +1068,7 @@ long long mdk_process_poll_exit(long long word) {
   return mdk_ok(mdk_some((long long)tuple));
 }
 long long mdk_process_signal(long long word, long long which_word) {
+  mdk_performed_extern("processSignalRaw", 0);
 #ifndef __linux__
   (void)word; (void)which_word;
   return error_result(10, 0, "native process unsupported");
@@ -1095,6 +1102,7 @@ long long mdk_process_signal(long long word, long long which_word) {
 #endif
 }
 long long mdk_process_close_stdin(long long word) {
+  mdk_performed_extern("processCloseStdinRaw", 0);
 #ifndef __linux__
   (void)word;
   return error_result(10, 0, "native process unsupported");
@@ -1109,6 +1117,7 @@ long long mdk_process_close_stdin(long long word) {
 #endif
 }
 long long mdk_process_dispose(long long word) {
+  mdk_performed_extern("processDisposeRaw", 0);
   MdkProcess *p = (MdkProcess *)word;
   if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
   if (p->launch_step != MDK_LAUNCH_OWNED) { pthread_mutex_unlock(&process_lock); return error_result(0, 0, "launch ownership not transferred"); }
@@ -1128,6 +1137,7 @@ static int stream_owner(MdkProcess *p, int stream) {
 static long long stream_busy(void) { return error_result(MDK_PROCESS_BUSY, 0, "process busy"); }
 static long long stream_closed(void) { return error_result(8, 0, "process stream closed"); }
 long long mdk_process_stream_fd(long long word, long long stream_word) {
+  mdk_performed_extern("processStreamFdRaw", 0);
 #ifndef __linux__
   (void)word; (void)stream_word;
   return error_result(10, 0, "native process unsupported");
@@ -1149,6 +1159,7 @@ long long mdk_process_stream_fd(long long word, long long stream_word) {
 #endif
 }
 long long mdk_process_pid(long long word) {
+  mdk_performed_extern("processPidRaw", 0);
 #ifndef __linux__
   (void)word;
   return error_result(10, 0, "native process unsupported");
@@ -1163,6 +1174,7 @@ long long mdk_process_pid(long long word) {
 #endif
 }
 long long mdk_process_try_read(long long word, long long stream_word, long long limit_word) {
+  mdk_performed_extern("processTryReadRaw", 0);
 #ifndef __linux__
   (void)word; (void)stream_word; (void)limit_word;
   return error_result(10, 0, "native process unsupported");
@@ -1196,6 +1208,7 @@ long long mdk_process_try_write(long long word, long long block_word, long long 
   (void)word; (void)block_word; (void)offset_word; (void)count_word;
   return error_result(10, 0, "native process unsupported");
 #else
+  mdk_performed_extern("processTryWriteRaw", 0);
   long long offset = offset_word >> 1, count = count_word >> 1;
   long long *block = (long long *)block_word;
   long long length = block[1];

@@ -1,0 +1,5 @@
+-- A program started by its absolute path.  Run as a built binary only:
+-- `medaka run` starts no subprocess without a policy.
+main = match runCommand "/bin/echo" ["hi"]
+  Ok (code, out, _) => println "\{intToString code} \{out}"
+  Err e => println e

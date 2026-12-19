@@ -3346,6 +3346,23 @@ prepare = []
 link = "production"
 
 [[gate]]
+name = "effect_containment"
+area = "soundness"
+shard = "gates_2"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "compiler/tools/containment_gate_test.mdk"
+oracles = []
+sources = ["compiler/*", "stdlib/*", "runtime/*"]
+corpus = ["test/containment_fixtures"]
+toolchain = ["clang"]
+prepare = []
+link = "production"
+
+[[gate]]
 name = "run_command_sigchld"
 area = "backend"
 shard = "gates_2"
