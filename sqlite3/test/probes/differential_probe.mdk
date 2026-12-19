@@ -10,7 +10,7 @@
    grades the output. A probe is a program because it runs under valgrind,
    which a test body cannot be wrapped in. -}
 
-import io.{getEnvOr}
+import env
 import lib.db.{
   Db, close, exec, execScript, executeMany, fold, open, openReadOnly, query,
   setBusyTimeout, transaction
@@ -192,16 +192,16 @@ runCase : String ->
   <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_SEED", Env "PROBE_COUNT", Env "PROBE_ROWS", Env "PROBE_DB"> Unit
 runCase "write" =
   caseWrite
-    (intFrom (getEnvOr "PROBE_SEED" "") 1)
-    (intFrom (getEnvOr "PROBE_COUNT" "") 100)
+    (intFrom (Env.getOr "PROBE_SEED" "") 1)
+    (intFrom (Env.getOr "PROBE_COUNT" "") 100)
 runCase "read" = caseRead ()
 runCase "errors" = caseErrors ()
 runCase "bulkwrite" =
   caseBulkWrite
-    (intFrom (getEnvOr "PROBE_ROWS" "") 1000)
-    (getEnvOr "PROBE_DB" "bind.db")
-runCase "bulkread" = caseBulkRead (getEnvOr "PROBE_DB" "bind.db")
+    (intFrom (Env.getOr "PROBE_ROWS" "") 1000)
+    (Env.getOr "PROBE_DB" "bind.db")
+runCase "bulkread" = caseBulkRead (Env.getOr "PROBE_DB" "bind.db")
 runCase other = unknownCase other
 
 main : <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout, Env "PROBE_CASE", Env "PROBE_SEED", Env "PROBE_COUNT", Env "PROBE_ROWS", Env "PROBE_DB"> Unit
-main = runCase (getEnvOr "PROBE_CASE" "")
+main = runCase (Env.getOr "PROBE_CASE" "")
