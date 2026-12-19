@@ -2,8 +2,9 @@
 
 **Status:** CLOSED RECORD.
 **Date:** 2026-12-19
-**Outcome:** no change adopted. Five measurements: one inconclusive, three
-rejected attempts, and one memory-for-CPU trade shelved as a box-level decision.
+**Outcome:** one change adopted, for `./medaka` only: collection headroom
+capped at 512 MiB (item 5). Of the other four measurements, one is inconclusive
+and three are rejected attempts.
 **Sources:** `725bea8e89` (`main`, after #5694, which vendors libgc).
 **Related work:** #4090 (retention census, and the same headroom finding in
 October), epic #4093, the 2026-12-15 gap table
@@ -47,7 +48,7 @@ and 10%).
    and 128 in the vendored libgc: −1.4% and −1.9% instructions on the
    typecheck probe, same output. Cycles and task-clock on the shared box varied
    more than that between repeats, so no time claim.
-5. **Headroom as a multiple of live (shelved).** libgc collects only when it is
+5. **Headroom as a multiple of live (adopted, capped, `./medaka` only).** libgc collects only when it is
    out of free blocks *and* has allocated `min_bytes_allocd()` since the last
    collection, which is `(2 × composite in use + atomic in use / 4 + roots) /
    divisor`. The runtime already sets the divisor to its minimum, 1. With a
@@ -70,6 +71,28 @@ and 10%).
      `./medaka`, so they would inherit the policy.
    - Measure the emitter, CI memory under parallel gates, and interleaved
      pairs before claiming a CPU figure.
+
+   **As built.** `runtime/bdwgc/collection-headroom.patch` adds
+   `GC_mdk_set_headroom(factor, cap)`, which makes the threshold
+   `min(factor × N, N + cap)`. `runtime/medaka_cli_gc.c` sets factor 3 and cap
+   512 MiB. Only stage B's provenance object includes that file, so the
+   emitter, the probes and user programs keep libgc's own threshold.
+   `MEDAKA_GC_HEADROOM=1` turns it off in `./medaka`. Against a system libgc,
+   which lacks the call, the runtime compiles it out.
+
+   Measured on the built `./medaka`, headroom off then on:
+
+   | `check` of | collections | instructions, 1 marker | user CPU-s, 3 or 2 runs | peak RSS |
+   |---|---|---:|---|---|
+   | `compiler/types/tc_infer.mdk` | 18 → 9 | −18.1% | 5.00, 5.04, 5.13 → 3.29, 3.81, 4.12 | 411 → 739 MB |
+   | `compiler/driver/medaka_cli.mdk` | 31 → 16 | −11.9% | 25.89, 26.43 → 21.90, 23.39 | 1.68 → 2.14 GB |
+   | `compiler/frontend/lexer.mdk` | 3 → 3 | 0.0% | interleaved medians of 10, task-clock: 429 → 412 ms | 157 → 157 MB |
+   | `stdlib/list.mdk` | 1 → 1 | 0.0% | interleaved medians of 10, task-clock: 76 → 73 ms | 77 → 77 MB |
+
+   The cap is what keeps the whole-compiler figure under the prototype's
+   2.19 GB at k=3 uncapped. The headroom-off arm here peaks higher than the
+   prototype's baseline (1.68 against 1.06 GB): this is `./medaka` with its
+   128 MiB initial heap, where the prototype measured a probe binary.
 
 ## Method and controls
 
@@ -126,16 +149,18 @@ Reproducers beside this report: [fastcc_pass.py](fastcc_pass.py.txt),
 [cc_faithful.sh](cc_faithful.sh.txt),
 [heap_floor_suite.sh](heap_floor_suite.sh.txt), [kspace.sh](kspace.sh.txt),
 [hdrcache.sh](hdrcache.sh.txt), [incr_check.sh](incr_check.sh.txt). They
-name a machine-local scratch directory and are not durable inputs. Nothing in
-the tree changed, so no gates were run.
+name a machine-local scratch directory and are not durable inputs. Only the
+headroom change touches the tree; CI is its gate run.
 
 ## Limits and follow-up
 
 - Only x86-64 Linux was measured. The `tailcc` padding is an x86-64 lowering;
   other targets were not looked at.
-- The k figures come from a prototype patch read through an environment
-  variable, on the probe binary rather than `./medaka`, with single CPU runs.
-  The emitter, `medaka test` runs and parallel gates were not measured.
+- The k-space figures come from a prototype patch on a probe binary. The
+  as-built figures are from `./medaka`, but CI memory under parallel gates is
+  read from the PR's CI run, not measured here. A `medaka run`, language
+  server, MCP or REPL process inherits the headroom; each adds at most 512 MiB
+  over libgc's own threshold.
 - What does reduce marking under any headroom policy is allocating less.
 
 ## Allocation census of `check`
