@@ -160,7 +160,12 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   except by ending it.
 - **Temporary files the runtime makes for itself.** Copying a file stages its
   bytes in an unnamed temporary file, and `makeTempDir` puts its directory
-  where `TMPDIR` says. Neither path is one the program chooses.
+  where `TMPDIR` says. Neither path is one the program chooses, but the path
+  `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
+  `Env` label.
+- **A timed wait on a descriptor.** `ioPoll` carries `Clock` alone, and its
+  answer tells a program whether standard input has data waiting, without the
+  `Stdin` label. It reads nothing.
 
 ## What is not covered
 
