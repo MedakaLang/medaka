@@ -4,7 +4,7 @@ stages=DESUGAR,MARK
 # SOURCE
 import fs as FS
 import io.{ownerOnlyMode}
-import io_error.{IoError, Kind(..), fromHostTextAt, new}
+import io_error.{IoError, Kind(..), new}
 import path.{dirname, join}
 import temp as T
 import test.{
@@ -100,8 +100,8 @@ scopedSuccessChecks dir =
   let result = T.withFileIn dir (path =>
     captured := path
     do
-      () <- mapErr (fromHostTextAt path) (writeFile path "hello")
-      mapErr (fromHostTextAt path) (readFile path))
+      () <- FS.writeFile path "hello"
+      FS.readFile path)
   expectAll [
     expectEqual (Ok "hello") result,
     expectEqual dir (dirname !captured),
@@ -122,10 +122,10 @@ scopedFailureChecks dir =
 cleanupFailureChecks : String -> <IO> Expectation
 cleanupFailureChecks dir =
   let success = T.withFileIn dir (path => do
-    () <- mapErr (fromHostTextAt path) (removeFile path)
+    () <- FS.removeFile path
     Ok "callback success")
   let failure = T.withFileIn dir (path => do
-    () <- mapErr (fromHostTextAt path) (removeFile path)
+    () <- FS.removeFile path
     Err callbackFailure : Result IoError Unit)
   expectAll [
     expectEqual (Err NotFound) (kindOfErr success),
@@ -160,7 +160,7 @@ test "a relative parent produces a relative path" = match T.createFileIn "."
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("fs") "FS"))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false))))
-(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "new" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "new" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "join" false))))
 (DUse false (UseAlias ("temp") "T"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "fail" false))))
@@ -180,11 +180,11 @@ test "a relative parent produces a relative path" = match T.createFileIn "."
 (DTypeSig false "callbackFailure" (TyCon "IoError"))
 (DFunDef false "callbackFailure" () (EApp (EApp (EVar "new") (EVar "Other")) (ELit (LString "callback failure"))))
 (DTypeSig false "scopedSuccessChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
-(DFunDef false "scopedSuccessChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "hello"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "readFile") (EVar "path")))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "hello")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "dirname") (EUnOp "!" (EVar "captured")))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
+(DFunDef false "scopedSuccessChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "FS.writeFile") (EVar "path")) (ELit (LString "hello")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "FS.readFile") (EVar "path"))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "hello")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "dirname") (EUnOp "!" (EVar "captured")))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
 (DTypeSig false "scopedFailureChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
 (DFunDef false "scopedFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "result")) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
 (DTypeSig false "cleanupFailureChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
-(DFunDef false "cleanupFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "success") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit (LString "callback success")))))))))) (DoLet false false (PVar "failure") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "NotFound"))) (EApp (EVar "kindOfErr") (EVar "success"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "failure")))))))
+(DFunDef false "cleanupFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "success") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "FS.removeFile") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit (LString "callback success")))))))))) (DoLet false false (PVar "failure") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "FS.removeFile") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "NotFound"))) (EApp (EVar "kindOfErr") (EVar "success"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "failure")))))))
 (DTest false "temporary files are private, empty, unique, and in the requested directory" (EApp (EVar "withScratchDir") (EVar "privateFileChecks")))
 (DTest false "temporary directories are private, empty, unique, and in the requested directory" (EApp (EVar "withScratchDir") (EVar "privateDirChecks")))
 (DTest false "creation reports invalid parents and preserves existing files" (EApp (EVar "withScratchDir") (EVar "invalidParentChecks")))
@@ -196,7 +196,7 @@ test "a relative parent produces a relative path" = match T.createFileIn "."
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("fs") "FS"))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false))))
-(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "new" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "new" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "join" false))))
 (DUse false (UseAlias ("temp") "T"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "fail" false))))
@@ -216,11 +216,11 @@ test "a relative parent produces a relative path" = match T.createFileIn "."
 (DTypeSig false "callbackFailure" (TyCon "IoError"))
 (DFunDef false "callbackFailure" () (EApp (EApp (EVar "new") (EVar "Other")) (ELit (LString "callback failure"))))
 (DTypeSig false "scopedSuccessChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
-(DFunDef false "scopedSuccessChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "hello"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "readFile") (EVar "path")))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "hello")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "dirname") (EUnOp "!" (EVar "captured")))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
+(DFunDef false "scopedSuccessChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "FS.writeFile") (EVar "path")) (ELit (LString "hello")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "FS.readFile") (EVar "path"))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "hello")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "dirname") (EUnOp "!" (EVar "captured")))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
 (DTypeSig false "scopedFailureChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
 (DFunDef false "scopedFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "captured") (EApp (EVar "Ref") (ELit (LString "")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "captured")) (EVar "path"))) (DoExpr (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "result")) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EUnOp "!" (EVar "captured")))))))))
 (DTypeSig false "cleanupFailureChecks" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Expectation"))))
-(DFunDef false "cleanupFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "success") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit (LString "callback success")))))))))) (DoLet false false (PVar "failure") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "removeFile") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "NotFound"))) (EApp (EVar "kindOfErr") (EVar "success"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "failure")))))))
+(DFunDef false "cleanupFailureChecks" ((PVar "dir")) (EBlock (DoLet false false (PVar "success") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "FS.removeFile") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit (LString "callback success")))))))))) (DoLet false false (PVar "failure") (EApp (EApp (EVar "T.withFileIn") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "FS.removeFile") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EAnnot (EApp (EVar "Err") (EVar "callbackFailure")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "NotFound"))) (EApp (EVar "kindOfErr") (EVar "success"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "callbackFailure"))) (EVar "failure")))))))
 (DTest false "temporary files are private, empty, unique, and in the requested directory" (EApp (EVar "withScratchDir") (EVar "privateFileChecks")))
 (DTest false "temporary directories are private, empty, unique, and in the requested directory" (EApp (EVar "withScratchDir") (EVar "privateDirChecks")))
 (DTest false "creation reports invalid parents and preserves existing files" (EApp (EVar "withScratchDir") (EVar "invalidParentChecks")))

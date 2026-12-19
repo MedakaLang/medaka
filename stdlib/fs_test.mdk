@@ -1415,7 +1415,10 @@ test "replaceDurablyBytes writes bytes that are not UTF-8 and keeps the mode" = 
       Ok _ => expectAll [
         expectEqual
           (Ok ())
-          (replaceDurablyBytes (join dir "bytes.tmp") target payload),
+          (replaceDurablyBytes
+            (join dir "bytes.tmp")
+            target
+            (B.fromArrayAssumeByteDomain payload)),
         expectEqual (Ok payload) (readFileBytes target),
         expectEqual (Ok 420) (fileMode target),
         expectFalse (fileExists (join dir "bytes.tmp")),
@@ -1428,7 +1431,12 @@ test "replaceDurablyBytes does not widen a leftover staged file" = withScratchDi
     match writeFileMode staged 511 "left over"
       Err e => fail "setup failed: \{e}"
       Ok _ => expectAll [
-        expectEqual (Ok ()) (replaceDurablyBytes staged target [|1, 2|]),
+        expectEqual
+          (Ok ())
+          (replaceDurablyBytes
+            staged
+            target
+            (B.fromArrayAssumeByteDomain [|1, 2|])),
         expectEqual (Ok [|1, 2|]) (readFileBytes target),
         expectEqual (Ok ownerOnlyMode) (fileMode target),
       ])

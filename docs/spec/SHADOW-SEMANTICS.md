@@ -94,7 +94,7 @@ An `export import m.{...}` carries constructors only through `T(..)`.
 - **L6 (generated names).** A name the desugarer generates (`slice`, `sliceInclusiveEnd`,
   `index`, `setIndex`, `display` in interpolation, `andThen` and `pure` in `do`,
   `deferThen` and `deferPure` in `defer`, `fromEntries` in map and set literals, `hash`,
-  `eq`, `compare`, `debug`, `derivedHashStep`, `derivedShowWrap`, `toRep` in
+  `eq`, `compare`, `debug`, `derivedHashStep`, `derivedDisplayWrap`, `toRep` in
   `deriving`) denotes the prelude declaration, whatever the module binds. The desugaring
   of `r := v` is the runtime's `setRef` extern under the generated name `$setRef`
   (`setRefName`), declared in `runtime.mdk` as `__setRef__` and renamed by desugar like

@@ -227,15 +227,6 @@ derivedDisplayWrap s
 Parenthesizes a rendered field unless it is a single token. Exported for
 the code the compiler generates for `deriving (Display)`.
 
-### `derivedShowWrap`
-
-```
-derivedShowWrap : String -> String
-derivedShowWrap s
-```
-
-`derivedDisplayWrap`, under the name older generated code calls.
-
 ### `derivedDebugWrap`
 
 ```

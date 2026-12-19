@@ -81,7 +81,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 #    new overflow/shift fixtures.
 #    Re-baselined for #3298 to the measured 3495311 B / 5445 funcs (F1-floor
 #    ratio 3586), with no headroom.  The `Debug`/`Display` impls for `Option`
-#    and `Result` now parenthesize a nested payload through `derivedShowWrap`,
+#    and `Result` now parenthesize a nested payload through `derivedDisplayWrap`,
 #    and DCE keeps those impls whole, so nearly every modules program carries
 #    that wrap: three core functions plus the nine-function UTF-8 codec that
 #    `stringToChars` pulls in.  Over the measured 3315557 B / 4816 funcs
@@ -153,7 +153,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # one chunked renderer (1024 elements per direct loop), `foldRight` and `traverse`
 # for lists fold over a reversed list, and the `Debug` impls for `Option` and
 # `Result` parenthesize through the literal-aware `derivedDebugWrap`, beside the
-# quote-blind `derivedShowWrap` that `Display` keeps.  DCE keeps
+# quote-blind `derivedDisplayWrap` that `Display` keeps.  DCE keeps
 # those impls whole, so every modules program carries the chunk helpers and both
 # scan modes.  The modules corpus measures 1587089 B / 7061 funcs; the plain and
 # typed corpora do not carry them.  The scan's literal mode stays an `Int`,
