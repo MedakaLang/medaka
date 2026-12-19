@@ -271,6 +271,35 @@ prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (
   let a = S.fromList xs
   agreesAfter a (S.fromList (take n (toList a)))
 
+-- # map
+
+test "map of an empty set is empty" =
+  expectEqual [] (toList (S.map (+ 1) (S.fromList [] : S.Set Int)))
+
+test "map collapses elements that share an image" =
+  expectEqual
+    [0, 1, 2]
+    (toList (S.map (n => n % 3) (S.fromList [1, 2, 3, 4, 5])))
+
+test "map with a decreasing function gives an ordered set" =
+  let got = S.map (0 - _) (S.fromList [1..=40])
+  expectEqual
+    (True, reverse (map (0 - _) [1..=40]))
+    (S.wellFormed got, toList got)
+
+test "map calls its function once per element, in ascending order" =
+  let seen = Ref []
+  let step =
+    n =>
+      seen := n :: !seen
+      n * 2
+  let got = S.map step (S.fromList [3, 1, 2])
+  expectEqual ([2, 4, 6], [3, 2, 1]) (toList got, !seen)
+
+prop "map agrees with mapping the element list and stays well formed" (xs : List Int) =
+  let got = S.map (n => n % 7) (S.fromList xs)
+  S.wellFormed got && toList got == toList (S.fromList (map (n => n % 7) xs))
+
 -- # partition
 
 test "partition of an empty set is two empty sets" =

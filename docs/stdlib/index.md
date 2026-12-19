@@ -719,6 +719,7 @@ A mutable set of distinct elements, keyed by hash.
 - [`union`](hash_set.md#union): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`intersection`](hash_set.md#intersection): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`difference`](hash_set.md#difference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
+- [`filter`](hash_set.md#filter): `(Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a`
 - [`symmetricDifference`](hash_set.md#symmetricdifference): `(Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a`
 - [`isDisjoint`](hash_set.md#isdisjoint): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 - [`isSubsetOf`](hash_set.md#issubsetof): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
@@ -1600,6 +1601,7 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`getAtLeast`](set.md#getatleast): `Ord a => a -> Set a -> Option a`
 - [`getAbove`](set.md#getabove): `Ord a => a -> Set a -> Option a`
 - [`filter`](set.md#filter): `(a -> <e> Bool) -> Set a -> <e> Set a`
+- [`map`](set.md#map): `Ord b => (a -> <e> b) -> Set a -> <e> Set b`
 - [`partition`](set.md#partition): `Ord a => (a -> <e> Bool) -> Set a -> <e> (Set a, Set a)`
 - [`union`](set.md#union): `Ord a => Set a -> Set a -> Set a`
 - [`intersection`](set.md#intersection): `Ord a => Set a -> Set a -> Set a`

@@ -239,7 +239,7 @@ union a b =
    [2] -}
 export
 intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
-intersection a b = fromList (filter (x => has x b) (elemList a))
+intersection a b = filter (x => has x b) a
 
 {- | A new set holding the elements of `a` that are not in `b`.
 
@@ -249,7 +249,22 @@ intersection a b = fromList (filter (x => has x b) (elemList a))
    [1] -}
 export
 difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
-difference a b = fromList (filter (x => not (has x b)) (elemList a))
+difference a b = filter (x => not (has x b)) a
+
+{- | A new set holding the elements the predicate accepts.
+
+   The predicate is called once per element, in no particular order. The
+   argument is unchanged, and the result shares nothing mutable with it.
+
+   After `import hash_set.{filter}` the bare name is this function, not the
+   prelude's.
+
+   > toList (filter (n => n > 1) (fromList [1, 2]))
+   [2] -}
+export
+filter : (Eq a, Hashable a) => (a -> <e> Bool) -> HashSet a -> <e> HashSet a
+filter p s =
+  fromList (filterMap (x => if p x then Some x else None) (elemList s))
 
 {- | A new set holding the elements of `a` or `b` that are not in both.
 

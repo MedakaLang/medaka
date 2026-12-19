@@ -309,7 +309,9 @@ maxView (Bin _ x l r) = match maxView r
    Some 1 -}
 export
 getMin : Set a -> Option a
-getMin s = map ((x, _) => x) (minView s)
+getMin Tip = None
+getMin (Bin _ x Tip _) = Some x
+getMin (Bin _ _ l _) = getMin l
 
 {- | The largest element, or `None` when the set is empty.
 
@@ -317,7 +319,9 @@ getMin s = map ((x, _) => x) (minView s)
    Some 3 -}
 export
 getMax : Set a -> Option a
-getMax s = map ((x, _) => x) (maxView s)
+getMax Tip = None
+getMax (Bin _ x _ Tip) = Some x
+getMax (Bin _ _ _ r) = getMax r
 
 {- | The set without its smallest element.
 
@@ -562,6 +566,22 @@ filter p (Bin _ x l r) =
   let r2 = filter p r
   if keep then link x l2 r2 else link2 l2 r2
 
+{- | The set with the function applied to every element.
+
+   Elements that map to the same result become one. The function is called
+   once per element, in ascending order.
+
+   A `Set` is not `Mappable`, because the result needs `Ord`. After
+   `import set.{map}` the bare name is this function, not the prelude's.
+
+   > map (n => n * 10) (fromList [1, 2, 3])
+   fromList [10, 20, 30]
+   > map (n => n % 2) (fromList [1, 2, 3, 4])
+   fromList [0, 1] -}
+export
+map : Ord b => (a -> <e> b) -> Set a -> <e> Set b
+map f s = foldlSet (acc x => insert (f x) acc) Tip s
+
 {- | The elements that satisfy the predicate, and the elements that do not, as
    `(accepted, rejected)`. The predicate is called once per element, in
    ascending order.
@@ -786,7 +806,8 @@ export impl Debug (Set a) requires Debug a where
 
 -- Comma-joined elements for `Display (Set a)`; renders via `display` (unquoted).
 displaySetItems : Display a => List a -> String
-displaySetItems xs = stringConcat (intersperse ", " (map display xs))
+displaySetItems xs =
+  stringConcat (intersperse ", " (foldRight (x acc => display x :: acc) [] xs))
 
 {- | `display` renders a set in its literal syntax, `Set { x, ... }`.
 

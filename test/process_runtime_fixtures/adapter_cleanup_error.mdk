@@ -29,7 +29,7 @@ drain ticket failed n = match abortStart ticket
   Ok LaunchPending =>
     sleepMs 5
     drain ticket failed (n - 1)
-  Err (WaitFailed 13 _) => not failed && drain ticket True (n - 1)
+  Err (WaitFailed e) if e.code == "EACCES" => not failed && drain ticket True (n - 1)
   _ => False
 
 main =
@@ -37,7 +37,7 @@ main =
   let result =
     run (startUntil "/bin/true" options deadline (newCancelToken ()))
   let passed = match result
-    Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed 13 _)))) =>
+    Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed e)))) if e.code == "EACCES" =>
       drain ticket True 400
     Ok (StartTimedOut (LaunchCleanupPending ticket None)) =>
       drain ticket False 400

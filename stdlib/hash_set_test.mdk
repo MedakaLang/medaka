@@ -218,6 +218,34 @@ test "clearInPlace leaves a union's result untouched" =
   HS.clearInPlace a
   expectEqual [1, 2] (sortedElems u)
 
+test "filter of an empty set is empty" =
+  expectEqual 0 (HS.size (HS.filter (> 0) (HS.new () : HS.HashSet Int)))
+
+test "filter keeps the accepted elements and leaves its argument unchanged" =
+  let s = HS.fromList [1, 2, 3, 4]
+  let kept = HS.filter isEven s
+  HS.insertInPlace 6 kept
+  expectEqual ([2, 4, 6], [1, 2, 3, 4]) (sortedElems kept, sortedElems s)
+
+test "filter calls its predicate once per element and may have effects" =
+  let calls = Ref 0
+  let p =
+    n =>
+      calls := !calls + 1
+      n > 2
+  let kept = HS.filter p (HS.fromList [1, 2, 3, 4])
+  expectEqual ([3, 4], 4) (sortedElems kept, !calls)
+
+prop "filter agrees with filtering the element list" (xs : List Int) =
+  sortedElems (HS.filter (n => n % 3 == 0) (HS.fromList xs))
+    == sort (toList (S.filter (n => n % 3 == 0) (S.fromList xs)))
+
+prop "intersection and difference split a set" (xs : List Int) (ys : List Int) =
+  let a = HS.fromList xs
+  let b = HS.fromList ys
+  sort (sortedElems (HS.intersection a b) ++ sortedElems (HS.difference a b))
+    == sortedElems a
+
 test "isDisjoint holds with an empty set on either side" =
   let e : HS.HashSet Int = HS.new ()
   expectEqual

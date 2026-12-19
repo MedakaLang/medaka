@@ -157,27 +157,26 @@ Instances: `Eq`, `Debug`
 ```
 data ProcessError
   = InvalidSpawn String
-  | SpawnFailed ProcessOperation Int String
+  | SpawnFailed ProcessOperation IoError
   | ProcessClosed
   | StillRunning
-  | WaitFailed Int String
-  | CloseFailed Int String
+  | WaitFailed IoError
+  | CloseFailed IoError
   | Unsupported String
   | LaunchCancelled
   | InvalidIO String
-  | StreamFailed ProcessOperation Int String
+  | StreamFailed ProcessOperation IoError
   | SubmissionQueueFull
   | ProcessBusy
 ```
 
 Why a process operation failed.
 
-Where an `Int` and a `String` are carried, the `Int` is the host's error
-number (`0` when there is none) and the `String` names the step or host
-call that failed, such as `"clone3"`, `"waitid"` or `"child setup"`, and
-after `launchPaths` the path that call was given, as in
-`"chdir /no/such"`. It is not the host's message text: read the number
-for the reason.
+`SpawnFailed`, `WaitFailed`, `CloseFailed` and `StreamFailed` carry the
+host's failure as an `io_error.IoError`. Its kind is the portable reason,
+such as `io_error.NotFound` for a program that does not exist, and its
+code is the host's name for it, `"EUNKNOWN"` when the host gave none.
+After `launchPaths` its subject is the path the failed step was given.
 
 - `InvalidSpawn`: the options were refused before any child was created.
 - `SpawnFailed`: a step of the launch failed. A program that does not
@@ -273,8 +272,8 @@ Any other error is answered as it is.
 came from `checkStart`, which does not hold the options.
 
 ```medaka
-> display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir 2 "child setup"))
-"could not start the program: entering its working directory failed (chdir /no/such): no such file or directory"
+> display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
+"could not start the program: entering its working directory failed: /no/such: no such file or directory"
 ```
 
 ## Starting a process
@@ -636,7 +635,7 @@ result is then `OutputLimited`. A child that ends before either limit
 gives `Ended`, and whatever it left running in its group is killed with
 it.
 
-`Err (SpawnFailed ExecImage _ _)` when the program does not exist, and
+`Err (SpawnFailed ExecImage _)` when the program does not exist, and
 another `Err` when the options are refused or a pipe fails. The child's
 handle is released on every path. Output that is not UTF-8 is decoded
 with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`
@@ -680,8 +679,8 @@ The error as a sentence: the step that failed and, where the host gave
 one, its reason.
 
 ```medaka
-> display (SpawnFailed ExecImage 2 "child setup")
-"could not start the program: running it failed (child setup): no such file or directory"
+> display (SpawnFailed ExecImage (IoError.new IoError.NotFound "no such file or directory"))
+"could not start the program: running it failed: no such file or directory"
 > display ProcessBusy
 "another operation on this process is in progress"
 ```
