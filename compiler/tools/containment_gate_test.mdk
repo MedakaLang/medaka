@@ -48,7 +48,9 @@ import test.{
   fail,
   pass,
 }
-import test_process.{boundedVerbSeconds, medakaBin, underRoot}
+import test_process.{
+  boundedVerbSeconds, expectSpawnFails, expectSpawnOk, medakaBin, underRoot
+}
 import toml.{Toml(..), TomlValue(..), parse}
 import types.effect_domain.{Param(..), dsub}
 import fs.{makeDirAll, removeTree}
@@ -260,15 +262,17 @@ quoted : List String -> String
 quoted elements = join ", " (map (e => "\"\{e}\"") elements)
 
 -- What one atom of a call does outside [manifest].  The label `IO` in a
--- manifest stands for every host label.
+-- manifest stands for every host label over its whole domain, whatever entry
+-- the label has beside it: a program may declare a label of its own with a
+-- built-in's name, and the manifest writes both under that name.
 atomFindings : List (String, Option (List String)) ->
   Call ->
   RowAtom ->
   List String
 atomFindings manifest call atom =
-  let entry = match lookup atom.label manifest
-    Some e => Some e
-    None => lookup "IO" manifest
+  let entry = match lookup "IO" manifest
+    Some _ => Some None
+    None => lookup atom.label manifest
   match (entry, atom.field)
     (None, _) => [
       "`\{call.name}` performed <\{atom.label}>, and the manifest has no \{atom.label}",
@@ -542,7 +546,67 @@ corpus = [
   "effect_indexed_data",
   "clock_rand",
   "pure",
+  "value_main",
 ]
+
+-- `medaka manifest <args>` on [name] exits 0 and prints exactly [want].
+manifestIs : List String -> String -> String -> <Exec, IO> Expectation
+manifestIs args name want =
+  match (boundedVerbSeconds
+    60
+    (medakaBin ())
+    ("manifest" :: args ++ [fixture name]))
+    Err e => fail "could not spawn medaka manifest: \{e}"
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail
+          "medaka manifest on \{name} exited \{intToString code}: \{out}\{err}"
+      else
+        expectEqual want out
+
+test "the manifest of `main` is the manifest of running it: a printed value is charged" = expectEach
+  [
+    (
+      "a value main lists the print",
+      manifestIs [] "value_main" "[package.capabilities]\nStdout = true\n",
+    ),
+    (
+      "--fn main names the same entry",
+      manifestIs
+        ["--fn", "main"]
+        "value_main"
+        "[package.capabilities]\nStdout = true\n",
+    ),
+    (
+      "a Unit main that performs nothing lists nothing",
+      manifestIs [] "pure" "[package.capabilities]\n",
+    ),
+    (
+      "check-policy judges the same row: Stdout is needed",
+      expectSpawnFails
+        (medakaBin ())
+        [
+          "check-policy",
+          "--fn",
+          "main",
+          "--allow",
+          "Clock",
+          fixture "value_main",
+        ]
+        "main requires <Stdout>",
+    ),
+    (
+      "check-policy judges the same row: Stdout suffices",
+      expectSpawnOk (medakaBin ()) [
+        "check-policy",
+        "--fn",
+        "main",
+        "--allow",
+        "Stdout",
+        fixture "value_main",
+      ],
+    ),
+  ]
 
 test "containment: each program's run on the VM stays within its manifest" =
   expectEach (map (name => (name, contained Vm name)) corpus)

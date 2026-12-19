@@ -1,0 +1,3 @@
+-- A `main` that is a value other than `Unit`: the run prints it, so the
+-- manifest of `main` holds `Stdout` although no call here names it.
+main = 6 * 7

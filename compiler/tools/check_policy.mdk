@@ -641,17 +641,20 @@ runManifest : EntryAnalysis -> String -> Result String String
 runManifest analysis fnName =
   map frozenManifestToml (hostManifest analysis fnName)
 
+-- The manifest of the entry [name].  A program's `main` is executed, not
+-- called by a host: when the drive published its executed manifest, which is
+-- the host one joined with what printing a value `main` performs, that is the
+-- one read.
 hostManifest : EntryAnalysis -> String -> Result String CapabilityManifest
 hostManifest analysis name =
   let outputs = analysis.eaTarget.tiOutputs
+  let named = filter (r => r.entry.binding == name) outputs.doManifestRequests
+  let executed = filter (r => isExecuted r.protocol) named
   let selected =
-    filter
-      (r =>
-        r.entry.binding == name
-          && (match r.protocol
-            HostInvocation => True
-            ExecutedMain => False))
-      outputs.doManifestRequests
+    if name == "main" && not (isEmpty executed) then
+      executed
+    else
+      filter (r => not (isExecuted r.protocol)) named
   match selected
     [request] =>
       match (lookupManifest
@@ -662,6 +665,10 @@ hostManifest analysis name =
         _ => Err "missing checked manifest for '\{name}'"
     [] => Err "no '\{name}' entry requested"
     _ => Err "ambiguous checked manifest for '\{name}'"
+
+isExecuted : InvocationProtocol -> Bool
+isExecuted ExecutedMain = True
+isExecuted HostInvocation = False
 
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =

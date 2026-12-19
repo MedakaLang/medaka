@@ -134,6 +134,10 @@ Audit = true
 Stdout = true
 ```
 
+The manifest of `main` is the manifest of running the program. A `main` whose
+value is not `Unit` is printed when the program runs, so `main = 6 * 7` has
+`Stdout = true` in its manifest although nothing in it calls `println`.
+
 The point of the manifest is that the author did not write it. It is the join of
 the rows of every primitive the entry can reach, and the escape check has already
 refused every attempt to hide a label. Adding a dependency that quietly opens a
