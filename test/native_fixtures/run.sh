@@ -548,6 +548,18 @@ copy inside src, nul dst: EINVAL
 rename absent src, nul dst: EINVAL
 rename outside src, nul dst: EINVAL
 rename inside src, nul dst: EINVAL"
+# A name that is no path is refused the same way: a variable under `run` and in a
+# built binary, a program, an argument and a host in a built binary.
+confine_case nul_env_name . "True
+None"
+confine_case nul_host_names . "program: EINVAL
+argument: EINVAL
+batch program: [EINVAL, EINVAL]
+batch argument: [EINVAL, Ok]
+resolve: EINVAL
+connect: EINVAL
+connect start: EINVAL
+listen: EINVAL" native
 confine_case shapes . "handle: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
