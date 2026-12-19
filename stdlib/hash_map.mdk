@@ -29,9 +29,11 @@
 import core.{Ordering(..), Ord, Debug, Display, Option, Hashable, Index}
 import list as L
 
-{- | The hash table type. Its fields are the bucket array and the entry
-   count, both mutable. -}
-public export data HashMap k v = HashMap (Ref (Array (List (k, v)))) (Ref Int)
+{- | A mutable hash table from keys to values.
+
+   The type is abstract: a table is made by `new` or `fromList` and read and
+   changed through this module's functions. -}
+export data HashMap k v = HashMap (Ref (Array (List (k, v)))) (Ref Int)
 
 initialCapacity : Int
 initialCapacity = 8

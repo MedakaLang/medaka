@@ -34,9 +34,11 @@ import core.{
 -- through a list.
 import array as A
 
-{- | The vector type. Its fields are the backing array and the element
-   count, both mutable. -}
-public export data Vector a = Vector (Ref (Array a)) (Ref Int)
+{- | A growable array.
+
+   The type is abstract: a vector is made by `new`, `fromList` or `fromArray`
+   and read and changed through this module's functions. -}
+export data Vector a = Vector (Ref (Array a)) (Ref Int)
 
 -- Live element count (internal; the public name is `Foldable.length`).
 count : Vector a -> Int

@@ -677,7 +677,7 @@ Unicode 17.0.0 grapheme break property tables.
 
 A mutable hash table from keys to values.
 
-- [`HashMap`](hash_map.md#hashmap): `data HashMap k v`
+- [`HashMap`](hash_map.md#hashmap): `data HashMap k v  -- abstract: the constructors are not exported`
 - [`new`](hash_map.md#new): `Unit -> HashMap k v`
 - [`fromList`](hash_map.md#fromlist): `(Eq k, Hashable k) => List (k, v) -> HashMap k v`
 - [`fromListWith`](hash_map.md#fromlistwith): `(Eq k, Hashable k) => (v -> v -> <e> v) -> List (k, v) -> <e> HashMap k v`
@@ -707,7 +707,7 @@ A mutable hash table from keys to values.
 
 A mutable set of distinct elements, keyed by hash.
 
-- [`HashSet`](hash_set.md#hashset): `data HashSet a`
+- [`HashSet`](hash_set.md#hashset): `data HashSet a  -- abstract: the constructors are not exported`
 - [`new`](hash_set.md#new): `Unit -> HashSet a`
 - [`fromList`](hash_set.md#fromlist): `(Eq a, Hashable a) => List a -> HashSet a`
 - [`singleton`](hash_set.md#singleton): `(Eq a, Hashable a) => a -> HashSet a`
@@ -1962,7 +1962,7 @@ A result type that collects every error instead of stopping at the first.
 
 A growable, mutable array.
 
-- [`Vector`](vector.md#vector-1): `data Vector a`
+- [`Vector`](vector.md#vector-1): `data Vector a  -- abstract: the constructors are not exported`
 - [`new`](vector.md#new): `Unit -> Vector a`
 - [`fromList`](vector.md#fromlist): `List a -> Vector a`
 - [`fromArray`](vector.md#fromarray): `Array a -> Vector a`

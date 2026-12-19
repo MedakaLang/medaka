@@ -1,5 +1,5 @@
 # META
-source_lines=423
+source_lines=425
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -28,9 +28,11 @@ stages=DESUGAR,MARK
 import core.{Ordering(..), Ord, Debug, Display, Foldable, Hashable}
 import list as L
 
-{- | The hash set type. Its fields are the bucket array and the element
-   count, both mutable. -}
-public export data HashSet a = HashSet (Ref (Array (List a))) (Ref Int)
+{- | A mutable hash set.
+
+   The type is abstract: a set is made by `new` or `fromList` and read and
+   changed through this module's functions. -}
+export data HashSet a = HashSet (Ref (Array (List a))) (Ref Int)
 
 initialCapacity : Int
 initialCapacity = 8
@@ -429,7 +431,7 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Hashable" false))))
 (DUse false (UseAlias ("list") "L"))
-(DData Public "HashSet" ("a") ((variant "HashSet" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "HashSet" ("a") ((variant "HashSet" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "initialCapacity" (TyCon "Int"))
 (DFunDef false "initialCapacity" () (ELit (LInt 8)))
 (DTypeSig false "slotOf" (TyConstrained ((cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -521,7 +523,7 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Hashable" false))))
 (DUse false (UseAlias ("list") "L"))
-(DData Public "HashSet" ("a") ((variant "HashSet" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "HashSet" ("a") ((variant "HashSet" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "initialCapacity" (TyCon "Int"))
 (DFunDef false "initialCapacity" () (ELit (LInt 8)))
 (DTypeSig false "slotOf" (TyConstrained ((cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyCon "Int")))))
