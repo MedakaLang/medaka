@@ -276,9 +276,10 @@ rm -f "$log" "$crosslog"
 
 # ── assertion 3: the hook's allowance for a staged file outside the roots ───
 # `.githooks/pre-commit` passes over a cross-file error that involves a staged
-# file outside CROSS_ROOTS when the lint of that file's HEAD blob prints the
-# same error; test/precommit_cross_ratchet.awk makes that decision. Cases a-f
-# run it on lint output written here, and the last row runs it on the real tree.
+# file outside CROSS_ROOTS when the lint of a parent's blobs prints the same
+# error; test/precommit_cross_ratchet.awk makes that decision. Cases a-i run it
+# on lint output written here, cases j-l run the hook itself in a scratch
+# repository, and the last row runs the awk on the real tree.
 RATCHET_AWK="$ROOT/test/precommit_cross_ratchet.awk"
 [ -f "$RATCHET_AWK" ] || { echo "FAIL: missing test/precommit_cross_ratchet.awk"; exit 1; }
 rdir="$(mktemp -d)"
@@ -336,6 +337,95 @@ printf "error: out/p.mdk:3:1: [rule-x] function 'f' is bad\ncross-file:\n" >"$rd
 ratchet_expect "f (an error outside the cross-file section blocks)" \
   "$(ratchet "$rdir/f.staged" "$rdir/f.staged" | sed -n 's/^B //p')" \
   "out/p.mdk:3:1"
+
+# Two staged files outside the roots that are a pair with each other: each error
+# names both, so the hook lints both parents' blobs and finds the pair again.
+{ echo "cross-file:"; dupmsg f out/p.mdk:10:1 out/r.mdk; dupmsg f out/r.mdk:5:1 out/p.mdk; } >"$rdir/g.staged"
+ratchet_expect "g (an error names every staged file outside the roots it involves)" \
+  "$(awk -v staged=" out/p.mdk out/r.mdk " -v outroot=" out/p.mdk out/r.mdk " -v headfile= -v prefix= \
+    -f "$RATCHET_AWK" "$rdir/g.staged")" \
+  "I out/p.mdk
+I out/r.mdk
+B out/p.mdk:10:1
+I out/r.mdk
+I out/p.mdk
+B out/r.mdk:5:1"
+# Two parents, as in a merge. Each prints the pair once under its own prefix, so
+# the staged tree may print it once: an equal line counts as often as the parent
+# that prints it most, not as often as all parents together.
+{ echo "cross-file:"; pair f 12 25 "$rdir/other/"; } >"$rdir/h.other"
+ratchet_parents() { # <staged lint output> -> the awk's decisions against both parents
+  awk -v staged=" out/p.mdk " -v outroot=" out/p.mdk " -v headfile="$rdir/a.head $rdir/h.other" \
+    -v prefix="$rdir/head/ $rdir/other/" -f "$RATCHET_AWK" "$1"
+}
+ratchet_expect "h (a pair either parent has passes)" \
+  "$(ratchet_parents "$rdir/a.staged" | sed -n 's/^B //p')" \
+  ""
+{ echo "cross-file:"; pair f 10 20 ""; pair f 50 60 ""; } >"$rdir/i.staged"
+ratchet_expect "i (two parents with one pair each do not cover two)" \
+  "$(ratchet_parents "$rdir/i.staged" | sed -n 's/^B //p' | sort)" \
+  "lib/q.mdk:60:1
+out/p.mdk:50:1"
+
+# The hook itself, in a scratch repository with no roots: a/p.mdk and b/q.mdk
+# are both outside them and hold one duplicated function. `hookcase` stages
+# what its caller prepared and requires the hook's exit status and a line of
+# its stderr: the lint refusal, or the note that the pair was passed over.
+hookrepo="$rdir/repo"
+mkdir -p "$hookrepo/test" "$hookrepo/a" "$hookrepo/b"
+cp "$ROOT/test/lint_rule_lists.sh" "$RATCHET_AWK" "$hookrepo/test/"
+: >"$hookrepo/test/lint_baseline.toml"
+: >"$hookrepo/test/lint_path_exempt.toml"
+hookgit() {
+  (
+    unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+    git -C "$hookrepo" -c user.name=gate -c user.email=gate@example.invalid \
+      -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"
+  )
+}
+dupfn() { # <function name>: an exported function whose body every caller shares
+  printf 'export\n%s : Int -> Int -> Int\n%s x y =\n  let a = x * 3 + y\n  let b = a * a - x\n  let c = b + a * y\n  if c > 100 then c - b else c + b\n\n' "$1" "$1"
+}
+constfn() { # <name> <value>: an exported constant, so a file can change without the pair moving
+  printf 'export\n%s : Int\n%s = %s\n' "$1" "$1" "$2"
+}
+hookcase() { # <case> <want exit status> <want stderr line, a grep pattern>
+  hookgit add -A
+  hookst=0
+  (
+    unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+    cd "$hookrepo" && MEDAKA="$MEDAKA" sh "$ROOT/.githooks/pre-commit" >"$rdir/hook.out" 2>"$rdir/hook.err"
+  ) || hookst=$?
+  if [ "$hookst" -ne "$2" ] || ! grep -q "$3" "$rdir/hook.err"; then
+    echo "FAIL: .githooks/pre-commit case $1: exit $hookst, want $2 and a stderr line matching: $3"
+    sed 's/^/    /' "$rdir/hook.err" | head -20
+    exit 1
+  fi
+}
+HOOK_REFUSED='pre-commit: lint violated'
+HOOK_PASSED='cross-file error(s) in .* passed over'
+hookgit init -q
+hookgit checkout -q -b base
+constfn one 1 >"$hookrepo/a/p.mdk"
+constfn two 2 >"$hookrepo/b/q.mdk"
+hookgit add -A
+hookgit commit -q -m "two files, no pair"
+hookgit checkout -q -b paired
+{ dupfn mixLeft; constfn one 1; } >"$hookrepo/a/p.mdk"
+{ dupfn mixRight; constfn two 2; } >"$hookrepo/b/q.mdk"
+hookcase "j (a pair that no parent has blocks)" 1 "$HOOK_REFUSED"
+hookgit commit -q -m "the pair"
+{ dupfn mixLeft; constfn one 3; } >"$hookrepo/a/p.mdk"
+{ dupfn mixRight; constfn two 4; } >"$hookrepo/b/q.mdk"
+hookcase "k (a commit changing both files of a pair HEAD has passes)" 0 "$HOOK_PASSED"
+hookgit reset -q --hard
+hookgit checkout -q base
+constfn five 5 >"$hookrepo/c.mdk"
+hookgit add -A
+hookgit commit -q -m "an unrelated file"
+hookgit merge -q --no-commit --no-ff paired >/dev/null 2>&1
+hookcase "l (a merge bringing in a pair the merged commit has passes)" 0 "$HOOK_PASSED"
+hookgit merge --abort
 
 # The live row: parsec/lib/parser.mdk as the staged file outside the roots, its
 # HEAD blob as the HEAD side. It asserts no block and that every cross-file

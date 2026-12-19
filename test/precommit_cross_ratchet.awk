@@ -1,9 +1,10 @@
 # Decides which lint errors block a commit in check 2 of .githooks/pre-commit.
 #
 # A staged file outside the cross-file scan roots that already has cross-file
-# findings at HEAD could otherwise never be committed (MedakaLang/medaka#5585).
-# A cross-file error that involves such a file blocks only when the same error
-# is absent from the lint of that file's HEAD blob. Every other error blocks
+# findings could otherwise never be committed (MedakaLang/medaka#5585). A
+# cross-file error that involves such a file blocks only when the same error is
+# absent from the lint of the file as each parent of the commit has it: HEAD,
+# and during a merge each commit being merged in. Every other error blocks
 # exactly as before: one in a staged file, one in the cross-file section that
 # involves no staged file outside the roots, and one with no location.
 #
@@ -11,22 +12,28 @@
 # Variables, each set with -v:
 #   staged    " f1 f2 " every staged file that was linted, space-padded
 #   outroot   " g1 g2 " the staged files among them that lie outside the roots
-#   headfile  the lint output with the HEAD blobs in those files' place, or ""
-#   prefix    the directory prefix (with trailing slash) the HEAD blobs were
-#             written under, removed from every path of headfile
+#   headfile  the lint outputs with a parent's blobs in those files' place, one
+#             per parent, space-separated; "" when there is none
+#   prefix    for each of them in the same order, the directory prefix (with
+#             trailing slash) its blobs were written under, removed from every
+#             path of that output
 #
 # Output, one line per fact:
 #   B <loc>   a blocking error; <loc> is FILE:LINE:COL, or a note when the
 #             error has no location
-#   P <file>  an error passed over as already present at HEAD; <file> is the
-#             staged file outside the roots it involves
+#   P <file>  an error passed over as already present in a parent; <file> is a
+#             staged file outside the roots it involves, the one it is located
+#             in when that is one
 #   I <file>  an error that involves that file, whether or not it was passed
-#             over; the hook lints HEAD blobs only for these files
+#             over, once per staged file outside the roots it involves; the hook
+#             lints the parents' blobs of exactly these files, so a pair between
+#             two of them is found again in a parent
 #
 # Two errors are the same when their lines agree after the :LINE:COL of the
 # location and the prefix are removed, so an edit that only moves a function
 # changes nothing. Equal lines are counted: each staged error consumes one
-# HEAD error.
+# earlier error, and a line counts as many times as the parent that prints it
+# most often.
 
 function strip(s, p,   i) {
   if (p == "") return s
@@ -49,12 +56,15 @@ function mentions(text, f,   pos, off, b, a) {
   return 0
 }
 
-# the staged file outside the roots that an error at `file` with message `rest`
-# involves, or ""
-function involved(file, rest,   i) {
+# the staged files outside the roots that an error at `file` with message `rest`
+# involves, in inv[1..n] with `file` first when it is one of them; returns n
+function involved(file, rest, inv,   i, n) {
+  n = 0
   for (i = 1; i <= nout; i++)
-    if (file == oarr[i] || mentions(rest, oarr[i])) return oarr[i]
-  return ""
+    if (file == oarr[i]) inv[++n] = oarr[i]
+  for (i = 1; i <= nout; i++)
+    if (file != oarr[i] && mentions(rest, oarr[i])) inv[++n] = oarr[i]
+  return n
 }
 
 function located(s) { return s ~ /:[0-9]+:[0-9]+:$/ }
@@ -65,16 +75,21 @@ function errrest(line,   r) { r = line; sub(/^error: [^ ]* /, "", r); return r }
 
 BEGIN {
   nout = split(outroot, oarr, " ")
-  if (headfile != "") {
-    while ((getline line < headfile) > 0) {
+  nhead = split(headfile, hfile, " ")
+  split(prefix, hprefix, " ")
+  for (h = 1; h <= nhead; h++) {
+    split("", seen)
+    headcross = 0
+    while ((getline line < hfile[h]) > 0) {
       if (line ~ /^cross-file:$/) headcross = 1
       if (!headcross || line !~ /^error: /) continue
-      line = strip(line, prefix)
+      line = strip(line, hprefix[h])
       split(line, hw, " ")
       if (!located(hw[2])) continue
-      headcount[errfile(hw[2]) " " errrest(line)]++
+      k = errfile(hw[2]) " " errrest(line)
+      if (++seen[k] > headcount[k]) headcount[k] = seen[k]
     }
-    close(headfile)
+    close(hfile[h])
   }
 }
 
@@ -90,10 +105,10 @@ BEGIN {
     next
   }
   rest = errrest($0)
-  inv = involved(file, rest)
-  if (inv == "") { print "B " loc; next }
-  print "I " inv
+  n = involved(file, rest, inv)
+  if (n == 0) { print "B " loc; next }
+  for (i = 1; i <= n; i++) print "I " inv[i]
   k = file " " rest
-  if (headcount[k] > 0) { headcount[k]--; print "P " inv }
+  if (headcount[k] > 0) { headcount[k]--; print "P " inv[1] }
   else print "B " loc
 }
