@@ -3986,19 +3986,30 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   return 1;
 }
 
-/* Whether one grant element admits the canonical path `canon`.  `entry` says
- * `canon` was taken as an entry's (its last component not followed): an exact
- * element then also admits the entry it names, so a grant naming a link admits
- * the extern that removes or inspects that link. */
-static int mdk_element_admits(const char *elem, long long elem_len, const char *canon,
-                              int entry) {
+/* One grant element as the file system reads it, its links followed.  `kind`
+ * is 0 for `*` alone, 1 for a pattern and 2 for an exact element.  A pattern's
+ * `followed` is the text an admitted path begins with, and `named` is the
+ * pattern's directory when its stem is empty, which the pattern also admits.
+ * An exact element's `followed` is its canonical form and `named` that form
+ * taken as an entry's, which is resolved only when `entry` asks for it.
+ * Either is absent when it does not resolve. */
+struct mdk_element_form {
+  int kind, has_followed, has_named;
+  char followed[PATH_MAX], named[PATH_MAX];
+};
+
+static void mdk_element_resolve(const char *elem, long long elem_len, int entry,
+                                struct mdk_element_form *form) {
   char e[PATH_MAX], d[PATH_MAX];
-  if (elem_len >= PATH_MAX) return 0;
+  form->kind = 2;
+  form->has_followed = form->has_named = 0;
+  if (elem_len >= PATH_MAX) return;
   memcpy(e, elem, (size_t)elem_len);
   e[elem_len] = '\0';
   if (elem_len > 0 && e[elem_len - 1] == '*') {
     e[elem_len - 1] = '\0';
-    if (e[0] == '\0') return 1;
+    if (e[0] == '\0') { form->kind = 0; return; }
+    form->kind = 1;
     char *slash = strrchr(e, '/');
     const char *stem;
     if (slash == 0) {
@@ -4009,15 +4020,40 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
       if (slash == e) strcpy(d, "/");
       else { *slash = '\0'; strcpy(d, e); }
     }
-    char want[PATH_MAX];
-    if (!mdk_canon_path(d, 0, want)) return 0;
-    if (stem[0] == '\0' && strcmp(canon, want) == 0) return 1;
-    if (!mdk_path_append(want, stem)) return 0;
-    return strncmp(canon, want, strlen(want)) == 0;
+    if (!mdk_canon_path(d, 0, form->followed)) return;
+    if (stem[0] == '\0') {
+      strcpy(form->named, form->followed);
+      form->has_named = 1;
+    }
+    form->has_followed = mdk_path_append(form->followed, stem);
+    return;
   }
-  char c[PATH_MAX];
-  if (mdk_canon_path(e, 0, c) && strcmp(c, canon) == 0) return 1;
-  return entry && mdk_canon_path(e, 1, c) && strcmp(c, canon) == 0;
+  form->has_followed = mdk_canon_path(e, 0, form->followed);
+  form->has_named = entry && mdk_canon_path(e, 1, form->named);
+}
+
+/* Whether a resolved element admits the canonical path `canon`.  `entry` says
+ * `canon` was taken as an entry's (its last component not followed): an exact
+ * element then also admits the entry it names, so a grant naming a link admits
+ * the extern that removes or inspects that link. */
+static int mdk_form_admits(int kind, const char *followed, const char *named,
+                           const char *canon, int entry) {
+  if (kind == 0) return 1;
+  if (kind == 1) {
+    if (named && strcmp(canon, named) == 0) return 1;
+    return followed && strncmp(canon, followed, strlen(followed)) == 0;
+  }
+  if (followed && strcmp(followed, canon) == 0) return 1;
+  return entry && named && strcmp(named, canon) == 0;
+}
+
+/* Whether one grant element, resolved now, admits `canon`. */
+static int mdk_element_admits(const char *elem, long long elem_len, const char *canon,
+                              int entry) {
+  struct mdk_element_form form;
+  mdk_element_resolve(elem, elem_len, entry, &form);
+  return mdk_form_admits(form.kind, form.has_followed ? form.followed : 0,
+                         form.has_named ? form.named : 0, canon, entry);
 }
 
 /* The performed log.  When MEDAKA_PERFORMED_LOG names a file, an engine
@@ -4102,7 +4138,25 @@ void mdk_performed_line(const char *line, size_t length) {
   }
 }
 
-/* NULL when `grant` admits `path`, else the refusal message as a String cell. */
+/* The refusal message for `path` under `grant`: `resolved` says the path had a
+ * canonical form.  A path without one (a dangling link, such as /dev/stdin
+ * with fd 0 closed, or `..` past a missing directory) is refused too, and the
+ * message says so rather than calling it outside the grant. */
+static long long mdk_refusal(long long path, long long grant, int resolved) {
+  long long msg = mdk_string_append(
+      path, mdk_str_cstr(resolved ? " is outside the granted authority ["
+                                  : " cannot be resolved to a real path, so the granted authority ["));
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    if (g != grant) msg = mdk_string_append(msg, mdk_str_cstr(", "));
+    msg = mdk_string_append(msg, mdk_str_cstr("\""));
+    msg = mdk_string_append(msg, ((const long long *)g)[1]);
+    msg = mdk_string_append(msg, mdk_str_cstr("\""));
+  }
+  return mdk_string_append(msg, mdk_str_cstr(resolved ? "]" : "] cannot admit it"));
+}
+
+/* NULL when `grant` admits `path`, else the refusal message as a String cell.
+ * The grant is the one made at the call, and its elements are resolved now. */
 static long long mdk_confine(long long path, long long grant, int entry) {
   if (grant == mdk_nil()) return 0;
   const char *p = (const char *)path + 24;
@@ -4113,19 +4167,7 @@ static long long mdk_confine(long long path, long long grant, int entry) {
     if (mdk_element_admits((const char *)s + 24, ((const long long *)s)[1], canon, entry))
       return 0;
   }
-  /* A path that does not canonicalise (a dangling link, such as /dev/stdin
-   * with fd 0 closed, or `..` past a missing directory) is refused too, and
-   * the message says so rather than calling it outside the grant. */
-  long long msg = mdk_string_append(
-      path, mdk_str_cstr(ok ? " is outside the granted authority ["
-                            : " cannot be resolved to a real path, so the granted authority ["));
-  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
-    if (g != grant) msg = mdk_string_append(msg, mdk_str_cstr(", "));
-    msg = mdk_string_append(msg, mdk_str_cstr("\""));
-    msg = mdk_string_append(msg, ((const long long *)g)[1]);
-    msg = mdk_string_append(msg, mdk_str_cstr("\""));
-  }
-  return mdk_string_append(msg, mdk_str_cstr(ok ? "]" : "] cannot admit it"));
+  return mdk_refusal(path, grant, ok);
 }
 
 static _Thread_local struct mdk_file_bound *mdk_file_bounds;
@@ -4151,9 +4193,50 @@ int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long gra
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
     if (b->write == write && mdk_same_file_grant(b->grant, grant))
       return 0;
-  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds};
+  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds, 0};
   mdk_file_bounds = storage;
   return 1;
+}
+
+static char *mdk_form_text(int present, const char *text) {
+  if (!present) return 0;
+  size_t n = strlen(text) + 1;
+  char *copy = GC_malloc_atomic(n);
+  memcpy(copy, text, n);
+  return copy;
+}
+
+/* A bound names the files its elements name when it is entered, and keeps
+ * naming them: a program that may write a name one of its bounds is spelled
+ * through could otherwise put a link there and move the bound.  The forms are
+ * taken at the first file operation made under the bound, before that
+ * operation acts.  No program can tell that from taking them at entry, since
+ * only a file operation changes what a name resolves to. */
+static void mdk_file_bounds_fix(void) {
+  for (struct mdk_file_bound *b = mdk_file_bounds; b && !b->fixed; b = b->parent) {
+    long long count = 0;
+    for (long long g = b->grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
+    struct mdk_fixed_element *fixed = GC_malloc((size_t)(count + 1) * sizeof(*fixed));
+    long long i = 0;
+    for (long long g = b->grant; g != mdk_nil(); g = ((const long long *)g)[2], i++) {
+      long long s = ((const long long *)g)[1];
+      struct mdk_element_form form;
+      mdk_element_resolve((const char *)s + 24, ((const long long *)s)[1], 1, &form);
+      fixed[i].kind = form.kind;
+      fixed[i].followed = mdk_form_text(form.has_followed, form.followed);
+      fixed[i].named = mdk_form_text(form.has_named, form.named);
+    }
+    fixed[count].kind = -1;
+    b->fixed = fixed;
+  }
+}
+
+/* Whether a bound, as fixed, admits the canonical path `canon`. */
+static int mdk_file_bound_admits(const struct mdk_file_bound *b, const char *canon,
+                                 int entry) {
+  for (const struct mdk_fixed_element *f = b->fixed; f->kind >= 0; f++)
+    if (mdk_form_admits(f->kind, f->followed, f->named, canon, entry)) return 1;
+  return 0;
 }
 
 void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
@@ -4193,9 +4276,18 @@ long long mdk_with_file_bound(long long write, long long grant, long long thunk)
 }
 
 static long long mdk_confine_bounds(long long path, long long grant, int entry, int write) {
+  mdk_file_bounds_fix();
   long long refused = mdk_confine(path, grant, entry);
-  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
-    if (b->write == write) refused = mdk_confine(path, b->grant, entry);
+  if (!refused) {
+    char canon[PATH_MAX];
+    int ok = -1;
+    for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent) {
+      if (b->write != write) continue;
+      if (ok < 0) ok = mdk_canon_path((const char *)path + 24, entry, canon);
+      if (!ok || !mdk_file_bound_admits(b, canon, entry))
+        refused = mdk_refusal(path, b->grant, ok);
+    }
+  }
   if (refused) mdk_performed_line("refused\n", 8);
   return refused;
 }
@@ -7170,9 +7262,9 @@ static int mdk_stream_grant_admits(const char *canonical, long long grant) {
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
   if (!mdk_stream_grant_admits(canonical, grant)) return 0;
+  mdk_file_bounds_fix();
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
-    if (bound->write == writing &&
-        !mdk_stream_grant_admits(canonical, bound->grant))
+    if (bound->write == writing && !mdk_file_bound_admits(bound, canonical, 0))
       return 0;
   return 1;
 }

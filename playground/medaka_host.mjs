@@ -758,43 +758,61 @@ export function canonPath(vfs, p, entry) {
   return out;
 }
 
-// Whether one grant element admits the canonical path `canon`: an exact element by
-// canonical equality, a pattern `<dir>/<stem>*` by prefix of the canonical `<dir>`
-// followed by `/<stem>` (and `<dir>` itself for an empty stem), `*` alone always.
-// With `entry`, `canon` was taken as an entry's, and an exact element also admits the
-// entry it names.
-function elementAdmits(vfs, elem, canon, entry) {
-  if (elem.length >= PATH_MAX) return false;
+// One grant element as the file system reads it, its links followed
+// (mdk_element_resolve).  `kind` is 0 for `*` alone, 1 for a pattern `<dir>/<stem>*`
+// and 2 for an exact element.  A pattern's `followed` is the text an admitted path
+// begins with, the canonical `<dir>` followed by `/<stem>`, and `named` is `<dir>`
+// itself when the stem is empty, which the pattern also admits.  An exact element's
+// `followed` is its canonical form and `named` that form taken as an entry's, resolved
+// only when `entry` asks for it.  A part that does not resolve is null.
+function resolveElement(vfs, elem, entry) {
+  const none = { kind: 2, followed: null, named: null };
+  if (elem.length >= PATH_MAX) return none;
   if (elem.endsWith('*')) {
     const e = elem.slice(0, -1);
-    if (e === '') return true;
+    if (e === '') return { kind: 0, followed: null, named: null };
     const slash = e.lastIndexOf('/');
     const dir = slash < 0 ? '.' : slash === 0 ? '/' : e.slice(0, slash);
     const stem = slash < 0 ? e : e.slice(slash + 1);
     const want = canonPath(vfs, dir, false);
-    if (want === null) return false;
-    if (stem === '' && canon === want) return true;
-    const prefix = pathAppend(want, stem);
-    return prefix !== null && canon.startsWith(prefix);
+    if (want === null) return { kind: 1, followed: null, named: null };
+    return { kind: 1, followed: pathAppend(want, stem), named: stem === '' ? want : null };
   }
-  const c = canonPath(vfs, elem, false);
-  if (c !== null && c === canon) return true;
-  if (!entry) return false;
-  const own = canonPath(vfs, elem, true);
-  return own !== null && own === canon;
+  return { kind: 2, followed: canonPath(vfs, elem, false), named: entry ? canonPath(vfs, elem, true) : null };
 }
 
-// null when `grant` (`[]` = the whole domain) admits `path`, else the refusal text.
-// `path` and the grant are the guest's text, which is UTF-8, so its byte strings are
-// exactly the bytes native compares.
-export function confine(vfs, path, grant, entry) {
-  if (grant.length === 0) return null;
+// Whether a resolved element admits the canonical path `canon`.  With `entry`,
+// `canon` was taken as an entry's, and an exact element also admits the entry it names.
+function formAdmits(form, canon, entry) {
+  if (form.kind === 0) return true;
+  if (form.kind === 1) {
+    return (form.named !== null && canon === form.named)
+      || (form.followed !== null && canon.startsWith(form.followed));
+  }
+  return (form.followed !== null && form.followed === canon)
+    || (entry && form.named !== null && form.named === canon);
+}
+
+// The forms of every element of `grant`, taken now.
+const resolveGrant = (vfs, grant, entry) => grant.map((g) => resolveElement(vfs, byteString(enc(g)), entry));
+
+// null when `forms`, the resolved elements of `grant`, admit `path`, else the refusal
+// text.  `path` and the grant are the guest's text, which is UTF-8, so its byte
+// strings are exactly the bytes native compares.
+function confineForms(vfs, path, grant, forms, entry) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
-  if (canon !== null && grant.some((g) => elementAdmits(vfs, byteString(enc(g)), canon, entry))) return null;
+  if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
   const quoted = grant.map((g) => `"${g}"`).join(', ');
   return canon === null
     ? `${path} cannot be resolved to a real path, so the granted authority [${quoted}] cannot admit it`
     : `${path} is outside the granted authority [${quoted}]`;
+}
+
+// null when `grant` (`[]` = the whole domain) admits `path`, else the refusal text.
+// The grant is the one made at the call, and its elements are resolved now.
+export function confine(vfs, path, grant, entry) {
+  if (grant.length === 0) return null;
+  return confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry);
 }
 
 // An errno name for a failure's `code`, or null: Node's ERR_* codes are not errno names.
@@ -875,7 +893,8 @@ export function createHost(profile, opts = {}) {
     // The grant the guest pushed for the next file operation (null: none pushed, or
     // already taken), the element it is pushing, the grant that ended with a -2 push
     // (a two-path operation's first), the stat the last mdk_stat_file took, and the
-    // declared bounds entered: { write, grant, active }, innermost last.
+    // declared bounds entered: { write, grant, active, fixed }, innermost last; `fixed`
+    // holds the elements' resolved forms once taken.
     grant: null, grantElem: [], grantFirst: null, stat: null, bounds: [],
   };
   host.reset = () => {
@@ -920,13 +939,28 @@ export function createHost(profile, opts = {}) {
   const confineUnder = (grant, path, entry) => grant === null
     ? `${path} is outside the granted authority: no grant was given`
     : confine(host.vfs, path, grant, entry);
+  // A bound names the files its elements name when it is entered, and keeps naming
+  // them: a program that may write a name one of its bounds is spelled through could
+  // otherwise put a link there and move the bound.  The forms are taken at the first
+  // file operation made under the bound, before it acts (mdk_file_bounds_fix).
+  const fixBounds = () => {
+    for (let i = host.bounds.length - 1; i >= 0 && host.bounds[i].fixed === null; i--) {
+      const b = host.bounds[i];
+      b.fixed = b.active && b.grant !== null ? resolveGrant(host.vfs, b.grant, true) : [];
+    }
+  };
   // The refusal text for `path` under `grant`, or null: the grant, then each active
   // bound of the operation's mode, innermost first (mdk_confine_bounds).
   const refusalUnder = (grant, path, entry, write) => {
+    fixBounds();
     let refused = confineUnder(grant, path, entry);
     for (let i = host.bounds.length - 1; refused === null && i >= 0; i--) {
       const b = host.bounds[i];
-      if (b.active && b.write === write) refused = confineUnder(b.grant, path, entry);
+      if (b.active && b.write === write) {
+        refused = b.grant === null
+          ? confineUnder(null, path, entry)
+          : confineForms(host.vfs, path, b.grant, b.fixed, entry);
+      }
     }
     return refused;
   };
@@ -1035,7 +1069,7 @@ export function createHost(profile, opts = {}) {
       const grant = takeGrant();
       const active = grant === null || (grant.length > 0
         && !host.bounds.some((b) => b.active && b.write === write && sameGrant(b.grant, grant)));
-      if (active || keep) host.bounds.push({ write, grant, active });
+      if (active || keep) host.bounds.push({ write, grant, active, fixed: null });
       return active ? 1 : 0;
     },
     mdk_file_bound_exit: () => { host.bounds.pop(); },

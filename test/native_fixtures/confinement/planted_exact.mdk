@@ -1,0 +1,15 @@
+-- A program cannot move one of its own bounds by putting a link at a name the
+-- bound is spelled through: a bound names the files its elements named when it
+-- was entered. Every element here is exact, so no pattern stands behind them.
+-- run.sh builds the tree: data/ is an empty directory, and secret.txt and
+-- outdir/sub/a.txt lie outside every element.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main =
+  println "link: \{said (createSymlink "../secret.txt" "data/out.txt")}"
+  println "write: \{said (writeFile "data/out.txt" "pwned")}"
+  println "read: \{said (readFile "data/out.txt")}"
+  println "dir link: \{said (createSymlink "../outdir/sub" "data/d")}"
+  println "entry beneath: \{said (removeFile "data/d/a.txt")}"
