@@ -1,0 +1,5 @@
+-- No environment variable's name holds a NUL, so `getEnv` answers None for
+-- one, and does not read the variable named by the text before the NUL.
+main =
+  println (isSome (getEnv "PATH"))
+  println (getEnv "PATH\0x")
