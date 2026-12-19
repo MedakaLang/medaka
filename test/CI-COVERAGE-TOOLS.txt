@@ -673,3 +673,5 @@ archive/perf/2026-12-17-resolve-scope-layer.NMAe0z/selfcheck8   measurement: int
 archive/perf/2026-12-17-resolve-scope-layer.NMAe0z/selfcheck_def   measurement: interleaved self-check instructions of two trees at the default heap. Grades nothing.
 archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/suite_fw   measurement: instructions and output identity of the benchmark programs built by two trees. Grades nothing.
 archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/floatfix   measurement: instructions and output identity of the float bench fixtures built by two trees. Grades nothing.
+archive/perf/2026-12-18-sigaltstack-root.qmc6uf/suite_ab   measurement: median instructions and output identity of the benchmark programs built by two trees. Grades nothing.
+archive/perf/2026-12-18-sigaltstack-root.qmc6uf/bench_renames   measurement helper: rewrites a benchmark source to the current stdlib names. Grades nothing.

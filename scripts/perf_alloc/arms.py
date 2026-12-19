@@ -103,6 +103,22 @@ def patch_mut_ptrfree_skip_top(src):
                "for (int g = 0; g < GC_TINY_FREELISTS - 1; g++)")
 
 
+def patch_mut_fields_lists_kept(src):
+    """Seeded unsound runtime: mdk_alloc_fields's lists are never emptied at the
+    start of a collection. Their heads are not scanned, so the collector sweeps
+    cells still on a list and they are handed out twice."""
+    return sub(src, "    GC_set_start_callback(mdk_drop_fields_lists);\n", "")
+
+
+def patch_mut_fields_padding_kept(src):
+    """Seeded leaky runtime: mdk_alloc_fields leaves a cell's last word as the slot's
+    previous occupant left it, so a stale pointer there retains dead cells. Output
+    stays right; the stress gate's stale_words heap bound must be red."""
+    src = sub(src, "      ((void **)r)[2 * granules - 1] = 0;\n", "")
+    return sub(src, "                       ((void **)r)[2 * granules - 1] = 0);",
+               "                       (void)0);")
+
+
 def cpatch_cmt_emit(path, src):
     """Compiler-patch test arm: one comment line appended to the emitter's main module."""
     if path == "compiler/backend/llvm_emit.mdk":
