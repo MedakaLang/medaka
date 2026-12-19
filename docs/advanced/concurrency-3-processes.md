@@ -40,8 +40,8 @@ quiet = SpawnOptions {
 }
 
 explain : StartError t -> String
-explain (StartRejected (SpawnFailed ExecImage code _)) =
-  "the program could not be run (error \{code})"
+explain (StartRejected (SpawnFailed ExecImage e)) =
+  "the program could not be run (\{e.message})"
 explain (StartRejected (InvalidSpawn message)) = "refused: \{message}"
 explain (StartRejected _) = "start failed"
 explain (StartCleanupPending _ _) = "start failed, cleanup pending"
@@ -59,7 +59,7 @@ main =
 $ medaka build missing.mdk -o missing
 built missing.mdk -> missing
 $ ./missing
-the program could not be run (error 2)
+the program could not be run (no such file or directory)
 refused: the program is not an absolute path; `fs.findProgram` looks a name up in PATH
 ```
 
@@ -79,7 +79,7 @@ What a child can see and touch is written down at the place it is started.
 Nothing arrives by accident.
 
 The two failures above are different kinds. A program that does not exist is a
-`SpawnFailed` at the `ExecImage` step, carrying the host's error number. It is
+`SpawnFailed` at the `ExecImage` step, carrying the host's error as an `IoError`. It is
 an `Err` from `start`, and is not confused with a program that started and then
 exited with a failing status. Options that break the rules are an `InvalidSpawn`,
 reported before any child exists.

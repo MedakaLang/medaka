@@ -72,7 +72,10 @@ add when a caller appears.
   2026-12-17 that it need not wait for the release. The type is built, in the `io_error`
   module, and `fs` and `temp` return it. Each file
   primitive has a typed form of its own name in `fs` (`Fs.readFile`); the primitive keeps
-  its `Result String`. `net`, `file` and `process` do not return it yet.
+  its `Result String`. `net` and `file` return it too. `ProcessError` keeps its
+  cases for the states of a launch and carries an `IoError` in the four that
+  report a host failure (`SpawnFailed`, `WaitFailed`, `CloseFailed`,
+  `StreamFailed`), in place of an error number and a step name (Val, 2026-12-19).
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -473,6 +476,7 @@ Ruled by Val since, each through the surface review:
 | 2026-12-17 | `list.nub` becomes `unique` and needs `Ord`; `nubBy` becomes `uniqueBy`; `uniqueOn` takes a key | the same audit |
 | 2026-12-17 | Every mutating function ends in `InPlace`, on every container: `vector.pushInPlace`, `array.swapInPlace`. Widens convention 10 of `stdlib/README.md` and decision H | the same audit |
 | 2026-12-18 | `IoError` says what a call was about in one field, `subject`, a path or a `host:port`; `io_error.toHostText` is exported | the same audit |
+| 2026-12-19 | `ProcessError` carries an `IoError` in `SpawnFailed`, `WaitFailed`, `CloseFailed` and `StreamFailed`, so a caller matches a portable kind and not a host's error number | the same audit |
 | 2026-12-18 | A file primitive's typed form keeps the primitive's name, in `fs`: `Fs.readFile`, `Fs.writeFile`, `Fs.listDir`. The primitive stays, with its `Result String`. `readLines` and `writeFilePrivate` move from `io` to `fs`, and `mkdirAll` becomes `makeDirAll` | the same audit |
 
 Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.

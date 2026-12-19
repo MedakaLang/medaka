@@ -554,7 +554,7 @@ test "a launch into a missing directory names it" =
   let deadline = run (after (millis 5000))
   let opts = { options | workDir = "/medaka-no-such-dir" }
   expectEqual
-    "could not start the program: entering its working directory failed (chdir /medaka-no-such-dir): no such file or directory"
+    "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"
     (match run (startUntil "/bin/true" opts deadline (newCancelToken ()))
       Err e => display e
       Ok _ => "the launch did not fail")
