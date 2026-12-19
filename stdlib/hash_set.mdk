@@ -24,9 +24,11 @@
 import core.{Ordering(..), Ord, Debug, Display, Foldable, Hashable}
 import list as L
 
-{- | The hash set type. Its fields are the bucket array and the element
-   count, both mutable. -}
-public export data HashSet a = HashSet (Ref (Array (List a))) (Ref Int)
+{- | A mutable hash set.
+
+   The type is abstract: a set is made by `new` or `fromList` and read and
+   changed through this module's functions. -}
+export data HashSet a = HashSet (Ref (Array (List a))) (Ref Int)
 
 initialCapacity : Int
 initialCapacity = 8

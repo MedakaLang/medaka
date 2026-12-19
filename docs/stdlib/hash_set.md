@@ -16,12 +16,13 @@ makes `toList`, `elem`, `length`, and `any` work on a set.
 ## `HashSet`
 
 ```
-data HashSet a
-  = HashSet (Ref (Array (List a))) (Ref Int)
+data HashSet a  -- abstract: the constructors are not exported
 ```
 
-The hash set type. Its fields are the bucket array and the element
-count, both mutable.
+A mutable hash set.
+
+The type is abstract: a set is made by `new` or `fromList` and read and
+changed through this module's functions.
 
 Instances: [`Foldable`](#foldable-hashset), [`Eq`](#eq-hashset-a), [`Debug`](#debug-hashset-a), [`Display`](#display-hashset-a)
 

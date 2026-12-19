@@ -15,12 +15,13 @@ agrees with its derived `Eq`.
 ## `HashMap`
 
 ```
-data HashMap k v
-  = HashMap (Ref (Array (List (k, v)))) (Ref Int)
+data HashMap k v  -- abstract: the constructors are not exported
 ```
 
-The hash table type. Its fields are the bucket array and the entry
-count, both mutable.
+A mutable hash table from keys to values.
+
+The type is abstract: a table is made by `new` or `fromList` and read and
+changed through this module's functions.
 
 Instances: [`Foldable`](#foldable-hashmap-k), [`Eq`](#eq-hashmap-k-v), [`Debug`](#debug-hashmap-k-v), [`Display`](#display-hashmap-k-v), [`Index`](#index-hashmap-k-v-k-v)
 
