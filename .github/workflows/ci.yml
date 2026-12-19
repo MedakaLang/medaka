@@ -753,6 +753,20 @@ jobs:
       #
       # Retention is 1 day: this artifact is scratch, meaningful only inside its own
       # run, and it is ~10 MB × every run of a busy repo.
+      #
+      # The vendored libgc travels too: `medaka build` in a consumer links
+      # runtime/bdwgc/prefix when it is there and the system libgc when it is not,
+      # so without it every shard's programs would quietly link the unpatched one.
+      # if-no-files-found sees only the whole list, so the prefix is checked first.
+      - name: Check the vendored libgc was built
+        if: needs.detect.outputs.docs_only != 'true'
+        shell: bash
+        run: |
+          test -f runtime/bdwgc/prefix/lib/libgc.a && test -f runtime/bdwgc/prefix/include/gc.h || {
+            echo "::error::runtime/bdwgc/prefix is missing: make medaka did not build the vendored libgc."
+            exit 1
+          }
+
       - name: Upload ./medaka + ./medaka_emitter + provenance stamp
         if: needs.detect.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4
@@ -766,6 +780,9 @@ jobs:
             .medaka/emitter-toolchain.srcstamp
             .medaka/cli-toolchain.srcstamp
             .medaka/cli-runtime.srcstamp
+            runtime/bdwgc/prefix/include/
+            runtime/bdwgc/prefix/lib/libgc.a
+            runtime/bdwgc/prefix/.medaka-libgc-key
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -807,7 +824,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: test/bin/oracle_multicall
-          key: oracle-multicall-v1-${{ hashFiles('compiler/**', 'stdlib/**', 'runtime/**', 'test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/build_oracles.sh', 'Makefile') }}-${{ hashFiles('.github/workflows/ci.yml', '.github/actions/**') }}
+          key: oracle-multicall-v1-${{ hashFiles('compiler/**', 'stdlib/**', 'runtime/**', '!runtime/bdwgc/prefix/**', 'test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/build_oracles.sh', 'Makefile') }}-${{ hashFiles('.github/workflows/ci.yml', '.github/actions/**') }}
 
       - name: Build the multicall oracle
         if: needs.detect.outputs.docs_only != 'true' && steps.multicall-cache.outputs.cache-hit != 'true'
@@ -1306,7 +1323,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: test/bin
-          key: oracles-${{ matrix.name }}-v4-${{ hashFiles('compiler/**', 'stdlib/**', 'runtime/**', 'test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/build_oracles.sh', 'Makefile') }}-${{ hashFiles('.github/workflows/ci.yml', '.github/actions/**') }}-${{ needs.detect.outputs.oracle_key }}
+          key: oracles-${{ matrix.name }}-v4-${{ hashFiles('compiler/**', 'stdlib/**', 'runtime/**', '!runtime/bdwgc/prefix/**', 'test/build_native_medaka.sh', 'test/bootstrap_from_seed.sh', 'test/build_oracles.sh', 'Makefile') }}-${{ hashFiles('.github/workflows/ci.yml', '.github/actions/**') }}-${{ needs.detect.outputs.oracle_key }}
 
       # The multicall oracle the `oracles` job built. Downloaded beside the tree
       # and copied in after an `rm`, so it never writes through a hardlink a

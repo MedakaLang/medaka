@@ -693,17 +693,20 @@ sweepEachStale (d :: rest) =
   cleanupTempDir d
   sweepEachStale rest
 
--- ---- Boehm GC flag detection (GC_PREFIX override → pkg-config → brew → bare -lgc) ----
--- Returns Some (cflags, libs) or None.  tmpDir is the caller's per-invocation
--- scratch dir (the bare-lgc probe is staged inside it).  GC_PREFIX, when set,
--- names a Boehm GC install prefix directly and skips every other probe — the
--- deterministic override libgcMissingError's message has always advertised;
--- previously nothing ever read the env var, so the advice was aspirational.
-detectGC : String -> String -> <IO> Option (List String, List String)
-detectGC cc tmpDir =
+-- ---- Boehm GC flag detection (GC_PREFIX → vendored → pkg-config → brew → bare -lgc) ----
+-- Returns Some (cflags, libs) or None.  GC_PREFIX, when set, names a Boehm GC
+-- install prefix directly and skips every other probe.  Otherwise the vendored
+-- libgc comes first: `bdwgc/prefix` under runtimeDir, the runtime this build
+-- compiles, as runtime/bdwgc/build.sh installs it.  tmpDir is the caller's
+-- per-invocation scratch dir (the bare-lgc probe is staged inside it).
+detectGC : String -> String -> String -> <IO> Option (List String, List String)
+detectGC cc runtimeDir tmpDir =
   let gcPrefix = envOr "GC_PREFIX" ""
+  let vendored = joinPath runtimeDir "bdwgc/prefix"
   if gcPrefix /= "" then
     detectGCPrefix gcPrefix
+  else if fileExists (joinPath vendored "include/gc.h") then
+    detectGCPrefix vendored
   else match runCommand "pkg-config" ["--exists", "bdw-gc"]
     -- fail-open-by-design: a pkg-config miss falls through to the brew probe.
     Ok (0, _, _) =>
@@ -2326,7 +2329,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
   let outPath = job.ljOut
   let inputAbs = job.ljInput
   let tmpDir = job.ljTmpDir
-  match detectGC cc tmpDir
+  match detectGC cc (dirOf rtC) tmpDir
     None => buildErr (libgcMissingError ())
     Some (gcCflags, gcLibs) =>
       -- `[perf] gc-probe` gets its OWN row rather than being folded into `rt-obj`:
@@ -2579,67 +2582,68 @@ emitPreludeObjIn : String ->
   String ->
   String ->
   <IO> Result BuildReport BuildReport
-emitPreludeObjIn cc root medaka outObjPath tmpDir = match detectGC cc tmpDir
-  None => buildErr (libgcMissingError ())
-  Some (gcCflags, _gcLibs) =>
-    let stubPath = joinPath tmpDir "prelude_entry.mdk"
-    let llPath = joinPath tmpDir "prelude.ll"
-    match writeFile stubPath "main = ()\n"
-      Err e => buildErr (couldNotWrite "the prelude-object entry stub" e)
-      Ok _ =>
-        let emitter =
-          joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
-        let emitArgsBase = [
-          joinPath root "stdlib/runtime.mdk",
-          joinPath root "stdlib/core.mdk",
-          stubPath,
-          tmpDir,
-          joinPath root "compiler",
-          joinPath root "stdlib",
-        ]
-        let emitter2 = envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
-        let useNative = emitter2 /= ""
-        let emitProg0 = if useNative then emitter2 else medaka
-        let emitArgs0 =
-          if useNative then emitArgsBase else "run" :: emitter :: emitArgsBase
-        let (emitProg, emitArgs) = withEmitHalf "prelude" emitProg0 emitArgs0
-        match runCommand emitProg emitArgs
-          Err e =>
-            buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
-          Ok (code, irRaw, emitRaw) =>
-            let emitErr = forwardStageLines emitRaw
-            if code /= 0 then
-              buildErr
-                "error: emitter failed emitting the prelude object\n\{emitErr}"
-            else
-              let ir = stripTrailingUnit irRaw
-              if stringLength ir == 0 then
+emitPreludeObjIn cc root medaka outObjPath tmpDir =
+  match detectGC cc (joinPath root "runtime") tmpDir
+    None => buildErr (libgcMissingError ())
+    Some (gcCflags, _gcLibs) =>
+      let stubPath = joinPath tmpDir "prelude_entry.mdk"
+      let llPath = joinPath tmpDir "prelude.ll"
+      match writeFile stubPath "main = ()\n"
+        Err e => buildErr (couldNotWrite "the prelude-object entry stub" e)
+        Ok _ =>
+          let emitter =
+            joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
+          let emitArgsBase = [
+            joinPath root "stdlib/runtime.mdk",
+            joinPath root "stdlib/core.mdk",
+            stubPath,
+            tmpDir,
+            joinPath root "compiler",
+            joinPath root "stdlib",
+          ]
+          let emitter2 = envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
+          let useNative = emitter2 /= ""
+          let emitProg0 = if useNative then emitter2 else medaka
+          let emitArgs0 =
+            if useNative then emitArgsBase else "run" :: emitter :: emitArgsBase
+          let (emitProg, emitArgs) = withEmitHalf "prelude" emitProg0 emitArgs0
+          match runCommand emitProg emitArgs
+            Err e =>
+              buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
+            Ok (code, irRaw, emitRaw) =>
+              let emitErr = forwardStageLines emitRaw
+              if code /= 0 then
                 buildErr
-                  "error: emitter produced empty IR for the prelude object\n\{emitErr}"
-              else if not (nativeIrMatchesAbi root ir) then
-                buildErr nativeAbiError
-              else match writeFile llPath ir
-                Err e => buildErr (couldNotWrite "prelude IR" e)
-                Ok _ =>
-                  -- A native object even under detectLto: the link accepts a
-                  -- native input beside bitcode, and this opt-in object is
-                  -- compared by program output, not bytes.
-                  let optFlag = clangOptFlag ()
-                  let ccArgs =
-                    [optFlag, "-pthread"]
-                      ++ gcSectionsCflags
-                      ++ gcCflags
-                      ++ ["-c", llPath, "-o", outObjPath]
-                  match runCommandOk cc ccArgs
-                    Err e =>
-                      buildErr
-                        "error: clang failed compiling the prelude object\n\{e}"
-                    Ok _ =>
-                      withBuildNotes
-                        None
-                        emitErr
-                        []
-                        (buildOk "compiled prelude object -> \{outObjPath}")
+                  "error: emitter failed emitting the prelude object\n\{emitErr}"
+              else
+                let ir = stripTrailingUnit irRaw
+                if stringLength ir == 0 then
+                  buildErr
+                    "error: emitter produced empty IR for the prelude object\n\{emitErr}"
+                else if not (nativeIrMatchesAbi root ir) then
+                  buildErr nativeAbiError
+                else match writeFile llPath ir
+                  Err e => buildErr (couldNotWrite "prelude IR" e)
+                  Ok _ =>
+                    -- A native object even under detectLto: the link accepts a
+                    -- native input beside bitcode, and this opt-in object is
+                    -- compared by program output, not bytes.
+                    let optFlag = clangOptFlag ()
+                    let ccArgs =
+                      [optFlag, "-pthread"]
+                        ++ gcSectionsCflags
+                        ++ gcCflags
+                        ++ ["-c", llPath, "-o", outObjPath]
+                    match runCommandOk cc ccArgs
+                      Err e =>
+                        buildErr
+                          "error: clang failed compiling the prelude object\n\{e}"
+                      Ok _ =>
+                        withBuildNotes
+                          None
+                          emitErr
+                          []
+                          (buildOk "compiled prelude object -> \{outObjPath}")
 
 -- ---- precompile the C runtime object (`medaka build --emit-rt-obj <path>`) ----
 -- Compile runtime/medaka_rt.c to a standalone object with EXACTLY the flags
@@ -2668,7 +2672,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
     buildErr
       "error: could not create a scratch directory for the runtime compile: \{e}"
   Ok tmpDir =>
-    let res = match detectGC cc tmpDir
+    let res = match detectGC cc (joinPath root "runtime") tmpDir
       None => buildErr (libgcMissingError ())
       Some (gcCflags, _gcLibs) =>
         let optFlag = clangOptFlag ()

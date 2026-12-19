@@ -510,7 +510,7 @@ fp_full_file_list() {
   fi
   { printf '%s\n' "$_closure"
     find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
-    find -H runtime \( -name '*.c' -o -name '*.h' \) -print
+    find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print
   } | LC_ALL=C sort -u
 }
 
@@ -529,7 +529,7 @@ src_fingerprint_full() {
 # Keying the CLI on $FP_FULL instead would be correct but over-broad: the CLI cache
 # would then miss on every compiler edit outside the emitter's own closure.
 src_fingerprint_runtime() {
-  ( cd "$ROOT" && find -H runtime \( -name '*.c' -o -name '*.h' \) -print | LC_ALL=C sort | while IFS= read -r f; do
+  ( cd "$ROOT" && find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
     done ) | hash_stream | cut -d' ' -f1
@@ -567,7 +567,8 @@ BUILD_DATE="$(date -u +%Y-%m-%d 2>/dev/null)"
 
 # ---- Resolve GC flags ----------------------------------------------------------
 # Same order and the same archive choice as detectGC in compiler/driver/build_cmd.mdk:
-# GC_PREFIX, then pkg-config, then brew, then a bare -lgc probe. An install that
+# GC_PREFIX, then the vendored libgc (runtime/bdwgc/build.sh builds it and prints
+# its prefix), then pkg-config, then brew, then a bare -lgc probe. An install that
 # ships libgc.a links the archive, so the linker resolves libgc's thread-local
 # free-list lookup and its internal calls directly instead of through the PLT and
 # __tls_get_addr, a cost every allocation pays (#503). The archive is taken only if
@@ -577,12 +578,20 @@ BUILD_DATE="$(date -u +%Y-%m-%d 2>/dev/null)"
 # a host with no libgc at all exits 2 now rather than after the cold bootstrap.
 GC_ARCHIVE=""
 GC_ARCHIVE_LIBS=""
+GC_VENDORED=""
+if [ -z "${GC_PREFIX:-}" ] && ! GC_VENDORED="$(sh "$ROOT/runtime/bdwgc/build.sh")"; then
+  echo "WARNING: the vendored libgc (runtime/bdwgc) did not build; linking the system libgc instead" >&2
+  GC_VENDORED=""
+fi
 if [ -n "${GC_PREFIX:-}" ]; then
   if [ ! -f "$GC_PREFIX/include/gc.h" ]; then
     echo "libgc (bdw-gc) not found under GC_PREFIX=$GC_PREFIX — skipping"; exit 2
   fi
   GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
   GC_ARCHIVE="$GC_PREFIX/lib/libgc.a"; GC_ARCHIVE_LIBS="$GC_ARCHIVE"
+elif [ -n "$GC_VENDORED" ]; then
+  GC_CFLAGS="-I$GC_VENDORED/include"; GC_LIBS="-L$GC_VENDORED/lib -lgc"
+  GC_ARCHIVE="$GC_VENDORED/lib/libgc.a"; GC_ARCHIVE_LIBS="$GC_ARCHIVE"
 elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
   GC_CFLAGS="$(pkg-config --cflags bdw-gc)"; GC_LIBS="$(pkg-config --libs bdw-gc)"
   GC_ARCHIVE="$(pkg-config --variable=libdir bdw-gc)/libgc.a"
@@ -603,7 +612,9 @@ if [ -n "$GC_ARCHIVE" ] && [ -f "$GC_ARCHIVE" ] \
    && printf '#include <gc.h>\nint main(void){GC_INIT();return GC_MALLOC(16)==0;}\n' \
       | "$CC" -pthread $GC_CFLAGS -x c - -x none $GC_ARCHIVE_LIBS -o /dev/null 2>/dev/null; then
   GC_LIBS="$GC_ARCHIVE_LIBS"
-  GC_LINK="static"
+  # The archive's checksum, not just "static": the vendored, a GC_PREFIX and the
+  # system libgc.a link different collectors into the same-looking binary.
+  GC_LINK="static$(cksum < "$GC_ARCHIVE" | cut -d' ' -f1)"
 fi
 
 # ---- BUILD CACHE: a binary another tree already built, keyed on its provenance ---
@@ -627,9 +638,10 @@ fi
 #     carry it; the CLI key's former literal `plain` tag described a CLI link that
 #     no longer exists.
 #   * $GC_LINK, on BOTH keys — whether libgc was linked from its archive or as a
-#     shared library. FP_FULL and FP_COMPILER cover neither this script nor the
-#     install it found, so without it a cache would serve a static binary to a
-#     shared build, or the reverse.
+#     shared library, and for an archive its checksum. FP_FULL and FP_COMPILER
+#     cover neither this script nor the install it found, so without it a cache
+#     would serve a static binary to a shared build, or the reverse, or a binary
+#     holding one libgc to a build against another.
 #   * $FP_TOOLCHAIN, on BOTH keys — compiler and linker paths and versions. The
 #     CLI combines it with the runtime digest to stay within filename limits.
 #   * for the CLI only, $BUILD_COMMIT and $BUILD_DATE, which stage B stamps in

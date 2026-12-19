@@ -473,7 +473,9 @@ if [ "$_for_list_mode" -eq 0 ]; then
   # ── Opt-in skip when clang/libgc absent (mirror the other native scripts) ────
   command -v "$CC" >/dev/null 2>&1 || {
     echo "no C compiler ($CC) on PATH — skipping (opt-in)"; exit 2; }
-  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
+  if [ -f "$ROOT/runtime/bdwgc/prefix/include/gc.h" ] || sh "$ROOT/runtime/bdwgc/build.sh" >/dev/null; then
+    :
+  elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
     :
   elif [ -n "${GC_PREFIX:-}" ] && [ -d "${GC_PREFIX}" ]; then
     :

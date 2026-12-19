@@ -34,6 +34,16 @@ runs:
       shell: bash
       run: make medaka
 
+    # A vendored libgc that does not build falls back to Homebrew's with only a
+    # warning, so the smoke programs below would pass either way.
+    - name: The vendored libgc built
+      shell: bash
+      run: |
+        test -f runtime/bdwgc/prefix/lib/libgc.a || {
+          echo "::error::runtime/bdwgc/build.sh did not build the vendored libgc on macOS."
+          exit 1
+        }
+
     # MEDAKA_STRICT=1 turns the baked source-fingerprint check into a hard
     # exit, so a binary that does not match this checkout fails here rather
     # than answering from stale source (AGENTS.md [B-STALENESS]).

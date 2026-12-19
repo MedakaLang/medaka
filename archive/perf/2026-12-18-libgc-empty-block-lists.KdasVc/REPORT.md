@@ -1,7 +1,9 @@
 # libgc probes every empty block list on a refill: one line saves up to 13%
 
-**Status:** DRAFT — prototype measured; whether to carry a patched libgc is
-undecided, so nothing in the build changed.
+**Status:** CLOSED RECORD. The patch is carried: `runtime/bdwgc` vendors
+libgc 8.2.8 with it, and a checkout's builds link that copy
+([runtime/bdwgc/README.md](../../../runtime/bdwgc/README.md)). Release
+tarballs do not carry it yet.
 **Date:** 2026-12-18
 **Outcome:** a one-line patch to libgc 8.2.8 cuts `listops` −13.4%, `listsum`
 −11.5%, `wordfreq` −8.1%, `hashbench` −7.8%, `bintrees` −6.1%, `typeclass`
@@ -71,13 +73,15 @@ building libgc ourselves costs nothing by itself.
 
 ## Limits and follow-up
 
-- Taking the gain needs a libgc with the patch: vendor libgc's source and build
-  it with the runtime, or carry the patch over a fetched release. Either is a
-  build and dependency change across Linux CI, macOS (Homebrew's bdw-gc today)
-  and the release build. Waiting for bdwgc 8.3 also gets it, at no cost to the
-  build.
-- The build cache's key records whether libgc was linked statically or shared,
-  not which install was linked. A `GC_PREFIX` build with the cache on can be
-  served, or can store, a binary linked against a different libgc. These
-  measurements disabled the cache (`MEDAKA_BUILD_CACHE_DIR=`).
+- The gain is taken by vendoring: `runtime/bdwgc` holds the 8.2.8 release
+  tarball and this patch, `runtime/bdwgc/build.sh` builds them during
+  `make medaka`, and `medaka build` links that copy before any installed
+  libgc. A release tarball does not carry it yet, so a released `medaka build`
+  still links the installed libgc. When bdwgc 8.3 is released the patch can
+  be dropped.
+- The build cache's key recorded whether libgc was linked statically or
+  shared, not which install was linked, so a `GC_PREFIX` build could be served
+  a binary linked against a different libgc. The key now carries the linked
+  archive's checksum. These measurements disabled the cache
+  (`MEDAKA_BUILD_CACHE_DIR=`).
 - Only x86_64 Linux was measured.
