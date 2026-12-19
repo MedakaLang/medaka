@@ -37,8 +37,14 @@ import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, uniqueBy}
 import string.{
-  asciiLowerCode, join, fromChars, fromUtf8, replaceAll, toInt, toFloat
+  asciiLowerCode,
+  join,
+  fromChars,
+  fromUtf8,
+  replaceAll,
 }
+import float
+import int
 
 -- ---------------------------------------------------------------------------
 -- Untyped core
@@ -1770,14 +1776,14 @@ coerceTextNumeric s =
     let prefix = stringSlice ws numEnd s
     if hasDot || hasExp then
       floatCellOf prefix
-    else match toInt prefix
+    else match Int.parse prefix
       Some i => CInt i
       None => match W.parse prefix
         Some x => CInt64 x
         None => floatCellOf prefix
 
 floatCellOf : String -> Cell
-floatCellOf s = match toFloat s
+floatCellOf s = match Float.parse s
   Some f => CFloat f
   None => CFloat 0.0  -- defensive: an extracted prefix is always well-formed
 

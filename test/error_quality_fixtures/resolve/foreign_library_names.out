@@ -15,7 +15,7 @@ error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:5:11: unbou
   |
 5 | number s = parseInt s
   |            ^
-  help: did you mean `toInt`? add `import string.{toInt}`
+  help: did you mean `parse`? add `import int.{parse}`
 error: test/error_quality_fixtures/resolve/foreign_library_names.mdk:8:12: unbound variable `enumerate`
   |
 8 | ranked xs = enumerate (sorted xs)

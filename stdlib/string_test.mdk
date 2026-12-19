@@ -4,20 +4,61 @@
 -- byte offset would show.
 
 import string.{
-  StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
-  isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
-  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
-  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
-  padLeft, padRight, replaceFirst, replaceAll, reverse, nextChar, sliceBetween,
-  startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
-  stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
-  toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  StrCursor,
+  caseChunk,
+  toChars,
+  byteLength,
+  center,
+  countOccurrences,
+  cutBetween,
+  dedent,
+  drop,
+  endsWith,
+  fromChars,
+  indent,
+  repeat,
+  replaceOnce,
+  indexOf,
+  indexOfFrom,
+  indicesOf,
+  join,
+  lastIndexOf,
+  lines,
+  padLeft,
+  padRight,
+  replaceFirst,
+  replaceAll,
+  reverse,
+  nextChar,
+  sliceBetween,
+  startCursor,
+  split,
+  splitAt,
+  splitOnce,
+  toSeq,
+  startsWith,
+  stripCR,
+  stripPrefix,
+  stripSuffix,
+  take,
+  toLower,
+  toUpper,
+  toLowerAscii,
+  toUpperAscii,
+  trim,
+  trimAscii,
+  trimLeft,
+  trimRight,
+  unlines,
+  unwords,
+  words,
+  equalsIgnoreCaseAscii,
+  capitalize,
 }
 import string as S
 import list as L
-import math.{floorMod}
+import char.{isSpace}
+import char as Char
 import seq as Q
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
@@ -402,81 +443,6 @@ test "trimAscii keeps an interior space and gives empty for blank input" = expec
 test "words splits on a no-break space and an ideographic space" =
   expectEqual ["a", "b", "c"] (words "a b　c")
 
-test "isSpace accepts exactly the 29 whitespace code points" =
-  expectEqual spaceCodePoints (acceptedCodePoints isSpace)
-
-test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
-  expectEqual asciiAlphaCodes (acceptedCodePoints isAlphaAscii),
-  expectEqual asciiAlphaNumCodes (acceptedCodePoints isAlphaNumAscii),
-  expectEqual asciiUpperCodes (acceptedCodePoints isUpperAscii),
-  expectEqual asciiLowerCodes (acceptedCodePoints isLowerAscii),
-  expectEqual asciiPunctCodes (acceptedCodePoints isPunctAscii),
-]
-
--- Written from the definition of `isAlphaAscii`: the ASCII letters.
-asciiAlphaCodes : List Int
-asciiAlphaCodes = asciiUpperCodes ++ asciiLowerCodes
-
--- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
-asciiAlphaNumCodes : List Int
-asciiAlphaNumCodes = [48..=57] ++ asciiAlphaCodes
-
--- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
-asciiUpperCodes : List Int
-asciiUpperCodes = [65..=90]
-
--- Written from the definition of `isLowerAscii`: the ASCII lowercase letters.
-asciiLowerCodes : List Int
-asciiLowerCodes = [97..=122]
-
--- The 32 ASCII punctuation characters: printable, not a letter, digit or space.
-asciiPunctCodes : List Int
-asciiPunctCodes = [33..=47] ++ [58..=64] ++ [91..=96] ++ [123..=126]
-
--- Python's whitespace set, written out from its definition.
-spaceCodePoints : List Int
-spaceCodePoints =
-  [9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760]
-    ++ [8192..=8202]
-    ++ [8232, 8233, 8239, 8287, 12288]
-
--- The largest Unicode code point.
-maxCodePoint : Int
-maxCodePoint = 1114111
-
--- The code points per block that the sweep walks.
-sweepBlockSize : Int
-sweepBlockSize = 4096
-
--- Every code point 0..=maxCodePoint that `p` accepts, swept in blocks so that no
--- recursion is deeper than one block (the eval engine has no tail calls).
-acceptedCodePoints : (Char -> Bool) -> List Int
-acceptedCodePoints p = acceptedBlocks p (maxCodePoint / sweepBlockSize) []
-
--- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
-acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
-acceptedBlocks p b acc
-  | b < 0 = acc
-  | otherwise =
-    acceptedBlocks
-      p
-      (b - 1)
-      (acceptedIn
-        p
-        (b * sweepBlockSize)
-        (min (b * sweepBlockSize + (sweepBlockSize - 1)) maxCodePoint)
-        acc)
-
--- The code points from `hi` down to `lo` that `p` accepts, ascending.
-acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
-acceptedIn p lo hi acc0 = go hi acc0
-  where
-    go h acc
-      | h < lo = acc
-      | otherwise = match charFromCode h
-        Some c => go (h - 1) (if p c then h :: acc else acc)
-        None => go (h - 1) acc
-
 test "trim of a single space character" =
   expectEqual ("", "", "") (trim " ", trimLeft " ", trimRight " ")
 
@@ -656,43 +622,7 @@ test "lastIndexOf agrees with the codepoint reference on edge inputs" =
     (refPairs refLastIndexOf edgePairs)
     (refPairs lastIndexOf edgePairs)
 
--- # Native toInt, reverse and join
-
-test "toInt reads a signed decimal" =
-  expectEqual (Some 42, Some (-7), Some 7) (toInt "42", toInt "-7", toInt "+7")
-
-test "toInt of an empty or sign-only string is None" =
-  expectEqual (None, None, None) (toInt "", toInt "-", toInt "+")
-
-test "toInt rejects trailing and leading junk" =
-  expectEqual
-    (None, None, None, None)
-    (toInt "12x", toInt "x12", toInt "--1", toInt " 1")
-
-test "toInt rejects a non-ASCII digit" =
-  expectEqual (None, None) (toInt "1é", toInt "٣")
-
-test "toInt accepts leading zeros and negative zero" =
-  expectEqual (Some 7, Some 0, Some 0) (toInt "007", toInt "-0", toInt "+0")
-
-test "toInt holds the Int bounds" =
-  expectEqual
-    (Some 4611686018427387903, Some -4611686018427387904)
-    (toInt "4611686018427387903", toInt "-4611686018427387904")
-
-test "toInt rejects one past either Int bound" =
-  expectEqual
-    (None, None)
-    (toInt "4611686018427387904", toInt "-4611686018427387905")
-
-test "toInt rejects a value far outside the Int range" =
-  expectEqual
-    (None, None, None)
-    (
-      toInt "99999999999999999999",
-      toInt "-99999999999999999999",
-      toInt "9223372036854775807",
-    )
+-- # Native reverse and join
 
 test "reverse keeps multibyte codepoints whole" =
   expectEqual ("óH", "本日", "b😀a") (reverse "Hó", reverse "日本", reverse "a😀b")
@@ -710,63 +640,9 @@ test "join of nothing and of one part" =
 test "unwords joins with single spaces" =
   expectEqual "a b  c" (unwords ["a", "b", "", "c"])
 
--- Reference definitions for toInt, reverse and join: the Medaka code the
+-- Reference definitions for reverse and join: the Medaka code the
 -- native externs replaced, kept so the differential below pins the new
 -- behaviour to it.  They walk Arrays of Char, one codepoint at a time.
-
-refIsDigit : Char -> Bool
--- Oracle: the digit test the Medaka parser used, kept on purpose.
--- lint-disable-next-line rule-stdlib-reimpl
-refIsDigit c = c >= '0' && c <= '9'
-
-refToInt : String -> Option Int
--- Oracle: the Medaka parser the native stringToInt replaced, kept on purpose.
--- lint-disable-next-line rule-stdlib-reimpl
-refToInt s =
-  let a = stringToChars s
-  refParseInt a (arrayLength a)
-
-refParseInt : Array Char -> Int -> Option Int
-refParseInt a n = if n == 0 then None else refParseSign a n (arrayGetUnsafe 0 a)
-
-refParseSign : Array Char -> Int -> Char -> Option Int
-refParseSign a n c
-  | c == '-' = refParseDigits a n 1 0 False True
-  | c == '+' = refParseDigits a n 1 0 False False
-  | otherwise = refParseDigits a n 0 0 False False
-
-refParseDigits : Array Char -> Int -> Int -> Int -> Bool -> Bool -> Option Int
-refParseDigits a n i acc seen negative
-  | i >= n = refFinishInt seen acc negative
-  | otherwise = refParseDigitStep a n i acc seen negative (arrayGetUnsafe i a)
-
-refParseDigitStep : Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Bool ->
-  Bool ->
-  Char ->
-  Option Int
-refParseDigitStep a n i acc _seen negative c =
-  if refIsDigit c then
-    let d = charCode c - 48
-    let limit = if negative then intMinBound else 0 - intMaxBound
-    let multMin = limit / 10
-    if acc < multMin then
-      None
-    else
-      let acc2 = acc * 10
-      if acc2 < limit + d then
-        None
-      else
-        refParseDigits a n (i + 1) (acc2 - d) True negative
-  else
-    None
-
-refFinishInt : Bool -> Int -> Bool -> Option Int
-refFinishInt seen acc negative =
-  if not seen then None else if negative then Some acc else Some (0 - acc)
 
 refReverse : String -> String
 -- Oracle: the codepoint reversal the native stringReverse replaced.
@@ -787,44 +663,6 @@ refJoin : String -> List String -> String
 -- Oracle: the intersperse-then-concat definition the native stringJoin replaced.
 -- lint-disable-next-line rule-stdlib-reimpl
 refJoin sep parts = stringConcat (refIntersperse sep parts)
-
-intTextEdges : List String
-intTextEdges = [
-  "",
-  "-",
-  "+",
-  "0",
-  "-0",
-  "+0",
-  "007",
-  "-7",
-  "+7",
-  "42",
-  "12x",
-  "x12",
-  "--1",
-  "+-1",
-  "-+1",
-  " 1",
-  "1 ",
-  "1é",
-  "é1",
-  "٣",
-  "1\n",
-  "00000000000000000000001",
-  "4611686018427387903",
-  "4611686018427387904",
-  "-4611686018427387904",
-  "-4611686018427387905",
-  "461168601842738790",
-  "-461168601842738790",
-  "4611686018427387900",
-  "9223372036854775807",
-  "-9223372036854775808",
-  "99999999999999999999",
-  "-99999999999999999999",
-  "1234567890",
-]
 
 reverseEdges : List String
 reverseEdges = [
@@ -856,9 +694,6 @@ joinEdges = [
   ("", [""]),
 ]
 
-test "toInt agrees with the Medaka reference on edge inputs" =
-  expectEqual (refPairs2 refToInt intTextEdges) (refPairs2 toInt intTextEdges)
-
 test "reverse agrees with the codepoint reference on edge inputs" =
   expectEqual
     (refPairs2 refReverse reverseEdges)
@@ -875,9 +710,6 @@ refJoinPairs : (String -> List String -> String) ->
   List String
 refJoinPairs _ [] = []
 refJoinPairs f ((sep, parts) :: rest) = f sep parts :: refJoinPairs f rest
-
-prop "toInt reads back every decimal Int" (n : Int) =
-  toInt (intToString n) == Some n
 
 -- The double reverse is the property subject: `s` in its place would make
 -- `s == s` a tautology, so the prop keeps both reversals.
@@ -1462,142 +1294,6 @@ test "replaceOnce counts non-overlapping occurrences" =
 test "cutBetween counts codepoints, not bytes" =
   expectEqual (Ok ("é", "ü", "ö")) (cutBetween "<" ">" "é<ü>ö")
 
--- # toFixed
-
-test "toFixed rounds the exact binary value, so 2.675 gives 2.67" =
-  expectEqual "2.67" (toFixed 2 2.675)
-
-test "toFixed sends exact ties to the even digit" =
-  expectEqual
-    ["0.12", "0.38", "0.62"]
-    [toFixed 2 0.125, toFixed 2 0.375, toFixed 2 0.625]
-
-test "toFixed keeps the sign of negative zero and of a value that rounds to zero" =
-  expectEqual ["-0.00", "-0"] [toFixed 2 (-0.0), toFixed 0 (-0.4)]
-
-test "toFixed treats a negative digit count as 0" =
-  expectEqual "2" (toFixed (-1) 1.5)
-
-test "toFixed clamps the digit count to 100" =
-  expectEqual ("1.5" ++ repeat 99 "0") (toFixed 120 1.5)
-
-test "toFixed prints NaN and the infinities as floatToString does" =
-  expectEqual
-    ["nan", "inf", "-inf"]
-    [toFixed 2 (0.0 / 0.0), toFixed 2 (1.0 / 0.0), toFixed 2 (-1.0 / 0.0)]
-
--- # toSignificant
-
-test "toSignificant sends an exact tie to the even digit" =
-  expectEqual
-    ["2", "0.12", "489584", "1707.43"]
-    [
-      toSignificant 1 2.5,
-      toSignificant 2 0.125,
-      toSignificant 6 489583.5,
-      toSignificant 6 1707.435,
-    ]
-
-test "toSignificant rounds the exact binary value, not the shortest decimal" =
-  expectEqual
-    ["99999.9", "0.000999", "1.234e+04", "9.99999e-08"]
-    [
-      toSignificant 6 99999.95,
-      toSignificant 3 0.0009995,
-      toSignificant 4 12345.0,
-      toSignificant 6 9.999995e-08,
-    ]
-
-test "toSignificant drops trailing zeros and the point with them" =
-  expectEqual
-    ["2", "0.5", "100000", "0.0001"]
-    [
-      toSignificant 6 2.0,
-      toSignificant 6 0.5,
-      toSignificant 6 100000.0,
-      toSignificant 6 0.0001,
-    ]
-
-test "toSignificant uses fixed notation for exponents from -4 below the digit count" =
-  expectEqual
-    ["12345", "123456789012", "0.000123457"]
-    [
-      toSignificant 5 12345.0,
-      toSignificant 12 123456789012.0,
-      toSignificant 6 0.000123456789,
-    ]
-
-test "toSignificant writes exponent notation with a sign and two digits at least" =
-  expectEqual
-    ["1e+06", "1.23e+06", "1e-05", "1.5e-05", "1e+100", "1.23457e+11"]
-    [
-      toSignificant 6 1000000.0,
-      toSignificant 3 1234567.0,
-      toSignificant 6 1e-05,
-      toSignificant 6 1.5e-05,
-      toSignificant 6 1e+100,
-      toSignificant 6 123456789012.0,
-    ]
-
-test "toSignificant carries a rounded-up digit into the next exponent" =
-  expectEqual "1e+06" (toSignificant 6 999999.5)
-
-test "toSignificant writes zero and negative zero" =
-  expectEqual ["0", "-0"] [toSignificant 6 0.0, toSignificant 6 (-0.0)]
-
-test "toSignificant keeps the sign of a negative value" =
-  expectEqual "-123457" (toSignificant 6 (-123456.789))
-
-test "toSignificant shows the exact binary value of 0.1 at 17 digits" =
-  expectEqual "0.10000000000000001" (toSignificant 17 0.1)
-
-test "toSignificant handles a subnormal and the largest Float" =
-  expectEqual
-    ["9.99989e-321", "4.94066e-324", "1.79769e+308"]
-    [
-      toSignificant 6 1e-320,
-      toSignificant 6 5e-324,
-      toSignificant 6 1.7976931348623157e+308,
-    ]
-
-test "toSignificant counts a digit count below 1 as 1" =
-  expectEqual ["4", "4"] [toSignificant 0 3.7, toSignificant (-5) 3.7]
-
-test "toSignificant clamps the digit count to 100" =
-  expectEqual
-    "0.1000000000000000055511151231257827021181583404541015625"
-    (toSignificant 500 0.1)
-
-test "toSignificant prints NaN and the infinities as floatToString does" =
-  expectEqual
-    ["nan", "inf", "-inf"]
-    [
-      toSignificant 6 (0.0 / 0.0),
-      toSignificant 6 (1.0 / 0.0),
-      toSignificant 6 (-1.0 / 0.0),
-    ]
-
--- # Digit grouping
-
-test "groupThousands groups the digits in threes from the right" =
-  expectEqual "1,234,567" (groupThousands 1234567)
-
-test "groupThousands leaves values under 1000 in magnitude unchanged" =
-  expectEqual
-    ["0", "999", "-999"]
-    [groupThousands 0, groupThousands 999, groupThousands (-999)]
-
-test "groupThousands keeps the minus sign in front of the groups" =
-  expectEqual "-1,234,567" (groupThousands (-1234567))
-
-test "groupThousands puts a comma at each group boundary" =
-  expectEqual
-    ["1,000,000", "10,000"]
-    [groupThousands 1000000, groupThousands 10000]
-
-test "groupThousands writes the most negative Int from its digits" =
-  expectEqual "-4,611,686,018,427,387,904" (groupThousands intMinBound)
-
 -- # dedent and indent
 
 -- A raw block indented under its opening quotes reads as its text.
@@ -1712,44 +1408,44 @@ isNarrow : Char -> Bool
 isNarrow c = charCode c < 128
 
 test "the character predicates on the empty string" = expectAll [
-  expectEqual "" (S.takeWhile S.isDigit ""),
-  expectEqual "" (S.dropWhile S.isDigit ""),
-  expectEqual ("", "") (S.span S.isDigit ""),
-  expectEqual "" (S.takeWhileEnd S.isDigit ""),
-  expectEqual "" (S.dropWhileEnd S.isDigit ""),
-  expectTrue (S.all S.isDigit ""),
-  expectFalse (S.any S.isDigit ""),
-  expectEqual None (S.find S.isDigit ""),
-  expectEqual None (S.findIndex S.isDigit ""),
-  expectEqual 0 (S.countWhere S.isDigit ""),
+  expectEqual "" (S.takeWhile Char.isDigit ""),
+  expectEqual "" (S.dropWhile Char.isDigit ""),
+  expectEqual ("", "") (S.span Char.isDigit ""),
+  expectEqual "" (S.takeWhileEnd Char.isDigit ""),
+  expectEqual "" (S.dropWhileEnd Char.isDigit ""),
+  expectTrue (S.all Char.isDigit ""),
+  expectFalse (S.any Char.isDigit ""),
+  expectEqual None (S.find Char.isDigit ""),
+  expectEqual None (S.findIndex Char.isDigit ""),
+  expectEqual 0 (S.countWhere Char.isDigit ""),
   expectEqual [] (S.chars ""),
 ]
 
 test "the character predicates when every character satisfies it" = expectAll [
-  expectEqual "123" (S.takeWhile S.isDigit "123"),
-  expectEqual "" (S.dropWhile S.isDigit "123"),
-  expectEqual ("123", "") (S.span S.isDigit "123"),
-  expectEqual "123" (S.takeWhileEnd S.isDigit "123"),
-  expectEqual "" (S.dropWhileEnd S.isDigit "123"),
-  expectTrue (S.all S.isDigit "123"),
-  expectTrue (S.any S.isDigit "123"),
-  expectEqual (Some '1') (S.find S.isDigit "123"),
-  expectEqual (Some 0) (S.findIndex S.isDigit "123"),
-  expectEqual 3 (S.countWhere S.isDigit "123"),
+  expectEqual "123" (S.takeWhile Char.isDigit "123"),
+  expectEqual "" (S.dropWhile Char.isDigit "123"),
+  expectEqual ("123", "") (S.span Char.isDigit "123"),
+  expectEqual "123" (S.takeWhileEnd Char.isDigit "123"),
+  expectEqual "" (S.dropWhileEnd Char.isDigit "123"),
+  expectTrue (S.all Char.isDigit "123"),
+  expectTrue (S.any Char.isDigit "123"),
+  expectEqual (Some '1') (S.find Char.isDigit "123"),
+  expectEqual (Some 0) (S.findIndex Char.isDigit "123"),
+  expectEqual 3 (S.countWhere Char.isDigit "123"),
   expectEqual ['1', '2', '3'] (S.chars "123"),
 ]
 
 test "the character predicates when no character satisfies it" = expectAll [
-  expectEqual "" (S.takeWhile S.isDigit "abc"),
-  expectEqual "abc" (S.dropWhile S.isDigit "abc"),
-  expectEqual ("", "abc") (S.span S.isDigit "abc"),
-  expectEqual "" (S.takeWhileEnd S.isDigit "abc"),
-  expectEqual "abc" (S.dropWhileEnd S.isDigit "abc"),
-  expectFalse (S.all S.isDigit "abc"),
-  expectFalse (S.any S.isDigit "abc"),
-  expectEqual None (S.find S.isDigit "abc"),
-  expectEqual None (S.findIndex S.isDigit "abc"),
-  expectEqual 0 (S.countWhere S.isDigit "abc"),
+  expectEqual "" (S.takeWhile Char.isDigit "abc"),
+  expectEqual "abc" (S.dropWhile Char.isDigit "abc"),
+  expectEqual ("", "abc") (S.span Char.isDigit "abc"),
+  expectEqual "" (S.takeWhileEnd Char.isDigit "abc"),
+  expectEqual "abc" (S.dropWhileEnd Char.isDigit "abc"),
+  expectFalse (S.all Char.isDigit "abc"),
+  expectFalse (S.any Char.isDigit "abc"),
+  expectEqual None (S.find Char.isDigit "abc"),
+  expectEqual None (S.findIndex Char.isDigit "abc"),
+  expectEqual 0 (S.countWhere Char.isDigit "abc"),
   expectEqual ['a', 'b', 'c'] (S.chars "abc"),
 ]
 
@@ -1802,17 +1498,17 @@ test "all, any and find see wide characters" = expectAll [
 ]
 
 test "findIndex counts characters, not bytes" = expectAll [
-  expectEqual (Some 3) (S.findIndex S.isDigit "é€😀7"),
+  expectEqual (Some 3) (S.findIndex Char.isDigit "é€😀7"),
   expectEqual (Some 2) (S.findIndex (== '😀') "é€😀7"),
   expectEqual (Some 4) (S.findIndex (== '7') "aé€😀7"),
   expectEqual (Some 1) (S.findIndex isWide "a😀"),
-  expectEqual None (S.findIndex S.isDigit "é€😀"),
+  expectEqual None (S.findIndex Char.isDigit "é€😀"),
 ]
 
 test "countWhere counts wide characters once each" = expectAll [
   expectEqual 3 (S.countWhere isWide "aé€😀b"),
   expectEqual 4 (S.countWhere isWide "😀😀é€"),
-  expectEqual 3 (S.countWhere S.isDigit "é1€2😀3"),
+  expectEqual 3 (S.countWhere Char.isDigit "é1€2😀3"),
 ]
 
 test "chars of a string with two-, three- and four-byte characters" =
@@ -1829,7 +1525,8 @@ sample ks =
     (map (k => arrayGetUnsafe (abs k % arrayLength samplePool) samplePool) ks)
 
 predPool : List (Char -> Bool)
-predPool = [S.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
+predPool =
+  [Char.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
 
 -- Whether `f` holds for every predicate in `predPool`.
 forEachPred : ((Char -> Bool) -> Bool) -> Bool
@@ -1889,111 +1586,6 @@ prop "countWhere agrees with count on the characters" (ks : List Int) =
 prop "chars is the character array as a list" (ks : List Int) =
   let s = sample ks
   S.chars s == toList (toChars s)
-
--- # Radix conversion
-
-test "fromIntRadix writes the digits of a value in the radix" = expectAll [
-  expectEqual (Some "ff") (fromIntRadix 16 255),
-  expectEqual (Some "-101") (fromIntRadix 2 (-5)),
-  expectEqual (Some "z") (fromIntRadix 36 35),
-  expectEqual (Some "0") (fromIntRadix 10 0),
-  expectEqual (Some "0") (fromIntRadix 2 0),
-  expectEqual (Some "-1") (fromIntRadix 36 (-1)),
-]
-
-test "fromIntRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (fromIntRadix 1 5),
-  expectEqual None (fromIntRadix 37 5),
-  expectEqual None (fromIntRadix 0 5),
-  expectEqual None (fromIntRadix (-2) 5),
-]
-
-test "toIntRadix reads either case of a letter digit" = expectAll [
-  expectEqual (Some 255) (toIntRadix 16 "FF"),
-  expectEqual (Some 255) (toIntRadix 16 "ff"),
-  expectEqual (Some 255) (toIntRadix 16 "fF"),
-  expectEqual (Some (-255)) (toIntRadix 16 "-Ff"),
-]
-
-test "toIntRadix allows a negative zero and leading zeros" = expectAll [
-  expectEqual (Some 0) (toIntRadix 10 "-0"),
-  expectEqual (Some 7) (toIntRadix 10 "007"),
-  expectEqual (Some (-7)) (toIntRadix 10 "-007"),
-]
-
-test "toIntRadix refuses text that is not a plain signed number" = expectAll [
-  expectEqual None (toIntRadix 10 ""),
-  expectEqual None (toIntRadix 10 "-"),
-  expectEqual None (toIntRadix 10 "+1"),
-  expectEqual None (toIntRadix 16 "0x1f"),
-  expectEqual None (toIntRadix 10 "1_000"),
-  expectEqual None (toIntRadix 10 " 1"),
-  expectEqual None (toIntRadix 10 "1 "),
-  expectEqual None (toIntRadix 10 "--1"),
-  expectEqual None (toIntRadix 36 "é"),
-]
-
-test "toIntRadix refuses a digit outside the radix" = expectAll [
-  expectEqual None (toIntRadix 2 "12"),
-  expectEqual None (toIntRadix 16 "g"),
-  expectEqual None (toIntRadix 10 "1a"),
-  expectEqual (Some 35) (toIntRadix 36 "Z"),
-]
-
-test "toIntRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (toIntRadix 1 "0"),
-  expectEqual None (toIntRadix 37 "0"),
-  expectEqual None (toIntRadix 0 "0"),
-  expectEqual None (toIntRadix (-10) "0"),
-]
-
--- The text one past the largest `Int` is a one with zeros after it in
--- radix 2 and a 4 with zeros after it in radix 16; one past the smallest has
--- a final digit one higher.
-test "the largest and smallest Int round-trip, and one past either is refused" = expectAll
-  [
-    expectEqual (Some intMaxBound) (toIntRadix 10 "4611686018427387903"),
-    expectEqual (Some intMinBound) (toIntRadix 10 "-4611686018427387904"),
-    expectEqual None (toIntRadix 10 "4611686018427387904"),
-    expectEqual None (toIntRadix 10 "-4611686018427387905"),
-    expectEqual (Some intMaxBound) (toIntRadix 2 (repeat 62 "1")),
-    expectEqual (Some intMinBound) (toIntRadix 2 ("-1" ++ repeat 62 "0")),
-    expectEqual None (toIntRadix 2 ("1" ++ repeat 62 "0")),
-    expectEqual None (toIntRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
-    expectEqual (Some intMaxBound) (toIntRadix 16 "3fffffffffffffff"),
-    expectEqual (Some intMinBound) (toIntRadix 16 "-4000000000000000"),
-    expectEqual None (toIntRadix 16 "4000000000000000"),
-    expectEqual None (toIntRadix 16 "-4000000000000001"),
-    expectEqual (Some intMaxBound) (toIntRadix 36 "z1ci99jj7473"),
-    expectEqual (Some intMinBound) (toIntRadix 36 "-z1ci99jj7474"),
-    expectEqual None (toIntRadix 36 "z1ci99jj7474"),
-    expectEqual None (toIntRadix 36 "-z1ci99jj7475"),
-    expectEqual None (toIntRadix 10 "99999999999999999999"),
-    expectEqual None (toIntRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
-  ]
-
-test "fromIntRadix writes the largest and smallest Int" = expectAll [
-  expectEqual (Some "4611686018427387903") (fromIntRadix 10 intMaxBound),
-  expectEqual (Some "-4611686018427387904") (fromIntRadix 10 intMinBound),
-  expectEqual (Some ("-1" ++ repeat 62 "0")) (fromIntRadix 2 intMinBound),
-  expectEqual (Some "-4000000000000000") (fromIntRadix 16 intMinBound),
-  expectEqual (Some "-z1ci99jj7474") (fromIntRadix 36 intMinBound),
-  expectEqual (Some "z1ci99jj7473") (fromIntRadix 36 intMaxBound),
-]
-
-roundTrips : Int -> Int -> Bool
-roundTrips radix n = match fromIntRadix radix n
-  None => False
-  Some text => eq (toIntRadix radix text) (Some n)
-
-prop "toIntRadix reads back fromIntRadix in a radix drawn from 2 to 36" (r : Int) (n : Int) =
-  roundTrips (floorMod r 35 + 2) n
-
-test "every radix round-trips the extremes and zero" = expectEach [
-  ("max", expectTrue (all (r => roundTrips r intMaxBound) [2..=36])),
-  ("min", expectTrue (all (r => roundTrips r intMinBound) [2..=36])),
-  ("zero", expectTrue (all (r => roundTrips r 0) [2..=36])),
-]
 
 -- # Case-insensitive ASCII comparison
 

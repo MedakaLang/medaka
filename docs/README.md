@@ -191,6 +191,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`byte_builder.md`](stdlib/byte_builder.md) | byte_builder | — |
 | [`byte_parser.md`](stdlib/byte_parser.md) | byte_parser | — |
 | [`bytes.md`](stdlib/bytes.md) | bytes | — |
+| [`char.md`](stdlib/char.md) | char | — |
 | [`core.md`](stdlib/core.md) | core | — |
 | [`crypto.hmac.md`](stdlib/crypto.hmac.md) | crypto.hmac | — |
 | [`crypto.sha1.md`](stdlib/crypto.sha1.md) | crypto.sha1 | — |
@@ -203,6 +204,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`env_host.md`](stdlib/env_host.md) | env_host | — |
 | [`file.md`](stdlib/file.md) | file | — |
 | [`file_mode.md`](stdlib/file_mode.md) | file_mode | — |
+| [`float.md`](stdlib/float.md) | float | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
 | [`fs_host.md`](stdlib/fs_host.md) | fs_host | — |
 | [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
@@ -215,6 +217,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`i32.md`](stdlib/i32.md) | i32 | — |
 | [`i64.md`](stdlib/i64.md) | i64 | — |
 | [`index.md`](stdlib/index.md) | Library Index | — |
+| [`int.md`](stdlib/int.md) | int | — |
 | [`io.md`](stdlib/io.md) | io | — |
 | [`io_error.md`](stdlib/io_error.md) | io_error | — |
 | [`json.md`](stdlib/json.md) | json | — |

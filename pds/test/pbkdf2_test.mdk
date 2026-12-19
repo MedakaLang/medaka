@@ -16,7 +16,8 @@ import test.{Expectation, expectEach, expectEqual}
 import bytes as B
 import bytes.{Bytes, fromU8Array}
 import hex.{decode}
-import string.{toInt, trim, words}
+import string.{trim, words}
+import int
 import fs.{readLines}
 import lib.pbkdf2.{int32Be, pbkdf2HmacSha256}
 
@@ -226,7 +227,7 @@ kdfHexField h = match decode h
 parseKdfLine : String -> Option KdfRow
 parseKdfLine line = match words (trim line)
   ["wycheproof", tcIdStr, passwordHex, saltHex, itersStr, dkLenStr, dkHex, _result] =>
-    match (toInt tcIdStr, toInt itersStr, toInt dkLenStr)
+    match (Int.parse tcIdStr, Int.parse itersStr, Int.parse dkLenStr)
       (Some tcId, Some iterations, Some dkLen) => Some KdfRow {
         tcId = tcId,
         password = kdfHexField passwordHex,

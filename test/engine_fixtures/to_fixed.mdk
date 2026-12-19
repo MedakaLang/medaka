@@ -1,7 +1,8 @@
--- floatToFixed (string.toFixed) over the rounding, sign and clamp rows. Every
+-- floatToFixed (float.toFixed) over the rounding, sign and clamp rows. Every
 -- engine must print the same text: the exact binary value, ties to even, the
 -- sign of -0.0 and of a value that rounds to zero.
-import string.{join, toFixed}
+import string.{join}
+import float.{toFixed}
 
 main =
   println

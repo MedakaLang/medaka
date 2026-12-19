@@ -71,7 +71,8 @@ import test.{
 }
 import test_process.{mdkModuleStem, underRoot, unrosteredUnits}
 import list.{sort, unique, indexed, replicate}
-import string.{lines, words, unwords, trim, stripPrefix, toInt}
+import string.{lines, words, unwords, trim, stripPrefix}
+import int as Int
 import frontend.ast.{Loc(..)}
 import tools.lint.{
   Finding(..),
@@ -179,7 +180,7 @@ markerAt (i, text) = match stripPrefix markerPrefix (trim text)
 
 atLineMarker : String -> List Marker
 atLineMarker rest = match words rest
-  n :: spec => match toInt n
+  n :: spec => match Int.parse n
     Some line => markerSpec line spec
     None => []
   [] => []
@@ -203,12 +204,12 @@ markerSpec line spec =
 
 isCount : String -> Bool
 isCount w = match stripPrefix "x" w
-  Some n => isSome (toInt n)
+  Some n => isSome (Int.parse n)
   None => False
 
 countOf : String -> Int
 countOf w = match stripPrefix "x" w
-  Some n => optionOr 1 (toInt n)
+  Some n => optionOr 1 (Int.parse n)
   None => 1
 
 -- Every marker in the source.

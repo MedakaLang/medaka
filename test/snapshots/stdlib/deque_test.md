@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
 -- the end run every operation on 100,000 elements.
 
 import list.{drop, head, init, last, reverse}
-import math.{floorMod}
+import int.{floorMod}
 import seq as S
 import test.{
   Expectation,
@@ -428,7 +428,7 @@ test "draining 100000 elements from either end" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "S"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("deque") ((mem "Deque" false) (mem "fromList" false) (mem "peekBack" false) (mem "peekFront" false) (mem "popBack" false) (mem "popFront" false) (mem "pushBack" false) (mem "pushFront" false) (mem "size" false))))
@@ -509,7 +509,7 @@ test "draining 100000 elements from either end" =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "S"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("deque") ((mem "Deque" false) (mem "fromList" false) (mem "peekBack" false) (mem "peekFront" false) (mem "popBack" false) (mem "popFront" false) (mem "pushBack" false) (mem "pushFront" false) (mem "size" false))))

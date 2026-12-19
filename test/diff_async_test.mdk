@@ -58,8 +58,15 @@ import compiler_cli_test_support.{chompNewlines, fixtureStems, wasmBuildArgv}
 import fs.{expectUnitCount}
 import list.{somes, sort}
 import string.{
-  contains, lines, split, stripSuffix, toFloat, trim, unlines, words
+  contains,
+  lines,
+  split,
+  stripSuffix,
+  trim,
+  unlines,
+  words,
 }
+import float
 import test.{
   Expectation,
   expectEach,
@@ -415,7 +422,7 @@ timesToken : String -> Option Float
 timesToken tok = match stripSuffix "s" tok
   None => None
   Some body => match split "m" body
-    [m, s] => match (toFloat m, toFloat s)
+    [m, s] => match (Float.parse m, Float.parse s)
       (Some mins, Some secs) => Some ((mins * 60.0 + secs) * 1000.0)
       _ => None
     _ => None

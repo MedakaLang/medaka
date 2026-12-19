@@ -37,8 +37,15 @@ import test_process.{
 }
 import test.{Expectation, expectEqual, expectNoFindings, fail}
 import string.{
-  lines, startsWith, trim, stripPrefix, stripSuffix, split, toInt, indexOf
+  lines,
+  startsWith,
+  trim,
+  stripPrefix,
+  stripSuffix,
+  split,
+  indexOf,
 }
+import int
 import list.{indexed, sort}
 import map.{Map, countOn, entries, getOr, groupOn}
 import regex.{Regex, compile, isMatch}
@@ -72,7 +79,7 @@ parseHit l = do
     path :: lineText :: _col :: msg :: _ =>
       map
         (n => Hit { hitPath = path, hitLine = n, hitRule = ruleOf msg })
-        (toInt lineText)
+        (Int.parse lineText)
     _ => None
 
 ruleOf : String -> String

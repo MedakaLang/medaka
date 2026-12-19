@@ -133,7 +133,8 @@ import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, toInt, indexOf}
+import string.{stripCR, indexOf}
+import int as Int
 import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..)}
@@ -1438,7 +1439,7 @@ parseContentLength : String -> Option Int
 parseContentLength line = do
   m <- find contentLengthRe line
   match m.groups
-    [Some g] => toInt g.text
+    [Some g] => Int.parse g.text
     _ => None
 
 {- ── textDocument/semanticTokens/full ────────────────────────────────────────

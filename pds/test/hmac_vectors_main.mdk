@@ -23,7 +23,8 @@ import crypto.hmac.{ctEq}
 import bytes as B
 import bytes.{Bytes}
 import hex.{decode}
-import string.{toInt, trim, words}
+import string.{trim, words}
+import int
 import fs.{readLines}
 
 data Row = Row {
@@ -44,8 +45,8 @@ hexField h = match decode h
 parseLine : String -> Option Row
 parseLine line = match words (trim line)
   ["wycheproof", tcIdStr, keyHex, msgHex, tagHex, tagBitsStr, result] => match (
-    toInt tcIdStr,
-    toInt tagBitsStr,
+    Int.parse tcIdStr,
+    Int.parse tagBitsStr,
   )
     (Some tcId, Some tagBits) => Some Row {
       tcId = tcId,

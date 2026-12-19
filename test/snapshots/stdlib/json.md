@@ -1,5 +1,5 @@
 # META
-source_lines=1684
+source_lines=1686
 stages=DESUGAR,MARK
 # SOURCE
 {- | A JSON value type with a parser and a serializer.
@@ -31,7 +31,9 @@ stages=DESUGAR,MARK
 
 import core.{Ordering(..), Debug, Display, Option, Result, map}
 import array
-import string.{contains, isAlphaAscii, isDigit, join, repeat, toInt}
+import string.{contains, join, repeat}
+import char.{isAlphaAscii, isDigit}
+import int as Int
 
 -- # The Json type
 
@@ -355,7 +357,7 @@ nestingMessage =
   stringConcat ["nesting deeper than ", intToString maxNesting, " levels"]
 
 -- JSON whitespace is *exactly* space, tab, LF, CR (RFC 8259 section 2), a
--- subset of what `string.isSpace` accepts, so the predicate is spec-bound and
+-- subset of what `char.isSpace` accepts, so the predicate is spec-bound and
 -- stays local.
 isWs : Char -> Bool
 -- lint-disable-next-line rule-duplicate-body
@@ -673,7 +675,7 @@ hasDot : Array Char -> Int -> Bool
 hasDot arr i = i < arrayLength arr && arrayGetUnsafe i arr == '.'
 
 finishInt : Int -> String -> Int -> Result Fault (Json, Int)
-finishInt start tok end = match toInt tok
+finishInt start tok end = match Int.parse tok
   Some n => Ok (JInt n, end)
   None => Err (Fault start intOutOfRange)
 
@@ -1202,7 +1204,7 @@ indexOfStep s =
   let cs = stringToChars s
   let n = arrayLength cs
   if n > 0 && allDigits cs 0 n then
-    if n > 1 && arrayGetUnsafe 0 cs == '0' then None else toInt s
+    if n > 1 && arrayGetUnsafe 0 cs == '0' then None else Int.parse s
   else
     None
 
@@ -1690,7 +1692,9 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Debug" false) (mem "Display" false) (mem "Option" false) (mem "Result" false) (mem "map" false))))
 (DUse false (UseName ("array")))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "isAlphaAscii" false) (mem "isDigit" false) (mem "join" false) (mem "repeat" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "repeat" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DData Public "Json" () ((variant "JNull" (ConPos)) (variant "JBool" (ConPos (TyCon "Bool"))) (variant "JInt" (ConPos (TyCon "Int"))) (variant "JFloat" (ConPos (TyCon "Float"))) (variant "JString" (ConPos (TyCon "String"))) (variant "JArray" (ConPos (TyApp (TyCon "Array") (TyCon "Json")))) (variant "JObject" (ConPos (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json")))))) ())
 (DTypeSig true "jArray" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Json")))
 (DFunDef false "jArray" ((PVar "xs")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EVar "xs"))))
@@ -1872,7 +1876,7 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "hasDot" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "hasDot" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ".")))))
 (DTypeSig false "finishInt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "Fault")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "finishInt" ((PVar "start") (PVar "tok") (PVar "end")) (EMatch (EApp (EVar "toInt") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JInt") (EVar "n")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "Fault") (EVar "start")) (EVar "intOutOfRange"))))))
+(DFunDef false "finishInt" ((PVar "start") (PVar "tok") (PVar "end")) (EMatch (EApp (EVar "Int.parse") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JInt") (EVar "n")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "Fault") (EVar "start")) (EVar "intOutOfRange"))))))
 (DTypeSig false "intOutOfRange" (TyCon "String"))
 (DFunDef false "intOutOfRange" () (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))
 (DTypeSig false "finishFloat" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "Fault")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
@@ -1976,7 +1980,7 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "asNumber" ((PCon "JFloat" (PVar "f"))) (EApp (EVar "Some") (EVar "f")))
 (DFunDef false "asNumber" (PWild) (EVar "None"))
 (DTypeSig false "indexOfStep" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "indexOfStep" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "allDigits") (EVar "cs")) (ELit (LInt 0))) (EVar "n"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "0")))) (EVar "None") (EApp (EVar "toInt") (EVar "s"))) (EVar "None")))))
+(DFunDef false "indexOfStep" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "allDigits") (EVar "cs")) (ELit (LInt 0))) (EVar "n"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "0")))) (EVar "None") (EApp (EVar "Int.parse") (EVar "s"))) (EVar "None")))))
 (DTypeSig false "allDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "allDigits" ((PVar "cs") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "charChunk")))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "charChunk")))))
 (DTypeSig false "kindName" (TyFun (TyCon "Json") (TyCon "String")))
@@ -2089,7 +2093,9 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Debug" false) (mem "Display" false) (mem "Option" false) (mem "Result" false) (mem "map" false))))
 (DUse false (UseName ("array")))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "isAlphaAscii" false) (mem "isDigit" false) (mem "join" false) (mem "repeat" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "repeat" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DData Public "Json" () ((variant "JNull" (ConPos)) (variant "JBool" (ConPos (TyCon "Bool"))) (variant "JInt" (ConPos (TyCon "Int"))) (variant "JFloat" (ConPos (TyCon "Float"))) (variant "JString" (ConPos (TyCon "String"))) (variant "JArray" (ConPos (TyApp (TyCon "Array") (TyCon "Json")))) (variant "JObject" (ConPos (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json")))))) ())
 (DTypeSig true "jArray" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Json")))
 (DFunDef false "jArray" ((PVar "xs")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EVar "xs"))))
@@ -2271,7 +2277,7 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "hasDot" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "hasDot" ((PVar "arr") (PVar "i")) (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ".")))))
 (DTypeSig false "finishInt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "Fault")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "finishInt" ((PVar "start") (PVar "tok") (PVar "end")) (EMatch (EApp (EVar "toInt") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JInt") (EVar "n")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "Fault") (EVar "start")) (EVar "intOutOfRange"))))))
+(DFunDef false "finishInt" ((PVar "start") (PVar "tok") (PVar "end")) (EMatch (EApp (EVar "Int.parse") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JInt") (EVar "n")) (EVar "end")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "Fault") (EVar "start")) (EVar "intOutOfRange"))))))
 (DTypeSig false "intOutOfRange" (TyCon "String"))
 (DFunDef false "intOutOfRange" () (ELit (LString "integer out of range: an integer is from -4611686018427387904 to 4611686018427387903")))
 (DTypeSig false "finishFloat" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "Fault")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
@@ -2375,7 +2381,7 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "asNumber" ((PCon "JFloat" (PVar "f"))) (EApp (EVar "Some") (EVar "f")))
 (DFunDef false "asNumber" (PWild) (EVar "None"))
 (DTypeSig false "indexOfStep" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "indexOfStep" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "allDigits") (EVar "cs")) (ELit (LInt 0))) (EVar "n"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "0")))) (EVar "None") (EApp (EVar "toInt") (EVar "s"))) (EVar "None")))))
+(DFunDef false "indexOfStep" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "allDigits") (EVar "cs")) (ELit (LInt 0))) (EVar "n"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "0")))) (EVar "None") (EApp (EVar "Int.parse") (EVar "s"))) (EVar "None")))))
 (DTypeSig false "allDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "allDigits" ((PVar "cs") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "charChunk")))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "charChunk")))))
 (DTypeSig false "kindName" (TyFun (TyCon "Json") (TyCon "String")))

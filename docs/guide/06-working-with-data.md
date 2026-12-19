@@ -190,13 +190,14 @@ When you are building a large table and do not need ordering, `hash_map` and
 way to build one.
 
 ```medaka
-import string.{split, join, trim, toFloat}
+import string.{split, join, trim}
+import float
 
 main =
   println (split "," "2026-08-01,Cafe Fish,4.50")
   println (join " | " ["a", "b", "c"])
   println (trim "   padded   ")
-  println (toFloat "4.50")
+  println (Float.parse "4.50")
 ```
 
 ```medaka-expect
@@ -206,7 +207,7 @@ padded
 Some 4.5
 ```
 
-`toFloat` returns an `Option` for the same reason `A.get` does: `toFloat "banana"`
+`Float.parse` returns an `Option` for the same reason `A.get` does: `Float.parse "banana"`
 has no answer.
 
 Interpolation is `\{ }`, and as chapter 5 showed, it calls `display`. Anything with

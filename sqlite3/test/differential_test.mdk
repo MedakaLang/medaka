@@ -31,7 +31,8 @@ import probe_support.{
   modeName, okStdout, requireTools, runProbeAs, spawnIn, suppressionFile,
   withBuiltProbe
 }
-import string.{join, lines, split, toChars, toInt, trim}
+import string.{join, lines, split, toChars, trim}
+import int
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectNoFindings, fail
 }
@@ -140,7 +141,7 @@ script values =
 -- A probe line `id|class|payload` or `id|error|Kind`: the id and the rest.
 splitId : String -> Option (Int, String)
 splitId line = match split "|" line
-  head :: rest => map (n => (n, join "|" rest)) (toInt head)
+  head :: rest => map (n => (n, join "|" rest)) (Int.parse head)
   [] => None
 
 -- One compared row: its id, the generator's value, the shell's line and the
@@ -478,7 +479,7 @@ elapsedMs dir cmd = do
       "-c",
       "s=$(date +%s%N); \{cmd}; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))",
     ])
-  okOr "no elapsed time in \{out}" (toInt (trim out))
+  okOr "no elapsed time in \{out}" (Int.parse (trim out))
 
 -- One bulk run: the directory it runs in, the words that launch the probe
 -- (none for a native run, the valgrind command line for memcheck), the probe's

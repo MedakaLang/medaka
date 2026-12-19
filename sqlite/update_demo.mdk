@@ -13,10 +13,10 @@
 
 import lib.mutate.{update, Assign, assign}
 import lib.select.{eColInt, eLitI, eLitT, eEq, eNe, eLt, eLe, eGt, eGe}
-import string.{toInt}
+import int
 
 makeAssign : String -> String -> String -> Option Assign
-makeAssign col "int" val = map (n => assign col (eLitI n)) (toInt val)
+makeAssign col "int" val = map (n => assign col (eLitI n)) (Int.parse val)
 makeAssign col "text" val = Some (assign col (eLitT val))
 makeAssign _col _ _val = None
 
@@ -43,7 +43,7 @@ runUpdate path table asgn whereCol op whereVal =
 main : <IO, FileRead, FileWrite> Unit
 main = match args ()
   [path, table, setCol, setType, setVal, whereCol, op, whereIntVal] =>
-    match toInt whereIntVal
+    match Int.parse whereIntVal
       None => println "Error: invalid WHERE integer: \{whereIntVal}"
       Some n => match makeAssign setCol setType setVal
         None => println "Error: invalid set-type or set-val"

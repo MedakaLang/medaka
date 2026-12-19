@@ -94,7 +94,8 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
-import string.{lines, toInt, trimAscii}
+import string.{lines, trimAscii}
+import int as Int
 -- The ONE argument parser.  Every verb's flag
 -- vocabulary below is an `ArgSpec` value, so its `(known: …)` roster, its
 -- rejection sentences and what it actually parses are three renderings of one
@@ -2425,7 +2426,7 @@ parseEvalTestRequests _ = Err "test requests must be index, name, line triples"
 parseWorkerInt : String -> String -> Result String Int
 parseWorkerInt role text = do
   field <- parseWorkerField role text
-  match toInt field
+  match Int.parse field
     Some value => Ok value
     None => Err "property request \{role} is not an integer: \{debug field}"
 

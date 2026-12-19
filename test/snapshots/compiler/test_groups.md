@@ -27,7 +27,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.path.{joinPath, canonicalOrSelf}
 import support.util.{envOr, isNonEmptyL, joinNl, listLen}
 import list.{indexed, partition, reverse, splitAt, zip}
-import string.{toInt}
+import int as Int
 import fs.{makeDirAll}
 import frontend.ast.{Expr}
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
@@ -66,7 +66,7 @@ defaultGroupSize = 16
 
 -- `MEDAKA_TEST_GROUP_SIZE`, when it is a number: under 2 turns grouping off.
 groupSize : Unit -> <IO> Int
-groupSize _ = match toInt (envOr "MEDAKA_TEST_GROUP_SIZE" "")
+groupSize _ = match Int.parse (envOr "MEDAKA_TEST_GROUP_SIZE" "")
   Some n => n
   None => defaultGroupSize
 
@@ -278,7 +278,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "toInt" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
@@ -300,7 +300,7 @@ groupNamed group = match group.ggMembers
 (DTypeSig false "defaultGroupSize" (TyCon "Int"))
 (DFunDef false "defaultGroupSize" () (ELit (LInt 16)))
 (DTypeSig false "groupSize" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
-(DFunDef false "groupSize" (PWild) (EMatch (EApp (EVar "toInt") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_SIZE"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EVar "defaultGroupSize"))))
+(DFunDef false "groupSize" (PWild) (EMatch (EApp (EVar "Int.parse") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_SIZE"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EVar "defaultGroupSize"))))
 (DTypeSig false "notesWanted" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "notesWanted" (PWild) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_NOTES"))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "openGroupWalk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GroupWalk"))))))))))
@@ -346,7 +346,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "splitAt" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "toInt" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
@@ -368,7 +368,7 @@ groupNamed group = match group.ggMembers
 (DTypeSig false "defaultGroupSize" (TyCon "Int"))
 (DFunDef false "defaultGroupSize" () (ELit (LInt 16)))
 (DTypeSig false "groupSize" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
-(DFunDef false "groupSize" (PWild) (EMatch (EApp (EVar "toInt") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_SIZE"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EVar "defaultGroupSize"))))
+(DFunDef false "groupSize" (PWild) (EMatch (EApp (EVar "Int.parse") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_SIZE"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EVar "defaultGroupSize"))))
 (DTypeSig false "notesWanted" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "notesWanted" (PWild) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_GROUP_NOTES"))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "openGroupWalk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GroupWalk"))))))))))

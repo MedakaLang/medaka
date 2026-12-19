@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
 import base64.{encodeUrlSafeUnpadded}
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import array.{swapInPlace}
-import math.{isFinite}
+import float.{isFinite}
 
 -- The smallest `2^k - 1` that is at least `d`.
 maskCovering : Int -> Int
@@ -247,7 +247,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DUse false (UseGroup ("base64") ((mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("array") ((mem "swapInPlace" false))))
-(DUse false (UseGroup ("math") ((mem "isFinite" false))))
+(DUse false (UseGroup ("float") ((mem "isFinite" false))))
 (DTypeSig false "maskCovering" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "maskCovering" ((PVar "d")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EIf (EBinOp ">=" (EVar "t") (EVar "d")) (EVar "t") (EApp (EVar "go") (EBinOp "+" (EBinOp "*" (EVar "t") (ELit (LInt 2))) (ELit (LInt 1)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "drawUpTo" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int"))))
@@ -290,7 +290,7 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DUse false (UseGroup ("base64") ((mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("array") ((mem "swapInPlace" false))))
-(DUse false (UseGroup ("math") ((mem "isFinite" false))))
+(DUse false (UseGroup ("float") ((mem "isFinite" false))))
 (DTypeSig false "maskCovering" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "maskCovering" ((PVar "d")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EIf (EBinOp ">=" (EVar "t") (EVar "d")) (EVar "t") (EApp (EVar "go") (EBinOp "+" (EBinOp "*" (EVar "t") (ELit (LInt 2))) (ELit (LInt 1)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "drawUpTo" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int"))))

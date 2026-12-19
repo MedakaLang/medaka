@@ -1,5 +1,5 @@
 # META
-source_lines=638
+source_lines=642
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-stdlib-reimpl: a top-level function that reimplements an exported stdlib function under another name (same declared signature) (STYLE §7a).
@@ -17,7 +17,8 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
-import string.{isDigit, isUpperAscii, replaceAll}
+import string.{replaceAll}
+import char.{isDigit, isUpperAscii}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -481,13 +482,16 @@ genericModules : List String
 genericModules = [
   "array",
   "bytes",
+  "char",
   "core",
   "deque",
+  "float",
   "hash_map",
   "hash_set",
   "heap",
   "i32",
   "i64",
+  "int",
   "list",
   "map",
   "math",
@@ -648,7 +652,8 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
-(DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
+(DUse false (UseGroup ("string") ((mem "replaceAll" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -736,7 +741,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "char")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "float")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "int")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))
@@ -804,7 +809,8 @@ indexInGo x (y :: ys) i
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
-(DUse false (UseGroup ("string") ((mem "isDigit" false) (mem "isUpperAscii" false) (mem "replaceAll" false))))
+(DUse false (UseGroup ("string") ((mem "replaceAll" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "sortUniqS" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -892,7 +898,7 @@ indexInGo x (y :: ys) i
 (DTypeSig false "candidateDomainMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "candidateDomainMatches" ((PVar "stem") (PVar "name") (PVar "modName")) (ELetGroup ((lgb "domain" (clause () (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "_"))) (ELit (LString ""))) (EVar "modName"))))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "elem") (EVar "modName")) (EVar "genericModules")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "domain")) (EApp (EVar "stringToLower") (EVar "name"))))) (EBinOp "==" (EVar "stem") (EVar "domain")))))
 (DTypeSig false "genericModules" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
+(DFunDef false "genericModules" () (EListLit (ELit (LString "array")) (ELit (LString "bytes")) (ELit (LString "char")) (ELit (LString "core")) (ELit (LString "deque")) (ELit (LString "float")) (ELit (LString "hash_map")) (ELit (LString "hash_set")) (ELit (LString "heap")) (ELit (LString "i32")) (ELit (LString "i64")) (ELit (LString "int")) (ELit (LString "list")) (ELit (LString "map")) (ELit (LString "math")) (ELit (LString "mut_bytes")) (ELit (LString "non_empty")) (ELit (LString "seq")) (ELit (LString "set")) (ELit (LString "string")) (ELit (LString "u8")) (ELit (LString "u16")) (ELit (LString "u32")) (ELit (LString "u64")) (ELit (LString "vector"))))
 (DTypeSig false "ownsModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ownsModule" ((PCon "None") PWild) (EVar "False"))
 (DFunDef false "ownsModule" ((PCon "Some" (PVar "own")) (PVar "modName")) (EBinOp "==" (EVar "modName") (EVar "own")))

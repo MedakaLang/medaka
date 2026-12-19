@@ -23,7 +23,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.path.{joinPath, canonicalOrSelf}
 import support.util.{envOr, isNonEmptyL, joinNl, listLen}
 import list.{indexed, partition, reverse, splitAt, zip}
-import string.{toInt}
+import int as Int
 import fs.{makeDirAll}
 import frontend.ast.{Expr}
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
@@ -62,7 +62,7 @@ defaultGroupSize = 16
 
 -- `MEDAKA_TEST_GROUP_SIZE`, when it is a number: under 2 turns grouping off.
 groupSize : Unit -> <IO> Int
-groupSize _ = match toInt (envOr "MEDAKA_TEST_GROUP_SIZE" "")
+groupSize _ = match Int.parse (envOr "MEDAKA_TEST_GROUP_SIZE" "")
   Some n => n
   None => defaultGroupSize
 

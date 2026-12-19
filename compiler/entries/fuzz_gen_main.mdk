@@ -63,7 +63,7 @@ import frontend.ast.{
   dDataUnresolved,
 }
 import tools.printer.{programToString}
-import string.{toInt}
+import int as Int
 import support.util.{listLen, maxI}
 
 -- ── small list helpers (no nth/listInit in prelude) ─────────────────────────
@@ -688,7 +688,7 @@ parseOpts ("--no-tuple" :: rest) (Opts s t b _) =
 parseOpts (_ :: rest) o = parseOpts rest o
 
 intOr : String -> Int -> Int
-intOr s d = optionOr d (toInt s)
+intOr s d = optionOr d (Int.parse s)
 
 export
 oracleMain : Unit -> <IO, Rand> Unit

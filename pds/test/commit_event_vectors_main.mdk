@@ -32,7 +32,8 @@ import bytes.{Bytes}
 import hex.{decode, encode}
 import fs.{readLines}
 import list.{reverse, zip}
-import string.{split, startsWith, toInt}
+import string.{split, startsWith}
+import int
 import lib.car.{carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidEqual, cidFromString, cidToString}
 import lib.dagcbor.{dagCborDecode}
@@ -117,7 +118,7 @@ mustCar (Err message) = panic "commit_event: CAR encoding failed: \{message}"
 
 mustInt : String -> Int
 mustInt text =
-  optionOrPanic "commit_event: malformed integer: \{text}" (toInt text)
+  optionOrPanic "commit_event: malformed integer: \{text}" (Int.parse text)
 
 optionalHex : String -> Option Bytes
 optionalHex "-" = None

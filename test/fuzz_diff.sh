@@ -72,7 +72,7 @@ GEN="$ROOT/test/bin/fuzz_gen_main"
 # after which the native runtime auto-prints `main`'s Unit as a trailing "()" line.
 # gen() writes the program to $1 and drops that one trailing "()" so the emitted
 # .mdk parses (a bare top-level "()" is a parse error).  MEDAKA_ROOT lets the
-# generator read stdlib (string.toInt, the printer's float/char helpers) from disk.
+# generator read stdlib (int.parse, the printer's float/char helpers) from disk.
 gen() {  # gen <outfile> <seed>
   MEDAKA_ROOT="$ROOT" "$GEN" --seed "$2" --tier "$TIER" --batch "$BATCH" 2>/dev/null \
     | sed -e '${/^()$/d;}' > "$1"

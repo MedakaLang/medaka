@@ -1,15 +1,16 @@
 # math
 
-Floating-point math and a few integer helpers.
+Floating-point math: angles, interpolation, logarithms and statistics.
 
 The libm functions (`sqrt`, `exp`, `log`, `sin`, `pow`, `floor`, and the
 rest) and the constants `pi` and `e` are primitives, in scope everywhere
 without an import; see the `runtime` page. This module adds the
-functions built on them: angle conversion, float predicates,
-interpolation, and exact integer division, `gcd`, `lcm`, and `powInt`.
+functions built on them.
 
 `abs`, `signum`, `min`, `max`, and `clamp` come from the prelude and
-work on floats already.
+work on floats already. Rounding to an integer and the tests for NaN and
+infinity are in `float`; exact integer division, the greatest common
+divisor and integer powers are in `int`.
 
 ## Angles
 
@@ -39,50 +40,6 @@ An angle in radians converted to degrees.
 ```medaka
 > toDegrees 0.0
 0.0
-```
-
-## Float predicates
-
-### `isNaN`
-
-```
-isNaN : Float -> Bool
-isNaN x
-```
-
-Whether `x` is NaN, the one value not equal to itself.
-
-```medaka
-> isNaN 1.0
-False
-```
-
-### `isInfinite`
-
-```
-isInfinite : Float -> Bool
-isInfinite x
-```
-
-Whether `x` is positive or negative infinity.
-
-```medaka
-> isInfinite 1.0
-False
-```
-
-### `isFinite`
-
-```
-isFinite : Float -> Bool
-isFinite x
-```
-
-Whether `x` is an ordinary number: neither NaN nor infinite.
-
-```medaka
-> isFinite 1.0
-True
 ```
 
 ## Interpolation
@@ -239,153 +196,5 @@ exactly `3.0`.
 ```medaka
 > logBase 2.0 8.0
 3.0
-```
-
-## Rounding to integers
-
-### `roundInt`
-
-```
-roundInt : Float -> Int
-roundInt x
-```
-
-The integer nearest to `x`, with a half rounded away from zero.
-
-Values outside the `Int` range saturate to the nearest bound, and `NaN`
-gives `0`.
-
-```medaka
-> roundInt 2.5
-3
-> roundInt (-2.5)
--3
-```
-
-### `floorInt`
-
-```
-floorInt : Float -> Int
-floorInt x
-```
-
-The greatest integer not above `x`.
-
-Values outside the `Int` range saturate to the nearest bound, and `NaN`
-gives `0`.
-
-```medaka
-> floorInt 3.7
-3
-> floorInt (-0.5)
--1
-```
-
-### `ceilInt`
-
-```
-ceilInt : Float -> Int
-ceilInt x
-```
-
-The least integer not below `x`.
-
-Values outside the `Int` range saturate to the nearest bound, and `NaN`
-gives `0`.
-
-```medaka
-> ceilInt 3.2
-4
-> ceilInt (-0.5)
-0
-```
-
-## Integers
-
-### `floorDiv`
-
-```
-floorDiv : Int -> Int -> Int
-floorDiv a b
-```
-
-Division rounding the quotient towards negative infinity.
-
-The `/` operator rounds towards zero, so the two differ on negative
-operands. This is the form that calendar and index arithmetic want.
-
-```medaka
-> floorDiv 7 3
-2
-> floorDiv (0 - 7) 3
--3
-```
-
-### `floorMod`
-
-```
-floorMod : Int -> Int -> Int
-floorMod a b
-```
-
-The remainder that goes with `floorDiv`, taking the sign of the
-divisor.
-
-`floorDiv a b * b + floorMod a b` is always `a`. The `%` operator takes
-the sign of the dividend instead.
-
-```medaka
-> floorMod 7 3
-1
-> floorMod (0 - 7) 3
-2
-```
-
-### `gcd`
-
-```
-gcd : Int -> Int -> Int
-gcd a b
-```
-
-The greatest common divisor, never negative.
-
-`gcd 0 0` is `0`.
-
-```medaka
-> gcd 12 18
-6
-```
-
-### `lcm`
-
-```
-lcm : Int -> Int -> Int
-lcm a b
-```
-
-The least common multiple, never negative.
-
-`0` when either argument is `0`.
-
-```medaka
-> lcm 4 6
-12
-```
-
-### `powInt`
-
-```
-powInt : Int -> Int -> Int
-powInt b n
-```
-
-`b` raised to the integer power `n`.
-
-`1` when `n <= 0`. `pow` is the float form.
-
-```medaka
-> powInt 2 10
-1024
 ```
 

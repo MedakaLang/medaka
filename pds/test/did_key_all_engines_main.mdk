@@ -5,7 +5,8 @@ import bytes as B
 import bytes.{Bytes, fromU8Array}
 import hex.{decode}
 import fs.{readLines}
-import string.{split, stripPrefix, toInt, trim}
+import string.{split, stripPrefix, trim}
+import int
 import lib.did_key.{didKeyFromPublicKey, publicKeyFromDidKey}
 import lib.multiformats.{
   multibaseBase58btc,
@@ -25,7 +26,7 @@ mustInt : String -> Int
 mustInt text =
   optionOrPanic
     "did_key_all_engines: malformed corpus row id: \{text}"
-    (toInt text)
+    (Int.parse text)
 
 mustStrip : String -> String -> String
 mustStrip prefix text =

@@ -60,9 +60,20 @@ import json.{Json(..), get, parse}
 import list.{break, drop, dropWhile, head, last, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
-  contains, countOccurrences, lines, replaceAll, split, startsWith, stripPrefix,
-  stripSuffix, toInt, trim, unlines, unwords, words
+  contains,
+  countOccurrences,
+  lines,
+  replaceAll,
+  split,
+  startsWith,
+  stripPrefix,
+  stripSuffix,
+  trim,
+  unlines,
+  unwords,
+  words,
 }
+import int
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
   expectTextContainsAll, fail, labelFail, pass
@@ -2864,7 +2875,7 @@ docChecked env app entry text =
 withFixtureExit : String ->
   (Int -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-withFixtureExit code k = match toInt code
+withFixtureExit code k = match Int.parse code
   None => fail "the exit code `\{code}` of the fixture comment is not a number"
   Some wanted => k wanted
 

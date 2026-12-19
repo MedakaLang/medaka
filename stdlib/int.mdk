@@ -1,0 +1,344 @@
+{- | Operations on `Int`: its text forms, exact division, and integer powers.
+
+   An `Int` is a signed 63-bit integer. Arithmetic, comparison, `abs`, `min`,
+   `max` and the bit operations (`bitAnd`, `shiftLeft` and the rest) are in
+   scope without an import, and `minBound` and `maxBound` give its range.
+   This module holds what is specific to `Int` beyond those.
+
+   ```medaka
+   import int as Int
+
+   main = match Int.parse "42"
+     Some n => println (Int.toStringRadix 2 n)
+     None => println "not a number"
+   ``` -}
+
+-- # Text
+
+{- | `n` written in decimal.
+
+   > toString 42
+   "42"
+   > toString (-7)
+   "-7" -}
+export
+toString : Int -> String
+toString n = intToString n
+
+{- | The integer written in decimal in `s`, with an optional leading `-` or
+   `+`.
+
+   `None` when `s` is empty, contains any other character, or names a value
+   outside the `Int` range.
+
+   > parse "42"
+   Some 42
+   > parse "12x"
+   None -}
+export
+parse : String -> Option Int
+parse s = stringToInt s
+
+-- > parse "-7"
+-- Some (-7)
+-- > parse "4611686018427387903"
+-- Some 4611686018427387903
+-- > parse "4611686018427387904"
+-- None
+-- > parse "-4611686018427387904"
+-- Some (-4611686018427387904)
+-- > parse "-4611686018427387905"
+-- None
+-- > parse "99999999999999999999"
+-- None
+
+{- | `n` written in `radix`, the radix first.
+
+   The digits are 0 to 9 then the lowercase letters a to z, with a leading `-`
+   for a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+   most negative `Int` renders correctly.
+
+   > toStringRadix 16 255
+   Some "ff"
+   > toStringRadix 2 (-5)
+   Some "-101" -}
+export
+toStringRadix : Int -> Int -> Option String
+toStringRadix radix n =
+  if radix < 2 || radix > 36 then
+    None
+  else
+    let body = radixDigitsFrom radix (if n > 0 then 0 - n else n) ""
+    Some (if n < 0 then "-" ++ body else body)
+
+-- > toStringRadix 36 35
+-- Some "z"
+-- > toStringRadix 10 0
+-- Some "0"
+-- > toStringRadix 37 5
+-- None
+
+-- Renders the non-positive `m` by peeling the least significant digit with
+-- truncating division. Working below zero is what lets the most negative `Int`
+-- through, since negating it overflows.
+radixDigitsFrom : Int -> Int -> String -> String
+radixDigitsFrom radix m acc =
+  let d = 0 - m % radix
+  let acc2 = stringSlice d (d + 1) "0123456789abcdefghijklmnopqrstuvwxyz" ++ acc
+  let q = m / radix
+  if q == 0 then acc2 else radixDigitsFrom radix q acc2
+
+{- | The integer written in `s` in `radix`, the radix first.
+
+   Letters are read in either case, and one leading `-` is allowed. Leading
+   zeros are fine. `None` for a radix outside 2 to 36, an empty string, a lone
+   `-`, a `+`, a prefix such as `0x`, an underscore, whitespace, a digit
+   outside the radix, or a value outside the `Int` range; the text of the
+   smallest and the largest `Int` is accepted.
+
+   > parseRadix 16 "FF"
+   Some 255
+   > parseRadix 2 "12"
+   None -}
+export
+parseRadix : Int -> String -> Option Int
+parseRadix radix s =
+  let n = stringByteLength s
+  if radix < 2 || radix > 36 || n == 0 then
+    None
+  else
+    let negative = stringCodepointAtByte s 0 / 8 == 45
+    let start = if negative then 1 else 0
+    if start >= n then
+      None
+    else do
+      acc <- radixAccumulate radix s start n
+      if negative then
+        Some acc
+      else if acc == intMinBound then
+        None
+      else
+        Some (0 - acc)
+
+-- > parseRadix 16 "ff"
+-- Some 255
+-- > parseRadix 10 "-0"
+-- Some 0
+-- > parseRadix 10 "007"
+-- Some 7
+-- > parseRadix 10 "+1"
+-- None
+-- > parseRadix 16 "0x1f"
+-- None
+-- > parseRadix 16 "g"
+-- None
+-- > parseRadix 10 "4611686018427387903"
+-- Some 4611686018427387903
+-- > parseRadix 10 "4611686018427387904"
+-- None
+-- > parseRadix 10 "-4611686018427387904"
+-- Some (-4611686018427387904)
+-- > parseRadix 10 "-4611686018427387905"
+-- None
+
+-- Accumulates the digits as a negative number, so the text of the smallest
+-- `Int` fits. `acc * radix - d >= intMinBound` holds exactly when
+-- `acc >= (intMinBound + d) / radix`, and testing that first means no
+-- intermediate overflows.
+radixAccumulate : Int -> String -> Int -> Int -> Option Int
+radixAccumulate radix s start n = go start 0
+  where
+    go i acc
+      | i >= n = Some acc
+      | otherwise = match digitValueIn radix (stringCodepointAtByte s i / 8)
+        Some d =>
+          if acc < (intMinBound + d) / radix then
+            None
+          else
+            go (i + 1) (acc * radix - d)
+        None => None
+
+-- The value of the ASCII code as a digit in `base` (at most 36), or `None` when
+-- the code is not a digit of that base.
+digitValueIn : Int -> Int -> Option Int
+digitValueIn base c
+  | c >= 48 && c <= 57 && c - 48 < base = Some (c - 48)
+  | c >= 97 && c <= 122 && c - 87 < base = Some (c - 87)
+  | c >= 65 && c <= 90 && c - 55 < base = Some (c - 55)
+  | otherwise = None
+
+{- | `n` written in decimal, with a comma before each group of three digits.
+
+   The groups count from the last digit, and a leading minus sign stays in
+   front. An `n` of magnitude below `1000` is written unchanged. The grouping
+   works on the written digits, so the most negative `Int` groups correctly.
+
+   > groupThousands 1234567
+   "1,234,567"
+   > groupThousands (-1234)
+   "-1,234" -}
+export
+groupThousands : Int -> String
+groupThousands n = groupSigned (intToString n)
+
+-- > groupThousands 0
+-- "0"
+-- > groupThousands 999
+-- "999"
+-- > groupThousands 1000
+-- "1,000"
+-- > groupThousands (-1000)
+-- "-1,000"
+-- > groupThousands intMaxBound
+-- "4,611,686,018,427,387,903"
+-- > groupThousands intMinBound
+-- "-4,611,686,018,427,387,904"
+
+-- Splits off a leading minus sign, which the grouping leaves in front.
+groupSigned : String -> String
+groupSigned s
+  | stringStartsWith "-" s =
+    "-" ++ groupDigits (stringSlice 1 (stringLength s) s)
+  | otherwise = groupDigits s
+
+-- Inserts a comma before each group of three digits, counting from the right.
+groupDigits : String -> String
+groupDigits s =
+  let n = stringLength s
+  if n <= 3 then
+    s
+  else
+    "\{groupDigits (stringSlice 0 (n - 3) s)},\{stringSlice (n - 3) n s}"
+
+-- # Conversion
+
+{- | `n` as a float.
+
+   An `n` of magnitude above `9007199254740992` may not have an exact float,
+   and gives the nearest one.
+
+   > toFloat 3
+   3.0 -}
+export
+toFloat : Int -> Float
+toFloat n = intToFloat n
+
+-- # Division
+
+{- | Division rounding the quotient towards negative infinity.
+
+   The `/` operator rounds towards zero, so the two differ on negative
+   operands. This is the form that calendar and index arithmetic want.
+
+   > floorDiv 7 3
+   2
+   > floorDiv (0 - 7) 3
+   -3 -}
+export
+floorDiv : Int -> Int -> Int
+floorDiv a b =
+  let q = a / b
+  let r = a - q * b
+  if r /= 0 && r < 0 /= (b < 0) then q - 1 else q
+
+-- > floorDiv 7 (0 - 3)
+-- -3
+-- > floorDiv (0 - 7) (0 - 3)
+-- 2
+-- > floorDiv 0 5
+-- 0
+
+{- | The remainder that goes with `floorDiv`, taking the sign of the
+   divisor.
+
+   `floorDiv a b * b + floorMod a b` is always `a`. The `%` operator takes
+   the sign of the dividend instead.
+
+   > floorMod 7 3
+   1
+   > floorMod (0 - 7) 3
+   2 -}
+export
+floorMod : Int -> Int -> Int
+floorMod a b =
+  let r = a % b
+  if r /= 0 && r < 0 /= (b < 0) then r + b else r
+
+-- > floorMod 7 (0 - 3)
+-- -2
+-- > floorMod (0 - 7) (0 - 3)
+-- -1
+-- > floorMod 0 5
+-- 0
+
+{- | The greatest common divisor, never negative.
+
+   `gcd 0 0` is `0`.
+
+   > gcd 12 18
+   6 -}
+export
+gcd : Int -> Int -> Int
+gcd a b = 0 - gcdGo (negMagnitude a) (negMagnitude b)
+
+-- > gcd 17 5
+-- 1
+-- > gcd intMinBound 6
+-- 2
+
+-- Euclid on non-positive values: `intMinBound` has no positive `Int`, so the
+-- magnitudes are negated rather than made positive, and only a result of 2^62
+-- (the gcd of `intMinBound` with itself or with 0) cannot be returned.
+gcdGo : Int -> Int -> Int
+gcdGo a 0 = a
+gcdGo a b = gcdGo b (a % b)
+
+negMagnitude : Int -> Int
+negMagnitude n = if n > 0 then 0 - n else n
+
+{- | The least common multiple, never negative.
+
+   `0` when either argument is `0`.
+
+   > lcm 4 6
+   12 -}
+export
+lcm : Int -> Int -> Int
+lcm 0 _ = 0
+lcm _ 0 = 0
+lcm a b = absInt (a / gcd a b * b)
+
+-- > lcm 3 5
+-- 15
+
+-- # Powers
+
+{- | `b` raised to the integer power `n`.
+
+   `1` when `n <= 0`. The prelude's `pow` is the float form.
+
+   > pow 2 10
+   1024 -}
+export
+pow : Int -> Int -> Int
+pow _ 0 = 1
+pow b n = if n < 0 then 1 else powGo b n 1
+
+-- > pow 3 0
+-- 1
+-- > pow 5 3
+-- 125
+
+-- The base is squared only while bits of `n` remain, so the last square, which
+-- the result never uses, is not computed (it can pass `Int` when the result
+-- does not).
+powGo : Int -> Int -> Int -> Int
+powGo _ 0 acc = acc
+powGo b n acc =
+  let acc2 = if n % 2 == 1 then acc * b else acc
+  if n / 2 == 0 then acc2 else powGo (b * b) (n / 2) acc2
+
+-- Absolute value on Int (local helper: core's `abs` is a Num method but a
+-- monomorphic helper keeps the fast integer path here self-contained).
+absInt : Int -> Int
+absInt n = if n < 0 then 0 - n else n

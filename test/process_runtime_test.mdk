@@ -17,7 +17,8 @@ import test.{
   pass,
 }
 import fs.{isDir}
-import string.{contains, toInt, trim}
+import string.{contains, trim}
+import int
 
 run : String -> List String -> String -> <Exec> Expectation
 run = runWithTimeout spawnTimeoutSeconds
@@ -497,7 +498,7 @@ test "a compiled parent stops owned groups and leaves siblings and escapers alon
 -- and an empty list fails rather than passing as "0 failed".
 lifecycleCases : String -> String -> <Exec> Expectation
 lifecycleCases binary work = match boundedVerb binary ["cases"]
-  Ok (0, out, _) => match toInt (trim out)
+  Ok (0, out, _) => match Int.parse (trim out)
     Some n =>
       if n > 0 then
         expectSpawnOkLine

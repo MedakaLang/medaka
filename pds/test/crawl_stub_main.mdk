@@ -37,7 +37,7 @@ import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
 import net.{Connection, Listener}
 import test.net_text.{accept, close, listen, listenPort, recv, sendAll}
-import string.{toInt}
+import int
 import test.response_support.{findHeaderEnd, headContentLength}
 
 -- ── framing: read until the head, then until the declared body arrives ─────
@@ -180,11 +180,11 @@ serve port handle = match listen "127.0.0.1" port
     acceptLoop lis handle
 
 mustPort : String -> Int
-mustPort text = optionOrPanic "crawl_stub: not a port: \{text}" (toInt text)
+mustPort text = optionOrPanic "crawl_stub: not a port: \{text}" (Int.parse text)
 
 mustStatus : String -> Int
 mustStatus text =
-  optionOrPanic "crawl_stub: not a status code: \{text}" (toInt text)
+  optionOrPanic "crawl_stub: not a status code: \{text}" (Int.parse text)
 
 usage : String
 usage = "usage: crawl_stub_main PORT LOGFILE STATUS"

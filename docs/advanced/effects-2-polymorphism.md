@@ -211,11 +211,11 @@ own. A `do` block does too, since it desugars to `andThen`, which is why a
 `Result`-returning function can print in the middle of a chain:
 
 ```medaka
-import string.{toInt}
+import int
 
 parseAge : String -> <Stdout> Result String Int
 parseAge s = do
-  n <- option (Err "not a number: \{s}") Ok (toInt s)
+  n <- option (Err "not a number: \{s}") Ok (Int.parse s)
   let () = putStrLn "parsed \{n}"
   if n < 0 then Err "negative" else Ok n
 

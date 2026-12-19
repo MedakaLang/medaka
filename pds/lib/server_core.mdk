@@ -41,7 +41,8 @@ import lib.credential.{
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
 import lib.websocket.{handshakeAccept}
 import u8 as U8
-import string.{equalsIgnoreCaseAscii, join, splitAt, toInt, trimAscii}
+import string.{equalsIgnoreCaseAscii, join, splitAt, trimAscii}
+import int
 import lib.atsyntax.{validateDid, validateHandle}
 import lib.jwt.{
   Claims(..),
@@ -708,7 +709,7 @@ wrongVersionResponse =
 {- | The `cursor` a subscription asked to resume from, or the refusal that
    names why it could not be read.
 
-   A NEGATIVE cursor is refused rather than carried: `toInt` accepts `-5`
+   A NEGATIVE cursor is refused rather than carried: `Int.parse` accepts `-5`
    happily, and every rule downstream is written over a cursor that names the
    last event already delivered, where zero is "before everything" and nothing
    is below it. The refusal says "negative" rather than reusing the
@@ -719,7 +720,7 @@ cursorOf : List QueryParam ->
   Option String ->
   Result Response (Option Int)
 cursorOf [] 0 _ = Ok None
-cursorOf [] 1 (Some text) = match toInt (trimAscii text)
+cursorOf [] 1 (Some text) = match Int.parse (trimAscii text)
   Some seq =>
     if seq < 0 then
       Err (badHandshakeResponse "Query parameter 'cursor' must not be negative")
@@ -1321,7 +1322,7 @@ admitServiceExpiry : RequestContext ->
 admitServiceExpiry context lxm params = match QueryParams.soleParam "exp" params
   Err message => Err (serviceAuthRefusal message)
   Ok None => Ok (context.nowSeconds + serviceTokenLifetimeSeconds)
-  Ok (Some text) => match toInt (trimAscii text)
+  Ok (Some text) => match Int.parse (trimAscii text)
     None =>
       Err
         (serviceAuthRefusal

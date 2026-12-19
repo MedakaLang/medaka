@@ -18,7 +18,7 @@
 import base64.{encodeUrlSafeUnpadded}
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import array.{swapInPlace}
-import math.{isFinite}
+import float.{isFinite}
 
 -- The smallest `2^k - 1` that is at least `d`.
 maskCovering : Int -> Int

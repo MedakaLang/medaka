@@ -39,7 +39,8 @@ import test.{
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
-import string.{words, toInt, join, contains, replaceFirst, lines, endsWith}
+import string.{words, join, contains, replaceFirst, lines, endsWith}
+import int as Int
 import list.{drop, elemIndex, findIndex}
 
 runtimeTypeDecl : Decl -> Bool
@@ -343,7 +344,7 @@ checkSourceWith : List String ->
 checkSourceWith environment dir source expected frames =
   match runSourceWith environment dir source
     Ok (0, out, "") => match words out
-      [value, peak, wordCount] => match toInt wordCount
+      [value, peak, wordCount] => match Int.parse wordCount
         None => fail "invalid VM word count: \{wordCount}"
         Some count => expectAll [
           expectEqual [display expected, display frames] [value, peak],
@@ -505,7 +506,7 @@ checkListLoop : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 checkListLoop dir source expected = match runSource dir source
   Ok (0, out, "") => match words out
-    [value, frames, slots] => match (toInt frames, toInt slots)
+    [value, frames, slots] => match (Int.parse frames, Int.parse slots)
       (Some peak, Some count) => expectAll [
         expectEqual (display expected) value,
         expectTrue (peak > 0 && peak <= 16 && count > 0 && count <= 256),
@@ -731,7 +732,7 @@ checkBoundedSourceWith : List String ->
 checkBoundedSourceWith environment dir source expected bound =
   match runSourceWith environment dir source
     Ok (0, out, "") => match words out
-      [value, peak, _] => match toInt peak
+      [value, peak, _] => match Int.parse peak
         Some frames => expectAll [
           expectEqual (display expected) value,
           expectTrue (frames > 0 && frames <= bound),

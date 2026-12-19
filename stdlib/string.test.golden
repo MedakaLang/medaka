@@ -1,179 +1,122 @@
 running doctests in stdlib/string.mdk
-  ok   stdlib/string.mdk:44: isDigit '7'
-  ok   stdlib/string.mdk:46: isDigit 'x'
-  ok   stdlib/string.mdk:69: isSpace '\u{00A0}'
-  ok   stdlib/string.mdk:111: fromDigit '7'
-  ok   stdlib/string.mdk:113: fromDigit 'f'
-  ok   stdlib/string.mdk:119: fromDigit 'z'
-  ok   stdlib/string.mdk:125: toDigit 7
-  ok   stdlib/string.mdk:127: toDigit 12
-  ok   stdlib/string.mdk:136: toDigit 42
-  ok   stdlib/string.mdk:150: arrayLength (toChars "héllo→")
-  ok   stdlib/string.mdk:161: fromChars ['h', 'i']
-  ok   stdlib/string.mdk:172: arrayLength (toUtf8 "héllo")
-  ok   stdlib/string.mdk:188: fromUtf8 (toUtf8 "héllo→")
-  ok   stdlib/string.mdk:196: length "héllo"
-  ok   stdlib/string.mdk:198: length ""
-  ok   stdlib/string.mdk:209: byteLength "héllo"
-  ok   stdlib/string.mdk:221: toInt "42"
-  ok   stdlib/string.mdk:223: toInt "12x"
-  ok   stdlib/string.mdk:229: toInt "-7"
-  ok   stdlib/string.mdk:231: toInt "4611686018427387903"
-  ok   stdlib/string.mdk:233: toInt "4611686018427387904"
-  ok   stdlib/string.mdk:235: toInt "-4611686018427387904"
-  ok   stdlib/string.mdk:237: toInt "-4611686018427387905"
-  ok   stdlib/string.mdk:239: toInt "99999999999999999999"
-  ok   stdlib/string.mdk:248: fromIntRadix 16 255
-  ok   stdlib/string.mdk:250: fromIntRadix 2 (-5)
-  ok   stdlib/string.mdk:261: fromIntRadix 36 35
-  ok   stdlib/string.mdk:263: fromIntRadix 10 0
-  ok   stdlib/string.mdk:265: fromIntRadix 37 5
-  ok   stdlib/string.mdk:286: toIntRadix 16 "FF"
-  ok   stdlib/string.mdk:288: toIntRadix 2 "12"
-  ok   stdlib/string.mdk:310: toIntRadix 16 "ff"
-  ok   stdlib/string.mdk:312: toIntRadix 10 "-0"
-  ok   stdlib/string.mdk:314: toIntRadix 10 "007"
-  ok   stdlib/string.mdk:316: toIntRadix 10 "+1"
-  ok   stdlib/string.mdk:318: toIntRadix 16 "0x1f"
-  ok   stdlib/string.mdk:320: toIntRadix 16 "g"
-  ok   stdlib/string.mdk:322: toIntRadix 10 "4611686018427387903"
-  ok   stdlib/string.mdk:324: toIntRadix 10 "4611686018427387904"
-  ok   stdlib/string.mdk:326: toIntRadix 10 "-4611686018427387904"
-  ok   stdlib/string.mdk:328: toIntRadix 10 "-4611686018427387905"
-  ok   stdlib/string.mdk:367: toFloat "3.5"
-  ok   stdlib/string.mdk:369: toFloat "1e3"
-  ok   stdlib/string.mdk:371: toFloat "0x10"
-  ok   stdlib/string.mdk:373: toFloat "3.5 "
-  ok   stdlib/string.mdk:375: toFloat "nope"
-  ok   stdlib/string.mdk:390: toFixed 2 12.3456
-  ok   stdlib/string.mdk:392: toFixed 2 2.675
-  ok   stdlib/string.mdk:394: toFixed 0 2.5
-  ok   stdlib/string.mdk:396: toFixed (-3) 7.5
-  ok   stdlib/string.mdk:414: toSignificant 6 3.14159265
-  ok   stdlib/string.mdk:416: toSignificant 6 2.0
-  ok   stdlib/string.mdk:418: toSignificant 6 1000000.0
-  ok   stdlib/string.mdk:420: toSignificant 3 1234567.0
-  ok   stdlib/string.mdk:422: toSignificant 6 0.00001
-  ok   stdlib/string.mdk:424: toSignificant 1 2.5
-  ok   stdlib/string.mdk:436: groupThousands 1234567
-  ok   stdlib/string.mdk:438: groupThousands (-1234)
-  ok   stdlib/string.mdk:444: groupThousands 0
-  ok   stdlib/string.mdk:446: groupThousands 999
-  ok   stdlib/string.mdk:448: groupThousands 1000
-  ok   stdlib/string.mdk:450: groupThousands (-1000)
-  ok   stdlib/string.mdk:452: groupThousands intMaxBound
-  ok   stdlib/string.mdk:454: groupThousands intMinBound
-  ok   stdlib/string.mdk:476: startsWith "he" "hello"
-  ok   stdlib/string.mdk:478: startsWith "lo" "hello"
-  ok   stdlib/string.mdk:486: endsWith "lo" "hello"
-  ok   stdlib/string.mdk:497: stripPrefix "he" "hello"
-  ok   stdlib/string.mdk:499: stripPrefix "xy" "hello"
-  ok   stdlib/string.mdk:509: stripPrefix "" "hi"
-  ok   stdlib/string.mdk:511: stripPrefix "hello" "hello"
-  ok   stdlib/string.mdk:517: stripSuffix "lo" "hello"
-  ok   stdlib/string.mdk:519: stripSuffix "xy" "hello"
-  ok   stdlib/string.mdk:529: stripSuffix "" "hi"
-  ok   stdlib/string.mdk:536: contains "ell" "hello"
-  ok   stdlib/string.mdk:538: contains "xyz" "hello"
-  ok   stdlib/string.mdk:547: indexOf "lo" "hello"
-  ok   stdlib/string.mdk:549: indexOf "z" "hello"
-  ok   stdlib/string.mdk:561: lastIndexOf "l" "hello"
-  ok   stdlib/string.mdk:563: lastIndexOf "z" "hello"
-  ok   stdlib/string.mdk:573: countOccurrences "l" "hello"
-  ok   stdlib/string.mdk:575: countOccurrences "ll" "lllll"
-  ok   stdlib/string.mdk:590: indexOfFrom 2 "l" "hello"
-  ok   stdlib/string.mdk:592: indexOfFrom 3 "l" "hello"
-  ok   stdlib/string.mdk:594: indexOfFrom 4 "l" "hello"
-  ok   stdlib/string.mdk:613: indicesOf "l" "hello"
-  ok   stdlib/string.mdk:615: indicesOf "aa" "aaaaa"
-  ok   stdlib/string.mdk:617: indicesOf "z" "hello"
-  ok   stdlib/string.mdk:672: prepend "un" "do"
-  ok   stdlib/string.mdk:680: concat ["a", "bc", "d"]
-  ok   stdlib/string.mdk:688: join ", " ["a", "b", "c"]
-  ok   stdlib/string.mdk:699: repeat 3 "ab"
-  ok   stdlib/string.mdk:705: repeat 0 "ab"
-  ok   stdlib/string.mdk:707: repeat (0 - 1) "ab"
-  ok   stdlib/string.mdk:709: stringLength (repeat 30000 "x")
-  ok   stdlib/string.mdk:728: reverse "abc"
-  ok   stdlib/string.mdk:736: trimLeft "  hi  "
-  ok   stdlib/string.mdk:746: trimRight "  hi  "
-  ok   stdlib/string.mdk:755: trim "  hi  "
-  ok   stdlib/string.mdk:758: trim "\u{00A0}hi\u{3000}"
-  ok   stdlib/string.mdk:775: trimAscii "\t x \r\n"
-  ok   stdlib/string.mdk:778: map charCode (toList (toChars (trimAscii "\u{00A0}x")))
-  ok   stdlib/string.mdk:839: toUpper "straße"
-  ok   stdlib/string.mdk:841: toUpper "héllo"
-  ok   stdlib/string.mdk:851: toUpperAscii "straße"
-  ok   stdlib/string.mdk:864: toLower "ΟΔΥΣΣΕΥΣ"
-  ok   stdlib/string.mdk:866: toLower "HÉLLO"
-  ok   stdlib/string.mdk:876: toLowerAscii "HÉllo"
-  ok   stdlib/string.mdk:887: equalsIgnoreCaseAscii "Content-Length" "content-length"
-  ok   stdlib/string.mdk:889: equalsIgnoreCaseAscii "É" "é"
-  ok   stdlib/string.mdk:897: equalsIgnoreCaseAscii "a" "ab"
-  ok   stdlib/string.mdk:899: equalsIgnoreCaseAscii "" ""
-  ok   stdlib/string.mdk:901: equalsIgnoreCaseAscii "@" "`"
-  ok   stdlib/string.mdk:903: equalsIgnoreCaseAscii "[" "{"
-  ok   stdlib/string.mdk:926: asciiLowerCode 65
-  ok   stdlib/string.mdk:928: asciiLowerCode 201
-  ok   stdlib/string.mdk:940: capitalize "élan"
-  ok   stdlib/string.mdk:942: capitalize "ǆungla"
-  ok   stdlib/string.mdk:956: replaceFirst "l" "L" "hello"
-  ok   stdlib/string.mdk:983: replaceOnce "l" "L" "help"
-  ok   stdlib/string.mdk:985: replaceOnce "z" "Z" "hello"
-  ok   stdlib/string.mdk:987: replaceOnce "l" "L" "hello"
-  ok   stdlib/string.mdk:989: replaceOnce "" "x" "hello"
-  ok   stdlib/string.mdk:1020: cutBetween "[" "]" "a[b]c"
-  ok   stdlib/string.mdk:1022: cutBetween "[" "]" "a[]c"
-  ok   stdlib/string.mdk:1024: cutBetween "[" "]" "abc"
-  ok   stdlib/string.mdk:1026: cutBetween "[" "]" "a]b[c"
-  ok   stdlib/string.mdk:1049: splitOnce "=" "key=a=b"
-  ok   stdlib/string.mdk:1051: splitOnce "=" "key"
-  ok   stdlib/string.mdk:1063: replaceAll "l" "L" "hello"
-  ok   stdlib/string.mdk:1118: sliceClamped 1 4 "hello"
-  ok   stdlib/string.mdk:1124: sliceClamped 0 100 "abc"
-  ok   stdlib/string.mdk:1127: take 100 "abc"
-  ok   stdlib/string.mdk:1132: take 3 "hello"
-  ok   stdlib/string.mdk:1140: drop 3 "hello"
-  ok   stdlib/string.mdk:1148: splitAt 2 "hello"
-  ok   stdlib/string.mdk:1159: split "," "a,b,c"
-  ok   stdlib/string.mdk:1161: split "," "abc"
-  ok   stdlib/string.mdk:1200: lines "a\nb\nc"
-  ok   stdlib/string.mdk:1202: lines "a\n"
-  ok   stdlib/string.mdk:1204: lines ""
-  ok   stdlib/string.mdk:1236: stripCR "ab\r"
-  ok   stdlib/string.mdk:1238: stripCR "ab"
-  ok   stdlib/string.mdk:1252: words "  hello   world "
-  ok   stdlib/string.mdk:1255: words "a\u{00A0}b c"
-  ok   stdlib/string.mdk:1274: unlines ["a", "b"]
-  ok   stdlib/string.mdk:1291: unwords ["a", "b", "c"]
-  ok   stdlib/string.mdk:1314: dedent "\n    foo = 1\n    bar = 2\n"
-  ok   stdlib/string.mdk:1333: indent "> " "a\n\n  \nb"
-  ok   stdlib/string.mdk:1335: indent "> " "a\r\n\r\nb\r\n"
-  ok   stdlib/string.mdk:1337: indent "> " "a\rb"
-  ok   stdlib/string.mdk:1454: padLeft 5 '.' "ab"
-  ok   stdlib/string.mdk:1469: padRight 5 '.' "ab"
-  ok   stdlib/string.mdk:1484: center 5 '.' "ab"
-  ok   stdlib/string.mdk:1503: takeWhile isDigit "123abc"
-  ok   stdlib/string.mdk:1505: takeWhile isDigit "abc"
-  ok   stdlib/string.mdk:1513: dropWhile isDigit "123abc"
-  ok   stdlib/string.mdk:1515: dropWhile isDigit "123"
-  ok   stdlib/string.mdk:1523: span isDigit "123abc"
-  ok   stdlib/string.mdk:1533: takeWhileEnd isDigit "abc123"
-  ok   stdlib/string.mdk:1535: takeWhileEnd isDigit "abc"
-  ok   stdlib/string.mdk:1543: dropWhileEnd isSpace "hi  \n"
-  ok   stdlib/string.mdk:1553: all isDigit "2024"
-  ok   stdlib/string.mdk:1555: all isDigit "20x4"
-  ok   stdlib/string.mdk:1565: any isDigit "ab1"
-  ok   stdlib/string.mdk:1567: any isDigit "abc"
-  ok   stdlib/string.mdk:1575: find isUpperAscii "abCd"
-  ok   stdlib/string.mdk:1577: find isUpperAscii "abcd"
-  ok   stdlib/string.mdk:1596: findIndex isDigit "ab1d2"
-  ok   stdlib/string.mdk:1598: findIndex isDigit "abc"
-  ok   stdlib/string.mdk:1616: countWhere isDigit "a1b22"
-  ok   stdlib/string.mdk:1631: chars "héy"
-  ok   stdlib/string.mdk:1633: chars ""
-  ok   stdlib/string.mdk:1701: isNone (nextChar (startCursor ""))
-  ok   stdlib/string.mdk:1714: toList (toSeq "héllo")
-  ok   stdlib/string.mdk:1736: sliceBetween (startCursor "héllo") (startCursor "héllo")
+  ok   stdlib/string.mdk:53: arrayLength (toChars "héllo→")
+  ok   stdlib/string.mdk:64: fromChars ['h', 'i']
+  ok   stdlib/string.mdk:75: arrayLength (toUtf8 "héllo")
+  ok   stdlib/string.mdk:91: fromUtf8 (toUtf8 "héllo→")
+  ok   stdlib/string.mdk:99: length "héllo"
+  ok   stdlib/string.mdk:101: length ""
+  ok   stdlib/string.mdk:112: byteLength "héllo"
+  ok   stdlib/string.mdk:122: startsWith "he" "hello"
+  ok   stdlib/string.mdk:124: startsWith "lo" "hello"
+  ok   stdlib/string.mdk:132: endsWith "lo" "hello"
+  ok   stdlib/string.mdk:143: stripPrefix "he" "hello"
+  ok   stdlib/string.mdk:145: stripPrefix "xy" "hello"
+  ok   stdlib/string.mdk:155: stripPrefix "" "hi"
+  ok   stdlib/string.mdk:157: stripPrefix "hello" "hello"
+  ok   stdlib/string.mdk:163: stripSuffix "lo" "hello"
+  ok   stdlib/string.mdk:165: stripSuffix "xy" "hello"
+  ok   stdlib/string.mdk:175: stripSuffix "" "hi"
+  ok   stdlib/string.mdk:182: contains "ell" "hello"
+  ok   stdlib/string.mdk:184: contains "xyz" "hello"
+  ok   stdlib/string.mdk:193: indexOf "lo" "hello"
+  ok   stdlib/string.mdk:195: indexOf "z" "hello"
+  ok   stdlib/string.mdk:207: lastIndexOf "l" "hello"
+  ok   stdlib/string.mdk:209: lastIndexOf "z" "hello"
+  ok   stdlib/string.mdk:219: countOccurrences "l" "hello"
+  ok   stdlib/string.mdk:221: countOccurrences "ll" "lllll"
+  ok   stdlib/string.mdk:236: indexOfFrom 2 "l" "hello"
+  ok   stdlib/string.mdk:238: indexOfFrom 3 "l" "hello"
+  ok   stdlib/string.mdk:240: indexOfFrom 4 "l" "hello"
+  ok   stdlib/string.mdk:259: indicesOf "l" "hello"
+  ok   stdlib/string.mdk:261: indicesOf "aa" "aaaaa"
+  ok   stdlib/string.mdk:263: indicesOf "z" "hello"
+  ok   stdlib/string.mdk:318: prepend "un" "do"
+  ok   stdlib/string.mdk:326: concat ["a", "bc", "d"]
+  ok   stdlib/string.mdk:334: join ", " ["a", "b", "c"]
+  ok   stdlib/string.mdk:345: repeat 3 "ab"
+  ok   stdlib/string.mdk:351: repeat 0 "ab"
+  ok   stdlib/string.mdk:353: repeat (0 - 1) "ab"
+  ok   stdlib/string.mdk:355: stringLength (repeat 30000 "x")
+  ok   stdlib/string.mdk:374: reverse "abc"
+  ok   stdlib/string.mdk:382: trimLeft "  hi  "
+  ok   stdlib/string.mdk:392: trimRight "  hi  "
+  ok   stdlib/string.mdk:401: trim "  hi  "
+  ok   stdlib/string.mdk:404: trim "\u{00A0}hi\u{3000}"
+  ok   stdlib/string.mdk:421: trimAscii "\t x \r\n"
+  ok   stdlib/string.mdk:424: map charCode (toList (toChars (trimAscii "\u{00A0}x")))
+  ok   stdlib/string.mdk:485: toUpper "straße"
+  ok   stdlib/string.mdk:487: toUpper "héllo"
+  ok   stdlib/string.mdk:497: toUpperAscii "straße"
+  ok   stdlib/string.mdk:510: toLower "ΟΔΥΣΣΕΥΣ"
+  ok   stdlib/string.mdk:512: toLower "HÉLLO"
+  ok   stdlib/string.mdk:522: toLowerAscii "HÉllo"
+  ok   stdlib/string.mdk:533: equalsIgnoreCaseAscii "Content-Length" "content-length"
+  ok   stdlib/string.mdk:535: equalsIgnoreCaseAscii "É" "é"
+  ok   stdlib/string.mdk:543: equalsIgnoreCaseAscii "a" "ab"
+  ok   stdlib/string.mdk:545: equalsIgnoreCaseAscii "" ""
+  ok   stdlib/string.mdk:547: equalsIgnoreCaseAscii "@" "`"
+  ok   stdlib/string.mdk:549: equalsIgnoreCaseAscii "[" "{"
+  ok   stdlib/string.mdk:572: asciiLowerCode 65
+  ok   stdlib/string.mdk:574: asciiLowerCode 201
+  ok   stdlib/string.mdk:586: capitalize "élan"
+  ok   stdlib/string.mdk:588: capitalize "ǆungla"
+  ok   stdlib/string.mdk:602: replaceFirst "l" "L" "hello"
+  ok   stdlib/string.mdk:629: replaceOnce "l" "L" "help"
+  ok   stdlib/string.mdk:631: replaceOnce "z" "Z" "hello"
+  ok   stdlib/string.mdk:633: replaceOnce "l" "L" "hello"
+  ok   stdlib/string.mdk:635: replaceOnce "" "x" "hello"
+  ok   stdlib/string.mdk:666: cutBetween "[" "]" "a[b]c"
+  ok   stdlib/string.mdk:668: cutBetween "[" "]" "a[]c"
+  ok   stdlib/string.mdk:670: cutBetween "[" "]" "abc"
+  ok   stdlib/string.mdk:672: cutBetween "[" "]" "a]b[c"
+  ok   stdlib/string.mdk:695: splitOnce "=" "key=a=b"
+  ok   stdlib/string.mdk:697: splitOnce "=" "key"
+  ok   stdlib/string.mdk:709: replaceAll "l" "L" "hello"
+  ok   stdlib/string.mdk:764: sliceClamped 1 4 "hello"
+  ok   stdlib/string.mdk:770: sliceClamped 0 100 "abc"
+  ok   stdlib/string.mdk:773: take 100 "abc"
+  ok   stdlib/string.mdk:778: take 3 "hello"
+  ok   stdlib/string.mdk:786: drop 3 "hello"
+  ok   stdlib/string.mdk:794: splitAt 2 "hello"
+  ok   stdlib/string.mdk:805: split "," "a,b,c"
+  ok   stdlib/string.mdk:807: split "," "abc"
+  ok   stdlib/string.mdk:846: lines "a\nb\nc"
+  ok   stdlib/string.mdk:848: lines "a\n"
+  ok   stdlib/string.mdk:850: lines ""
+  ok   stdlib/string.mdk:882: stripCR "ab\r"
+  ok   stdlib/string.mdk:884: stripCR "ab"
+  ok   stdlib/string.mdk:898: words "  hello   world "
+  ok   stdlib/string.mdk:901: words "a\u{00A0}b c"
+  ok   stdlib/string.mdk:920: unlines ["a", "b"]
+  ok   stdlib/string.mdk:937: unwords ["a", "b", "c"]
+  ok   stdlib/string.mdk:960: dedent "\n    foo = 1\n    bar = 2\n"
+  ok   stdlib/string.mdk:979: indent "> " "a\n\n  \nb"
+  ok   stdlib/string.mdk:981: indent "> " "a\r\n\r\nb\r\n"
+  ok   stdlib/string.mdk:983: indent "> " "a\rb"
+  ok   stdlib/string.mdk:1100: padLeft 5 '.' "ab"
+  ok   stdlib/string.mdk:1115: padRight 5 '.' "ab"
+  ok   stdlib/string.mdk:1130: center 5 '.' "ab"
+  ok   stdlib/string.mdk:1149: takeWhile isDigit "123abc"
+  ok   stdlib/string.mdk:1151: takeWhile isDigit "abc"
+  ok   stdlib/string.mdk:1159: dropWhile isDigit "123abc"
+  ok   stdlib/string.mdk:1161: dropWhile isDigit "123"
+  ok   stdlib/string.mdk:1169: span isDigit "123abc"
+  ok   stdlib/string.mdk:1179: takeWhileEnd isDigit "abc123"
+  ok   stdlib/string.mdk:1181: takeWhileEnd isDigit "abc"
+  ok   stdlib/string.mdk:1189: dropWhileEnd isSpace "hi  \n"
+  ok   stdlib/string.mdk:1199: all isDigit "2024"
+  ok   stdlib/string.mdk:1201: all isDigit "20x4"
+  ok   stdlib/string.mdk:1211: any isDigit "ab1"
+  ok   stdlib/string.mdk:1213: any isDigit "abc"
+  ok   stdlib/string.mdk:1221: find isUpperAscii "abCd"
+  ok   stdlib/string.mdk:1223: find isUpperAscii "abcd"
+  ok   stdlib/string.mdk:1242: findIndex isDigit "ab1d2"
+  ok   stdlib/string.mdk:1244: findIndex isDigit "abc"
+  ok   stdlib/string.mdk:1262: countWhere isDigit "a1b22"
+  ok   stdlib/string.mdk:1277: chars "héy"
+  ok   stdlib/string.mdk:1279: chars ""
+  ok   stdlib/string.mdk:1347: isNone (nextChar (startCursor ""))
+  ok   stdlib/string.mdk:1360: toList (toSeq "héllo")
+  ok   stdlib/string.mdk:1382: sliceBetween (startCursor "héllo") (startCursor "héllo")
 
-stdlib/string.mdk: 176/176 passed
+stdlib/string.mdk: 119/119 passed

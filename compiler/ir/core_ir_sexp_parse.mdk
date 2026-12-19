@@ -66,7 +66,7 @@ import types.runtime_types.{BinderRow(..), RuntimeType, runtimeTypeFromName}
 import map as BM
 import support.util.{reverseL}
 import support.char.{isHexDigit}
-import string.{toIntRadix}
+import int as Int
 
 -- ── tokenizer ─────────────────────────────────────────────────────────────────
 
@@ -209,7 +209,7 @@ unescBraced cs i lim
     && arrayGetUnsafe (i + 2) cs == '{' =
     let close = hexRunEnd cs (i + 3) lim
     if close > i + 3 && close < lim && arrayGetUnsafe close cs == '}' then do
-      code <- toIntRadix 16 (buildSlice cs (i + 3) close)
+      code <- Int.parseRadix 16 (buildSlice cs (i + 3) close)
       ch <- charFromCode code
       Some (charToStr ch, close + 1)
     else

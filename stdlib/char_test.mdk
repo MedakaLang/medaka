@@ -1,0 +1,82 @@
+-- Tests for the `char` module.
+
+import char.{
+  isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii, isLowerAscii,
+  isPunctAscii
+}
+import test.{expectAll, expectEqual}
+
+test "isSpace accepts exactly the 29 whitespace code points" =
+  expectEqual spaceCodePoints (acceptedCodePoints isSpace)
+
+test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
+  expectEqual asciiAlphaCodes (acceptedCodePoints isAlphaAscii),
+  expectEqual asciiAlphaNumCodes (acceptedCodePoints isAlphaNumAscii),
+  expectEqual asciiUpperCodes (acceptedCodePoints isUpperAscii),
+  expectEqual asciiLowerCodes (acceptedCodePoints isLowerAscii),
+  expectEqual asciiPunctCodes (acceptedCodePoints isPunctAscii),
+]
+
+-- Written from the definition of `isAlphaAscii`: the ASCII letters.
+asciiAlphaCodes : List Int
+asciiAlphaCodes = asciiUpperCodes ++ asciiLowerCodes
+
+-- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
+asciiAlphaNumCodes : List Int
+asciiAlphaNumCodes = [48..=57] ++ asciiAlphaCodes
+
+-- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
+asciiUpperCodes : List Int
+asciiUpperCodes = [65..=90]
+
+-- Written from the definition of `isLowerAscii`: the ASCII lowercase letters.
+asciiLowerCodes : List Int
+asciiLowerCodes = [97..=122]
+
+-- The 32 ASCII punctuation characters: printable, not a letter, digit or space.
+asciiPunctCodes : List Int
+asciiPunctCodes = [33..=47] ++ [58..=64] ++ [91..=96] ++ [123..=126]
+
+-- Python's whitespace set, written out from its definition.
+spaceCodePoints : List Int
+spaceCodePoints =
+  [9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760]
+    ++ [8192..=8202]
+    ++ [8232, 8233, 8239, 8287, 12288]
+
+-- The largest Unicode code point.
+maxCodePoint : Int
+maxCodePoint = 1114111
+
+-- The code points per block that the sweep walks.
+sweepBlockSize : Int
+sweepBlockSize = 4096
+
+-- Every code point 0..=maxCodePoint that `p` accepts, swept in blocks so that no
+-- recursion is deeper than one block (the eval engine has no tail calls).
+acceptedCodePoints : (Char -> Bool) -> List Int
+acceptedCodePoints p = acceptedBlocks p (maxCodePoint / sweepBlockSize) []
+
+-- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
+acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
+acceptedBlocks p b acc
+  | b < 0 = acc
+  | otherwise =
+    acceptedBlocks
+      p
+      (b - 1)
+      (acceptedIn
+        p
+        (b * sweepBlockSize)
+        (min (b * sweepBlockSize + (sweepBlockSize - 1)) maxCodePoint)
+        acc)
+
+-- The code points from `hi` down to `lo` that `p` accepts, ascending.
+acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
+acceptedIn p lo hi acc0 = go hi acc0
+  where
+    go h acc
+      | h < lo = acc
+      | otherwise = match charFromCode h
+        Some c => go (h - 1) (if p c then h :: acc else acc)
+        None => go (h - 1) acc

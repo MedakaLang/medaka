@@ -29,7 +29,7 @@ import bytes.{
   toArray,
 }
 import list.{drop, take}
-import math.{floorMod}
+import int.{floorMod}
 import test.{expectAll, expectEqual}
 import u64 as U64
 

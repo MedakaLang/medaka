@@ -79,7 +79,8 @@ import core.{
 }
 import array.{findIndex, fromList}
 import list.{reverse}
-import string.{asciiLowerCode, toDigit}
+import string.{asciiLowerCode}
+import char as Char
 import u8 as U8
 
 {- | The byte-string type.
@@ -799,7 +800,7 @@ export impl Hashable Bytes where
 -- `Array Int` of the bytes, which would box a machine word per byte to
 -- produce the same characters.
 hexDigit : Int -> Char
-hexDigit n = optionOr '?' (toDigit n)
+hexDigit n = optionOr '?' (Char.fromDigit n)
 
 debugBytesHex : ByteBlock -> Int -> Int -> String
 debugBytesHex bb i n

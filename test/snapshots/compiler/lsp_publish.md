@@ -1,5 +1,5 @@
 # META
-source_lines=392
+source_lines=399
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -27,9 +27,16 @@ import set as S
 import list.{lookup, maximumBy, uniqueBy, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
-  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
-  isAlphaNumAscii, toChars, startCursor, nextChar
+  join,
+  split,
+  stripPrefix,
+  startsWith,
+  equalsIgnoreCaseAscii,
+  toChars,
+  startCursor,
+  nextChar,
 }
+import char.{isAlphaAscii, isAlphaNumAscii}
 import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; and, by a project's
@@ -401,7 +408,8 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "uniqueBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -488,7 +496,8 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "uniqueBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))

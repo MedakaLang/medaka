@@ -11,7 +11,8 @@
 -- the one documented, non-graded cell (see the base58 spec vectors arm
 -- below) and is not counted toward PASS or FAIL.
 
-import string.{lines, split, trim, startsWith, stripPrefix, toInt}
+import string.{lines, split, trim, startsWith, stripPrefix}
+import int
 import path.{basename}
 import bytes as B
 import u8 as U8
@@ -68,7 +69,7 @@ fieldCount sep line = length (split sep line)
 
 mustParseInt : String -> Int
 mustParseInt s =
-  optionOrPanic "encodings_vectors: not an integer: \{s}" (toInt s)
+  optionOrPanic "encodings_vectors: not an integer: \{s}" (Int.parse s)
 
 -- ── reporting ────────────────────────────────────────────────────────────
 

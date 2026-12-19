@@ -11,13 +11,14 @@
 import backend.wasm_emit_test_support_test.{watOf}
 import backend.emit_target.{Backend(..)}
 import test.{expectAll, expectAtLeast, expectEqual, labelFail}
-import string.{fromChars, lines, stripPrefix, toInt}
+import string.{fromChars, lines, stripPrefix}
+import int as Int
 
 -- the bytes one helper body writes: each `i32.const N` line contributes the byte N
 bodyChars : List String -> List Char
 bodyChars [] = []
 bodyChars (l :: rest) = match stripPrefix "    i32.const " l
-  Some n => match toInt n
+  Some n => match Int.parse n
     Some b => match charFromCode b
       Some c => c :: bodyChars rest
       None => bodyChars rest

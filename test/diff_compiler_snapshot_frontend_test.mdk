@@ -81,12 +81,12 @@ import string.{
   lines,
   split,
   startsWith,
-  toInt,
   trim,
   trimRight,
   unlines,
   words,
 }
+import int
 import test.{Expectation, expectAll, fail, pass}
 import test_process.{medakaBin, medakaRoot}
 
@@ -326,7 +326,7 @@ labelled : String -> List String -> Option Int
 labelled _ [] = None
 labelled _ (_ :: []) = None
 labelled label (a :: b :: rest) =
-  if b == label then toInt a else labelled label (b :: rest)
+  if b == label then Int.parse a else labelled label (b :: rest)
 
 -- | The `<fixture>: FAIL …` / `ERROR …` lines among the ones the runner
 -- printed — the only place the differing SECTION names are named.

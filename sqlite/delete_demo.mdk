@@ -12,7 +12,7 @@
 
 import lib.mutate.{delete}
 import lib.select.{eColInt, eLitI, eEq, eNe, eLt, eLe, eGt, eGe}
-import string.{toInt}
+import int
 
 runDelete : String ->
   String ->
@@ -35,7 +35,7 @@ runDelete path table col op val =
 
 main : <IO, FileRead, FileWrite> Unit
 main = match args ()
-  [path, table, col, op, val] => match toInt val
+  [path, table, col, op, val] => match Int.parse val
     None => println "Error: invalid integer: \{val}"
     Some n => runDelete path table col op n
   _ =>

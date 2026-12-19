@@ -17,7 +17,8 @@ import process_async.{
   Deadline, ReadResult(..), WriteResult(..), StartResult(..), after,
   newCancelToken, readUntil, startUntil, waitUntil, writeUntil, WaitResult(..)
 }
-import string.{contains, lines, startsWith, stripPrefix, toInt}
+import string.{contains, lines, startsWith, stripPrefix}
+import int
 import string as S
 import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectGreaterThan,
@@ -169,7 +170,7 @@ countLines needle text = count (== needle) (lines text)
 -- no line does or the text after the label is not an integer.
 labelledInt : String -> List String -> Option Int
 labelledInt label ls = match find (startsWith label) ls
-  Some l => toInt (optionOr "" (stripPrefix label l))
+  Some l => Int.parse (optionOr "" (stripPrefix label l))
   None => None
 
 -- Every child ends a healthy run with this line, so a conversation that never
@@ -458,7 +459,7 @@ nonblockFlag text = match find (startsWith "flags:") (lines text)
   Some l =>
     let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
     Some
-      (optionOr 0 (toInt (S.take 1 (S.drop (S.length digits - 4) digits))) >= 4)
+      (optionOr 0 (Int.parse (S.take 1 (S.drop (S.length digits - 4) digits))) >= 4)
   None => None
 
 flagsScript : String

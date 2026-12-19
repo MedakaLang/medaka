@@ -215,7 +215,7 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    `Foldable`.
 8. **`<type><Op>` ("xToY"-shaped) names are the primitive layer's naming
    marker.** `runtime.mdk` externs stay in that shape
-   (`string.toDigit`/`fromDigit`, `validation.toResult`/`fromResult` are the
+   (`char.toDigit`/`fromDigit`, `validation.toResult`/`fromResult` are the
    library-layer companions, not the marker itself); a library module
    exporting a new name of that exact shape would claim the marker for a
    name that isn't a primitive — `docs/stdlib/runtime.md` labels the page

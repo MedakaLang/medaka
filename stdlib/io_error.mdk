@@ -18,9 +18,16 @@
    a log or for a case `Kind` does not tell apart. -}
 
 import string.{
-  drop, indexOf, isDigit, isUpperAscii, lastIndexOf, startsWith, stripPrefix,
-  stripSuffix, take, toChars
+  drop,
+  indexOf,
+  lastIndexOf,
+  startsWith,
+  stripPrefix,
+  stripSuffix,
+  take,
+  toChars,
 }
+import char.{isDigit, isUpperAscii}
 
 -- # The error
 

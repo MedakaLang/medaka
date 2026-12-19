@@ -6,7 +6,8 @@ import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
 import path.{basename}
 import regex as R
-import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
+import string.{contains, lines, replaceAll, split, trim}
+import float.{toFixed, toSignificant}
 
 matchText : R.Match -> String
 matchText m = m.text

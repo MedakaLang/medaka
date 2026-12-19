@@ -122,8 +122,8 @@ test "a goal smaller than the one before it is entered without spending fuel" =
 test "a goal that does not shrink spends one unit of fuel" =
   let seed = reqWalkSeed (ifaceOf "A") [intM]
   expectEqual
-    (map (n => n - 1) (parseFuel (enteredGoalKey seed)))
-    (stepKey (reqWalkEnter seed (ifaceOf "B") [intM]) |> flatMap parseFuel)
+    (map (n => n - 1) (fuelNumber (enteredGoalKey seed)))
+    (stepKey (reqWalkEnter seed (ifaceOf "B") [intM]) |> flatMap fuelNumber)
 
 -- The goals `G0 .. G(n-1)` over one argument vector: none is smaller than the one before
 -- it, and no two are the same goal.
@@ -156,11 +156,11 @@ test "the steps taken before the cut-off are the fuel the walk starts with" =
   let (steps, _) =
     firstStop (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 200)
   expectEqual
-    (parseFuel (enteredGoalKey (reqWalkSeed (ifaceOf "Seed") [intM])))
+    (fuelNumber (enteredGoalKey (reqWalkSeed (ifaceOf "Seed") [intM])))
     (Some steps)
 
-parseFuel : String -> Option Int
-parseFuel key = fuelOf key |> flatMap stringToInt
+fuelNumber : String -> Option Int
+fuelNumber key = fuelOf key |> flatMap stringToInt
 
 test "a goal that closes on the path is a cycle even when fuel is gone" =
   match enterAll (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 20)

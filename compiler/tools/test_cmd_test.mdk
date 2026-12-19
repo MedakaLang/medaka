@@ -43,9 +43,19 @@ import types.program_facts.{factsOfElab}
 import support.util.{lookupAssoc}
 import io.{runVerb}
 import string.{
-  contains, indexOf, toInt, trim, lines, words, startsWith, join, endsWith,
-  repeat, replaceAll, countOccurrences
+  contains,
+  indexOf,
+  trim,
+  lines,
+  words,
+  startsWith,
+  join,
+  endsWith,
+  repeat,
+  replaceAll,
+  countOccurrences,
 }
+import int as Int
 import list.{reverse, take}
 import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectLessThan,
@@ -739,7 +749,7 @@ test "a directory run divides a set knob across its concurrent children" = withS
 -- a positive budget rather than the bad value.
 positiveKnobProbeSource : String
 positiveKnobProbeSource =
-  "import string.{toInt}\nimport test.{expectTrue}\n\ntest \"knob\" = expectTrue (getEnv \"MEDAKA_TEST_JOBS\" |> flatMap toInt |> map (n => n > 0) |> optionOr False)\n"
+  "import int\nimport test.{expectTrue}\n\ntest \"knob\" = expectTrue (getEnv \"MEDAKA_TEST_JOBS\" |> flatMap Int.parse |> map (n => n > 0) |> optionOr False)\n"
 
 test "a directory run reads an invalid knob as unset" = withScratchDir
   (dir => match writeFile (probeFile dir "p") positiveKnobProbeSource
@@ -760,7 +770,7 @@ test "a directory run reads an invalid knob as unset" = withScratchDir
 -- files, so each child is handed the cores divided by min(cores, 2).
 test "a directory run hands each child the divided budget when the knob is unset" = withScratchDir
   (dir => match runVerb "nproc" []
-    Ok (0, out, _) => unsetKnobRun dir (toInt (trim out))
+    Ok (0, out, _) => unsetKnobRun dir (Int.parse (trim out))
     _ => fail "could not run nproc")
 
 unsetKnobRun : String -> Option Int -> <Exec, FileWrite, IO> Expectation
@@ -938,7 +948,7 @@ lastNonEmpty out = match reverse (filter (l => trim l /= "") (lines out))
 -- The N of a `seed: N (rerun with MEDAKA_SEED=N)` line.
 seedOfLine : String -> Option Int
 seedOfLine line = match words line
-  _ :: n :: _ => toInt n
+  _ :: n :: _ => Int.parse n
   _ => None
 
 seedLineFor : Int -> String

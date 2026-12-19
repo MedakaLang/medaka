@@ -117,9 +117,19 @@ import probe_runner.{
   processFailure, report, scaffoldFailures, stderrTail
 }
 import string.{
-  contains, endsWith, join, lines, replaceAll, split, startsWith, stripPrefix,
-  toInt, toLowerAscii, trim, unlines
+  contains,
+  endsWith,
+  join,
+  lines,
+  replaceAll,
+  split,
+  startsWith,
+  stripPrefix,
+  toLowerAscii,
+  trim,
+  unlines,
 }
+import int
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
   testJobs, underRoot
@@ -984,7 +994,7 @@ reportDiagAs word sev l = match stripPrefix "\{word}@" l
 
 locatedReportDiag : Int -> String -> Option ProjectDiag
 locatedReportDiag sev rest = match split ":" rest
-  lineText :: colText :: msgParts => match (toInt lineText, toInt colText)
+  lineText :: colText :: msgParts => match (Int.parse lineText, Int.parse colText)
     (Some line, Some col) =>
       map
         (msg => ProjectDiag {

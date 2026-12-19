@@ -25,9 +25,15 @@ import array.{foldWithIndex}
 import io.{runVerb}
 import list.{lookup, unique, reverse, sort}
 import string.{
-  endsWith, isAlphaAscii, isDigit, lines, startsWith, stripPrefix, toChars,
-  trim, words
+  endsWith,
+  lines,
+  startsWith,
+  stripPrefix,
+  toChars,
+  trim,
+  words,
 }
+import char.{isAlphaAscii, isDigit}
 
 -- One `[impl]` or `[vector]` stanza: its header word and its `key: value`
 -- pairs in ledger order. The consumer lookup parses `[impl]` stanzas and

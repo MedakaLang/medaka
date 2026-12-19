@@ -98,7 +98,7 @@ the host side (**read**):
   `stdlib/` and `stdlib/crypto/` into `dist/stdlib_modules.json`. `async.mdk` imports `time`, so the
   playground compiler reports `unknown module: time`, which
   `playground/compile.mjs` `nativeOnlyModuleMessage` rewrites into the message
-  quoted at the top. `time.mdk` in turn imports `math.{floorDiv}` and
+  quoted at the top. `time.mdk` in turn imports `int.{floorDiv}` and
   `regex.{Regex, mustCompile, find}`; `regex` is also absent from the list,
   and `math` is excluded by a stale rationale ("libm") although every libm
   import it can reach is already provided by `playground/worker.js`.
@@ -502,7 +502,7 @@ cannot be cached; after the change that caveat disappears.
   name `math` ("libm") and `time` ("`<Clock>`") are deleted: the libm host
   imports are real in every host (**read**, `docs/spec/WASM-SEMANTICS.md` §3
   rows for the 14 unary libm imports and `mdk_pow`/`mdk_atan2`/`mdk_hypot`),
-  `regex` is pure Medaka (decided), and `time`'s own reach into `math` is
+  `regex` is pure Medaka (decided), and `time`'s own reach into `int` is
   `floorDiv`, pure integer arithmetic. The `stdlib/math.mdk` doc header that
   says its float functions "trap" on the WebAssembly backend is one of the
   two false statements `TARGETS-DESIGN.md` §4.3 already schedules for

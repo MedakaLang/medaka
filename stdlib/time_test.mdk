@@ -29,7 +29,7 @@ import time.{
   toEpochSeconds,
   weekday,
 }
-import math.{floorMod}
+import int.{floorMod}
 import string.{length, padLeft, sliceClamped}
 import test.{expectAll, expectAtMost, expectEqual, expectLessThan}
 

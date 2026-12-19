@@ -35,8 +35,12 @@ import types.tc_types.{DriveInputs}
 import tools.repl.{replResultScheme, needsMore, printParseErr}
 import list.{lookup, unique, span}
 import string.{
-  trimAscii, startsWith, toChars, fromChars, isLowerAscii, isAlphaNumAscii
+  trimAscii,
+  startsWith,
+  toChars,
+  fromChars,
 }
+import char.{isLowerAscii, isAlphaNumAscii}
 
 -- What every input of a session is checked and compiled under.
 public export data ReplHost = ReplHost {

@@ -49,10 +49,10 @@ import string.{
   lines,
   split,
   splitAt,
-  toInt,
   toUpperAscii,
   trim,
 }
+import int
 import time.{Duration, elapsedSince, monotonic, seconds, sleep}
 import test.response_support.{closeAll, findHeaderEnd, report}
 
@@ -117,7 +117,7 @@ statusOf : String -> Result String Int
 statusOf headerText = match lines headerText
   [] => Err "serve_subscribe: empty response header block"
   statusLine :: _ => match split " " statusLine
-    _ :: code :: _ => match toInt code
+    _ :: code :: _ => match Int.parse code
       Some n => Ok n
       None => Err "serve_subscribe: unparsable status code in '\{statusLine}'"
     _ => Err "serve_subscribe: unparsable status line '\{statusLine}'"
@@ -145,7 +145,7 @@ contentLengthRe = compileOrPanic "(?i)^content-length:(.*)$"
    the header section, so the two readers cannot be one. -}
 readRefusalBody : Connection * -> String -> Bytes -> <Net> Result String String
 readRefusalBody conn headerText pending =
-  match toInt (headerValueOf contentLengthRe (lines headerText))
+  match Int.parse (headerValueOf contentLengthRe (lines headerText))
     None => Err "serve_subscribe: refusal carried no content-length"
     Some want => readBodyBytes conn want pending
 
@@ -681,7 +681,7 @@ runExactCursor port cursor token did collection rkey =
   let () = match commitSeq conn rest
     Err message => report "SUBEXACT" False message
     Ok (seq, _) =>
-      let wanted = match toInt cursor
+      let wanted = match Int.parse cursor
         Some n => n + 1
         None => 0 - 1
       report
@@ -1108,11 +1108,11 @@ malformedCloseFrames = [Frame True Close (B.fromU8Array [|3|])]
 
 mustPort : String -> Int
 mustPort text =
-  optionOrPanic "serve_subscribe: not a port: \{text}" (toInt text)
+  optionOrPanic "serve_subscribe: not a port: \{text}" (Int.parse text)
 
 mustCount : String -> Int
 mustCount text =
-  optionOrPanic "serve_subscribe: not a count: \{text}" (toInt text)
+  optionOrPanic "serve_subscribe: not a count: \{text}" (Int.parse text)
 
 soakCommitPath : DagCbor -> Result String String
 soakCommitPath body = match mapField body "ops"

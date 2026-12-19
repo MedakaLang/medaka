@@ -12,9 +12,16 @@ import support.ordmap.{
 }
 import support.util.{contains, joinNl, lenKey}
 import string.{
-  contains as stringContains, drop, endsWith, indexOf, split, startsWith, toInt,
-  trim, lines
+  contains as stringContains,
+  drop,
+  endsWith,
+  indexOf,
+  split,
+  startsWith,
+  trim,
+  lines,
 }
+import int as Int
 import list.{reverse}
 
 public export data PinKind = PropPin | TestPin deriving (Eq, Debug)
@@ -293,7 +300,7 @@ pinFieldKey key =
       let row = stringSlice 0 dot tail
       let field = drop (dot + 1) tail
       do
-        _ <- toInt row
+        _ <- Int.parse row
         if field == "" then None else Some (row, field)
 
 readPinsGo : OrdMap (List (String, TomlValue)) ->

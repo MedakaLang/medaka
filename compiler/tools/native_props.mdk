@@ -27,7 +27,8 @@ import support.util.{
   envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL, startsWith
 }
 import tools.doctest.{printedUnder}
-import string.{stripPrefix, toInt}
+import string.{stripPrefix}
+import int as Int
 import tools.probe_backend.{
   ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
   probeNamed, runProbe
@@ -837,7 +838,7 @@ classifyNativeFields backend (Indexed chunks errChunks) note request i =
         backend
         "malformed detail in \{probeLabel backend} transcript"
         request
-    (FieldDecoded seedText, _, _) if toInt seedText /= Some seed =>
+    (FieldDecoded seedText, _, _) if Int.parse seedText /= Some seed =>
       nativeProtocolError
         backend
         "invalid replay seed in \{probeLabel backend} transcript"

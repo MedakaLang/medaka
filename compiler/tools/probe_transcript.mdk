@@ -67,7 +67,8 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{indexOf, replaceAll, toInt, trimAscii}
+import string.{indexOf, replaceAll, trimAscii}
+import int as Int
 import list.{last}
 
 -- One native arm's part of a merged probe (`tools/native_probe.mdk`): the
@@ -261,7 +262,7 @@ occupiedNonceName nonce xs0 name occupied0 = go xs0 occupied0
           let chars = stringToChars tail
           let end = nonceSuffixEnd chars 1
           let digits = if end > 20 then "" else stringSlice 1 end tail
-          let next = match toInt digits
+          let next = match Int.parse digits
             Some index => omInsert (intToString index) () used
             None => used
           go rest next

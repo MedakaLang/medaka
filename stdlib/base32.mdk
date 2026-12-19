@@ -24,7 +24,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
 import string.{toChars}
 import list.{reverse}
-import math.{floorMod}
+import int.{floorMod}
 import u8 as U8
 
 alphabet : String

@@ -13,7 +13,8 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{resErrorCode, resolveProgram}
 import list.{filter, indexed, lookup, uniqueBy, reverse, sort, zip}
-import string.{isUpperAscii, join, split, toChars}
+import string.{join, split, toChars}
+import char.{isUpperAscii}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
   expectFalse, expectTrue

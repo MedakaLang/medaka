@@ -8,7 +8,7 @@ import toml.{
   Toml(..), TomlValue(..), parse, parseKeepingRepeats, tableCount, tableEntry,
   tableEntries, getString, tableNames
 }
-import math.{floorMod}
+import int.{floorMod}
 import test.{
   expectAll, expectEach, expectEqual, expectErrContains, expectOkThen
 }
@@ -1406,7 +1406,7 @@ test "a leading byte order mark is refused by name" = expectAll [
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))
@@ -1499,7 +1499,7 @@ test "a leading byte order mark is refused by name" = expectAll [
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))

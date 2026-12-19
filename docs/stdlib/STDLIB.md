@@ -521,30 +521,14 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 
 
 
-- ✅ `isDigit : Char -> Bool` — `'0'..'9'` (ASCII, via `charCode`)
-- ✅ `isAlphaAscii : Char -> Bool` — wraps `charIsAlpha`
-- ✅ `isAlphaNumAscii : Char -> Bool` — `isAlphaAscii c || isDigit c`
-- ✅ `isSpace : Char -> Bool` — ASCII whitespace plus the non-ASCII spaces, as Python counts whitespace
-- ✅ `isUpperAscii : Char -> Bool` — wraps `charIsUpper`
-- ✅ `isLowerAscii : Char -> Bool` — wraps `charIsLower`
-- ✅ `isPunctAscii : Char -> Bool` — the 32 ASCII punctuation characters (`charCode` ranges, not `charIsPunct`)
-- ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (both ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
-- ✅ `digitToInt : Char -> Option Int` — `'0'..'9' → Some 0..9`, `'a'..'f' → Some 10..15`, else `None` (ASCII, via `charCode`)
-- ✅ `intToDigit : Int -> Option Char` — inverse of `digitToInt` for `0..15` (via `charFromCode`)
-- ✅ `charCode : Char -> Int` — **kernel extern**
-- ✅ `charFromCode : Int -> Option Char` — **kernel extern**
-
-### Conversion
-
-*All Medaka, over the kernel above, except where noted.*
+- ➡️ The tests on one character (`isDigit`, `isSpace`, `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii`, `isPunctAscii`) and the hexadecimal digit pair moved to the `char` module (2026-12-19), which also gives a `Char` its ASCII case pair as `Char.toUpperAscii`/`Char.toLowerAscii` and names the codepoint primitives `Char.code`/`Char.fromCode`. The digit pair is `Char.toDigit : Char -> Option Int` and `Char.fromDigit : Int -> Option Char`.
 
 - ✅ `fromChar : Char -> String` — one-character string (= existing `charToStr`)
 - ✅ `toChars : String -> Array Char` — codepoints (returns the native `Array Char`; call `Array.toList` for a list)
 - ✅ `fromChars : List Char -> String` — inverse of `toChars` (`stringFromChars ∘ arrayFromList`)
-- ✅ `toInt : String -> Option Int` — parse a decimal integer, leading sign allowed; `None` on any failure
-- ✅ `toFloat : String -> Option Float` — wraps `stringToFloat`; `None` on any failure
-- ⛔ `fromInt : Int -> String` — **intentionally not provided**: would collide with `Num.fromInt`; use the global `intToString` (already an extern)
-- ⛔ `fromFloat : Float -> String` — **intentionally not provided** for symmetry with `fromInt`; use the global `floatToString`
+- ➡️ `toInt` and `toFloat` moved to the number's own module (2026-12-19): `Int.parse : String -> Option Int` and `Float.parse : String -> Option Float`. `toFixed`, `toSignificant`, `groupThousands` and the radix pair moved with them (`Float.toFixed`, `Float.toSignificant`, `Int.groupThousands`, `Int.toStringRadix`, `Int.parseRadix`)
+- ⛔ `fromInt : Int -> String` — **intentionally not provided**: would collide with `Num.fromInt`; use `Int.toString`, or the global `intToString` (already an extern)
+- ⛔ `fromFloat : Float -> String` — **intentionally not provided** for symmetry with `fromInt`; use `Float.toString`, or the global `floatToString`
 
 ### Inspection
 

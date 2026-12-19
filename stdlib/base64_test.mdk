@@ -16,7 +16,7 @@ import base64.{
   encodeUrlSafeUnpadded,
 }
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
-import math.{floorMod}
+import int.{floorMod}
 import string as S
 import test.{expectAll, expectEqual}
 import u8 as U8

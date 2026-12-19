@@ -29,7 +29,7 @@ import shell.dirlock.{
   holdDataLock,
 }
 import shell.datadir.{dataDirAt}
-import string.{toInt}
+import int
 import time.{millis, sleep}
 
 -- Beat until the deadline, and report whether the lock survived to it.
@@ -57,7 +57,7 @@ run dir force holdMillis = match acquireDataLock force (dataDirAt dir)
 
 mustInt : String -> Int
 mustInt text =
-  optionOrPanic "dirlock_race: malformed integer: \{text}" (toInt text)
+  optionOrPanic "dirlock_race: malformed integer: \{text}" (Int.parse text)
 
 main : <IO, Clock, Env, FileRead, FileWrite> Unit
 main = match args ()

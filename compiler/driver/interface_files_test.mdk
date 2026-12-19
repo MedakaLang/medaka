@@ -10,6 +10,7 @@ import test.{
 import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
 import string as S
+import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
@@ -621,7 +622,7 @@ typecheckedIn : CheckRun -> Option Int
 typecheckedIn run =
   match filter (S.contains "typecheck.module") (S.lines run.crErr)
     [line] => match S.split "\t" line
-      [_, _, n] => S.toInt n
+      [_, _, n] => Int.parse n
       _ => None
     _ => None
 

@@ -14,7 +14,7 @@ import array as A
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import lib.value.{Value(..)}
 import list.{drop, filter, take}
-import math.{isNaN}
+import float.{isNaN}
 import string.{endsWith}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectNone,

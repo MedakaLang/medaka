@@ -33,8 +33,6 @@ IDENT "string"
 DOT_LBRACE
 IDENT "lines"
 COMMA
-IDENT "toInt"
-COMMA
 IDENT "startsWith"
 COMMA
 IDENT "endsWith"
@@ -51,16 +49,27 @@ IDENT "replaceAll"
 COMMA
 IDENT "trimAscii"
 COMMA
-IDENT "fromDigit"
-COMMA
-IDENT "toDigit"
-COMMA
 IDENT "padLeft"
 COMMA
+RBRACE
+NEWLINE
+IMPORT
+IDENT "char"
+DOT_LBRACE
 IDENT "isAlphaNumAscii"
 COMMA
 IDENT "isDigit"
 RBRACE
+NEWLINE
+IMPORT
+IDENT "char"
+AS
+UPPER "Char"
+NEWLINE
+IMPORT
+IDENT "int"
+AS
+UPPER "Int"
 NEWLINE
 IMPORT
 IDENT "core"
@@ -776,7 +785,9 @@ IDENT "hexDigit"
 IDENT "d"
 EQUAL
 MATCH
-IDENT "toDigit"
+UPPER "Char"
+DOT
+IDENT "fromDigit"
 IDENT "d"
 INDENT
 UPPER "Some"
@@ -1182,7 +1193,9 @@ PIPE
 IDENT "otherwise"
 EQUAL
 MATCH
-IDENT "fromDigit"
+UPPER "Char"
+DOT
+IDENT "toDigit"
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -4265,7 +4278,9 @@ PIPE
 IDENT "otherwise"
 EQUAL
 MATCH
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "tok"
 INDENT
 UPPER "Some"
@@ -7201,7 +7216,9 @@ IDENT "indexOf"
 STRING "."
 IDENT "rest"
 NEWLINE
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 LPAREN
 IDENT "stringSlice"
 INT 0

@@ -33,7 +33,7 @@ import bytes.{
   toArray,
 }
 import list.{drop, take}
-import math.{floorMod}
+import int.{floorMod}
 import test.{expectAll, expectEqual}
 import u64 as U64
 
@@ -223,7 +223,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig false "encode" (TyFun (TyCon "U64") (TyCon "Bytes")))
@@ -264,7 +264,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig false "encode" (TyFun (TyCon "U64") (TyCon "Bytes")))

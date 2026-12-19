@@ -1,11 +1,11 @@
-import string.{toInt}
+import int
 
 safeDiv : Int -> Int -> Option Int
 safeDiv _ 0 = None
 safeDiv a b = Some (a / b)
 
 parseAndHalve : String -> Result String Int
-parseAndHalve s = match toInt s
+parseAndHalve s = match Int.parse s
   Some n => Ok (n / 2)
   None => Err "not a number: \{s}"
 

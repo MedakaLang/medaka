@@ -1,5 +1,5 @@
 # META
-source_lines=318
+source_lines=319
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -51,7 +51,8 @@ import tools.stdlib_fingerprint.{
 }
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import list.{indexed, last}
-import string.{join, startsWith, stripPrefix, toChars, isAlphaNumAscii}
+import string.{join, startsWith, stripPrefix, toChars}
+import char.{isAlphaNumAscii}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
 -- the record's digest names.
@@ -348,7 +349,8 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
@@ -405,7 +407,8 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))

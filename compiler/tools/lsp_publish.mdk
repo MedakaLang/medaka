@@ -23,9 +23,16 @@ import set as S
 import list.{lookup, maximumBy, uniqueBy, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
-  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
-  isAlphaNumAscii, toChars, startCursor, nextChar
+  join,
+  split,
+  stripPrefix,
+  startsWith,
+  equalsIgnoreCaseAscii,
+  toChars,
+  startCursor,
+  nextChar,
 }
+import char.{isAlphaAscii, isAlphaNumAscii}
 import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; and, by a project's

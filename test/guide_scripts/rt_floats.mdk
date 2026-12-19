@@ -1,4 +1,4 @@
-import math.{roundInt}
+import float.{roundInt}
 
 main =
   println (debug (round 7.6))

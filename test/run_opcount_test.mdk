@@ -10,7 +10,8 @@
 --
 -- `--native`: it spawns `medaka`, which the interpreter does not bind.
 
-import string.{contains, lines, split, startsWith, toInt, trim}
+import string.{contains, lines, split, startsWith, trim}
+import int
 import test.{
   Expectation,
   expectAll,
@@ -67,7 +68,7 @@ runWith pre file =
 opsOf : String -> Option Int
 opsOf err = match filter (startsWith "[perf] eval") (lines err)
   [row] => match split "\t" row
-    [_, _, _, _, ops] => toInt (trim ops)
+    [_, _, _, _, ops] => Int.parse (trim ops)
     _ => None
   _ => None
 

@@ -28,13 +28,12 @@ import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import regex.{Regex, find, compileOrPanic}
 import string.{
   contains,
-  fromIntRadix,
   lines,
   split,
   startsWith,
-  toInt,
   trim,
 }
+import int
 import time.{
   Duration, elapsedSince, millis, monotonic, seconds, sleep, toMillis
 }
@@ -58,11 +57,11 @@ hexOf x = Hex.encode x
 -- | Lowercase hex text of a non-negative `Int`, no leading zeros (a valid
 -- HTTP chunk-size line).
 toHexString : Int -> String
-toHexString n = optionOr "" (fromIntRadix 16 n)
+toHexString n = optionOr "" (Int.toStringRadix 16 n)
 
 statusOf : String -> Result String Int
 statusOf statusLine = match split " " statusLine
-  _ :: code :: _ => match toInt code
+  _ :: code :: _ => match Int.parse code
     Some n => Ok n
     None => Err "serve_client: unparsable status code in '\{statusLine}'"
   _ => Err "serve_client: unparsable status line '\{statusLine}'"
@@ -83,7 +82,7 @@ contentLengthOf [] = Err "serve_client: response has no content-length header"
 contentLengthOf (line :: rest) = match find contentLengthRe line
   None => contentLengthOf rest
   Some m => match m.groups
-    [Some g] => match toInt (trim g.text)
+    [Some g] => match Int.parse (trim g.text)
       Some n => Ok n
       None => Err "serve_client: unparsable content-length in '\{line}'"
     _ => Err "serve_client: unparsable content-length in '\{line}'"
@@ -2857,11 +2856,13 @@ runSyncGetBlocksMissing port did firstMissing secondMissing =
 -- | An expected HTTP status, as the shell gate spells it on the command line.
 mustStatus : String -> Int
 mustStatus text =
-  optionOrPanic "serve_client: not a status: \{text}" (toInt text)
+  optionOrPanic "serve_client: not a status: \{text}" (Int.parse text)
 
 mustPort : String -> Int
-mustPort text = optionOrPanic "serve_client: not a port: \{text}" (toInt text)
+mustPort text =
+  optionOrPanic "serve_client: not a port: \{text}" (Int.parse text)
 
 -- | A rate-limit case's request count, as the shell gate spells it.
 mustCount : String -> Int
-mustCount text = optionOrPanic "serve_client: not a count: \{text}" (toInt text)
+mustCount text =
+  optionOrPanic "serve_client: not a count: \{text}" (Int.parse text)

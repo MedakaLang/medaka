@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 
 import csv.{parse, parseWith, render, renderWith}
 import list.{last}
-import math.{floorMod}
+import int.{floorMod}
 import string.{concat, repeat, take}
 import test.{
   Expectation,
@@ -429,7 +429,7 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))
@@ -485,7 +485,7 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))

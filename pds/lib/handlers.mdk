@@ -141,9 +141,9 @@ import string.{
   replaceAll,
   split,
   startsWith,
-  toInt,
   toLowerAscii,
 }
+import int
 import string.{byteLength}
 import lib.atsyntax.{validateAtIdentifier, validateDid, validateHandle}
 import lib.blob.{
@@ -1422,7 +1422,7 @@ requireLimit params = do
   found <- optionalParam "limit" params
   match found
     None => Ok 50
-    Some text => match toInt text
+    Some text => match Int.parse text
       None => Err (invalidRequest "Query parameter 'limit' must be an integer")
       Some limit =>
         if limit < 1 || limit > 100 then
@@ -1658,7 +1658,7 @@ requireStandardLimit params = do
   found <- optionalParam "limit" params
   match found
     None => Ok 500
-    Some text => match toInt text
+    Some text => match Int.parse text
       None => Err (invalidRequest "Query parameter 'limit' must be an integer")
       Some limit =>
         if limit < 1 || limit > 1000 then

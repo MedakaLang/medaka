@@ -5,7 +5,8 @@ import bytes.{Bytes, encodeUtf8, fromU8Array}
 import hex.{decode}
 import fs.{readLines}
 import list.{reverse, sortBy}
-import string.{join, split, startsWith, toInt}
+import string.{join, split, startsWith}
+import int
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidFromString, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborEncode}
 import test.vector_support.{rejectContains}
@@ -91,7 +92,9 @@ runCorpus (line :: rest) current passed total =
       Some (CaseState name tree root blocks) =>
         let key = mustHex keyHex
         let expectedDepth =
-          optionOrPanic "mst_vectors: invalid fixture depth" (toInt depthText)
+          optionOrPanic
+            "mst_vectors: invalid fixture depth"
+            (Int.parse depthText)
         if mstKeyDepth key /= Ok expectedDepth then
           panic "mst_vectors: fixture depth disagreement"
         else
@@ -440,7 +443,7 @@ runProofCorpus (line :: rest) current totals =
         let expectedDepth =
           optionOrPanic
             "mst_vectors: invalid proof fixture depth"
-            (toInt depthText)
+            (Int.parse depthText)
         if mstKeyDepth key /= Ok expectedDepth then
           panic "mst_vectors: proof fixture depth disagreement"
         else
@@ -467,7 +470,7 @@ runProofCorpus (line :: rest) current totals =
         let count =
           optionOrPanic
             "mst_vectors: invalid proof node count"
-            (toInt countText)
+            (Int.parse countText)
         runProofCorpus rest (Some (ProofCase name tree root count rows)) totals
     ["PROOF", keysField, cidsField] => match current
       None => panic "mst_vectors: PROOF outside CASE"

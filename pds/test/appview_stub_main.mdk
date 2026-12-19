@@ -85,7 +85,8 @@ import json.{Json(..), get, jObject, parse, render}
 import list.{reverse}
 import net.{Connection, Listener}
 import test.net_text.{accept, close, listen, listenPort, recv, recvAll, sendAll}
-import string.{drop, split, startsWith, toInt}
+import string.{drop, split, startsWith}
+import int
 import test.response_support.{textOrHex}
 
 -- ── the claims a call arrived with ──────────────────────────────────────────
@@ -592,14 +593,16 @@ bulkCall path status size conn =
   sendAll conn (bulkBytes status size)
 
 mustPort : String -> Int
-mustPort text = optionOrPanic "appview_stub: not a port: \{text}" (toInt text)
+mustPort text =
+  optionOrPanic "appview_stub: not a port: \{text}" (Int.parse text)
 
 mustStatus : String -> Int
 mustStatus text =
-  optionOrPanic "appview_stub: not a status code: \{text}" (toInt text)
+  optionOrPanic "appview_stub: not a status code: \{text}" (Int.parse text)
 
 mustCount : String -> Int
-mustCount text = optionOrPanic "appview_stub: not a count: \{text}" (toInt text)
+mustCount text =
+  optionOrPanic "appview_stub: not a count: \{text}" (Int.parse text)
 
 usage : String
 usage =

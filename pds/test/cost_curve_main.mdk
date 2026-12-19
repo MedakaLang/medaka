@@ -27,7 +27,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
 import json.{Json(..), jObject, render}
-import string.{toInt}
+import int
 import lib.cid.{Cid}
 import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.repo.{Repo, repoFromBlocks}
@@ -227,7 +227,7 @@ mustAccount _ = match makeAccount corpusDid handleText hostText
 
 mustInt : String -> Int
 mustInt text =
-  optionOrPanic "cost_curve: malformed integer: \{text}" (toInt text)
+  optionOrPanic "cost_curve: malformed integer: \{text}" (Int.parse text)
 
 -- ── the `persistTransition` seam, timed with no half moved ──────────────────
 

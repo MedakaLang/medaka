@@ -37,8 +37,10 @@
 -- `docs/ops/CLI-CONFORMANCE.md` (C2 unknown flag, C3 exit code 1).  They are
 -- rendered here and nowhere else.
 
-import string.{startsWith, indexOf, join, toInt, toFloat, repeat}
-import math.{isFinite}
+import string.{startsWith, indexOf, join, repeat}
+import float.{isFinite}
+import float as Float
+import int as Int
 
 -- # Specifications
 
@@ -705,10 +707,10 @@ scanUnclaimed sp t rest = match sp.unknown
 checkValue : ArgSpec -> String -> Arity -> String -> Result String Unit
 checkValue sp flg (OneOf ms _) v =
   if hasName v ms then Ok () else Err (invalidValueMessage sp flg v)
-checkValue sp flg (IntValue _) v = match toInt v
+checkValue sp flg (IntValue _) v = match Int.parse v
   Some _ => Ok ()
   None => Err (invalidValueMessage sp flg v)
-checkValue sp flg (FloatValue _) v = match toFloat v
+checkValue sp flg (FloatValue _) v = match Float.parse v
   Some x if isFinite x => Ok ()
   _ => Err (invalidValueMessage sp flg v)
 checkValue _ _ _ _ = Ok ()

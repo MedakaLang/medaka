@@ -3,7 +3,7 @@
 
 import csv.{parse, parseWith, render, renderWith}
 import list.{last}
-import math.{floorMod}
+import int.{floorMod}
 import string.{concat, repeat, take}
 import test.{
   Expectation,

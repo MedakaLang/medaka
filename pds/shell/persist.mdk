@@ -37,7 +37,8 @@ import array
 import bytes.{Bytes}
 import hex.{decode, encode}
 import json.{Json, asArray, jArray, parse, render}
-import string.{join, lines, split, toInt, trim}
+import string.{join, lines, split, trim}
+import int
 import lib.cid.{Cid, cidFromString, cidToString}
 import lib.credential.{
   CredentialRecord,
@@ -218,7 +219,7 @@ rowFingerprint text =
     (decode text)
 
 rowInstant : String -> Result String Int
-rowInstant text = match toInt text
+rowInstant text = match Int.parse text
   None => Err "persist: sessions file has a non-numeric instant"
   Some instant => Ok instant
 

@@ -22,7 +22,8 @@ import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
-import string.{endsWith, join, split, toInt}
+import string.{endsWith, join, split}
+import int as Int
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf}
 import support.util.{envOr}
@@ -120,8 +121,8 @@ parseHeader text = do
   let warnings = stringSlice (cut + 1) (stringLength text) text
   match split " " (stringSlice 0 cut text)
     [tag, entryText, digest, lengthText] if tag == formatTag => do
-      entry <- toInt entryText
-      length <- toInt lengthText
+      entry <- Int.parse entryText
+      length <- Int.parse lengthText
       if entry >= 0 && length == stringLength warnings then
         Some (entry, digest, warnings)
       else

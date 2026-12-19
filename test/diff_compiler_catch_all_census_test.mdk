@@ -29,10 +29,20 @@ import test.{
   fail, pass
 }
 import string.{
-  lines, split, join, trim, trimLeft, drop, startsWith, endsWith, contains,
-  toChars, fromChars, isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii,
-  toInt
+  lines,
+  split,
+  join,
+  trim,
+  trimLeft,
+  drop,
+  startsWith,
+  endsWith,
+  contains,
+  toChars,
+  fromChars,
 }
+import char.{isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii}
+import int
 import list.{unique, sort, sortBy, takeWhile, dropWhile}
 
 -- Read every subject file once. Result is (ast, the censused sources joined,
@@ -492,7 +502,7 @@ fracKey name sum (k :: n :: _) = (name, sum, numOr k, numOr n)
 fracKey name sum _ = (name, sum, 0, 0)
 
 numOr : String -> Int
-numOr s = match toInt s
+numOr s = match Int.parse s
   Some n => n
   None => 0 - 1
 

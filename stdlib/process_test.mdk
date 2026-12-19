@@ -30,7 +30,8 @@ import process.{
   inheritOptions,
   runOptions,
 }
-import string.{contains, repeat, toInt, trim}
+import string.{contains, repeat, trim}
+import int as Int
 import test.{
   Expectation(..),
   expectAll,
@@ -232,7 +233,8 @@ test "pid is the number the child reports for itself" =
     Err _ => fail "process start failed"
     Ok p =>
       let ours = pid p
-      let theirs = firstOutput p 1000000 |> flatMap (text => toInt (trim text))
+      let theirs =
+        firstOutput p 1000000 |> flatMap (text => Int.parse (trim text))
       let _ = reap p 1000000
       bestEffort "the child has exited" (dispose p)
       expectAll [
@@ -582,7 +584,7 @@ survivor script status =
     timed (_ => run "/bin/sh" { sh script | timeoutMs = Some 200 })
   match answer
     Err e => fail (debug e)
-    Ok r => match toInt (trim r.out)
+    Ok r => match Int.parse (trim r.out)
       None => fail "no process number in \{debug r.out}"
       Some pid => expectAll [
         expectEqual (TimedOut status) r.outcome,

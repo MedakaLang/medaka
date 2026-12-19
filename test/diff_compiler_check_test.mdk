@@ -107,11 +107,11 @@ import string.{
   split,
   startsWith,
   stripPrefix,
-  toInt,
   trim,
   unlines,
   words,
 }
+import int
 import test.{Expectation, expectEach, fail, pass}
 import test_process.{
   boundedVerb,
@@ -1156,7 +1156,7 @@ parseLocation : String -> Option (Int, Int)
 parseLocation said = match stripPrefix "parse error " said
   None => None
   Some rest => match split ":" rest
-    [l, c] => match (toInt l, toInt c)
+    [l, c] => match (Int.parse l, Int.parse c)
       (Some line, Some col) => Some (line, col)
       _ => None
     _ => None

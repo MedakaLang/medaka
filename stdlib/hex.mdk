@@ -18,7 +18,8 @@ import bytes.{
   lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
-import string.{fromDigit, fromUtf8, toChars}
+import string.{fromUtf8, toChars}
+import char as Char
 
 -- In-bounds indexing via the safe `Array.get`, panicking on a miss.  Every
 -- call site below only ever indexes within the array's own known length, so
@@ -84,9 +85,9 @@ decodeGo chars i0 n acc0 = go i0 acc0
   where
     go i acc
       | i >= n = Ok (reverse acc)
-      | otherwise = match fromDigit (charAt i chars)
+      | otherwise = match Char.toDigit (charAt i chars)
         None => Err "hex.decode: invalid hex digit"
-        Some hi => match fromDigit (charAt (i + 1) chars)
+        Some hi => match Char.toDigit (charAt (i + 1) chars)
           None => Err "hex.decode: invalid hex digit"
           Some lo => go (i + 2) (hi * 16 + lo :: acc)
 

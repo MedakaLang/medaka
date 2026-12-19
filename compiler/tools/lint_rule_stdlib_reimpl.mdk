@@ -13,7 +13,8 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
-import string.{isDigit, isUpperAscii, replaceAll}
+import string.{replaceAll}
+import char.{isDigit, isUpperAscii}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -477,13 +478,16 @@ genericModules : List String
 genericModules = [
   "array",
   "bytes",
+  "char",
   "core",
   "deque",
+  "float",
   "hash_map",
   "hash_set",
   "heap",
   "i32",
   "i64",
+  "int",
   "list",
   "map",
   "math",

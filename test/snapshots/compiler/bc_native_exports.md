@@ -1,5 +1,5 @@
 # META
-source_lines=628
+source_lines=630
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
@@ -25,6 +25,8 @@ import map as M
 import set as Elems
 import list.{reverse, partition}
 import string as S
+import char as Char
+import int as Int
 import support.ordmap.{omLookup}
 import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
@@ -335,7 +337,7 @@ export
 startsWithDigit : String -> Bool
 startsWithDigit name =
   let chars = S.toChars name
-  arrayLength chars > 0 && S.isDigit (arrayGetUnsafe 0 chars)
+  arrayLength chars > 0 && Char.isDigit (arrayGetUnsafe 0 chars)
 
 -- The types of [libs] that constructors in the program's Core belong to.
 export
@@ -469,7 +471,7 @@ generatedSource _ "lifted-local" name = match reverse (S.split "$" name)
 generatedSource facts "dictionary-worker" name = do
   rest <- S.stripPrefix "$specialize$" name
   colon <- S.indexOf ":" rest
-  width <- S.toInt (S.take colon rest)
+  width <- Int.parse (S.take colon rest)
   Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
 generatedSource facts "static-argument-worker" name = match originOf facts name
   Some (GeneratedOrigin _ [_, source]) => Some (originModule facts source)
@@ -643,6 +645,8 @@ stmtRefs _ = []
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
+(DUse false (UseAlias ("char") "Char"))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
@@ -689,7 +693,7 @@ stmtRefs _ = []
 (DTypeSig false "libraryCopy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "libraryCopy" ((PVar "libs") (PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (ELam ((PVar "mid")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EApp (EApp (EVar "elem") (EVar "family")) (EListLit (ELit (LString "dictionary-worker")) (ELit (LString "static-argument-worker")) (ELit (LString "lifted-local"))))) (EApp (EVar "Some") (EVar "family")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "startsWithDigit" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsWithDigit" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "S.toChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "S.isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DFunDef false "startsWithDigit" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "S.toChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "Char.isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig true "libraryTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "libraryTypeNames" ((PVar "libs") (PCon "CProgram" PWild PWild (PVar "ctorTypes") PWild PWild (PVar "facts"))) (EApp (EVar "toList") (EApp (EVar "Elems.fromList") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "ctor") (PVar "ty"))) (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "constructorModule") (EVar "facts")) (EVar "ty")) (EVar "ctor")))) (EListLit (EVar "ty")) (EListLit)))) (EVar "ctorTypes")))))
 (DTypeSig false "acceptedShape" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))))
@@ -715,7 +719,7 @@ stmtRefs _ = []
 (DFunDef false "outsideRefPairs" ((PVar "libs") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EApp (EVar "bindOutside") (EVar "libs")) (EVar "facts")) (EVar "bind")) (EApp (EApp (EVar "map") (ELam ((PVar "ref")) (ETuple (EVar "name") (EVar "ref")))) (EApp (EVar "clausesRefs") (EVar "clauses"))) (EListLit)))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EIf (EApp (EApp (EApp (EVar "implOutside") (EVar "libs")) (EVar "facts")) (EVar "entry")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "entry"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ref")) (ETuple (EApp (EVar "entryKey") (EVar "entry")) (EVar "ref")))) (EApp (EVar "clausesRefs") (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body"))))))) (EListLit)))) (EVar "impls"))))
 (DTypeSig false "generatedSource" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "generatedSource" (PWild (PLit (LString "lifted-local")) (PVar "name")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "S.split") (ELit (LString "$"))) (EVar "name"))) (arm (PCons (PLit (LString "lb")) (PCons PWild (PCons (PVar "mid") PWild))) () (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
-(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "S.toInt") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
+(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
 (DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PList PWild (PVar "source")))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "sourceModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -791,6 +795,8 @@ stmtRefs _ = []
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "partition" false))))
 (DUse false (UseAlias ("string") "S"))
+(DUse false (UseAlias ("char") "Char"))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" true) (mem "SymbolOrigin" true))))
@@ -837,7 +843,7 @@ stmtRefs _ = []
 (DTypeSig false "libraryCopy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "libraryCopy" ((PVar "libs") (PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (ELam ((PVar "mid")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EVar "mid")) (EApp (EApp (EDictApp "elem") (EVar "family")) (EListLit (ELit (LString "dictionary-worker")) (ELit (LString "static-argument-worker")) (ELit (LString "lifted-local"))))) (EApp (EVar "Some") (EVar "family")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "startsWithDigit" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsWithDigit" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "S.toChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "S.isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DFunDef false "startsWithDigit" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "S.toChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "Char.isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig true "libraryTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "libraryTypeNames" ((PVar "libs") (PCon "CProgram" PWild PWild (PVar "ctorTypes") PWild PWild (PVar "facts"))) (EApp (EMethodRef "toList") (EApp (EVar "Elems.fromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "ctor") (PVar "ty"))) (EIf (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "constructorModule") (EVar "facts")) (EVar "ty")) (EVar "ctor")))) (EListLit (EVar "ty")) (EListLit)))) (EVar "ctorTypes")))))
 (DTypeSig false "acceptedShape" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))))
@@ -863,7 +869,7 @@ stmtRefs _ = []
 (DFunDef false "outsideRefPairs" ((PVar "libs") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PAs "bind" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EIf (EApp (EApp (EApp (EVar "bindOutside") (EVar "libs")) (EVar "facts")) (EVar "bind")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ref")) (ETuple (EVar "name") (EVar "ref")))) (EApp (EVar "clausesRefs") (EVar "clauses"))) (EListLit)))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EIf (EApp (EApp (EApp (EVar "implOutside") (EVar "libs")) (EVar "facts")) (EVar "entry")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "entry"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ref")) (ETuple (EApp (EVar "entryKey") (EVar "entry")) (EVar "ref")))) (EApp (EVar "clausesRefs") (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body"))))))) (EListLit)))) (EVar "impls"))))
 (DTypeSig false "generatedSource" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "generatedSource" (PWild (PLit (LString "lifted-local")) (PVar "name")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "S.split") (ELit (LString "$"))) (EVar "name"))) (arm (PCons (PLit (LString "lb")) (PCons PWild (PCons (PVar "mid") PWild))) () (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
-(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "S.toInt") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
+(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
 (DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PList PWild (PVar "source")))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "sourceModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

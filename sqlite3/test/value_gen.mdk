@@ -15,7 +15,9 @@ import hex as H
 import i64 as I64
 import lib.value.{Value(..), int}
 import list.{drop, reverse}
-import string.{endsWith, join, split, startsWith, toFloat, toInt}
+import string.{endsWith, join, split, startsWith}
+import float
+import int
 import u64 as U64
 
 -- # The random stream
@@ -407,7 +409,7 @@ shellReal payload =
   else if endsWith "S+" payload then
     Some (Real 0.0)
   else
-    map Real (toFloat payload)
+    map Real (Float.parse payload)
 
 shellText : Bytes -> Result Bytes Value
 shellText b = match decodeUtf8 b
@@ -419,7 +421,7 @@ shellText b = match decodeUtf8 b
 export
 parseShellLine : String -> Option (Int, Result Bytes Value)
 parseShellLine line = match split "|" line
-  [id, kind, payload] => match (toInt id, shellValue kind payload)
+  [id, kind, payload] => match (Int.parse id, shellValue kind payload)
     (Some n, Some seen) => Some (n, seen)
     _ => None
   _ => None
@@ -448,7 +450,7 @@ parseRendered : String -> Option Value
 parseRendered line = match split "|" line
   ["null"] => Some Null
   ["integer", n] => map Integer (parseI64 n)
-  ["real", x] => map Real (toFloat x)
+  ["real", x] => map Real (Float.parse x)
   ["text", h] => match map decodeUtf8 (hexBytes h)
     Some (Some s) => Some (Text s)
     _ => None

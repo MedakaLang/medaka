@@ -47,7 +47,8 @@ import tools.stdlib_fingerprint.{
 }
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import list.{indexed, last}
-import string.{join, startsWith, stripPrefix, toChars, isAlphaNumAscii}
+import string.{join, startsWith, stripPrefix, toChars}
+import char.{isAlphaNumAscii}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
 -- the record's digest names.

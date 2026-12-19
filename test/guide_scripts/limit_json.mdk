@@ -1,13 +1,14 @@
 import json.{parse, parseLines}
 import list.{take}
-import string.{repeat, toInt}
+import string.{repeat}
+import int
 
 verdict r = match r
   Ok _ => "ok"
   Err _ => "err"
 
 main =
-  let n = optionOr 1000 (toInt (optionOr "1000" (getEnv "N")))
+  let n = optionOr 1000 (Int.parse (optionOr "1000" (getEnv "N")))
   match optionOr "string" (getEnv "KIND")
     "string" =>
       println ("string: " ++ verdict (parse ("\"" ++ repeat n "a" ++ "\"")))

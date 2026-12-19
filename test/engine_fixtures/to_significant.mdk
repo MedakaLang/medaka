@@ -1,8 +1,9 @@
--- floatToSignificant (string.toSignificant) over the rounding, notation, sign and
+-- floatToSignificant (float.toSignificant) over the rounding, notation, sign and
 -- clamp rows. Every engine must print the same text as C's `%.*g`: the exact
 -- binary value, ties to even, fixed notation for exponents -4 up to one below the
 -- digit count and exponent notation otherwise, trailing zeros dropped.
-import string.{join, toSignificant}
+import string.{join}
+import float.{toSignificant}
 
 main =
   println

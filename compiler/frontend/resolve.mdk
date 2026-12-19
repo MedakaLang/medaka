@@ -19,6 +19,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import string as S
+import char as Char
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patBindings,
@@ -1384,7 +1385,7 @@ memberGuesses n = match S.chars n
 tailGuesses : List Char -> List String
 tailGuesses [] = []
 tailGuesses (cs@(c :: rest))
-  | S.isUpperAscii c = lowerFirst (S.fromChars cs) :: tailGuesses rest
+  | Char.isUpperAscii c = lowerFirst (S.fromChars cs) :: tailGuesses rest
   | otherwise = tailGuesses rest
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
@@ -1924,30 +1925,30 @@ interfaceAliases = [
 -- another, in a module rather than the prelude: the name written, the library's
 -- name, and the modules it is meant in.  A row answers only where one of those
 -- modules exports the library's name, and the answer names that module: a
--- module that exports the same name for another type (`toInt` of `u8`) is not
+-- module that exports the same name for another type (`parse` of `json`) is not
 -- what the writer of `parseInt` was after.
 libraryRenames : List (String, (String, List String))
 libraryRenames = [
-  ("isAlpha", ("isAlphaAscii", ["string"])),
-  ("isalpha", ("isAlphaAscii", ["string"])),
-  ("isLetter", ("isAlphaAscii", ["string"])),
-  ("isAlphabetic", ("isAlphaAscii", ["string"])),
-  ("isAlphaNum", ("isAlphaNumAscii", ["string"])),
-  ("isAlnum", ("isAlphaNumAscii", ["string"])),
-  ("isalnum", ("isAlphaNumAscii", ["string"])),
-  ("isAlphanumeric", ("isAlphaNumAscii", ["string"])),
-  ("isAlphaNumeric", ("isAlphaNumAscii", ["string"])),
-  ("isLetterOrDigit", ("isAlphaNumAscii", ["string"])),
-  ("isNumeric", ("isDigit", ["string"])),
-  ("isWhitespace", ("isSpace", ["string"])),
-  ("isUpper", ("isUpperAscii", ["string"])),
-  ("isupper", ("isUpperAscii", ["string"])),
-  ("isLower", ("isLowerAscii", ["string"])),
-  ("islower", ("isLowerAscii", ["string"])),
-  ("isPunctuation", ("isPunctAscii", ["string"])),
-  ("isPunct", ("isPunctAscii", ["string"])),
-  ("isdigit", ("isDigit", ["string"])),
-  ("isspace", ("isSpace", ["string"])),
+  ("isAlpha", ("isAlphaAscii", ["char"])),
+  ("isalpha", ("isAlphaAscii", ["char"])),
+  ("isLetter", ("isAlphaAscii", ["char"])),
+  ("isAlphabetic", ("isAlphaAscii", ["char"])),
+  ("isAlphaNum", ("isAlphaNumAscii", ["char"])),
+  ("isAlnum", ("isAlphaNumAscii", ["char"])),
+  ("isalnum", ("isAlphaNumAscii", ["char"])),
+  ("isAlphanumeric", ("isAlphaNumAscii", ["char"])),
+  ("isAlphaNumeric", ("isAlphaNumAscii", ["char"])),
+  ("isLetterOrDigit", ("isAlphaNumAscii", ["char"])),
+  ("isNumeric", ("isDigit", ["char"])),
+  ("isWhitespace", ("isSpace", ["char"])),
+  ("isUpper", ("isUpperAscii", ["char"])),
+  ("isupper", ("isUpperAscii", ["char"])),
+  ("isLower", ("isLowerAscii", ["char"])),
+  ("islower", ("isLowerAscii", ["char"])),
+  ("isPunctuation", ("isPunctAscii", ["char"])),
+  ("isPunct", ("isPunctAscii", ["char"])),
+  ("isdigit", ("isDigit", ["char"])),
+  ("isspace", ("isSpace", ["char"])),
   ("upper", ("toUpper", ["string"])),
   ("toUpperCase", ("toUpper", ["string"])),
   ("lower", ("toLower", ["string"])),
@@ -1967,8 +1968,8 @@ libraryRenames = [
   ("substr", ("sliceClamped", ["string"])),
   ("splitOn", ("split", ["list", "string"])),
   ("splitlines", ("lines", ["string"])),
-  ("parseInt", ("toInt", ["string"])),
-  ("parseFloat", ("toFloat", ["string"])),
+  ("parseInt", ("parse", ["int"])),
+  ("parseFloat", ("parse", ["float"])),
   ("enumerate", ("indexed", ["list"])),
   ("zipWithIndex", ("indexed", ["list"])),
   ("imap", ("mapWithIndex", ["array", "list"])),
@@ -1991,7 +1992,7 @@ libraryRenames = [
   ("foldrWithKey", ("foldRightWithKey", ["map"])),
   ("scanr", ("scanRight", ["list"])),
   ("chunksOf", ("chunks", ["list"])),
-  ("mod", ("floorMod", ["math"])),
+  ("mod", ("floorMod", ["int"])),
 ]
 
 haskellCtorAliases : List (String, String)

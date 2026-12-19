@@ -55,7 +55,8 @@
      `--force-lock` covers the other direction — taking a lock immediately
      rather than waiting the window out. -}
 
-import string.{stripPrefix, toInt, trim}
+import string.{stripPrefix, trim}
+import int
 import fs.{errCode, writeFilePrivate}
 import time.{Duration, millis, nowEpochMillis, sleep}
 import shell.datadir.{DataDir(..)}
@@ -149,7 +150,7 @@ generationNumbers : List String -> List Int
 generationNumbers [] = []
 generationNumbers (name :: rest) = match stripPrefix generationPrefix name
   None => generationNumbers rest
-  Some digits => match toInt digits
+  Some digits => match Int.parse digits
     None => generationNumbers rest
     Some n =>
       if n < 0 then generationNumbers rest else n :: generationNumbers rest
@@ -197,7 +198,7 @@ beatMoves dir n seen remaining0 = go remaining0
 -- that does not parse says so rather than reporting a number derived from
 -- nothing.
 beatAge : String -> Int -> String
-beatAge text nowMs = match andThen (toInt (trim text)) (checkedSub nowMs)
+beatAge text nowMs = match andThen (Int.parse (trim text)) (checkedSub nowMs)
   None => "at a time this file does not record"
   Some ageMs => "\{intToString (ageMs / 1000)}s ago"
 

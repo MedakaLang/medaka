@@ -16,7 +16,8 @@
 
 import array
 import list.{reverse}
-import string.{toChars, isDigit, isAlphaAscii, isSpace}
+import string.{toChars}
+import char.{isDigit, isAlphaAscii, isSpace}
 
 -- | Parse result: success carries the value and the position just past what was
 --   consumed; failure carries a message and the position at which it occurred.

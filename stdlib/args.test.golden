@@ -1,67 +1,67 @@
 running doctests in stdlib/args.mdk
-  ok   stdlib/args.mdk:145: canonical (switch ["--write", "-w"] "rewrite in place")
-  ok   stdlib/args.mdk:154: flagLabel (value ["--out", "-o"] "PATH" "where to write")
-  ok   stdlib/args.mdk:165: flagLabel (valueList ["--stages"] "STAGES" "stages to render")
-  ok   stdlib/args.mdk:180: flagLabel (oneOf ["--engine"] ["eval", "native"] "which engine")
-  ok   stdlib/args.mdk:193: flagLabel (intValue ["--jobs"] "N" "worker count")
-  ok   stdlib/args.mdk:204: flagLabel (floatValue ["--factor"] "F" "growth per attempt")
-  ok   stdlib/args.mdk:219: helpBlockOf (spec "check" [internal (switch ["--allow-internal"] "x")])
-  ok   stdlib/args.mdk:228: rosterOf (spec "fmt" [switch ["--write", "-w"] "rewrite in place"])
-  ok   stdlib/args.mdk:247: unknownFlagMessage (script "census" [switch ["--all"] "count every file"]) "--zzz"
-  ok   stdlib/args.mdk:269: parse (withStrictDash (spec "x" [])) ["-foo"]
-  ok   stdlib/args.mdk:278: usageOf (withOperands "<directory>..." (script "census" []))
-  ok   stdlib/args.mdk:287: usageOf (withNoOperands (script "census" []))
-  ok   stdlib/args.mdk:289: parse (withNoOperands (script "census" [])) ["src"]
-  ok   stdlib/args.mdk:299: canonical (switch ["-w"] "rewrite in place")
-  ok   stdlib/args.mdk:311: rosterOf (spec "run" [switch ["--json"] "j", switch ["--release", "-r"] "r"])
-  ok   stdlib/args.mdk:323: commandOf (spec "fmt" [])
-  ok   stdlib/args.mdk:325: commandOf (script "census" [])
-  ok   stdlib/args.mdk:339: unknownFlagMessage (spec "fmt" [switch ["--write", "-w"] "w"]) "--zzz"
-  ok   stdlib/args.mdk:346: unknownFlagMessage (spec "doc" []) "--zzz"
-  ok   stdlib/args.mdk:352: unexpectedOperandMessage (script "census" []) "src"
-  ok   stdlib/args.mdk:362: missingValueMessage (spec "build" [value ["-o"] "PATH" "out"]) "-o"
-  ok   stdlib/args.mdk:370: invalidValueMessage (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) "--engine" "zzz"
-  ok   stdlib/args.mdk:372: invalidValueMessage (spec "gate" [intValue ["--jobs"] "N" "j"]) "--jobs" "x"
-  ok   stdlib/args.mdk:394: helpBlockOf (spec "fmt" [switch ["--write", "-w"] "rewrite in place", value ["--out"] "PATH" "where to write"])
-  ok   stdlib/args.mdk:405: flagLabel (switch ["--check"] "check only")
-  ok   stdlib/args.mdk:443: usageOf (script "census" [switch ["--all", "-a"] "count every file"])
-  ok   stdlib/args.mdk:445: usageOf (script "census" [])
-  ok   stdlib/args.mdk:462: usageExitCode
-  ok   stdlib/args.mdk:474: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
-  ok   stdlib/args.mdk:476: map (a => a.positionals) (parse (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
-  ok   stdlib/args.mdk:478: map (_ => "ok") (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
-  ok   stdlib/args.mdk:504: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])
-  ok   stdlib/args.mdk:506: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["-w"])
-  ok   stdlib/args.mdk:510: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out", "x"])
-  ok   stdlib/args.mdk:512: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out=x"])
-  ok   stdlib/args.mdk:514: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o=x"])
-  ok   stdlib/args.mdk:518: map (_ => "ok") (parse (spec "fmt" [value ["--out"] "PATH" "o"]) ["--out"])
-  ok   stdlib/args.mdk:523: map (a => a.positionals) (parse (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
-  ok   stdlib/args.mdk:528: map (a => (flag "--ignore" a, flag "--number" a)) (parse (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
-  ok   stdlib/args.mdk:530: map (a => flagValue "--context" a) (parse (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
-  ok   stdlib/args.mdk:532: map (a => (flag "--ignore" a, flagValue "--context" a)) (parse (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
-  ok   stdlib/args.mdk:534: map (a => flagValue "-D" a) (parse (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
-  ok   stdlib/args.mdk:536: map (_ => "ok") (parse (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
-  ok   stdlib/args.mdk:538: map (_ => "ok") (parse (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
-  ok   stdlib/args.mdk:540: map (a => flagValue "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
-  ok   stdlib/args.mdk:542: map (_ => "ok") (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor=inf"])
-  ok   stdlib/args.mdk:546: map (a => flagValue "--engine" a) (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
-  ok   stdlib/args.mdk:548: map (_ => "ok") (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine=zzz"])
-  ok   stdlib/args.mdk:550: map (a => flagValue "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "-3"])
-  ok   stdlib/args.mdk:552: map (_ => "ok") (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "x"])
-  ok   stdlib/args.mdk:556: map (_ => "ok") (parse (spec "fmt" [switch ["--write"] "w"]) ["--"])
-  ok   stdlib/args.mdk:561: map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["p.mdk", "--", "--foo"])
-  ok   stdlib/args.mdk:563: map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["--json", "p.mdk", "--zzz"])
-  ok   stdlib/args.mdk:567: map (a => a.rest) (parse (withTrailing TrailingAfterSeparator (spec "gate" [switch ["--json"] "j"])) ["--json", "--", "--x", "--"])
-  ok   stdlib/args.mdk:571: map (a => flagValue "--anything" a) (parse (withUnknown CollectUnknown (spec "codemod" [])) ["--anything", "v"])
-  ok   stdlib/args.mdk:750: outcomeOf (script "census" [switch ["--all"] "a"]) ["x", "--help"]
-  ok   stdlib/args.mdk:752: outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
-  ok   stdlib/args.mdk:782: scriptUsageExitCode
-  ok   stdlib/args.mdk:828: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
-  ok   stdlib/args.mdk:840: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
-  ok   stdlib/args.mdk:854: map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
-  ok   stdlib/args.mdk:872: map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
-  ok   stdlib/args.mdk:874: map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+  ok   stdlib/args.mdk:147: canonical (switch ["--write", "-w"] "rewrite in place")
+  ok   stdlib/args.mdk:156: flagLabel (value ["--out", "-o"] "PATH" "where to write")
+  ok   stdlib/args.mdk:167: flagLabel (valueList ["--stages"] "STAGES" "stages to render")
+  ok   stdlib/args.mdk:182: flagLabel (oneOf ["--engine"] ["eval", "native"] "which engine")
+  ok   stdlib/args.mdk:195: flagLabel (intValue ["--jobs"] "N" "worker count")
+  ok   stdlib/args.mdk:206: flagLabel (floatValue ["--factor"] "F" "growth per attempt")
+  ok   stdlib/args.mdk:221: helpBlockOf (spec "check" [internal (switch ["--allow-internal"] "x")])
+  ok   stdlib/args.mdk:230: rosterOf (spec "fmt" [switch ["--write", "-w"] "rewrite in place"])
+  ok   stdlib/args.mdk:249: unknownFlagMessage (script "census" [switch ["--all"] "count every file"]) "--zzz"
+  ok   stdlib/args.mdk:271: parse (withStrictDash (spec "x" [])) ["-foo"]
+  ok   stdlib/args.mdk:280: usageOf (withOperands "<directory>..." (script "census" []))
+  ok   stdlib/args.mdk:289: usageOf (withNoOperands (script "census" []))
+  ok   stdlib/args.mdk:291: parse (withNoOperands (script "census" [])) ["src"]
+  ok   stdlib/args.mdk:301: canonical (switch ["-w"] "rewrite in place")
+  ok   stdlib/args.mdk:313: rosterOf (spec "run" [switch ["--json"] "j", switch ["--release", "-r"] "r"])
+  ok   stdlib/args.mdk:325: commandOf (spec "fmt" [])
+  ok   stdlib/args.mdk:327: commandOf (script "census" [])
+  ok   stdlib/args.mdk:341: unknownFlagMessage (spec "fmt" [switch ["--write", "-w"] "w"]) "--zzz"
+  ok   stdlib/args.mdk:348: unknownFlagMessage (spec "doc" []) "--zzz"
+  ok   stdlib/args.mdk:354: unexpectedOperandMessage (script "census" []) "src"
+  ok   stdlib/args.mdk:364: missingValueMessage (spec "build" [value ["-o"] "PATH" "out"]) "-o"
+  ok   stdlib/args.mdk:372: invalidValueMessage (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) "--engine" "zzz"
+  ok   stdlib/args.mdk:374: invalidValueMessage (spec "gate" [intValue ["--jobs"] "N" "j"]) "--jobs" "x"
+  ok   stdlib/args.mdk:396: helpBlockOf (spec "fmt" [switch ["--write", "-w"] "rewrite in place", value ["--out"] "PATH" "where to write"])
+  ok   stdlib/args.mdk:407: flagLabel (switch ["--check"] "check only")
+  ok   stdlib/args.mdk:445: usageOf (script "census" [switch ["--all", "-a"] "count every file"])
+  ok   stdlib/args.mdk:447: usageOf (script "census" [])
+  ok   stdlib/args.mdk:464: usageExitCode
+  ok   stdlib/args.mdk:476: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o", "x"])
+  ok   stdlib/args.mdk:478: map (a => a.positionals) (parse (spec "fmt" [switch ["--write"] "w"]) ["a.mdk", "--write", "b.mdk"])
+  ok   stdlib/args.mdk:480: map (_ => "ok") (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
+  ok   stdlib/args.mdk:506: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--write"])
+  ok   stdlib/args.mdk:508: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["-w"])
+  ok   stdlib/args.mdk:512: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out", "x"])
+  ok   stdlib/args.mdk:514: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["--out=x"])
+  ok   stdlib/args.mdk:516: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "PATH" "o"]) ["-o=x"])
+  ok   stdlib/args.mdk:520: map (_ => "ok") (parse (spec "fmt" [value ["--out"] "PATH" "o"]) ["--out"])
+  ok   stdlib/args.mdk:525: map (a => a.positionals) (parse (spec "check" [switch ["--json"] "j"]) ["-zzz", "f.mdk"])
+  ok   stdlib/args.mdk:530: map (a => (flag "--ignore" a, flag "--number" a)) (parse (spec "g" [switch ["--ignore", "-i"] "i", switch ["--number", "-n"] "n"]) ["-in"])
+  ok   stdlib/args.mdk:532: map (a => flagValue "--context" a) (parse (spec "g" [intValue ["--context", "-C"] "N" "c"]) ["-C3"])
+  ok   stdlib/args.mdk:534: map (a => (flag "--ignore" a, flagValue "--context" a)) (parse (spec "g" [switch ["-i"] "i", intValue ["--context", "-C"] "N" "c"]) ["-iC3"])
+  ok   stdlib/args.mdk:536: map (a => flagValue "-D" a) (parse (spec "cc" [value ["-D"] "NAME=VALUE" "d"]) ["-Dmode=fast"])
+  ok   stdlib/args.mdk:538: map (_ => "ok") (parse (spec "g" [switch ["--ignore", "-i"] "i"]) ["-iz"])
+  ok   stdlib/args.mdk:540: map (_ => "ok") (parse (spec "g" [intValue ["-C"] "N" "c"]) ["-Cx"])
+  ok   stdlib/args.mdk:542: map (a => flagValue "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
+  ok   stdlib/args.mdk:544: map (_ => "ok") (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor=inf"])
+  ok   stdlib/args.mdk:548: map (a => flagValue "--engine" a) (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine", "native"])
+  ok   stdlib/args.mdk:550: map (_ => "ok") (parse (spec "test" [oneOf ["--engine"] ["eval", "native"] "e"]) ["--engine=zzz"])
+  ok   stdlib/args.mdk:552: map (a => flagValue "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "-3"])
+  ok   stdlib/args.mdk:554: map (_ => "ok") (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "x"])
+  ok   stdlib/args.mdk:558: map (_ => "ok") (parse (spec "fmt" [switch ["--write"] "w"]) ["--"])
+  ok   stdlib/args.mdk:563: map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["p.mdk", "--", "--foo"])
+  ok   stdlib/args.mdk:565: map (a => a.rest) (parse (withTrailing TrailingRaw (spec "run" [switch ["--json"] "j"])) ["--json", "p.mdk", "--zzz"])
+  ok   stdlib/args.mdk:569: map (a => a.rest) (parse (withTrailing TrailingAfterSeparator (spec "gate" [switch ["--json"] "j"])) ["--json", "--", "--x", "--"])
+  ok   stdlib/args.mdk:573: map (a => flagValue "--anything" a) (parse (withUnknown CollectUnknown (spec "codemod" [])) ["--anything", "v"])
+  ok   stdlib/args.mdk:752: outcomeOf (script "census" [switch ["--all"] "a"]) ["x", "--help"]
+  ok   stdlib/args.mdk:754: outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
+  ok   stdlib/args.mdk:784: scriptUsageExitCode
+  ok   stdlib/args.mdk:830: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
+  ok   stdlib/args.mdk:842: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+  ok   stdlib/args.mdk:856: map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+  ok   stdlib/args.mdk:874: map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+  ok   stdlib/args.mdk:876: map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 
 stdlib/args.mdk: 63/63 passed
 Testing "Eq Args discriminates every field" [eval] ... OK (100 tests passed)

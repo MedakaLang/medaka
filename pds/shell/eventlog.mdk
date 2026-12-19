@@ -58,7 +58,7 @@
 
 import fs.{isDir}
 import list.{reverse}
-import string.{toInt}
+import int
 import lib.event_log_record.{
   EventLogEntry(..),
   eventLogAfterCursor,
@@ -142,7 +142,7 @@ eventLogLast dir =
     Ok None
   else match readFile (lastPath dir)
     Err message => Err "eventlog: unreadable last-entry pointer: \{message}"
-    Ok text => match toInt text
+    Ok text => match Int.parse text
       Some seq => Ok (Some seq)
       None =>
         Err "eventlog: last-entry pointer is not a sequence number: \{text}"

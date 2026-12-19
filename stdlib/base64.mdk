@@ -25,7 +25,7 @@ import bytes.{
   Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
-import math.{floorMod}
+import int.{floorMod}
 import string as S
 import string.{fromUtf8, toChars}
 import u8 as U8

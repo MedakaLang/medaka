@@ -1,7 +1,7 @@
 -- Tests for the statistics functions in `stdlib/math.mdk`.
 
 import math.{mean, median, percentile, stdev}
-import string.{toFixed}
+import float.{toFixed}
 import test.{expectAll, expectEqual, expectNone, expectWithin, fail}
 
 test "mean of an empty list is None" = expectNone (mean [])

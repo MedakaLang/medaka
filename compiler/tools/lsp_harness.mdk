@@ -27,7 +27,7 @@ import json.{
   asInt,
 }
 import support.util.{utf8Len, utf8CharWidth}
-import string.{toInt}
+import int as Int
 import regex.{Regex, compileOrPanic, find}
 
 -- ── JSON-RPC message builders ───────────────────────────────────────────────
@@ -181,7 +181,7 @@ pfGo s arr len i0 = go i0
       else match find headerRe (stringSlice i (stringLength s) s)
         None => ([], False)
         Some m => match m.groups
-          [Some g] => match toInt g.text
+          [Some g] => match Int.parse g.text
             None => ([], False)
             Some n =>
               let bodyStart = i + m.end
