@@ -228,6 +228,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MEDAKA="$ROOT/medaka"
 EMITTER="$ROOT/medaka_emitter"
 EVALBIN="$ROOT/test/bin/eval_autoprint_main"
+# ENGINES_EVAL=on|off: whether the tree-walking interpreter arm runs. The merge-tier
+# part wrappers set off: the two VM arms carry the interpreter's place against native
+# there, and nightly.yml's engines-eval job runs the whole corpus with it on. Off, the
+# eval-dependent fields (en, ew and the eval arm) are blanked on BOTH the observed and
+# the ledgered signature, exactly as an unavailable wasm arm blanks its three, so an
+# eval-only ledger row reads as known, never as a regression or a promotion.
+ENGINES_EVAL="${ENGINES_EVAL:-on}"
+case "$ENGINES_EVAL" in
+  on|off) ;;
+  *) echo "ENGINES_EVAL='$ENGINES_EVAL' is neither on nor off" >&2; exit 1 ;;
+esac
 VMBIN="${MEDAKA_VM_ORACLE:-$ROOT/test/bin/vm_autoprint_main}"
 # The COMPILED wasm emitter the `medaka build --target wasm` CLI path shells out to
 # (build_cmd.mdk reads it from $MEDAKA_WASM_EMITTER).  This is the real-prelude modules
@@ -489,7 +500,7 @@ require_toolchain() {
   # with a message that deliberately does NOT match LEGIT_SKIP_RE, so run_gates.sh
   # reclassifies it as FAIL* (phantom skip: oracle/binary not built).
   [ -x "$MEDAKA" ]  || { echo "the native compiler was never built (missing $MEDAKA) — run: make medaka"; exit 2; }
-  [ -x "$EVALBIN" ] || { echo "the eval oracle was never built (missing $EVALBIN) — run: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$EVALBIN")"; exit 2; }
+  [ "$ENGINES_EVAL" = off ] || [ -x "$EVALBIN" ] || { echo "the eval oracle was never built (missing $EVALBIN) — run: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$EVALBIN")"; exit 2; }
   [ -x "$VMBIN" ] || { echo "the VM oracle was never built (missing $VMBIN) — run: JOBS=1 sh test/build_oracles.sh --build-one vm_autoprint_main"; exit 2; }
 }
 
@@ -581,19 +592,23 @@ if [ "${1:-}" = "--one" ]; then
   # E-* (E-PANIC / E-STACK-OVERFLOW / E-INDEX-OOB) means the interpreter could not
   # carry the program to completion — it has no `exit` primitive, so a nonzero exit
   # is never a program-level exit.  Each such fixture is ledgered with its reason.
-  eva=ran
-  eval_rc=0
-  run_t "$TIMEOUT" "$EVALBIN" "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" "$STDLIB" \
-    >"$W/eval.out" 2>"$W/eval.err" || eval_rc=$?
-  # An eval oracle that exists but cannot run passes the -x check in require_toolchain.
-  # It writes nothing and would be scored `ran`, which fabricates a disagreement. See
-  # `unrunnable` above for the rule.
-  if unrunnable "$eval_rc" "$W/eval.out" "$W/eval.err"; then
-    echo "the eval oracle cannot be executed (status $eval_rc): $EVALBIN — $(tail -n 1 "$W/eval.err")"
-    rm -rf "$W"
-    exit 2
+  if [ "$ENGINES_EVAL" = off ]; then
+    eva=off
+  else
+    eva=ran
+    eval_rc=0
+    run_t "$TIMEOUT" "$EVALBIN" "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" "$STDLIB" \
+      >"$W/eval.out" 2>"$W/eval.err" || eval_rc=$?
+    # An eval oracle that exists but cannot run passes the -x check in require_toolchain.
+    # It writes nothing and would be scored `ran`, which fabricates a disagreement. See
+    # `unrunnable` above for the rule.
+    if unrunnable "$eval_rc" "$W/eval.out" "$W/eval.err"; then
+      echo "the eval oracle cannot be executed (status $eval_rc): $EVALBIN — $(tail -n 1 "$W/eval.err")"
+      rm -rf "$W"
+      exit 2
+    fi
+    grep -q 'runtime error \[E-' "$W/eval.err" && eva=na
   fi
-  grep -q 'runtime error \[E-' "$W/eval.err" && eva=na
 
   # -- native -----------------------------------------------------------------
   # `ran` = a program was produced and executed, whatever its exit code (the abort_*
@@ -1043,7 +1058,7 @@ JOBS="${ENGINE_JOBS:-$(( NCPU / 2 ))}"
 printf '%s\n' "$CORPUS" \
   | MEDAKA="$MEDAKA" EVALBIN="$EVALBIN" WASMBIN="$WASMBIN" RUNTIME="$RUNTIME" CORE="$CORE" \
     STDLIB="$STDLIB" RUNJS="$RUNJS" NODE="$NODE" TIMEOUT="$TIMEOUT" VM_TIMEOUT="$VM_TIMEOUT" VERBOSE="${VERBOSE:-}" \
-    WASM_OK="$WASM_OK" MEDAKA_EMITTER="${MEDAKA_EMITTER:-}" \
+    WASM_OK="$WASM_OK" ENGINES_EVAL="$ENGINES_EVAL" MEDAKA_EMITTER="${MEDAKA_EMITTER:-}" \
     MEDAKA_WASM_EMITTER="${MEDAKA_WASM_EMITTER:-}" \
     MEDAKA_RT_OBJ="${MEDAKA_RT_OBJ:-}" \
     MEDAKA_PRELUDE_OBJ="${MEDAKA_PRELUDE_OBJ:-}" \
@@ -1072,6 +1087,10 @@ fi
 # carried over from the existing ledger where the key survives; a NEW divergence gets
 # a literal TODO a human must fill in, so a fresh bug can never slip in wearing a
 # plausible-looking excuse it inherited from its neighbours.
+if [ -n "${CAPTURE:-}" ] && [ "$ENGINES_EVAL" = off ]; then
+  echo "CAPTURE=1 needs every arm: rerun with ENGINES_EVAL=on" >&2
+  exit 1
+fi
 if [ -n "${CAPTURE:-}" ]; then
   {
     sed -n '1,/^# Regenerate with CAPTURE=1/p' "$LEDGER" 2>/dev/null
@@ -1092,8 +1111,16 @@ fi
 regress=0; promote=0; clean=0; known=0; unverified=0; pinfail=0
 vmclean=0; vmknown=0; vmregress=0; vmpromote=0
 vlclean=0; vlknown=0; vlregress=0; vlpromote=0; vllinked=0
-CLEAN="eq:eq:eq:ran:ran:ran"
-[ "$WASM_OK" = 1 ] || CLEAN="eq:-:-:ran:ran:-"
+# An arm that is off blanks the fields that depend on it, on both sides: wasm the
+# three of nw, ew, w; eval the three of en, ew, e. What survives still gates fully.
+mask() {
+  echo "$1" | awk -F: -v w="$WASM_OK" -v e="$ENGINES_EVAL" '{
+    if (w != 1) { $2 = "-"; $3 = "-"; $6 = "-" }
+    if (e == "off") { $1 = "-"; $3 = "-"; $4 = "-" }
+    print $1":"$2":"$3":"$4":"$5":"$6
+  }'
+}
+CLEAN="$(mask "eq:eq:eq:ran:ran:ran")"
 : >"$WORK/regress.txt"; : >"$WORK/promote.txt"; : >"$WORK/pinfail.txt"
 : >"$WORK/vm-regress.txt"; : >"$WORK/vm-promote.txt"
 : >"$WORK/vl-regress.txt"; : >"$WORK/vl-promote.txt"
@@ -1102,14 +1129,13 @@ while IFS=$'\t' read -r key sig t1 t2 t3 pin_v vm_sig vm_ok vl_sig vl_ok _vl_cpu
   exp="$(awk -v k="$key" '$1==k {print $2}' "$LEDGER" 2>/dev/null | head -1)"
   led=1; [ -n "$exp" ] || { exp="eq:eq:eq:ran:ran:ran"; led=0; }
 
-  # wasm arm off → blank the three wasm-dependent fields (nw, ew, w) on BOTH sides.
-  # The eval-vs-native verdict (en) and both arms survive, so T1 still gates FULLY
-  # and soundly — no silent drop, no spurious regression.
-  if [ "$WASM_OK" != 1 ]; then
-    sig="$(echo "$sig" | awk -F: '{print $1":-:-:"$4":"$5":-"}')"
-    exp="$(echo "$exp" | awk -F: '{print $1":-:-:"$4":"$5":-"}')"
-    unverified=$((unverified+1))
+  # An arm that is off → blank its dependent fields on BOTH sides (`mask` above).
+  # What survives still gates fully and soundly: no silent drop, no spurious regression.
+  if [ "$WASM_OK" != 1 ] || [ "$ENGINES_EVAL" = off ]; then
+    sig="$(mask "$sig")"
+    exp="$(mask "$exp")"
   fi
+  [ "$WASM_OK" = 1 ] || unverified=$((unverified+1))
 
   if [ "$sig" = "$exp" ]; then
     if [ "$led" = 1 ]; then known=$((known+1)); else clean=$((clean+1)); fi
@@ -1191,8 +1217,15 @@ else
   echo " 4-ENGINE DIFFERENTIAL — $compared fixtures (llvm ∪ llvm_typed ∪ wasm ∪ wasm_typed ∪ engine ∪ llvm_modules)"
 fi
 echo "══════════════════════════════════════════════════════════════════════"
-printf ' T1  eval   == native   %4d agree  %3d differ  %3d n/a\n' "$t1p" "$t1f" "$t1n"
-if [ "$WASM_OK" = 1 ]; then
+if [ "$ENGINES_EVAL" = on ]; then
+  printf ' T1  eval   == native   %4d agree  %3d differ  %3d n/a\n' "$t1p" "$t1f" "$t1n"
+else
+  printf ' T1  eval   == native   NOT RUN — ENGINES_EVAL=off (nightly.yml runs the eval arm)\n'
+fi
+if [ "$WASM_OK" = 1 ] && [ "$ENGINES_EVAL" = off ]; then
+  printf ' T2  native == wasm     %4d agree  %3d differ  %3d n/a\n' "$t2p" "$t2f" "$t2n"
+  printf ' T3  all three agree    NOT RUN — the eval arm is off\n'
+elif [ "$WASM_OK" = 1 ]; then
   printf ' T2  native == wasm     %4d agree  %3d differ  %3d n/a\n' "$t2p" "$t2f" "$t2n"
   printf ' T3  all three agree    %4d agree  %3d differ  %3d n/a\n' "$t3p" "$t3f" "$t3n"
 else

@@ -148,6 +148,44 @@ jobs:
           job-name: "perf_scaling DEEP (the N=16000 bands ci.yml cannot afford)"
           gate-label: "perf_scaling DEEP"
 
+  # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs — the tree-walking interpreter as a further engine beside the two VM arms the merge tier keeps; Val moved it here 2026-12-19).
+  engines-eval:
+    name: "engines differential with the eval arm (the tree-walking interpreter)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + wasm arm + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+          wasm: 'true'
+
+      - name: Build the oracles the engines differential needs
+        run: FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_engines_part1'
+
+      # The merge tier's three engines parts run with ENGINES_EVAL=off. This is the
+      # same sweep, unpartitioned, with the interpreter arm on: T1 (eval == native),
+      # T3, and every eval column of test/engine_divergence.txt, PROMOTE included.
+      - name: Engines differential, every arm
+        env:
+          MEDAKA_ROOT: ${{ github.workspace }}
+          MEDAKA_REQUIRE_WASM: "1"
+          ENGINES_EVAL: "on"
+        run: bash test/lib_engines_differential.sh
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "engines differential with the eval arm (the tree-walking interpreter)"
+          gate-label: "engines eval arm"
+
   # Charter clause: N1 (docs/ops/CI-ARCHITECTURE.md §3.6 — cost above threshold — irreducible wall-clock cost would pole a merge-tier shard).
   stage-ir-scaling-full:
     name: "stage_ir_scaling FULL (all eight shapes; the merge tier affords two)"

@@ -62,6 +62,14 @@ keep the seed corpus restricted to clean (unledgered) fixtures, where "does
 every arm that ran match the pin" and "is this fixture correct" are the same
 question.
 
+One exception holds the same property: a fixture whose ledgered arms do not run
+at all. `llvmT/rep_two_split` and `llvmT/rep_all_nullary` are ledgered only
+because native and wasm refuse to build them (each redeclares a prelude type), so
+the arms a pin is checked against are eval and the VM, which the ledger does not
+mark wrong. They are pinned because with `ENGINES_EVAL=off` (the merge tier) the
+VM's output would otherwise have nothing to be compared with. Both values were
+worked out by hand from the fixture's `main`: 22507370 and 321321.
+
 ## The four seed pins
 
 All four are `test/llvm_fixtures/` fixtures, hand-verified against their own
