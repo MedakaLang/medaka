@@ -148,6 +148,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 - **Running with no policy.** `medaka run` with no `--policy` performs whatever
   `main`'s row says, except that it starts no subprocess. The row is still
   accurate; nobody has compared it with anything.
+- **`medaka test`.** A `test` block, a doctest and a property are built into a
+  real binary and run with no policy, so a test performs whatever its row
+  says, a started program included. The `medaka_test` tool of `medaka mcp` runs
+  them the same way. `medaka test --engines vm --policy <file>` holds a run to
+  a policy.
 - **An opened existential, and an instance head's index.** Neither has a caller
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
