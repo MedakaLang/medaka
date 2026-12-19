@@ -2,16 +2,19 @@
 -- `profileClang`): which opt flag, and whether ThinLTO detection runs.  Also
 -- the static-libgc link flags (`gcStaticLibs`), their shared-library fallback
 -- (`gcSharedLibs`), the scratch-directory candidates
--- (`scratchCandidatesFrom`), and the missing-library text (`missingLibMsg`).
+-- (`scratchCandidatesFrom`), the missing-library text (`missingLibMsg`), and
+-- where `detectGC` looks for libgc first.
 
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
-  missingLibMsg, scratchManifestText, scratchProbeManifest
+  missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
+  detectGCPrefix
 }
 import string.{contains}
 import support.path.{hostText}
+import support.util.{envOr}
 import driver.link_libraries.{ForeignLib(..), OtherLine(..), Remedy(..)}
 
 test "a normal build keeps the opt level it was given and runs LTO detection" = expectAll
@@ -206,6 +209,47 @@ test "the scratch manifest's runtime dependency is a generated package, never th
           (readFile "\{shimDir}/rt.mdk"),
         expectEqual (Ok "export import io.*\n") (readFile "\{shimDir}/sys.mdk"),
       ])
+
+-- A runtime directory at dir whose bdwgc/prefix holds include/gc.h and
+-- lib/libgc.a, as runtime/bdwgc/build.sh installs them.
+stageVendoredGc : String -> <IO, FileWrite> Result String Unit
+stageVendoredGc dir = do
+  _ <- makeDir "\{dir}/bdwgc"
+  _ <- makeDir "\{dir}/bdwgc/prefix"
+  _ <- makeDir "\{dir}/bdwgc/prefix/include"
+  _ <- makeDir "\{dir}/bdwgc/prefix/lib"
+  _ <- writeFile "\{dir}/bdwgc/prefix/include/gc.h" ""
+  writeFile "\{dir}/bdwgc/prefix/lib/libgc.a" ""
+
+-- What detectGC finds for a runtime directory staged by `stage`.
+detectedWith : (String -> <IO, FileWrite> Result String Unit) ->
+  <IO, FileWrite> Result String (String, Option (List String, List String))
+detectedWith stage = do
+  dir <- makeTempDir ()
+  let staged = stage dir
+  let found = detectGC "cc" dir dir
+  let _ = cleanupTempDir dir
+  map (_ => (dir, found)) staged
+
+test "the vendored libgc beside the runtime comes before any installed one, and GC_PREFIX before it" =
+  match detectedWith stageVendoredGc
+    Err e => fail e
+    Ok (dir, found) => match envOr "GC_PREFIX" ""
+      "" =>
+        expectEqual
+          (Some (
+            ["-I\{dir}/bdwgc/prefix/include"],
+            ["\{dir}/bdwgc/prefix/lib/libgc.a"],
+          ))
+          found
+      gcPrefix => expectEqual (detectGCPrefix gcPrefix) found
+
+test "a runtime directory with no vendored libgc falls through to an installed one" =
+  match detectedWith (_ => Ok ())
+    Err e => fail e
+    Ok (dir, found) => expectFalse (match found
+      Some (cflags, libs) => any (contains dir) (cflags ++ libs)
+      None => False)
 
 -- A scratch directory holding a flat file, a subdirectory two levels deep with
 -- files, and a symbolic link to the directory `outside`.

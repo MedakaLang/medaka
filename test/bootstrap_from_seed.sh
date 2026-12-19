@@ -84,7 +84,14 @@ SEED_TOLERANT="${SEED_TOLERANT:-1}"
 command -v "$CC" >/dev/null 2>&1 || { echo "no C compiler ($CC) on PATH — skipping (opt-in)"; exit 2; }
 command -v gunzip >/dev/null 2>&1 || { echo "gunzip not found (needed to expand the seed)"; exit 1; }
 
-if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
+# GC_PREFIX, then the vendored libgc (runtime/bdwgc), then the installed one: the
+# order of test/build_native_medaka.sh. The vendored prefix holds only libgc.a, so
+# `-lgc` links the archive.
+if [ -n "${GC_PREFIX:-}" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
+  GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
+elif GC_VENDORED="$(sh "$ROOT/runtime/bdwgc/build.sh")"; then
+  GC_CFLAGS="-I$GC_VENDORED/include"; GC_LIBS="-L$GC_VENDORED/lib -lgc"
+elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
   GC_CFLAGS="$(pkg-config --cflags bdw-gc)"; GC_LIBS="$(pkg-config --libs bdw-gc)"
 elif GC_PREFIX="$(brew --prefix bdw-gc 2>/dev/null)" && [ -n "$GC_PREFIX" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
   GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"

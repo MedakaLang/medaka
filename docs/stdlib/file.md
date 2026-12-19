@@ -12,14 +12,15 @@ These examples read the first block, read the first line, or count the lines.
 ```medaka
 import file as F
 import bytes.{Bytes}
+import io_error.{IoError}
 
-firstBlock : (path : String) -> <FileRead path> Result F.FileError Bytes
+firstBlock : (path : String) -> <FileRead path> Result IoError Bytes
 firstBlock path = F.withReader path (reader => F.read reader 4096)
 
-firstLine : (path : String) -> <FileRead path> Result F.FileError (Option String)
+firstLine : (path : String) -> <FileRead path> Result IoError (Option String)
 firstLine path = F.withReader path F.readLine
 
-countLines : (path : String) -> <FileRead path> Result F.FileError Int
+countLines : (path : String) -> <FileRead path> Result IoError Int
 countLines path = F.withReader path (r => F.foldLines r (n _ => Ok (n + 1)) 0)
 
 main = println (debug (countLines "input.txt"))
@@ -27,41 +28,15 @@ main = println (debug (countLines "input.txt"))
 
 A writer can call `write` repeatedly and use `flush` to report a buffered
 write failure before closing. Both scoped operations report a close failure
-when the callback succeeded. `FileError.kind` gives a portable category,
-`FileError.path` names the file the failure is about and `FileError.message`
-carries the host's detail. `display` renders an error as `path: message`.
+when the callback succeeded.
+
+A failure is an `io_error.IoError`: its kind gives a portable category,
+its subject names the file the failure is about and its message carries
+the host's detail. `display` renders it as the path, then the message.
 
 Stream operations run in native programs, native tests and `medaka run`.
 The Wasm target does not provide stream handles, and its target check
 rejects programs that reach them.
-
-## `FileErrorKind`
-
-```
-data FileErrorKind
-  = NotFound
-  | PermissionDenied
-  | AlreadyExists
-  | InvalidInput
-  | WrongKind
-  | Closed
-  | Other
-```
-
-The portable category of a file operation failure.
-
-Instances: `Eq`, `Debug`
-
-## `FileError`
-
-```
-data FileError
-  = FileError { kind : FileErrorKind, path : String, message : String }
-```
-
-A file error with a portable category, the path it is about and the host's diagnostic.
-
-Instances: `Eq`, `Debug`, [`Display`](#display-fileerror)
 
 ## `Reader`
 
@@ -82,7 +57,7 @@ An open byte writer, with the authority of its path.
 ## `openReader`
 
 ```
-openReader : (path : String) -> <FileRead path> Result FileError (Reader path)
+openReader : (path : String) -> <FileRead path> Result IoError (Reader path)
 openReader path
 ```
 
@@ -91,7 +66,7 @@ Opens a file for reading.
 ## `openWriter`
 
 ```
-openWriter : (path : String) -> <FileWrite path> Result FileError (Writer path)
+openWriter : (path : String) -> <FileWrite path> Result IoError (Writer path)
 openWriter path
 ```
 
@@ -100,7 +75,7 @@ Opens a file for writing, creating it if needed and truncating its contents.
 ## `openAppender`
 
 ```
-openAppender : (path : String) -> <FileWrite path> Result FileError (Writer path)
+openAppender : (path : String) -> <FileWrite path> Result IoError (Writer path)
 openAppender path
 ```
 
@@ -112,7 +87,7 @@ set.
 ## `read`
 
 ```
-read : Reader p -> Int -> <FileRead p> Result FileError Bytes
+read : Reader p -> Int -> <FileRead p> Result IoError Bytes
 read _ count
 ```
 
@@ -123,7 +98,7 @@ returns empty bytes, and a negative count is an error.
 ## `readUntil`
 
 ```
-readUntil : Reader p -> U8 -> <FileRead p> Result FileError (Option Bytes)
+readUntil : Reader p -> U8 -> <FileRead p> Result IoError (Option Bytes)
 readUntil _ delimiter
 ```
 
@@ -138,7 +113,7 @@ already consumed from the reader are not restored.
 ## `readLine`
 
 ```
-readLine : Reader p -> <FileRead p> Result FileError (Option String)
+readLine : Reader p -> <FileRead p> Result IoError (Option String)
 readLine reader
 ```
 
@@ -147,13 +122,13 @@ Reads one UTF-8 line from a reader.
 The terminating LF and a CR immediately before it are removed. A final
 line without LF retains its bytes, including a trailing CR. An empty file
 has no lines and a trailing LF does not add an extra line. Malformed UTF-8
-returns `InvalidInput` after consuming the line, so reading may continue.
+returns `io_error.InvalidData` after consuming the line, so reading may continue.
 The line and the reader's buffer occupy memory while the line is read.
 
 ## `foldLines`
 
 ```
-foldLines : Reader p -> (a -> String -> <FileRead p | e> Result FileError a) -> a -> <FileRead p | e> Result FileError a
+foldLines : Reader p -> (a -> String -> <FileRead p | e> Result IoError a) -> a -> <FileRead p | e> Result IoError a
 foldLines reader f initial
 ```
 
@@ -169,7 +144,7 @@ values retained by the callback in its accumulator.
 ## `write`
 
 ```
-write : Writer p -> Bytes -> <FileWrite p> Result FileError Unit
+write : Writer p -> Bytes -> <FileWrite p> Result IoError Unit
 write writer bytes
 ```
 
@@ -186,7 +161,7 @@ the file in one piece even while another process appends to it.
 ## `flush`
 
 ```
-flush : Writer p -> <FileWrite p> Result FileError Unit
+flush : Writer p -> <FileWrite p> Result IoError Unit
 ```
 
 Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
@@ -194,7 +169,7 @@ Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
 ## `seekReader`
 
 ```
-seekReader : Reader p -> Int -> <FileRead p> Result FileError Unit
+seekReader : Reader p -> Int -> <FileRead p> Result IoError Unit
 seekReader _ offset
 ```
 
@@ -203,7 +178,7 @@ Moves the reader to an absolute byte offset from the start of the file.
 ## `seekWriter`
 
 ```
-seekWriter : Writer p -> Int -> <FileWrite p> Result FileError Unit
+seekWriter : Writer p -> Int -> <FileWrite p> Result IoError Unit
 seekWriter writer offset
 ```
 
@@ -213,7 +188,7 @@ from the start of the file.
 ## `closeReader`
 
 ```
-closeReader : Reader p -> <FileRead p> Result FileError Unit
+closeReader : Reader p -> <FileRead p> Result IoError Unit
 ```
 
 Closes the reader, reporting a close failure.
@@ -221,7 +196,7 @@ Closes the reader, reporting a close failure.
 ## `closeWriter`
 
 ```
-closeWriter : Writer p -> <FileWrite p> Result FileError Unit
+closeWriter : Writer p -> <FileWrite p> Result IoError Unit
 closeWriter writer
 ```
 
@@ -230,7 +205,7 @@ Closes the writer, reporting a close failure.
 ## `withReader`
 
 ```
-withReader : (path : String) -> (Reader path -> <FileRead path | e> Result FileError a) -> <FileRead path | e> Result FileError a
+withReader : (path : String) -> (Reader path -> <FileRead path | e> Result IoError a) -> <FileRead path | e> Result IoError a
 withReader path body
 ```
 
@@ -240,7 +215,7 @@ A callback error takes precedence over a close error.
 ## `withWriter`
 
 ```
-withWriter : (path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a
+withWriter : (path : String) -> (Writer path -> <FileWrite path | e> Result IoError a) -> <FileWrite path | e> Result IoError a
 withWriter path body
 ```
 
@@ -250,7 +225,7 @@ A callback error takes precedence over a close error.
 ## `withAppender`
 
 ```
-withAppender : (path : String) -> (Writer path -> <FileWrite path | e> Result FileError a) -> <FileWrite path | e> Result FileError a
+withAppender : (path : String) -> (Writer path -> <FileWrite path | e> Result IoError a) -> <FileWrite path | e> Result IoError a
 withAppender path body
 ```
 
@@ -260,7 +235,7 @@ A callback error takes precedence over a close error.
 ## `sameContent`
 
 ```
-sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result FileError Bool
+sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result IoError Bool
 sameContent a b
 ```
 
@@ -270,31 +245,8 @@ Files of different sizes differ without being read. Otherwise both are read
 in blocks and the answer is `False` at the first block that differs, so a
 file is never held whole. A file against itself is `Ok True`.
 
-An `Err`'s `path` names the file it is about. A directory, or any other path that is not a regular file, is an `Err` of kind
-`WrongKind`, and a missing path is one of kind `NotFound`. Both files are
-closed on every path.
-
-## `readBytes`
-
-```
-readBytes : (path : String) -> <FileRead path> Result FileError Bytes
-readBytes path
-```
-
-The whole file at `path` as bytes, links followed.
-
-The file is opened, read to its end and closed, on every path. A missing
-path is an `Err` of kind `NotFound`, and a directory one of kind
-`WrongKind`; the `Err`'s `path` names the file. Reading a file in pieces,
-or one too large to hold, is what `withReader` and `read` are for.
-
-## Instances
-
-### `Display FileError`
-
-```
-impl Display FileError
-```
-
-`display` renders the path and the host's diagnostic.
+An `Err`'s subject names the file it is about. A directory is an `Err` of
+kind `io_error.IsADirectory`, any other path that is not a regular file is
+one of kind `io_error.InvalidInput`, and a missing path is one of kind
+`io_error.NotFound`. Both files are closed on every path.
 

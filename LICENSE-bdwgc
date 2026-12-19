@@ -1,9 +1,10 @@
 Boehm-Demers-Weiser conservative garbage collector (bdwgc) notice.
 
 medaka, medaka_emitter and the programs `medaka build` produces link this
-collector statically when the libgc install they are built against ships
-libgc.a. The text below is the "Copyright & Warranty" section of the
-README.md of bdwgc 8.2.12, unmodified.
+collector statically: the copy in runtime/bdwgc (bdwgc 8.2.8 with one patch),
+or, where that copy is absent, an installed libgc that ships libgc.a. The text
+below is the "Copyright & Warranty" section of the README.md of bdwgc 8.2.8,
+unmodified.
 
 ## Copyright & Warranty
 
@@ -11,7 +12,7 @@ README.md of bdwgc 8.2.12, unmodified.
  * Copyright (c) 1991-1996 by Xerox Corporation.  All rights reserved.
  * Copyright (c) 1996-1999 by Silicon Graphics.  All rights reserved.
  * Copyright (c) 1999-2011 by Hewlett-Packard Development Company.
- * Copyright (c) 2008-2025 Ivan Maidanski
+ * Copyright (c) 2008-2021 Ivan Maidanski
 
 The files pthread_stop_world.c, pthread_support.c and some others are also
 

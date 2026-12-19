@@ -2,6 +2,7 @@ import bytes as B
 import array as A
 import file as F
 import file.{readBoth, sameBlocks}
+import io_error.{IoError, Kind(..), newAt}
 import list.{reverse}
 import path.{join}
 import string.{repeat}
@@ -32,13 +33,13 @@ readerChecks dir =
           expectEqual (Ok [|1, 2, 3, 254, 255|]) afterSeek,
           expectEqual (Ok [||]) eof,
           expectEqual
-            (Some F.InvalidInput)
+            (Some InvalidInput)
             (map (e => e.kind) (getError negative)),
           expectEqual
-            (Some F.InvalidInput)
+            (Some InvalidInput)
             (map (e => e.kind) (getError badSeek)),
           expectEqual (Ok ()) closed,
-          expectEqual (Some F.Closed) (map (e => e.kind) (getError afterClose)),
+          expectEqual (Some Closed) (map (e => e.kind) (getError afterClose)),
         ]
 
 getError : Result e a -> Option e
@@ -64,8 +65,8 @@ missingChecks dir =
   match F.openReader path
     Ok _ => fail "opened a missing file"
     Err e => expectAll [
-      expectEqual F.NotFound e.kind,
-      expectEqual path e.path,
+      expectEqual NotFound e.kind,
+      expectEqual (Some path) e.subject,
       expectEqual "\{path}: \{e.message}" (display e),
     ]
 
@@ -124,7 +125,7 @@ handleChecks dir =
         expectAll [
           expectEqual (Ok [|5|]) firstByte,
           expectEqual (Ok ()) middleClosed,
-          expectEqual (Some F.Closed) (map (e => e.kind) (getError stale)),
+          expectEqual (Some Closed) (map (e => e.kind) (getError stale)),
           expectEqual (Ok [|5|]) lastByte,
           expectEqual (Ok [|5|]) reopenByte,
           expectEqual (Ok ()) reopenClosed,
@@ -133,7 +134,7 @@ handleChecks dir =
         ]
       _ => fail "could not open the independent readers"
 
-readManyOpen : (path : String) -> Int -> <FileRead path> Result F.FileError Int
+readManyOpen : (path : String) -> Int -> <FileRead path> Result IoError Int
 readManyOpen _ 0 = Ok 0
 readManyOpen path count = F.withReader path (reader => do
   nested <- readManyOpen path (count - 1)
@@ -154,29 +155,27 @@ readerCleanupCheck dir =
     Err e => fail e
     Ok _ =>
       let saved = Ref None
-      let expected =
-        F.FileError { kind = F.InvalidInput, path = path, message = "callback" }
+      let expected = newAt path InvalidInput "callback"
       let result = F.withReader path (reader => do
         let _ = saved := Some reader
-        Err expected : Result F.FileError Unit)
+        Err expected : Result IoError Unit)
       let after = do
         reader <- !saved
         map (e => e.kind) (getError (F.read reader 1))
       expectAll [
         expectEqual (Err expected) result,
-        expectEqual (Some F.Closed) after,
+        expectEqual (Some Closed) after,
       ]
 
 writerCleanupCheck : String -> <FileRead, FileWrite> Expectation
 writerCleanupCheck dir =
   let path = join dir "writer-cleanup.bin"
   let saved = Ref None
-  let expected =
-    F.FileError { kind = F.InvalidInput, path = path, message = "callback" }
+  let expected = newAt path InvalidInput "callback"
   let result = F.withWriter path (writer => do
     let _ = saved := Some writer
     () <- F.write writer (B.fromArrayAssumeByteDomain [|42|])
-    Err expected : Result F.FileError Unit)
+    Err expected : Result IoError Unit)
   let after = do
     writer <- !saved
     map
@@ -184,7 +183,7 @@ writerCleanupCheck dir =
       (getError (F.write writer (B.fromArrayAssumeByteDomain [|1|])))
   expectAll [
     expectEqual (Err expected) result,
-    expectEqual (Some F.Closed) after,
+    expectEqual (Some Closed) after,
     expectEqual (Ok [|42|]) (readFileBytes path),
   ]
 
@@ -194,32 +193,22 @@ test "buffered reads, seeking, and closed readers" =
 test "buffered writes flush on seek and close" =
   withScratchDir (dir => expectAll [writerChecks dir, writerCleanupCheck dir])
 
-test "readBytes gives the whole file, past several blocks" = withScratchDir
+test "opening a directory, or a path that runs through a file, names it and says which" = withScratchDir
   (dir =>
-    let path = join dir "whole.bin"
-    let payload = A.makeWith 200005 (i => i * 7 % 256)
-    match writeFileBytes path payload
+    let file = join dir "plain.bin"
+    let through = join file "below"
+    match writeFileBytes file [|1|]
       Err e => fail e
       Ok () =>
         expectEqual
-          (Ok (B.fromArrayAssumeByteDomain payload))
-          (F.readBytes path))
-
-test "readBytes of an empty file is the empty bytes" = withScratchDir (dir =>
-  let path = join dir "empty.bin"
-  match writeFileBytes path [||]
-    Err e => fail e
-    Ok () => expectEqual (Ok 0) (map B.length (F.readBytes path)))
-
-test "readBytes of a directory or a missing path names it and says why" = withScratchDir
-  (dir =>
-    let missing = join dir "missing"
-    expectEqual
-      [Some (F.WrongKind, dir), Some (F.NotFound, missing)]
-      [
-        map (e => (e.kind, e.path)) (getError (F.readBytes dir)),
-        map (e => (e.kind, e.path)) (getError (F.readBytes missing)),
-      ])
+          [
+            Some (IsADirectory, Some dir),
+            Some (NotADirectory, Some through),
+          ]
+          [
+            map (e => (e.kind, e.subject)) (getError (F.openReader dir)),
+            map (e => (e.kind, e.subject)) (getError (F.openReader through)),
+          ])
 
 test "opening a missing file reports its kind and its path" =
   withScratchDir missingChecks
@@ -264,7 +253,7 @@ delimiterChecks dir =
           expectEqual (Ok ()) seek,
           expectEqual (Ok (Some [|44|])) reread,
           expectEqual (Ok ()) closed,
-          expectEqual (Some F.Closed) (map (e => e.kind) (getError afterClose)),
+          expectEqual (Some Closed) (map (e => e.kind) (getError afterClose)),
         ]
 
 lineChecks : String -> <FileRead, FileWrite> Expectation
@@ -291,7 +280,7 @@ lineChecks dir =
           expectEqual (Ok (Some "x\r")) finalCR,
           expectEqual (Ok None) eof,
           expectEqual (Ok ()) closed,
-          expectEqual (Some F.Closed) (map (e => e.kind) (getError afterClose)),
+          expectEqual (Some Closed) (map (e => e.kind) (getError afterClose)),
         ]
 
 emptyLineChecks : String -> <FileRead, FileWrite> Expectation
@@ -325,12 +314,10 @@ invalidLineChecks dir =
         let eof = F.readLine reader
         let closed = F.closeReader reader
         expectAll [
-          expectEqual
-            (Some F.InvalidInput)
-            (map (e => e.kind) (getError invalid)),
+          expectEqual (Some InvalidData) (map (e => e.kind) (getError invalid)),
           expectEqual (Ok (Some "ok")) next,
           expectEqual
-            (Some F.InvalidInput)
+            (Some InvalidData)
             (map (e => e.kind) (getError truncated)),
           expectEqual (Ok None) eof,
           expectEqual (Ok ()) closed,
@@ -361,10 +348,10 @@ recordBoundaryChecks dir =
         ]
 
 foldObserved : Ref (List String) ->
-  F.FileError ->
+  IoError ->
   Int ->
   String ->
-  Result F.FileError Int
+  Result IoError Int
 foldObserved seen expected acc line =
   seen := line :: !seen
   if line == "c" then Err expected else Ok (acc + 1)
@@ -378,8 +365,7 @@ foldLineChecks dir =
       Err e => fail (debug e)
       Ok reader =>
         let seen = Ref ([] : List String)
-        let expected =
-          F.FileError { kind = F.InvalidInput, path = path, message = "stop" }
+        let expected = newAt path InvalidInput "stop"
         let folded = F.foldLines reader (foldObserved seen expected) 5
         let visited = reverse !seen
         let next = F.readLine reader
@@ -510,7 +496,7 @@ bigBytes = ramp 200000
 -- than the first reader's.
 misalignedVerdict : String ->
   String ->
-  <FileRead, FileWrite> Result F.FileError (Result F.FileError Bool)
+  <FileRead, FileWrite> Result IoError (Result IoError Bool)
 misalignedVerdict a b = F.withReader a (ra => F.withReader b (rb => do
   _ <- F.read rb 100
   Ok (sameBlocks ra rb)))
@@ -553,12 +539,11 @@ test "readBoth of a file and its own prefix is Ok False in both orders" = withSc
 
 appendBytes : (path : String) ->
   Array Int ->
-  <FileWrite path> Result F.FileError Unit
+  <FileWrite path> Result IoError Unit
 appendBytes path xs = F.withAppender path (appender =>
   F.write appender (B.fromArrayAssumeByteDomain xs))
 
-readWithReader : (path : String) ->
-  <FileRead path> Result F.FileError (Array Int)
+readWithReader : (path : String) -> <FileRead path> Result IoError (Array Int)
 readWithReader path =
   F.withReader path (reader => map B.toArray (F.read reader 100))
 

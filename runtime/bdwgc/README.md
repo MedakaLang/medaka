@@ -1,0 +1,32 @@
+# Vendored Boehm GC (bdwgc)
+
+The runtime's collector, built from source so every platform links the same
+libgc with the same patch.
+
+| File | What it is |
+|---|---|
+| `gc-8.2.8.tar.gz` | bdwgc 8.2.8's release tarball, unmodified, from `https://github.com/bdwgc/bdwgc/releases/download/v8.2.8/gc-8.2.8.tar.gz`. sha256 `7649020621cb26325e1fb5c8742590d92fb48ce5c259b502faf7d9fb5dabb160`, the same bytes as Debian's `libgc_8.2.8.orig.tar.gz`. |
+| `skip-empty-block-lists.patch` | One line in `GC_allochblk`: an empty block free list is skipped without a call. bdwgc's master branch has the same test; no 8.2 release does. Measured in [the report](../../archive/perf/2026-12-18-libgc-empty-block-lists.KdasVc/REPORT.md). |
+| `build.sh` | Verifies the tarball, unpacks it, applies the patch, builds a static, position-independent `libgc.a` without debug info, puts the headers and the archive in `prefix/` and prints that path. Two builds from the same inputs give the same bytes. |
+
+`prefix/` is a build product and is not tracked. `build.sh` rebuilds it when
+its inputs change (the tarball, the patch, `build.sh` itself, the C compiler or
+the platform), and shares built prefixes between checkouts through
+`$MEDAKA_SCRATCH/medaka-libgc-cache`. It needs `cc` (or `$CC`), `make`, `patch`
+and `tar`.
+
+## Who uses it
+
+The compiler's own build (`test/build_native_medaka.sh`, run by `make
+medaka`), the cold bootstrap (`test/bootstrap_from_seed.sh`) and the oracle
+build (`test/build_oracles.sh`) call `build.sh`. `medaka build` looks for
+`runtime/bdwgc/prefix` beside the runtime it compiles (`detectGC` in
+`compiler/driver/build_cmd.mdk`). Each takes `GC_PREFIX` first, when it is
+set; the system libgc (pkg-config, then Homebrew, then a bare `-lgc`) is the
+fallback when the vendored one is absent or did not build.
+
+## Updating
+
+Replace the tarball, update `VERSION` and `TARBALL_SHA256` in `build.sh` and
+the table above, and drop the patch once the release carries the change (or
+rebase it). Check `LICENSE-bdwgc` against the new release's README.
