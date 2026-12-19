@@ -7,7 +7,7 @@ import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
   fixtureFilesIn, glob, isDir, isFile, makeDirAll, makeDirAllDurably, readLines,
   replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
-  walkFilesLenient, walkFilesSkipping, walkTree
+  walkFilesLenient, walkFilesLenientSkipping, walkFilesSkipping, walkTree
 }
 import io_error.{IoError(..), Kind(..), fromHostTextAt, toHostText}
 import list.{sort}
@@ -371,6 +371,17 @@ test "editFile writes when the text changes" = withScratchDir
     Ok ((t0, m0), (t1, m1), r) =>
       expectEqual ("abc", "abcd", True, Ok ()) (t0, t1, m1 > m0, r))
 
+test "editFile runs a function that reads another file" = withScratchDir (dir =>
+  let path = join dir "target.txt"
+  let other = join dir "other.txt"
+  let appendOther text = map (text ++ _) (readFile other)
+  let outcome = do
+    () <- writeFile path "abc"
+    () <- writeFile other "def"
+    () <- mapErr toHostText (editFile path appendOther)
+    readFile path
+  expectEqual (Ok "abcdef") outcome)
+
 test "editFile of a file that is not UTF-8 names the path once" = withScratchDir
   (dir =>
     let path = join dir "not-utf8.bin"
@@ -480,6 +491,35 @@ test "walkFilesSkipping does not enter a directory the predicate accepts" = with
     expectEqual
       (Ok (rooted dir ["a.txt", "m.mdk", "zed/e.txt"]))
       (walkFilesSkipping (contains "/sub") dir))
+
+-- A predicate with an effect of its own: it reads the directory it is asked
+-- about, and notes each path it was asked.
+holdsX : Ref (List String) -> String -> <FileRead> Bool
+holdsX asked path =
+  asked := path :: !asked
+  resultOr False (isFile (join path "x.mdk"))
+
+test "walkFilesSkipping asks a predicate that reads once for each directory it reaches" = withGlobTree
+  (dir =>
+    let asked = Ref []
+    let walked = walkFilesSkipping (holdsX asked) dir
+    expectEqual
+      (
+        Ok (rooted dir ["a.txt", "m.mdk", "zed/e.txt"]),
+        rooted dir ["empty", "empty/inner", "sub", "zed"],
+      )
+      (walked, sort !asked))
+
+test "walkFilesLenientSkipping asks a predicate that reads once for each directory it reaches" = withGlobTree
+  (dir =>
+    let asked = Ref []
+    let walked = walkFilesLenientSkipping (holdsX asked) dir
+    expectEqual
+      (
+        (rooted dir ["a.txt", "m.mdk", "zed/e.txt"], []),
+        rooted dir ["empty", "empty/inner", "sub", "zed"],
+      )
+      (walked, sort !asked))
 
 test "walkFilesSkipping never tests the root itself" = withGlobTree (dir =>
   let sub = join dir "sub"
@@ -1458,6 +1498,22 @@ test "walkTree lists the files in the order walkFilesLenient does" = withGlobTre
         ])
         (map fst entries),
     ])
+
+test "walkTree asks a predicate that reads once for each entry it reaches" = withGlobTree
+  (dir =>
+    let asked = Ref []
+    let (entries, problems) = walkTree (path => not (holdsX asked path)) dir
+    expectEqual
+      (
+        rooted dir [
+          "a.txt", "empty", "empty/inner", "m.mdk", "zed", "zed/e.txt"
+        ],
+        [],
+        rooted dir [
+          "a.txt", "empty", "empty/inner", "m.mdk", "sub", "zed", "zed/e.txt"
+        ],
+      )
+      (map fst entries, problems, sort !asked))
 
 test "walkTree sorts a name that sorts before the slash ahead of the directory" = withScratchDir
   (dir => match buildTricky dir

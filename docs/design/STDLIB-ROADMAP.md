@@ -477,9 +477,10 @@ Ruled by Val since, each through the surface review:
 
 Adopted under decision triage in the audit of 2026-12-17, each overturnable in one line.
 Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,
-and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace` and
-`core.mapErr`. Not built: the callbacks of `fs`, the abstract containers, and the `int`,
-`float` and `char` modules.
+and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
+`core.mapErr` and `fs` (`editFile` and the predicates of `walkFilesSkipping`,
+`walkFilesLenientSkipping` and `walkTree`). Not built: the abstract containers, and the
+`int`, `float` and `char` modules.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.
