@@ -25,7 +25,7 @@ import async.{
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
 import runtime.{StdioToken}
-import time.{millis}
+import time.duration.{millis}
 import process_async.{
   Deadline, CancelToken, ReadResult(..), WriteResult(..), cancelled, cancelWait,
   deadlineWait
@@ -172,7 +172,7 @@ writeUntil (Stdio token _ outFd) bytes deadline cancelToken = go 0
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("runtime") ((mem "StdioToken" false))))
-(DUse false (UseGroup ("time") ((mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("process_async") ((mem "Deadline" false) (mem "CancelToken" false) (mem "ReadResult" true) (mem "WriteResult" true) (mem "cancelled" false) (mem "cancelWait" false) (mem "deadlineWait" false))))
 (DData Abstract "Stdio" () ((variant "Stdio" (ConPos (TyCon "StdioToken") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "StdioError" () ((variant "StdioUnsupported" (ConPos (TyCon "String"))) (variant "StdioBusy" (ConPos)) (variant "StdioClosed" (ConPos)) (variant "StdioInvalid" (ConPos (TyCon "String"))) (variant "StdioFailed" (ConPos (TyCon "Int") (TyCon "String")))) ())
@@ -195,7 +195,7 @@ writeUntil (Stdio token _ outFd) bytes deadline cancelToken = go 0
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "adoptByteBlockUnsafe" false) (mem "lendByteBlockUnsafe" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("runtime") ((mem "StdioToken" false))))
-(DUse false (UseGroup ("time") ((mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("process_async") ((mem "Deadline" false) (mem "CancelToken" false) (mem "ReadResult" true) (mem "WriteResult" true) (mem "cancelled" false) (mem "cancelWait" false) (mem "deadlineWait" false))))
 (DData Abstract "Stdio" () ((variant "Stdio" (ConPos (TyCon "StdioToken") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "StdioError" () ((variant "StdioUnsupported" (ConPos (TyCon "String"))) (variant "StdioBusy" (ConPos)) (variant "StdioClosed" (ConPos)) (variant "StdioInvalid" (ConPos (TyCon "String"))) (variant "StdioFailed" (ConPos (TyCon "Int") (TyCon "String")))) ())

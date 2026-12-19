@@ -4,7 +4,7 @@ import async.{
 }
 import bytes.{Bytes}
 import bytes as B
-import time.{millis}
+import time.duration.{millis}
 import process_async.{
   Deadline, CancelToken, ReadResult(..), WriteResult(..), cancelled, cancelWait,
   deadlineWait

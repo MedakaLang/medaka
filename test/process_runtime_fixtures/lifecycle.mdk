@@ -9,7 +9,7 @@ import process_async.{
   terminateUntil, StartResult(..), StopResult(..), ReadResult(..),
   WriteResult(..), WaitResult(..)
 }
-import time.{millis}
+import time.duration.{millis}
 import string.{contains, trim, split, words}
 import int
 import list.{last, get}

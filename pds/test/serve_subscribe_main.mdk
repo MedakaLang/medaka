@@ -53,7 +53,8 @@ import string.{
   trim,
 }
 import int
-import time.{Duration, elapsedSince, monotonic, seconds, sleep}
+import time.{elapsedSince, monotonic, sleep}
+import time.duration.{Duration, seconds}
 import test.response_support.{closeAll, findHeaderEnd, report}
 
 -- # The handshake

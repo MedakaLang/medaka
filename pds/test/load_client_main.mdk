@@ -37,7 +37,8 @@ import net.{Connection}
 import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import string.{join, lines, padLeft, split, startsWith, trim}
 import int
-import time.{Duration, elapsedSince, millis, monotonic, seconds, sleep}
+import time.{elapsedSince, monotonic, sleep}
+import time.duration.{Duration, millis, seconds}
 import test.response_support.{findHeaderEnd, recvChunks}
 
 -- # The corpus this client reads

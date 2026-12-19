@@ -10,7 +10,7 @@ import async.{Async, liftIO, spawn, spawnTask, await, sleep, yield}
 import io_error.{IoError, toHostText}
 import net_async as A
 import net.{Connection, Listener, listen, listenPort, connect}
-import time.{millis}
+import time.duration.{millis}
 import string.{fromUtf8}
 import bytes.{Bytes, toArray}
 

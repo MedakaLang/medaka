@@ -30,7 +30,7 @@ import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import vector.{Vector, new, pushInPlace, toArray}
 import string.{contains, fromUtf8}
-import time.{Duration, toMillis}
+import time.duration.{Duration, toMillis}
 import u8 as U8
 import test.{expectAll, expectEqual}
 

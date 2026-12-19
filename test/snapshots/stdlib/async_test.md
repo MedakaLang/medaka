@@ -22,7 +22,7 @@ import async.{
 }
 import list.{findIndex, reverse, sort, take}
 import map as M
-import time.{millis}
+import time.duration.{millis}
 import test.{
   expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -453,7 +453,7 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 (DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("time") ((mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "run") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
 (DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))
@@ -573,7 +573,7 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 (DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("time") ((mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "run") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
 (DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))

@@ -82,8 +82,8 @@ mentions a clock extern.
 The gap is exactly the three `<Clock>` externs of the catalog, **read** in
 `stdlib/runtime.mdk`: `wallTimeSec`, `monotonicSec`, `sleepMs`. They are
 reached from `stdlib/async.mdk` `systemDeadline` (`sleep`, `deadlineAfter`)
-and from `stdlib/time.mdk` `now`, `nowDateTime`, `monotonic`,
-`elapsedSince`, `sleep`. Their wasm disposition is `WASM-GAP` in
+and from `stdlib/time.mdk` `now`, `monotonic`, `elapsedSince`, `sleep` and
+from `stdlib/time/date_time.mdk` `now`. Their wasm disposition is `WASM-GAP` in
 `test/CAPABILITY-EXCEPTIONS.txt` (**read**), tracked by #2426 and by the
 label-grain ratchet #3666. The failure is the `unbound variable` fallthrough in
 `compiler/backend/wasm_emit.mdk` (`gapUnboundLTy` and its ref-mode peer),

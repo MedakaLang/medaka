@@ -155,9 +155,14 @@ prelude () = match !preludeCell
 stdlibModules : Unit -> <IO, FileRead> Result String (List String)
 stdlibModules () = do
   top <- listDir (underRoot "stdlib")
-  crypto <- listDir (underRoot "stdlib/crypto")
-  let ids = moduleIds "" top ++ moduleIds "crypto." crypto
+  let ids = flatMap entryIds top
   Ok (sort (filter (m => m /= "core" && m /= "runtime") ids))
+
+-- A file's module id, or a subdirectory's module ids under its prefix.
+entryIds : String -> <IO, FileRead> List String
+entryIds name = match listDir (underRoot "stdlib/\{name}")
+  Ok inner => moduleIds "\{name}." inner
+  Err _ => moduleIds "" [name]
 
 moduleIds : String -> List String -> List String
 moduleIds prefix names =

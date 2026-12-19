@@ -31,7 +31,7 @@ import process_async.{
   after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
   DrainResult, WaitResult
 }
-import time.{seconds}
+import time.duration.{seconds}
 
 capture : String ->
   <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)

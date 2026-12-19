@@ -3,7 +3,7 @@
 -- it must stop with the coded line rather than report the descriptor ready.
 -- Wasm arm only: natively the answer depends on what stdin is.
 import async.{Async, liftIO, awaitAny, waitRead, deadlineAfter, expired}
-import time.{millis}
+import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer

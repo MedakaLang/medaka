@@ -48,7 +48,7 @@
 import array.{fromList}
 import deque as D
 import list.{partition, replicate, reverse}
-import time.{Duration, millis, toMillis}
+import time.duration.{Duration, millis, toMillis}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
 -- the row of the code that built the deadline.

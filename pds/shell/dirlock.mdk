@@ -58,7 +58,8 @@
 import string.{stripPrefix, trim}
 import int
 import fs.{errCode, writeFilePrivate}
-import time.{Duration, millis, nowEpochMillis, sleep}
+import time.{nowEpochMillis, sleep}
+import time.duration.{Duration, millis}
 import shell.datadir.{DataDir(..)}
 
 {- | The lock this process holds: proof that `acquireDataLock` returned, the

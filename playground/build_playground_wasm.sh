@@ -135,14 +135,14 @@ if command -v sha256sum >/dev/null 2>&1; then HASH_CMD="sha256sum"; else HASH_CM
 # uses one whose labels `wasmgc/browser-worker` withholds is refused by the
 # compiler's target check, with the same located T-TARGET-CAPABILITY diagnostic
 # `medaka check --target` gives, rather than by a module that is missing.
-# The module ids are derived from stdlib/ and stdlib/crypto/ (no `_test`
+# The module ids are derived from stdlib/ and its subdirectories (no `_test`
 # siblings), staged flat as dist/<id>.mdk (`crypto.sha256` -> dist/crypto.sha256.mdk),
 # and listed in dist/stdlib_modules.json. That manifest deliberately stays pure:
 # it is the catalog of the standard library, not every source file the browser
 # happens to load.
 STDLIB_MODULES=$(
   cd "$ROOT/stdlib"
-  for f in *.mdk crypto/*.mdk; do
+  for f in *.mdk */*.mdk; do
     case "$f" in
       *_test.mdk|runtime.mdk|core.mdk) ;;
       *) echo "$f" | sed 's/\.mdk$//; s#/#.#g' ;;

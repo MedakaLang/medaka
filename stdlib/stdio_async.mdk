@@ -21,7 +21,7 @@ import async.{
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B
 import runtime.{StdioToken}
-import time.{millis}
+import time.duration.{millis}
 import process_async.{
   Deadline, CancelToken, ReadResult(..), WriteResult(..), cancelled, cancelWait,
   deadlineWait

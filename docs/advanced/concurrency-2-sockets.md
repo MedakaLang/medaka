@@ -36,7 +36,7 @@ import bytes.{Bytes}
 import io_error.{IoError}
 import net.{Connection, listen, listenPort}
 import net_async as A
-import time.{millis}
+import time.duration.{millis}
 
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)

@@ -70,7 +70,7 @@ A program does not have to call `run` itself. When `main` is an
 
 ```medaka
 import async.{Async, liftIO, sleep}
-import time.{millis}
+import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer
@@ -96,7 +96,7 @@ The rest of the examples are written this way, with `main` as the top task.
 
 ```medaka
 import async.{Async, liftIO, sleep, spawn}
-import time.{millis}
+import time.duration.{millis}
 
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)
@@ -138,7 +138,7 @@ and `await` waits for the handle's value:
 
 ```medaka
 import async.{Async, await, liftIO, sleep, spawnTask}
-import time.{millis}
+import time.duration.{millis}
 
 slowSquare : Int -> Async <Clock | e> Int
 slowSquare n = defer
@@ -163,7 +163,7 @@ The common case, starting several tasks and waiting for all of them, is
 
 ```medaka
 import async.{Async, concurrent, liftIO, sleep}
-import time.{millis}
+import time.duration.{millis}
 
 fetch : String -> Int -> Async <Clock, Stdout | e> String
 fetch name ms = defer
@@ -344,7 +344,7 @@ together with something else is how an operation gives up after a time limit:
 
 ```medaka
 import async.{Async, awaitAny, deadlineAfter, expired, liftIO, waitFlag}
-import time.{millis}
+import time.duration.{millis}
 
 waitFor : Ref Bool -> Int -> Async <Clock | e> Bool
 waitFor flag ms = defer
@@ -405,7 +405,7 @@ with different rows do not combine:
 
 ```medaka-nocheck: the program is refused, and the diagnostic is what the example is for
 import async.{Async, liftIO, sleep}
-import time.{millis}
+import time.duration.{millis}
 
 say : String -> Async <Stdout> Unit
 say s = liftIO (_ => putStrLn s)

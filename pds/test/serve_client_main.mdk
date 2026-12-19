@@ -34,9 +34,8 @@ import string.{
   trim,
 }
 import int
-import time.{
-  Duration, elapsedSince, millis, monotonic, seconds, sleep, toMillis
-}
+import time.{elapsedSince, monotonic, sleep}
+import time.duration.{Duration, millis, seconds, toMillis}
 import test.request_support.{deleteBody}
 import test.response_support.{
   closeAll, findHeaderEnd, recvChunks, report, textOrHex

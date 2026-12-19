@@ -26,17 +26,18 @@ profiles : List String
 profiles =
   ["wasmgc/node", "wasmgc/browser-worker", "wasmgc/edge", "wasmgc/wasi-p2"]
 
--- The module names under stdlib/ and stdlib/crypto/, without `_test` siblings.
+-- The module names under stdlib/ and its subdirectories, without `_test`
+-- siblings.
 stdlibModules : Unit -> <IO> List String
-stdlibModules () = sort (dirModules "" ++ dirModules "crypto")
+stdlibModules () = match listDir (underRoot "stdlib")
+  Err _ => []
+  Ok names => sort (flatMap entryModules names)
 
-dirModules : String -> <IO> List String
-dirModules sub =
-  let dir = if sub == "" then underRoot "stdlib" else underRoot "stdlib/\{sub}"
-  let prefix = if sub == "" then "" else "\{sub}."
-  match listDir dir
-    Err _ => []
-    Ok names => filterMap (n => modName prefix n) names
+-- A file's module name, or a subdirectory's module names under its prefix.
+entryModules : String -> <IO> List String
+entryModules name = match listDir (underRoot "stdlib/\{name}")
+  Ok inner => filterMap (modName "\{name}.") inner
+  Err _ => filterMap (modName "") [name]
 
 modName : String -> String -> Option String
 modName prefix file = match stripSuffix ".mdk" file

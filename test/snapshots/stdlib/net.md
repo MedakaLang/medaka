@@ -34,7 +34,7 @@ import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import vector.{Vector, new, pushInPlace, toArray}
 import string.{contains, fromUtf8}
-import time.{Duration, toMillis}
+import time.duration.{Duration, toMillis}
 import u8 as U8
 import test.{expectAll, expectEqual}
 
@@ -390,7 +390,7 @@ serve lis handle = go ()
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
-(DUse false (UseGroup ("time") ((mem "Duration" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))
@@ -465,7 +465,7 @@ serve lis handle = go ()
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
-(DUse false (UseGroup ("time") ((mem "Duration" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))

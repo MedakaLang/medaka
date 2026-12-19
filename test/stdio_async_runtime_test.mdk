@@ -25,7 +25,7 @@ import test.{
   expectLessThan, expectTextContainsAll, fail
 }
 import test_process.{underRoot, withScratchDir, expectSpawnOk, expectSpawnFails}
-import time.{millis}
+import time.duration.{millis}
 
 -- # Children
 

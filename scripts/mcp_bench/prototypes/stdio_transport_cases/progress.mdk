@@ -1,7 +1,7 @@
 import async.{run, spawn, sleep, liftIO, yield}
 import array.{fromList}
 import bytes as B
-import time.{millis}
+import time.duration.{millis}
 import process_async.{
   Deadline, after, newCancelToken, cancel, ReadResult(..), WriteResult(..)
 }

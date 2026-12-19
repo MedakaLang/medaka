@@ -1,5 +1,5 @@
 # META
-source_lines=674
+source_lines=675
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -22,7 +22,8 @@ import process_async.{
 import bytes.{encodeUtf8, decodeUtf8}
 import bytes as B
 import string.{repeat, trim}
-import time.{millis, monotonic}
+import time.{monotonic}
+import time.duration.{millis}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
@@ -686,7 +687,8 @@ test "draining both streams in tasks of their own collects a child that fills bo
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
-(DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
+(DUse false (UseGroup ("time") ((mem "monotonic" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/tmp"))) (fa "environment" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
@@ -774,7 +776,8 @@ test "draining both streams in tasks of their own collects a child that fills bo
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
-(DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
+(DUse false (UseGroup ("time") ((mem "monotonic" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/tmp"))) (fa "environment" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))

@@ -204,7 +204,8 @@ import string.{
   trim,
 }
 import int
-import time.{Duration, millis, now, nowEpochSeconds}
+import time.{now, nowEpochSeconds}
+import time.duration.{Duration, millis}
 import u8 as U8
 
 serveSpec : ArgSpec

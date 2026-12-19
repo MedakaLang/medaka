@@ -1719,41 +1719,51 @@ Assertions for a test that runs a program.
 
 ## [`time`](time.md)
 
-Durations, a UTC calendar, and the clock.
+The host clock: the time now, intervals, and waiting.
 
-- [`Duration`](time.md#duration): `data Duration`
-- [`millis`](time.md#millis): `Int -> Duration`
-- [`seconds`](time.md#seconds): `Int -> Duration`
-- [`minutes`](time.md#minutes): `Int -> Duration`
-- [`hours`](time.md#hours): `Int -> Duration`
-- [`days`](time.md#days): `Int -> Duration`
-- [`toMillis`](time.md#tomillis): `Duration -> Int`
-- [`toSeconds`](time.md#toseconds): `Duration -> Int`
-- [`toMinutes`](time.md#tominutes): `Duration -> Int`
-- [`toHours`](time.md#tohours): `Duration -> Int`
-- [`toDays`](time.md#todays): `Duration -> Int`
-- [`addDuration`](time.md#addduration): `Duration -> Duration -> Duration`
-- [`subDuration`](time.md#subduration): `Duration -> Duration -> Duration`
-- [`scaleDuration`](time.md#scaleduration): `Int -> Duration -> Duration`
-- [`negateDuration`](time.md#negateduration): `Duration -> Duration`
-- [`DateTime`](time.md#datetime): `data DateTime`
-- [`fromEpochSeconds`](time.md#fromepochseconds): `Int -> DateTime`
-- [`toEpochSeconds`](time.md#toepochseconds): `DateTime -> Int`
-- [`shiftDateTime`](time.md#shiftdatetime): `Duration -> DateTime -> DateTime`
-- [`durationBetween`](time.md#durationbetween): `DateTime -> DateTime -> Duration`
-- [`Weekday`](time.md#weekday): `data Weekday`
-- [`weekday`](time.md#weekday-1): `DateTime -> Weekday`
-- [`dayOfYear`](time.md#dayofyear): `DateTime -> Int`
-- [`formatIso`](time.md#formatiso): `DateTime -> String`
-- [`parseIso`](time.md#parseiso): `String -> Option DateTime`
-- [`parseRfc3339`](time.md#parserfc3339): `String -> Option DateTime`
 - [`now`](time.md#now): `Unit -> <Clock> Float`
 - [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
-- [`nowDateTime`](time.md#nowdatetime): `Unit -> <Clock> DateTime`
 - [`monotonic`](time.md#monotonic): `Unit -> <Clock> Float`
 - [`elapsedSince`](time.md#elapsedsince): `Float -> <Clock> Float`
 - [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
+
+## [`time.date_time`](time.date_time.md)
+
+A civil date and time in UTC, to the millisecond.
+
+- [`DateTime`](time.date_time.md#datetime): `data DateTime`
+- [`fromEpochSeconds`](time.date_time.md#fromepochseconds): `Int -> DateTime`
+- [`toEpochSeconds`](time.date_time.md#toepochseconds): `DateTime -> Int`
+- [`shift`](time.date_time.md#shift): `Duration -> DateTime -> DateTime`
+- [`durationBetween`](time.date_time.md#durationbetween): `DateTime -> DateTime -> Duration`
+- [`Weekday`](time.date_time.md#weekday): `data Weekday`
+- [`weekday`](time.date_time.md#weekday-1): `DateTime -> Weekday`
+- [`dayOfYear`](time.date_time.md#dayofyear): `DateTime -> Int`
+- [`formatIso`](time.date_time.md#formatiso): `DateTime -> String`
+- [`parseIso`](time.date_time.md#parseiso): `String -> Option DateTime`
+- [`parseRfc3339`](time.date_time.md#parserfc3339): `String -> Option DateTime`
+- [`now`](time.date_time.md#now): `Unit -> <Clock> DateTime`
+
+## [`time.duration`](time.duration.md)
+
+Spans of time, in whole milliseconds.
+
+- [`Duration`](time.duration.md#duration): `data Duration  -- abstract: the constructors are not exported`
+- [`millis`](time.duration.md#millis): `Int -> Duration`
+- [`seconds`](time.duration.md#seconds): `Int -> Duration`
+- [`minutes`](time.duration.md#minutes): `Int -> Duration`
+- [`hours`](time.duration.md#hours): `Int -> Duration`
+- [`days`](time.duration.md#days): `Int -> Duration`
+- [`toMillis`](time.duration.md#tomillis): `Duration -> Int`
+- [`toSeconds`](time.duration.md#toseconds): `Duration -> Int`
+- [`toMinutes`](time.duration.md#tominutes): `Duration -> Int`
+- [`toHours`](time.duration.md#tohours): `Duration -> Int`
+- [`toDays`](time.duration.md#todays): `Duration -> Int`
+- [`add`](time.duration.md#add): `Duration -> Duration -> Duration`
+- [`sub`](time.duration.md#sub): `Duration -> Duration -> Duration`
+- [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
+- [`negate`](time.duration.md#negate): `Duration -> Duration`
 
 ## [`toml`](toml.md)
 

@@ -692,8 +692,8 @@ letgroupEntriesGo ((LetBind name _ _ _) :: rest) schemes doc line =
     :: letgroupEntriesGo rest schemes doc line
 
 -- ── derived instances (`deriving (…)`) ─────────────────────────────────────
--- `public export data Duration = Duration Int deriving (Eq, Ord, Debug)`
--- (`stdlib/time.mdk:33`) would otherwise publish ONE entry — the type — and nothing
+-- `export data Duration = Duration Int deriving (Eq, Ord, Debug)`
+-- (`stdlib/time/duration.mdk`) would otherwise publish ONE entry — the type — and nothing
 -- for the three instances it brings into existence, so the reference would assert
 -- by omission that `Duration` has no `Eq` (#2436).  Those instances are real:
 -- `desugar.mdk`'s `expandDecl` turns each `DeriveRef` into exactly
@@ -1091,8 +1091,8 @@ stripPipePrefix line =
 --
 -- Normally the marker is on the block's very first line (`{- | ... -}` marks
 -- once at the top; a continuation `--   line two` never repeats it).  But a
--- decorative, unmarked section-separator comment (`-- ── Duration ──`,
--- `stdlib/time.mdk`) can sit directly above a `-- | ...`-marked one with no
+-- decorative, unmarked section-separator comment (`-- ── Duration ──`) can
+-- sit directly above a `-- | ...`-marked one with no
 -- blank line between, and `findDocForLine`'s proximity rule merges both into
 -- ONE doc block — putting the marker on an interior line.  So marker
 -- eligibility survives a blank line and a decorative separator, and nothing

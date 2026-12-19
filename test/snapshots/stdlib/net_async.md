@@ -56,7 +56,7 @@ import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
 import net.{Connection, Listener, joinHostPort}
 import net as N
-import time.{Duration}
+import time.duration.{Duration}
 
 -- What every `*Within` gives up with.
 timedOutError : IoError
@@ -447,7 +447,7 @@ handleThenClose handle conn =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "new" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "joinHostPort" false))))
 (DUse false (UseAlias ("net") "N"))
-(DUse false (UseGroup ("time") ((mem "Duration" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false))))
 (DTypeSig false "timedOutError" (TyCon "IoError"))
 (DFunDef false "timedOutError" () (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "timed out"))))
 (DTypeSig false "about" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))
@@ -559,7 +559,7 @@ handleThenClose handle conn =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "new" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "joinHostPort" false))))
 (DUse false (UseAlias ("net") "N"))
-(DUse false (UseGroup ("time") ((mem "Duration" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false))))
 (DTypeSig false "timedOutError" (TyCon "IoError"))
 (DFunDef false "timedOutError" () (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "timed out"))))
 (DTypeSig false "about" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))

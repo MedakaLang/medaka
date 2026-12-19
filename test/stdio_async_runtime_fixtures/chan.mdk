@@ -4,7 +4,7 @@ import process_async.{
   CancelToken, ReadResult(..), WriteResult(..), after, cancel, newCancelToken
 }
 import stdio_async.{Stdio, StdioError(..), open, readUntil, writeUntil, release}
-import time.{millis}
+import time.duration.{millis}
 
 pattern : Int -> Bytes
 pattern n =

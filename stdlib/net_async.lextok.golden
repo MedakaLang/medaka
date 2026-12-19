@@ -67,6 +67,8 @@ UPPER "N"
 NEWLINE
 IMPORT
 IDENT "time"
+DOT
+IDENT "duration"
 DOT_LBRACE
 UPPER "Duration"
 RBRACE
