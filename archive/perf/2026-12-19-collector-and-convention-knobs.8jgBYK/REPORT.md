@@ -75,10 +75,14 @@ and 10%).
    **As built.** `runtime/bdwgc/collection-headroom.patch` adds
    `GC_mdk_set_headroom(factor, cap)`, which makes the threshold
    `min(factor × N, N + cap)`. `runtime/medaka_cli_gc.c` sets factor 3 and cap
-   512 MiB. Only stage B's provenance object includes that file, so the
-   emitter, the probes and user programs keep libgc's own threshold.
-   `MEDAKA_GC_HEADROOM=1` turns it off in `./medaka`. Against a system libgc,
-   which lacks the call, the runtime compiles it out.
+   512 MiB, overriding a weak no-op `mdk_gc_configure` in `medaka_rt.c`. Only
+   stage B's provenance object includes that file, compiled with the link's GC
+   flags, so the emitter, the probes and user programs keep libgc's own
+   threshold. `medaka_rt.c` never names the patched function, so a runtime
+   object compiled against the vendored headers still links against a system
+   libgc; the first version called it from `medaka_rt.c`, and
+   `diff_compiler_llvm_ffi`, which links that way, failed to link.
+   `MEDAKA_GC_HEADROOM=1` turns it off in `./medaka`.
 
    Measured on the built `./medaka`, headroom off then on:
 
