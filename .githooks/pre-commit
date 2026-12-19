@@ -24,8 +24,9 @@
 #      findings, block the commit: an unstaged edit elsewhere is not this commit's.
 #      A staged file outside the $CROSS_ROOTS is refused only for the cross-file
 #      findings its commit adds: a cross-file error involving it that the lint of
-#      its HEAD blob prints too (same line once :LINE:COL is removed) is passed
-#      over with one stderr line, and a file new at HEAD has no earlier errors
+#      a parent's blobs prints too (same line once :LINE:COL is removed) is passed
+#      over with one stderr line, and a file new at HEAD has no earlier errors.
+#      The parents are HEAD and, in a merge, each commit being merged in
 #      (test/precommit_cross_ratchet.awk; MedakaLang/medaka#5585). A cross-file
 #      error between files inside the roots, and any error outside the cross-file
 #      section, blocks as before.
@@ -120,8 +121,8 @@ LINT_EXEMPT_FILE="test/lint_path_exempt.toml"
 # Roots of the project-wide cross-file scan. Narrower than the per-file check on
 # purpose: the other projects carry cross-file findings that are not yet drained
 # (#2881), so scanning them whole would block every commit. A staged file outside
-# the roots is scanned too, and refused only for cross-file errors that its HEAD
-# blob does not already have.
+# the roots is scanned too, and refused only for cross-file errors that no parent
+# of the commit already has.
 CROSS_ROOTS="compiler stdlib sqlite"
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -235,7 +236,7 @@ if [ -n "$lintfiles" ]; then
   if [ "$lintst" -ne 0 ]; then
     # An error counts when it is in a staged file or in the cross-file section,
     # except a cross-file error involving a staged file outside the roots that
-    # the lint of that file's HEAD blob prints too (test/precommit_cross_ratchet.awk).
+    # the lint of a parent's blobs prints too (test/precommit_cross_ratchet.awk).
     ratchet="$ROOT/test/precommit_cross_ratchet.awk"
     passed=""
     if [ -f "$ratchet" ]; then
@@ -243,25 +244,40 @@ if [ -n "$lintfiles" ]; then
         -f "$ratchet" "$lintout")"
       involved="$(printf '%s\n' "$decide" | sed -n 's/^I //p' | sort -u)"
       if [ -n "$involved" ]; then
-        # The same lint over the roots, with each such file's HEAD blob in its
-        # place. A file with no HEAD blob (new, or no HEAD yet) has no earlier
-        # errors, so it stays out of this run.
+        # The same lint over the roots, once per parent of this commit, with the
+        # parent's blob of each involved file in its place. The parents are HEAD
+        # and, during a merge, each commit being merged in: an error that one of
+        # them already has is not this commit's. A file with no blob in a parent
+        # (new, or no HEAD yet) has no earlier errors there, so it stays out of
+        # that run.
+        parents="HEAD"
+        mergehead="$(git rev-parse --git-dir)/MERGE_HEAD"
+        [ -f "$mergehead" ] && parents="$parents $(tr '\n' ' ' <"$mergehead")"
         headdir="$(mktemp -d)"
-        headtargets=""
-        for f in $involved; do
-          mkdir -p "$headdir/$(dirname "$f")"
-          if git show "HEAD:$f" >"$headdir/$f" 2>/dev/null; then
-            headtargets="$headtargets $headdir/$f"
-          fi
-        done
-        if [ -n "$headtargets" ]; then
+        headouts=""
+        headprefixes=""
+        pn=0
+        for rev in $parents; do
+          pn=$((pn + 1))
+          headtargets=""
+          for f in $involved; do
+            mkdir -p "$headdir/$pn/$(dirname "$f")"
+            if git show "$rev:$f" >"$headdir/$pn/$f" 2>/dev/null; then
+              headtargets="$headtargets $headdir/$pn/$f"
+            fi
+          done
+          [ -n "$headtargets" ] || continue
           headtargets="$(for r in $CROSS_ROOTS; do [ -d "$ROOT/$r" ] && printf ' %s' "$r"; done)$headtargets"
           # shellcheck disable=SC2086
           "$MEDAKA" lint --cache --internal --baseline="$ROOT/$LINT_BASELINE_FILE" \
             --exempt="$ROOT/$LINT_EXEMPT_FILE" --only="$ONLY_RULES" --deny="$ALL_GATED" \
-            $headtargets >"$headdir/lint.out" 2>"$headdir/lint.err" || true
+            $headtargets >"$headdir/$pn.out" 2>"$headdir/$pn.err" || true
+          headouts="$headouts $headdir/$pn.out"
+          headprefixes="$headprefixes $headdir/$pn/"
+        done
+        if [ -n "$headouts" ]; then
           decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " \
-            -v headfile="$headdir/lint.out" -v prefix="$headdir/" -f "$ratchet" "$lintout")"
+            -v headfile="$headouts" -v prefix="$headprefixes" -f "$ratchet" "$lintout")"
         fi
       fi
       blocking="$(printf '%s\n' "$decide" | sed -n 's/^B //p' | sort -u)"
@@ -277,7 +293,7 @@ if [ -n "$lintfiles" ]; then
     fi
     if [ -n "$passed" ]; then
       printf '%s\n' "$passed" | while read -r n f; do
-        echo "pre-commit: lint: $n cross-file error(s) in $f are already present at HEAD; passed over (this commit adds none)." >&2
+        echo "pre-commit: lint: $n cross-file error(s) in $f are already present in a parent of this commit; passed over (this commit adds none)." >&2
       done
     fi
     # A failure that printed no error line at all (a crash, an unreadable file)
