@@ -1,0 +1,60 @@
+Medaka: a multiplier, with an absolute cap, on the bytes allocated between
+collections.
+
+libgc collects only when it is out of free blocks and has allocated at least
+min_bytes_allocd() since the last collection: the scanned live data over
+GC_free_space_divisor, whose minimum is 1.  GC_mdk_set_headroom(factor, cap)
+makes that threshold min(factor * N, N + cap).  The default, factor 1, leaves
+libgc's behaviour unchanged.  The runtime sets it for ./medaka only
+(runtime/medaka_cli_gc.c); archive/perf/2026-12-19-* holds the measurement.
+
+Not upstream.  Applies after skip-empty-block-lists.patch.
+
+--- a/alloc.c
++++ b/alloc.c
+@@ -304,6 +304,16 @@
+     return min_bytes_allocd_minimum;
+ }
+ 
++/* Medaka: see GC_mdk_set_headroom in gc.h. */
++static word mdk_headroom_factor = 1;
++static word mdk_headroom_cap = 0;
++
++GC_API void GC_CALL GC_mdk_set_headroom(GC_word factor, GC_word cap_bytes)
++{
++    mdk_headroom_factor = factor > 1 ? factor : 1;
++    mdk_headroom_cap = cap_bytes;
++}
++
+ /* Return the minimum number of bytes that must be allocated between    */
+ /* collections to amortize the collection cost.  Should be non-zero.    */
+ static word min_bytes_allocd(void)
+@@ -341,6 +351,11 @@
+     scan_size = 2 * GC_composite_in_use + GC_atomic_in_use / 4
+                 + total_root_size;
+     result = scan_size / GC_free_space_divisor;
++    if (mdk_headroom_factor > 1) {
++      word extra = mdk_headroom_cap / (mdk_headroom_factor - 1) < result
++                   ? mdk_headroom_cap : result * (mdk_headroom_factor - 1);
++      result += extra;
++    }
+     if (GC_incremental) {
+       result /= 2;
+     }
+--- a/include/gc.h
++++ b/include/gc.h
+@@ -475,6 +475,14 @@
+ GC_API void GC_CALL GC_set_min_bytes_allocd(size_t);
+ GC_API size_t GC_CALL GC_get_min_bytes_allocd(void);
+ 
++/* Medaka: the bytes allocated between collections become                */
++/* min(factor * N, N + cap_bytes), where N is the threshold computed from */
++/* the live data and GC_free_space_divisor.  factor <= 1 leaves N as it   */
++/* is (the default).  Not synchronized: call it before allocating.        */
++#define GC_MDK_HEADROOM 1
++GC_API void GC_CALL GC_mdk_set_headroom(GC_word /* factor */,
++                                        GC_word /* cap_bytes */);
++
+ /* Set/get the size in pages of units operated by GC_collect_a_little.  */
+ /* The value should not be zero.  Not synchronized.                     */
+ GC_API void GC_CALL GC_set_rate(int);

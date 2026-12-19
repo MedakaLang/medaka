@@ -1,0 +1,92 @@
+"""fastcc_pass.py IN OUT: turn tailcc into fastcc where guaranteed tail calls survive.
+
+A function qualifies when it is defined internal, its address is never used except
+as the callee of a direct call, it makes no indirect musttail call, and every
+function joined to it by musttail edges also qualifies and has the same prototype
+(LLVM requires matching prototypes for musttail outside tailcc/swifttailcc).
+Prints the counts to stderr.
+"""
+import re
+import sys
+
+src = open(sys.argv[1]).read()
+lines = src.split("\n")
+
+DEF = re.compile(r'^define (internal )?(?:[a-z_]+ )*tailcc (\S+) @("[^"]+"|[\w.$-]+)\((.*)\)(.*)\{$')
+CALL = re.compile(r'(musttail |notail |tail )?call tailcc (\S+) @("[^"]+"|[\w.$-]+)\(')
+IND_MUST = re.compile(r'musttail call tailcc \S+ %')
+REF = re.compile(r'@("[^"]+"|[\w.$-]+)')
+
+defs = {}          # name -> (internal, proto)
+cur = None
+edges = []
+ind_must = set()
+direct_refs = {}   # name -> count of direct-callee uses
+all_refs = {}
+for ln in lines:
+    m = DEF.match(ln)
+    if m:
+        internal, ret, name, params, _ = m.groups()
+        types = tuple(p.strip().split(" ")[0] for p in params.split(",") if p.strip())
+        defs[name] = (internal is not None, (ret, types))
+        cur = name
+        continue
+    if ln.startswith("}"):
+        cur = None
+        continue
+    for r in REF.finditer(ln):
+        all_refs[r.group(1)] = all_refs.get(r.group(1), 0) + 1
+    for c in CALL.finditer(ln):
+        mod, ret, callee = c.groups()
+        direct_refs[callee] = direct_refs.get(callee, 0) + 1
+        if mod == "musttail " and cur is not None:
+            edges.append((cur, callee))
+    if cur is not None and IND_MUST.search(ln):
+        ind_must.add(cur)
+# A define line also mentions its own name once; it is not counted above.
+
+parent = {}
+def find(x):
+    parent.setdefault(x, x)
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+def union(a, b):
+    parent[find(a)] = find(b)
+for n in defs:
+    find(n)
+for a, b in edges:
+    union(a, b)
+
+def ok(n):
+    if n not in defs:
+        return False
+    internal, _ = defs[n]
+    if not internal or n in ind_must:
+        return False
+    return all_refs.get(n, 0) == direct_refs.get(n, 0)
+
+comps = {}
+for n in parent:
+    comps.setdefault(find(n), []).append(n)
+fast = set()
+for members in comps.values():
+    if all(ok(n) for n in members) and len({defs[n][1] for n in members}) == 1:
+        fast.update(members)
+
+def rw_call(m):
+    mod, ret, callee = m.groups()
+    if callee in fast:
+        return "%scall fastcc %s @%s(" % (mod or "", ret, callee)
+    return m.group(0)
+
+out = []
+for ln in lines:
+    m = DEF.match(ln)
+    if m and m.group(3) in fast:
+        ln = ln.replace(" tailcc ", " fastcc ", 1)
+    ln = CALL.sub(rw_call, ln)
+    out.append(ln)
+open(sys.argv[2], "w").write("\n".join(out))
+sys.stderr.write("tailcc defines %d, fastcc %d\n" % (len(defs), len(fast)))

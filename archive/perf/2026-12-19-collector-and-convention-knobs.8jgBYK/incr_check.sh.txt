@@ -1,0 +1,12 @@
+#!/bin/sh
+# incr_check.sh: medaka check of a file with Boehm's incremental mode off (unset) and on.
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+cd "$W" || exit 1
+F=${1:-compiler/types/tc_infer.mdk}
+for arm in off on; do
+  if [ $arm = on ]; then E="GC_ENABLE_INCREMENTAL=1"; else E="X=0"; fi
+  n=$(env $E GC_MARKERS=1 perf stat -x, -e instructions:u ./medaka check "$F" 2>&1 >/dev/null | awk -F, '/instructions/{print $1}')
+  t=$(env $E /usr/bin/time -f '%U %S %e %M' ./medaka check "$F" 2>&1 >/dev/null | tail -1)
+  t2=$(env $E /usr/bin/time -f '%U %S %e %M' ./medaka check "$F" 2>&1 >/dev/null | tail -1)
+  echo "$arm ins(1 marker)=$n  cpu/wall/rssKB: [$t] [$t2]"
+done

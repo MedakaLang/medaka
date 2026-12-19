@@ -222,6 +222,13 @@ long long mdk_static_cell_bytes(const void *address) {
  * explicit GC_INITIAL_HEAP_SIZE in the environment wins. */
 __attribute__((weak)) const long long mdk_gc_initial_heap_bytes = 0;
 
+/* Collector settings for one binary, run at the end of mdk_gc_init, after GC_INIT
+ * and before the first allocation. runtime/medaka_cli_gc.c overrides it for
+ * ./medaka; every other link keeps this no-op. The override, not this file, calls
+ * any libgc function the vendored patches add, so this file links against any
+ * libgc whatever headers it was compiled with. */
+__attribute__((weak)) void mdk_gc_configure(void) {}
+
 /* Initialize Boehm once before main().  This runtime owns `int main` (bottom of
  * this file); the emitted IR's entry is `mdk_program_main`, which we run on a
  * GC_pthread_create'd large-stack worker thread.  A constructor runs first, near
@@ -323,6 +330,7 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
    * for fewer collection pauses by letting the heap grow further between GCs.
    * Env var GC_FREE_SPACE_DIVISOR still overrides this if set. */
   if (!getenv("GC_FREE_SPACE_DIVISOR")) GC_set_free_space_divisor(1);
+  mdk_gc_configure();
 }
 
 /* Allocate `n` bytes in the GC heap, with GC_malloc's semantics (conservative,

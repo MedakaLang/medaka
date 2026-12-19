@@ -1,0 +1,36 @@
+#!/bin/sh
+# kspace.sh: PROTOTYPE. libgc 8.2.8 + vendored patch + min_bytes_allocd multiplied by
+# the env var MDK_GC_K (default 1), linked into the check_all_main probe.
+set -u
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+D=$S/kspace; mkdir -p "$D"
+if [ ! -f "$D/inst/lib/libgc.a" ]; then
+  rm -rf "$D/src" "$D/b"; mkdir -p "$D/src" "$D/b"
+  tar xzf "$W/runtime/bdwgc/gc-8.2.8.tar.gz" -C "$D/src"
+  G=$D/src/gc-8.2.8
+  (cd "$G" && patch -s -p1 < "$W/runtime/bdwgc/skip-empty-block-lists.patch")
+  python3 -I - "$G/alloc.c" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+a = "    result = scan_size / GC_free_space_divisor;\n"
+assert s.count(a) == 1
+s = s.replace(a, "    { static word k = 0; if (k == 0) { char *e = getenv(\"MDK_GC_K\"); k = e ? (word)atol(e) : 1; if (k == 0) k = 1; }\n      result = scan_size * k / GC_free_space_divisor; }\n")
+open(p, "w").write(s)
+EOF
+  (cd "$D/b" && CFLAGS=-O2 "$G/configure" --prefix="$D/inst" --enable-static --disable-shared \
+     --with-pic --with-libatomic-ops=none --disable-docs --disable-dependency-tracking > cfg.log 2>&1 && make -j8 > mk.log 2>&1 && make install > in.log 2>&1) || { echo "build failed"; tail "$D/b/mk.log"; exit 1; }
+fi
+[ -x "$D/check" ] || clang -O2 -pthread -w -I"$D/inst/include" -I"$W/runtime" "$S/cccheck/tail.ll" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c \
+    "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" "$D/inst/lib/libgc.a" -lm -o "$D/check" || exit 1
+cd "$W" || exit 1
+for f in compiler/types/tc_infer.mdk compiler/frontend/lexer.mdk stdlib/list.mdk; do
+  for k in 1 2 3 4; do
+    n=$(MDK_GC_K=$k GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=134217728 perf stat -x, -e instructions:u "$D/check" stdlib/runtime.mdk stdlib/core.mdk $f compiler stdlib 2>&1 >"$D/out.$k" | awk -F, '/instructions/{print $1}')
+    g=$(MDK_GC_K=$k GC_PRINT_STATS=1 GC_INITIAL_HEAP_SIZE=134217728 "$D/check" stdlib/runtime.mdk stdlib/core.mdk $f compiler stdlib 2>&1 >/dev/null | grep -c "^GC #")
+    t=$(MDK_GC_K=$k GC_INITIAL_HEAP_SIZE=134217728 /usr/bin/time -f '%U+%S %MKB' "$D/check" stdlib/runtime.mdk stdlib/core.mdk $f compiler stdlib 2>&1 >/dev/null | tail -1)
+    cmp -s "$D/out.1" "$D/out.$k" && same=same || same=DIFF
+    echo "$f k=$k ins $n gcs $g cpu/rss $t $same"
+  done
+done

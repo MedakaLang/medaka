@@ -1,0 +1,28 @@
+#!/bin/sh
+# heap_floor_suite.sh: instructions, CPU-ms and peak RSS of every suite program at
+# GC_INITIAL_HEAP_SIZE unset, 4 MiB and 8 MiB. Instructions: GC_MARKERS=1.
+# CPU and RSS: default markers, min of 3 runs.
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+D=$S/ccsuite
+printf 'main = println "hi"\n' > "$D/hello.mdk"
+/root/medaka/.claude/worktrees/polished-frolicking-finch/medaka build "$D/hello.mdk" -o "$D/hello" > /dev/null 2>&1
+ins() { env GC_MARKERS=1 $1 setarch -R perf stat -x, -e instructions:u "$2" 2>&1 >/dev/null | awk -F, '/instructions/{print $1}'; }
+cpu() {
+  best=""; rss=""
+  for i in 1 2 3; do
+    o=$(env $1 /usr/bin/time -f '%U %S %M' "$2" 2>&1 >/dev/null | tail -1)
+    ms=$(echo "$o" | awk '{printf "%d", ($1+$2)*1000}'); r=$(echo "$o" | awk '{print int($3/1024)}')
+    if [ -z "$best" ] || [ "$ms" -lt "$best" ]; then best=$ms; fi; rss=$r
+  done
+  echo "$best $rss"
+}
+printf '%-10s %14s %8s %8s | %8s %7s %6s | %8s %7s %6s\n' prog ins0 ms0 rss0 'Δins4' ms4 rss4 'Δins8' ms8 rss8
+for p in hello bintrees closures collatz exprsimp fib hashbench listops listsum mandel mapbench nqueens sieve typeclass wordfreq; do
+  [ -x "$D/$p" ] || /root/medaka/.claude/worktrees/polished-frolicking-finch/medaka build "$D/$p.mdk" -o "$D/$p" > /dev/null 2>&1
+  i0=$(ins X=0 "$D/$p"); i4=$(ins GC_INITIAL_HEAP_SIZE=4194304 "$D/$p"); i8=$(ins GC_INITIAL_HEAP_SIZE=8388608 "$D/$p")
+  set -- $(cpu X=0 "$D/$p"); c0=$1; r0=$2
+  set -- $(cpu GC_INITIAL_HEAP_SIZE=4194304 "$D/$p"); c4=$1; r4=$2
+  set -- $(cpu GC_INITIAL_HEAP_SIZE=8388608 "$D/$p"); c8=$1; r8=$2
+  awk -v p=$p -v i0=$i0 -v i4=$i4 -v i8=$i8 -v c0=$c0 -v c4=$c4 -v c8=$c8 -v r0=$r0 -v r4=$r4 -v r8=$r8 \
+    'BEGIN{printf "%-10s %14d %8d %8d | %+7.2f%% %7d %6d | %+7.2f%% %7d %6d\n", p, i0, c0, r0, 100*(i4-i0)/i0, c4, r4, 100*(i8-i0)/i0, c8, r8}'
+done

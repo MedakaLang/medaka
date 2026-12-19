@@ -1402,10 +1402,12 @@ else
   # mdk_gc_init). 128 MiB: measured on this box, the trivial `check` and parser.mdk
   # `check` CPU drop ~20-30% at 128M-256M, while 16M-32M leave most of it behind.
   # ./medaka_emitter links the same value from runtime/medaka_emitter_heap.c;
-  # user programs stay at the weak 0.
-  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n' \
-    "$FP_COMPILER" "$BUILD_COMMIT" "$BUILD_DATE" > "$PROV_C"
-  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
+  # user programs stay at the weak 0. The fifth line brings in ./medaka's
+  # collector settings (runtime/medaka_cli_gc.c), which nothing else links; it
+  # reads gc.h, hence $GC_CFLAGS, the same libgc the link below takes.
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n#include "%s"\n' \
+    "$FP_COMPILER" "$BUILD_COMMIT" "$BUILD_DATE" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
   fi
