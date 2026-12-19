@@ -1,0 +1,19 @@
+#!/bin/sh
+# cc_faithful.sh <prog.ll> <outdir> [args...]: link the kept IR as emitted and after
+# fastcc_pass.py, and count instructions of each (GC_MARKERS=1).
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+LL=$1; OUT=$2; shift 2; mkdir -p "$OUT"
+P=$W/runtime/bdwgc/prefix
+cp "$LL" "$OUT/tail.ll"
+python3 -I "$S/tools/fastcc_pass.py" "$LL" "$OUT/fast.ll" || exit 1
+for arm in tail fast; do
+  [ -x "$OUT/$arm" ] && [ "$OUT/$arm" -nt "$OUT/$arm.ll" ] && continue
+  clang -O2 -pthread -w -I"$P/include" -I"$W/runtime" "$OUT/$arm.ll" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c \
+    "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" "$P/lib/libgc.a" -lm -o "$OUT/$arm" 2> "$OUT/$arm.err" \
+    || { echo "$arm: link failed"; grep -m3 error "$OUT/$arm.err"; exit 1; }
+done
+a=$(cd "$W" && GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=${HEAP:-0} setarch -R perf stat -x, -e instructions:u "$OUT/tail" "$@" 2>"$OUT/tail.perf" >"$OUT/tail.out"; awk -F, '/instructions/{print $1}' "$OUT/tail.perf")
+b=$(cd "$W" && GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=${HEAP:-0} setarch -R perf stat -x, -e instructions:u "$OUT/fast" "$@" 2>"$OUT/fast.perf" >"$OUT/fast.out"; awk -F, '/instructions/{print $1}' "$OUT/fast.perf")
+cmp -s "$OUT/tail.out" "$OUT/fast.out" && same=same || same=DIFFERS
+awk -v a="$a" -v b="$b" -v s="$same" 'BEGIN{printf "tailcc %d  fastcc %d  %+.2f%%  output %s\n", a, b, 100*(b-a)/a, s}'

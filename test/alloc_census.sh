@@ -81,7 +81,7 @@ if ! sh "$H/rt_copy.sh" "${CENSUS_RT:-$WT/runtime/medaka_rt.c}" "$S/cli/rt_copy.
 fi
 # shellcheck disable=SC2086
 clang -O2 $PIE -pthread $GCF -DNSITES="$N" -I"$WT/runtime" \
-  "$S/cli/medaka.inst.ll" "$S/cli/rt_copy.c" "$H/alloc_count.c" $GCL -lm -o "$S/cli/medaka_inst" 2> "$S/cli/link.err" \
+  "$S/cli/medaka.inst.ll" "$S/cli/rt_copy.c" "$WT"/runtime/vm/*.c "$WT/runtime/medaka_process.c" "$WT/runtime/medaka_stdio.c" "$H/alloc_count.c" $GCL -lm -o "$S/cli/medaka_inst" 2> "$S/cli/link.err" \
   || { tail -12 "$S/cli/link.err"; fail "instrumented link failed"; }
 echo "alloc-census: NSITES=$N"
 
@@ -111,7 +111,7 @@ echo "alloc-census: [5/5] append call counts by caller"
 python3 -I "$H/appends.py" "$S/cli/medaka.opt.ll" "$S/app/medaka.app.ll" "$S/app/append_sites.tsv" 2> "$S/app/appends.err"
 NA=$(wc -l < "$S/app/append_sites.tsv")
 # shellcheck disable=SC2086
-if clang -O2 -pthread $GCF -w -DNSITES="$NA" "$S/app/medaka.app.ll" "$WT/runtime/medaka_rt.c" "$H/append_count.c" $GCL -lm -o "$S/app/medaka_app" 2> "$S/app/link.err"; then
+if clang -O2 -pthread $GCF -w -DNSITES="$NA" "$S/app/medaka.app.ll" "$WT/runtime/medaka_rt.c" "$WT"/runtime/vm/*.c "$WT/runtime/medaka_process.c" "$WT/runtime/medaka_stdio.c" "$H/append_count.c" $GCL -lm -o "$S/app/medaka_app" 2> "$S/app/link.err"; then
   APPEND_COUNT_OUT="$S/app/append.counts" "$S/app/medaka_app" check "$TARGET" > /dev/null 2>&1
   python3 -I "$H/append_report.py" "$S/app/append_sites.tsv" "$S/app/append.counts"
 else

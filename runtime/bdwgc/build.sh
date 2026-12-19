@@ -7,7 +7,8 @@
 # built with position-independent code. Callers link it the way they link an
 # installed libgc (GC_PREFIX layout). A build whose inputs match the stamp in the
 # prefix is reused; otherwise the prefix is rebuilt from the release tarball, the
-# patch beside this script and the C compiler in $CC (default `cc`).
+# patches beside this script (applied in the order PATCHES lists them) and the C
+# compiler in $CC (default `cc`).
 #
 # Built prefixes are shared between checkouts through a cache directory,
 # $MEDAKA_LIBGC_CACHE_DIR (default $MEDAKA_SCRATCH/medaka-libgc-cache, with
@@ -20,7 +21,7 @@ HERE="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 VERSION=8.2.8
 TARBALL="$HERE/gc-$VERSION.tar.gz"
 TARBALL_SHA256=7649020621cb26325e1fb5c8742590d92fb48ce5c259b502faf7d9fb5dabb160
-PATCH="$HERE/skip-empty-block-lists.patch"
+PATCHES="skip-empty-block-lists.patch collection-headroom.patch"
 PREFIX="$HERE/prefix"
 CC="${CC:-cc}"
 export CC
@@ -48,7 +49,7 @@ command -v "$CC" >/dev/null 2>&1 || die "C compiler '$CC' not found"
 # configure flags), the compiler and the platform.
 KEY="$( {
   echo "$TARBALL_SHA256"
-  sha256 "$PATCH"
+  for p in $PATCHES; do sha256 "$HERE/$p"; done
   sha256 "$HERE/build.sh"
   command -v "$CC"
   "$CC" --version 2>&1 | head -1
@@ -88,7 +89,9 @@ say "building libgc $VERSION with $CC"
 tar xzf "$TARBALL" -C "$WORK"
 SRC="$WORK/gc-$VERSION"
 command -v patch >/dev/null 2>&1 || die "'patch' not found; install it to build the vendored libgc"
-(cd "$SRC" && patch -s -p1 < "$PATCH") || die "the patch does not apply"
+for p in $PATCHES; do
+  (cd "$SRC" && patch -s -p1 < "$HERE/$p") || die "$p does not apply"
+done
 mkdir "$WORK/build"
 # CFLAGS without -g: debug info would record this run's temporary directory, and
 # the archive's bytes should depend only on the key's inputs.
