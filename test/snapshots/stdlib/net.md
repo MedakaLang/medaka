@@ -1,5 +1,5 @@
 # META
-source_lines=343
+source_lines=380
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -12,10 +12,13 @@ stages=DESUGAR,MARK
    `withListener`, and `serve` close their handle when the body
    finishes, on the `Ok` and `Err` paths alike.
 
-   Every operation returns `Result String a`, with the host's error message
-   in `Err`. Networking works only in a program built for the native
-   backend: the interpreter does not bind the `net` primitives, and the
-   WebAssembly backend rejects a program that imports this module. -}
+   Every operation returns `Result IoError a`. A failed `connect` or
+   `listen` names the host and port it was given as the error's subject;
+   a failed operation on a handle has no subject.
+
+   Networking works only in a program built for the native backend: the
+   interpreter does not bind the `net` primitives, and the WebAssembly
+   backend rejects a program that imports this module. -}
 
 -- Medaka has no RAII / "finally" / catchable panics: a bracket acquires,
 -- runs the body, and closes unconditionally, then returns the body's
@@ -27,9 +30,10 @@ stages=DESUGAR,MARK
 
 import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain}
+import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import vector.{Vector, new, pushInPlace, toArray}
-import string.{fromUtf8}
+import string.{contains, fromUtf8}
 import time.{Duration, toMillis}
 import u8 as U8
 import test.{expectAll, expectEqual}
@@ -52,20 +56,35 @@ public export data Shutdown = ShutdownRead | ShutdownWrite | ShutdownBoth
 
 -- # Clients
 
+{- | A host and a port as one text, `host:port`.
+
+   A host with a colon in it, an IPv6 address, goes in brackets so that
+   its colons are not read as the port's.
+
+   > joinHostPort "example.com" 443
+   "example.com:443"
+   > joinHostPort "::1" 8080
+   "[::1]:8080" -}
+export
+joinHostPort : String -> Int -> String
+joinHostPort host port =
+  if contains ":" host then "[\{host}]:\{port}" else "\{host}:\{port}"
+
 {- | The numeric addresses a host name resolves to.
 
    `resolve "localhost"` gives `Ok ["127.0.0.1"]` or similar. -}
 export
-resolve : (host : String) -> <Net host> Result String (List String)
-resolve host = netResolve host
+resolve : (host : String) -> <Net host> Result IoError (List String)
+resolve host = mapErr (fromHostTextAt host) (netResolve host)
 
 {- | A connection to `host` on `port`.
 
    The host name is resolved first. `withConnection` is the form that
    closes the connection for you. -}
 export
-connect : (host : String) -> Int -> <Net host> Result String (Connection host)
-connect host port = netTcpConnect host port
+connect : (host : String) -> Int -> <Net host> Result IoError (Connection host)
+connect host port =
+  mapErr (fromHostTextAt (joinHostPort host port)) (netTcpConnect host port)
 
 -- # Servers
 
@@ -73,21 +92,22 @@ connect host port = netTcpConnect host port
 
    Port `0` lets the system pick a free port; `listenPort` reports which. -}
 export
-listen : (addr : String) -> Int -> <Net addr> Result String (Listener addr)
-listen addr port = netTcpListen addr port
+listen : (addr : String) -> Int -> <Net addr> Result IoError (Listener addr)
+listen addr port =
+  mapErr (fromHostTextAt (joinHostPort addr port)) (netTcpListen addr port)
 
 -- | The port a listener is bound to.
 export
-listenPort : Listener a -> <Net a> Result String Int
-listenPort lis = netListenPort lis
+listenPort : Listener a -> <Net a> Result IoError Int
+listenPort lis = mapErr fromHostText (netListenPort lis)
 
 {- | Waits for the next connection to a listener.
 
    The connection is at the listener's authority: it is reached through the
    address the listener was granted. -}
 export
-accept : Listener a -> <Net a> Result String (Connection a)
-accept lis = netTcpAccept lis
+accept : Listener a -> <Net a> Result IoError (Connection a)
+accept lis = mapErr fromHostText (netTcpAccept lis)
 
 -- # Transfer
 
@@ -96,35 +116,47 @@ accept lis = netTcpAccept lis
 
    `sendAll` is the form that sends everything. -}
 export
-send : Connection h -> Bytes -> <Net h> Result String Int
-send conn bs = netSendBytesFrom conn (B.lendByteBlockUnsafe bs) 0 (B.length bs)
+send : Connection h -> Bytes -> <Net h> Result IoError Int
+send conn bs =
+  mapErr
+    fromHostText
+    (netSendBytesFrom conn (B.lendByteBlockUnsafe bs) 0 (B.length bs))
 
 {- | Receives up to `n` bytes in one call.
 
    An empty result means the peer has closed the connection. `recvAll` is
    the form that reads to the end. -}
 export
-recv : Connection h -> Int -> <Net h> Result String Bytes
-recv conn n = map fromArrayAssumeByteDomain (netRecv conn n)
+recv : Connection h -> Int -> <Net h> Result IoError Bytes
+recv conn n =
+  map fromArrayAssumeByteDomain (mapErr fromHostText (netRecv conn n))
 
 {- | Sends every byte, looping over `send` as needed.
 
    `Err` on the first failed send, or when a send writes nothing, which is
    treated as a stalled connection. -}
 export
-sendAll : Connection h -> Bytes -> <Net h> Result String Unit
+sendAll : Connection h -> Bytes -> <Net h> Result IoError Unit
 sendAll conn bs =
   let bb = B.lendByteBlockUnsafe bs
   let end = B.length bs
-  sendAllFrom (off => netSendBytesFrom conn bb off end) end 0
+  sendAllFrom
+    (off => mapErr fromHostText (netSendBytesFrom conn bb off end))
+    end
+    0
 
 -- The loop advances an offset through the payload's own block, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
 -- length, not its length squared.
-sendAllFrom : (Int -> <e> Result String Int) ->
+-- A send that writes nothing would repeat forever, so it is a failure.
+stalledError : IoError
+stalledError =
+  fromHostText "EIO: net.sendAll: 0 bytes written (connection stalled)"
+
+sendAllFrom : (Int -> <e> Result IoError Int) ->
   Int ->
   Int ->
-  <e> Result String Unit
+  <e> Result IoError Unit
 sendAllFrom write end off0 = go off0
   where
     go off =
@@ -132,7 +164,7 @@ sendAllFrom write end off0 = go off0
         Ok ()
       else match write off
         Err e => Err e
-        Ok 0 => Err "EIO: net.sendAll: 0 bytes written (connection stalled)"
+        Ok 0 => Err stalledError
         Ok n => go (off + n)
 
 testScriptedSend : Ref Int ->
@@ -140,13 +172,13 @@ testScriptedSend : Ref Int ->
   Ref (List Int) ->
   List Int ->
   Int ->
-  Result String Int
+  Result IoError Int
 testScriptedSend calls offsets sent payload off =
   let call = !calls
   calls := call + 1
   offsets := !offsets ++ [off]
   if call >= 3 then
-    Err "unexpected fourth send"
+    Err (fromHostText "unexpected fourth send")
   else
     let n =
       if call == 0 then 2 else if call == 1 then 3 else length payload - off
@@ -169,26 +201,31 @@ test "sendAll advances one offset and covers exact bytes" =
 test "sendAll rejects a zero-byte write exactly" =
   expectEqual
     (Err "EIO: net.sendAll: 0 bytes written (connection stalled)")
-    (sendAllFrom (_ => Ok 0) 1 0)
+    (mapErr toHostText (sendAllFrom (_ => Ok 0) 1 0))
 
-testFirstErrorSend : Ref Int -> Ref (List Int) -> Int -> Result String Int
+testFirstErrorSend : Ref Int -> Ref (List Int) -> Int -> Result IoError Int
 testFirstErrorSend calls offsets off =
   let call = !calls
   calls := call + 1
   offsets := !offsets ++ [off]
-  if call == 0 then Ok 2 else if call == 1 then Err "boom" else Err "late call"
+  if call == 0 then
+    Ok 2
+  else if call == 1 then
+    Err (fromHostText "boom")
+  else
+    Err (fromHostText "late call")
 
 test "sendAll returns the first host error without another write" =
   let calls = Ref 0
   let offsets = Ref []
   let result = sendAllFrom (testFirstErrorSend calls offsets) 4 0
   expectAll [
-    expectEqual (Err "boom") result,
+    expectEqual (Err (fromHostText "boom")) result,
     expectEqual 2 !calls,
     expectEqual [0, 2] !offsets,
   ]
 
-recvAllLoop : Connection h -> List Bytes -> <Net h> Result String Bytes
+recvAllLoop : Connection h -> List Bytes -> <Net h> Result IoError Bytes
 recvAllLoop conn chunks = match recv conn 4096
   Err e => Err e
   Ok chunk =>
@@ -202,14 +239,14 @@ recvAllLoop conn chunks = match recv conn 4096
    `Err` on the first failed receive; whatever was read before it is
    discarded. -}
 export
-recvAll : Connection h -> <Net h> Result String Bytes
+recvAll : Connection h -> <Net h> Result IoError Bytes
 recvAll conn = recvAllLoop conn []
 
 -- # Text
 
 -- | Sends a string as UTF-8, every byte of it.
 export
-sendString : Connection h -> String -> <Net h> Result String Unit
+sendString : Connection h -> String -> <Net h> Result IoError Unit
 sendString conn s = sendAll conn (B.encodeUtf8 s)
 
 {- | Receives everything until the peer closes the connection, decoded as
@@ -218,17 +255,17 @@ sendString conn s = sendAll conn (B.encodeUtf8 s)
    For a connection that stays open, read a line at a time with `recvLine`
    or a bounded amount with `recv`. -}
 export
-recvString : Connection h -> <Net h> Result String String
+recvString : Connection h -> <Net h> Result IoError String
 recvString conn = map (bs => fromUtf8 (B.toArray bs)) (recvAll conn)
 
 -- | Sends a string as UTF-8 followed by a newline.
 export
-sendLine : Connection h -> String -> <Net h> Result String Unit
+sendLine : Connection h -> String -> <Net h> Result IoError Unit
 sendLine conn s = sendString conn (s ++ "\n")
 
 recvLineLoop : Connection h ->
   Vector Int ->
-  <Net h> Result String (Option String)
+  <Net h> Result IoError (Option String)
 recvLineLoop conn buf = go ()
   where
     go () = match recv conn 1
@@ -251,15 +288,15 @@ recvLineLoop conn buf = go ()
    A final line with no newline is still returned. Reads one byte per call,
    so it suits small line-based messages, not bulk transfer. -}
 export
-recvLine : Connection h -> <Net h> Result String (Option String)
+recvLine : Connection h -> <Net h> Result IoError (Option String)
 recvLine conn = recvLineLoop conn (new ())
 
 -- # Lifecycle
 
 -- | Shuts down one or both directions of a connection without closing it.
 export
-shutdown : Connection h -> Shutdown -> <Net h> Result String Unit
-shutdown conn how = netShutdown conn (shutdownCode how)
+shutdown : Connection h -> Shutdown -> <Net h> Result IoError Unit
+shutdown conn how = mapErr fromHostText (netShutdown conn (shutdownCode how))
 
 shutdownCode : Shutdown -> Int
 shutdownCode ShutdownRead = 0
@@ -270,21 +307,21 @@ shutdownCode ShutdownBoth = 2
 
    Closing twice is not an error. `withConnection` closes for you. -}
 export
-close : Connection h -> <Net h> Result String Unit
-close conn = netClose conn
+close : Connection h -> <Net h> Result IoError Unit
+close conn = mapErr fromHostText (netClose conn)
 
 -- | Closes a listener.
 export
-closeListener : Listener a -> <Net a> Result String Unit
-closeListener lis = netCloseListener lis
+closeListener : Listener a -> <Net a> Result IoError Unit
+closeListener lis = mapErr fromHostText (netCloseListener lis)
 
 {- | Sets a connection's send and receive timeout.
 
    A zero duration means no timeout. Set one on any long-lived connection
    so a stalled peer cannot block forever. -}
 export
-setTimeout : Connection h -> Duration -> <Net h> Result String Unit
-setTimeout conn d = netSetTimeout conn (toMillis d)
+setTimeout : Connection h -> Duration -> <Net h> Result IoError Unit
+setTimeout conn d = mapErr fromHostText (netSetTimeout conn (toMillis d))
 
 {- | Connects to `host` on `port`, runs `body` on the connection, and closes
    it whatever `body` returns.
@@ -296,8 +333,8 @@ setTimeout conn d = netSetTimeout conn (toMillis d)
 export
 withConnection : (host : String) ->
   Int ->
-  (Connection host -> <Net host | e> Result String a) ->
-  <Net host | e> Result String a
+  (Connection host -> <Net host | e> Result IoError a) ->
+  <Net host | e> Result IoError a
 withConnection host port body = do
   conn <- connect host port
   let r = body conn
@@ -314,8 +351,8 @@ withConnection host port body = do
 export
 withListener : (addr : String) ->
   Int ->
-  (Listener addr -> <Net addr | e> Result String a) ->
-  <Net addr | e> Result String a
+  (Listener addr -> <Net addr | e> Result IoError a) ->
+  <Net addr | e> Result IoError a
 withListener addr port body = do
   lis <- listen addr port
   let r = body lis
@@ -333,8 +370,8 @@ withListener addr port body = do
    `withListener` to close the listener when the loop ends. -}
 export
 serve : Listener a ->
-  (Connection a -> <Net a | e> Result String Unit) ->
-  <Net a | e> Result String Unit
+  (Connection a -> <Net a | e> Result IoError Unit) ->
+  <Net a | e> Result IoError Unit
 serve lis handle = go ()
   where
     go () = match accept lis
@@ -349,139 +386,149 @@ serve lis handle = go ()
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
 (DUse false (UseGroup ("time") ((mem "Duration" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))
 (DTypeAlias true "Listener" ("a") (TyApp (TyCon "ListenSocket") (TyVar "a")))
 (DData Public "Shutdown" () ((variant "ShutdownRead" (ConPos)) (variant "ShutdownWrite" (ConPos)) (variant "ShutdownBoth" (ConPos))) ())
-(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "resolve" ((PVar "host")) (EApp (EVar "netResolve") (EVar "host")))
-(DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "host")))))))
-(DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port")))
-(DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Listener") (TyVar "addr")))))))
-(DFunDef false "listen" ((PVar "addr") (PVar "port")) (EApp (EApp (EVar "netTcpListen") (EVar "addr")) (EVar "port")))
-(DTypeSig true "listenPort" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DFunDef false "listenPort" ((PVar "lis")) (EApp (EVar "netListenPort") (EVar "lis")))
-(DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "a"))))))
-(DFunDef false "accept" ((PVar "lis")) (EApp (EVar "netTcpAccept") (EVar "lis")))
-(DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "send" ((PVar "conn") (PVar "bs")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))))
-(DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))))
-(DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EVar "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "netRecv") (EVar "conn")) (EVar "n"))))
-(DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "sendAll" ((PVar "conn") (PVar "bs")) (EBlock (DoLet false false (PVar "bb") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "sendAllFrom") (ELam ((PVar "off")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))) (EVar "end")) (ELit (LInt 0))))))
-(DTypeSig false "sendAllFrom" (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "sendAllFrom" ((PVar "write") (PVar "end") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "write") (EVar "off")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PLit (LInt 0))) () (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "go") (EBinOp "+" (EVar "off") (EVar "n"))))))))) (EApp (EVar "go") (EVar "off0"))))
-(DTypeSig false "testScriptedSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
-(DFunDef false "testScriptedSend" ((PVar "calls") (PVar "offsets") (PVar "sent") (PVar "payload") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp ">=" (EVar "call") (ELit (LInt 3))) (EApp (EVar "Err") (ELit (LString "unexpected fourth send"))) (EBlock (DoLet false false (PVar "n") (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (ELit (LInt 3)) (EBinOp "-" (EApp (EVar "length") (EVar "payload")) (EVar "off"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sent")) (EBinOp "++" (EUnOp "!" (EVar "sent")) (EApp (EApp (EVar "take") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "off")) (EVar "payload")))))) (DoExpr (EApp (EVar "Ok") (EVar "n"))))))))
+(DTypeSig true "joinHostPort" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "joinHostPort" ((PVar "host") (PVar "port")) (EIf (EApp (EApp (EVar "contains") (ELit (LString ":"))) (EVar "host")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString "]:"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString "")))))
+(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host"))))
+(DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
+(DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port"))))
+(DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Listener") (TyVar "addr")))))))
+(DFunDef false "listen" ((PVar "addr") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "addr")) (EVar "port")))) (EApp (EApp (EVar "netTcpListen") (EVar "addr")) (EVar "port"))))
+(DTypeSig true "listenPort" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
+(DFunDef false "listenPort" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netListenPort") (EVar "lis"))))
+(DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))))))
+(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netTcpAccept") (EVar "lis"))))
+(DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "send" ((PVar "conn") (PVar "bs")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs")))))
+(DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
+(DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EVar "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netRecv") (EVar "conn")) (EVar "n")))))
+(DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "sendAll" ((PVar "conn") (PVar "bs")) (EBlock (DoLet false false (PVar "bb") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "sendAllFrom") (ELam ((PVar "off")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (EVar "end")) (ELit (LInt 0))))))
+(DTypeSig false "stalledError" (TyCon "IoError"))
+(DFunDef false "stalledError" () (EApp (EVar "fromHostText") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)"))))
+(DTypeSig false "sendAllFrom" (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "sendAllFrom" ((PVar "write") (PVar "end") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "write") (EVar "off")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PLit (LInt 0))) () (EApp (EVar "Err") (EVar "stalledError"))) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "go") (EBinOp "+" (EVar "off") (EVar "n"))))))))) (EApp (EVar "go") (EVar "off0"))))
+(DTypeSig false "testScriptedSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))))
+(DFunDef false "testScriptedSend" ((PVar "calls") (PVar "offsets") (PVar "sent") (PVar "payload") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp ">=" (EVar "call") (ELit (LInt 3))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "unexpected fourth send")))) (EBlock (DoLet false false (PVar "n") (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (ELit (LInt 3)) (EBinOp "-" (EApp (EVar "length") (EVar "payload")) (EVar "off"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sent")) (EBinOp "++" (EUnOp "!" (EVar "sent")) (EApp (EApp (EVar "take") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "off")) (EVar "payload")))))) (DoExpr (EApp (EVar "Ok") (EVar "n"))))))))
 (DTest false "sendAll advances one offset and covers exact bytes" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "sent") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "payload") (EListLit (ELit (LInt 10)) (ELit (LInt 20)) (ELit (LInt 30)) (ELit (LInt 40)) (ELit (LInt 50)) (ELit (LInt 60)) (ELit (LInt 70)) (ELit (LInt 80)))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EApp (EApp (EVar "testScriptedSend") (EVar "calls")) (EVar "offsets")) (EVar "sent")) (EVar "payload"))) (ELit (LInt 8))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 5)))) (EUnOp "!" (EVar "offsets"))) (EApp (EApp (EVar "expectEqual") (EVar "payload")) (EUnOp "!" (EVar "sent"))))))))
-(DTest false "sendAll rejects a zero-byte write exactly" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (EApp (EApp (EApp (EVar "sendAllFrom") (ELam (PWild) (EApp (EVar "Ok") (ELit (LInt 0))))) (ELit (LInt 1))) (ELit (LInt 0)))))
-(DTypeSig false "testFirstErrorSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "testFirstErrorSend" ((PVar "calls") (PVar "offsets") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "boom"))) (EApp (EVar "Err") (ELit (LString "late call"))))))))
-(DTest false "sendAll returns the first host error without another write" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EVar "testFirstErrorSend") (EVar "calls")) (EVar "offsets"))) (ELit (LInt 4))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "boom")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)))) (EUnOp "!" (EVar "offsets"))))))))
-(DTypeSig false "recvAllLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))))
+(DTest false "sendAll rejects a zero-byte write exactly" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EApp (EApp (EVar "sendAllFrom") (ELam (PWild) (EApp (EVar "Ok") (ELit (LInt 0))))) (ELit (LInt 1))) (ELit (LInt 0))))))
+(DTypeSig false "testFirstErrorSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "testFirstErrorSend" ((PVar "calls") (PVar "offsets") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "boom")))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "late call")))))))))
+(DTest false "sendAll returns the first host error without another write" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EVar "testFirstErrorSend") (EVar "calls")) (EVar "offsets"))) (ELit (LInt 4))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "boom"))))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)))) (EUnOp "!" (EVar "offsets"))))))))
+(DTypeSig false "recvAllLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
 (DFunDef false "recvAllLoop" ((PVar "conn") (PVar "chunks")) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 4096))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EApp (EVar "Ok") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "chunks")))) (EApp (EApp (EVar "recvAllLoop") (EVar "conn")) (EBinOp "::" (EVar "chunk") (EVar "chunks")))))))
-(DTypeSig true "recvAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")))))
+(DTypeSig true "recvAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))
 (DFunDef false "recvAll" ((PVar "conn")) (EApp (EApp (EVar "recvAllLoop") (EVar "conn")) (EListLit)))
-(DTypeSig true "sendString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "sendString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendString" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendAll") (EVar "conn")) (EApp (EVar "B.encodeUtf8") (EVar "s"))))
-(DTypeSig true "recvString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DTypeSig true "recvString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "recvString" ((PVar "conn")) (EApp (EApp (EVar "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "B.toArray") (EVar "bs"))))) (EApp (EVar "recvAll") (EVar "conn"))))
-(DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendLine" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendString") (EVar "conn")) (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
-(DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))))
+(DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EVar "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
-(DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "recvLine" ((PVar "conn")) (EApp (EApp (EVar "recvLineLoop") (EVar "conn")) (EApp (EVar "new") (ELit LUnit))))
-(DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "shutdown" ((PVar "conn") (PVar "how")) (EApp (EApp (EVar "netShutdown") (EVar "conn")) (EApp (EVar "shutdownCode") (EVar "how"))))
+(DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "shutdown" ((PVar "conn") (PVar "how")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netShutdown") (EVar "conn")) (EApp (EVar "shutdownCode") (EVar "how")))))
 (DTypeSig false "shutdownCode" (TyFun (TyCon "Shutdown") (TyCon "Int")))
 (DFunDef false "shutdownCode" ((PCon "ShutdownRead")) (ELit (LInt 0)))
 (DFunDef false "shutdownCode" ((PCon "ShutdownWrite")) (ELit (LInt 1)))
 (DFunDef false "shutdownCode" ((PCon "ShutdownBoth")) (ELit (LInt 2)))
-(DTypeSig true "close" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "close" ((PVar "conn")) (EApp (EVar "netClose") (EVar "conn")))
-(DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "closeListener" ((PVar "lis")) (EApp (EVar "netCloseListener") (EVar "lis")))
-(DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d"))))
-(DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DTypeSig true "close" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "close" ((PVar "conn")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netClose") (EVar "conn"))))
+(DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "closeListener" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netCloseListener") (EVar "lis"))))
+(DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d")))))
+(DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withConnection" ((PVar "host") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "connect") (EVar "host")) (EVar "port"))) (ELam ((PVar "conn")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "conn")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn"))) (EVar "r"))))))
-(DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withListener" ((PVar "addr") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "listen") (EVar "addr")) (EVar "port"))) (ELam ((PVar "lis")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "lis")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the listener is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "closeListener") (EVar "lis"))) (EVar "r"))))))
-(DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "serve" ((PVar "lis") (PVar "handle")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EVar "accept") (EVar "lis")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "conn")) () (EBlock (DoLet false false PWild (EApp (EVar "handle") (EVar "conn"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is finished whether or not `handle` succeeded and the loop must go on to the next one; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn")))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))) (EApp (EVar "go") (ELit LUnit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
 (DUse false (UseGroup ("time") ((mem "Duration" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))
 (DTypeAlias true "Listener" ("a") (TyApp (TyCon "ListenSocket") (TyVar "a")))
 (DData Public "Shutdown" () ((variant "ShutdownRead" (ConPos)) (variant "ShutdownWrite" (ConPos)) (variant "ShutdownBoth" (ConPos))) ())
-(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "resolve" ((PVar "host")) (EApp (EVar "netResolve") (EVar "host")))
-(DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "host")))))))
-(DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port")))
-(DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Listener") (TyVar "addr")))))))
-(DFunDef false "listen" ((PVar "addr") (PVar "port")) (EApp (EApp (EVar "netTcpListen") (EVar "addr")) (EVar "port")))
-(DTypeSig true "listenPort" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DFunDef false "listenPort" ((PVar "lis")) (EApp (EVar "netListenPort") (EVar "lis")))
-(DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "a"))))))
-(DFunDef false "accept" ((PVar "lis")) (EApp (EVar "netTcpAccept") (EVar "lis")))
-(DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "send" ((PVar "conn") (PVar "bs")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs"))))
-(DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))))
-(DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "netRecv") (EVar "conn")) (EVar "n"))))
-(DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "sendAll" ((PVar "conn") (PVar "bs")) (EBlock (DoLet false false (PVar "bb") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "sendAllFrom") (ELam ((PVar "off")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))) (EVar "end")) (ELit (LInt 0))))))
-(DTypeSig false "sendAllFrom" (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "sendAllFrom" ((PVar "write") (PVar "end") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "write") (EVar "off")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PLit (LInt 0))) () (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "go") (EBinOp "+" (EVar "off") (EVar "n"))))))))) (EApp (EVar "go") (EVar "off0"))))
-(DTypeSig false "testScriptedSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
-(DFunDef false "testScriptedSend" ((PVar "calls") (PVar "offsets") (PVar "sent") (PVar "payload") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp ">=" (EVar "call") (ELit (LInt 3))) (EApp (EVar "Err") (ELit (LString "unexpected fourth send"))) (EBlock (DoLet false false (PVar "n") (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (ELit (LInt 3)) (EBinOp "-" (EApp (EMethodRef "length") (EVar "payload")) (EVar "off"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sent")) (EBinOp "++" (EUnOp "!" (EVar "sent")) (EApp (EApp (EVar "take") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "off")) (EVar "payload")))))) (DoExpr (EApp (EVar "Ok") (EVar "n"))))))))
+(DTypeSig true "joinHostPort" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "joinHostPort" ((PVar "host") (PVar "port")) (EIf (EApp (EApp (EVar "contains") (ELit (LString ":"))) (EVar "host")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString "]:"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString "")))))
+(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host"))))
+(DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
+(DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port"))))
+(DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Listener") (TyVar "addr")))))))
+(DFunDef false "listen" ((PVar "addr") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "addr")) (EVar "port")))) (EApp (EApp (EVar "netTcpListen") (EVar "addr")) (EVar "port"))))
+(DTypeSig true "listenPort" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
+(DFunDef false "listenPort" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netListenPort") (EVar "lis"))))
+(DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))))))
+(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netTcpAccept") (EVar "lis"))))
+(DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "send" ((PVar "conn") (PVar "bs")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bs")))))
+(DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
+(DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netRecv") (EVar "conn")) (EVar "n")))))
+(DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "sendAll" ((PVar "conn") (PVar "bs")) (EBlock (DoLet false false (PVar "bb") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "end") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "sendAllFrom") (ELam ((PVar "off")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EApp (EApp (EVar "netSendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (EVar "end")) (ELit (LInt 0))))))
+(DTypeSig false "stalledError" (TyCon "IoError"))
+(DFunDef false "stalledError" () (EApp (EVar "fromHostText") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)"))))
+(DTypeSig false "sendAllFrom" (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "sendAllFrom" ((PVar "write") (PVar "end") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "write") (EVar "off")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PLit (LInt 0))) () (EApp (EVar "Err") (EVar "stalledError"))) (arm (PCon "Ok" (PVar "n")) () (EApp (EVar "go") (EBinOp "+" (EVar "off") (EVar "n"))))))))) (EApp (EVar "go") (EVar "off0"))))
+(DTypeSig false "testScriptedSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))))
+(DFunDef false "testScriptedSend" ((PVar "calls") (PVar "offsets") (PVar "sent") (PVar "payload") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp ">=" (EVar "call") (ELit (LInt 3))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "unexpected fourth send")))) (EBlock (DoLet false false (PVar "n") (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (ELit (LInt 3)) (EBinOp "-" (EApp (EMethodRef "length") (EVar "payload")) (EVar "off"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sent")) (EBinOp "++" (EUnOp "!" (EVar "sent")) (EApp (EApp (EVar "take") (EVar "n")) (EApp (EApp (EVar "drop") (EVar "off")) (EVar "payload")))))) (DoExpr (EApp (EVar "Ok") (EVar "n"))))))))
 (DTest false "sendAll advances one offset and covers exact bytes" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "sent") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "payload") (EListLit (ELit (LInt 10)) (ELit (LInt 20)) (ELit (LInt 30)) (ELit (LInt 40)) (ELit (LInt 50)) (ELit (LInt 60)) (ELit (LInt 70)) (ELit (LInt 80)))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EApp (EApp (EVar "testScriptedSend") (EVar "calls")) (EVar "offsets")) (EVar "sent")) (EVar "payload"))) (ELit (LInt 8))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 5)))) (EUnOp "!" (EVar "offsets"))) (EApp (EApp (EVar "expectEqual") (EVar "payload")) (EUnOp "!" (EVar "sent"))))))))
-(DTest false "sendAll rejects a zero-byte write exactly" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (EApp (EApp (EApp (EVar "sendAllFrom") (ELam (PWild) (EApp (EVar "Ok") (ELit (LInt 0))))) (ELit (LInt 1))) (ELit (LInt 0)))))
-(DTypeSig false "testFirstErrorSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "testFirstErrorSend" ((PVar "calls") (PVar "offsets") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "boom"))) (EApp (EVar "Err") (ELit (LString "late call"))))))))
-(DTest false "sendAll returns the first host error without another write" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EVar "testFirstErrorSend") (EVar "calls")) (EVar "offsets"))) (ELit (LInt 4))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "boom")))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)))) (EUnOp "!" (EVar "offsets"))))))))
-(DTypeSig false "recvAllLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))))
+(DTest false "sendAll rejects a zero-byte write exactly" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "EIO: net.sendAll: 0 bytes written (connection stalled)")))) (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EApp (EApp (EVar "sendAllFrom") (ELam (PWild) (EApp (EVar "Ok") (ELit (LInt 0))))) (ELit (LInt 1))) (ELit (LInt 0))))))
+(DTypeSig false "testFirstErrorSend" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "testFirstErrorSend" ((PVar "calls") (PVar "offsets") (PVar "off")) (EBlock (DoLet false false (PVar "call") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EVar "call") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "offsets")) (EBinOp "++" (EUnOp "!" (EVar "offsets")) (EListLit (EVar "off"))))) (DoExpr (EIf (EBinOp "==" (EVar "call") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))) (EIf (EBinOp "==" (EVar "call") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "boom")))) (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "late call")))))))))
+(DTest false "sendAll returns the first host error without another write" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "offsets") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "sendAllFrom") (EApp (EApp (EVar "testFirstErrorSend") (EVar "calls")) (EVar "offsets"))) (ELit (LInt 4))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EVar "fromHostText") (ELit (LString "boom"))))) (EVar "result")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "calls"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 2)))) (EUnOp "!" (EVar "offsets"))))))))
+(DTypeSig false "recvAllLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "List") (TyCon "Bytes")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
 (DFunDef false "recvAllLoop" ((PVar "conn") (PVar "chunks")) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 4096))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EApp (EVar "Ok") (EApp (EVar "B.concat") (EApp (EVar "reverse") (EVar "chunks")))) (EApp (EApp (EVar "recvAllLoop") (EVar "conn")) (EBinOp "::" (EVar "chunk") (EVar "chunks")))))))
-(DTypeSig true "recvAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes")))))
+(DTypeSig true "recvAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))
 (DFunDef false "recvAll" ((PVar "conn")) (EApp (EApp (EVar "recvAllLoop") (EVar "conn")) (EListLit)))
-(DTypeSig true "sendString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "sendString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendString" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendAll") (EVar "conn")) (EApp (EVar "B.encodeUtf8") (EVar "s"))))
-(DTypeSig true "recvString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DTypeSig true "recvString" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "recvString" ((PVar "conn")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "B.toArray") (EVar "bs"))))) (EApp (EVar "recvAll") (EVar "conn"))))
-(DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendLine" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendString") (EVar "conn")) (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
-(DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))))
+(DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EMethodRef "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
-(DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "recvLine" ((PVar "conn")) (EApp (EApp (EVar "recvLineLoop") (EVar "conn")) (EApp (EVar "new") (ELit LUnit))))
-(DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "shutdown" ((PVar "conn") (PVar "how")) (EApp (EApp (EVar "netShutdown") (EVar "conn")) (EApp (EVar "shutdownCode") (EVar "how"))))
+(DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "shutdown" ((PVar "conn") (PVar "how")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netShutdown") (EVar "conn")) (EApp (EVar "shutdownCode") (EVar "how")))))
 (DTypeSig false "shutdownCode" (TyFun (TyCon "Shutdown") (TyCon "Int")))
 (DFunDef false "shutdownCode" ((PCon "ShutdownRead")) (ELit (LInt 0)))
 (DFunDef false "shutdownCode" ((PCon "ShutdownWrite")) (ELit (LInt 1)))
 (DFunDef false "shutdownCode" ((PCon "ShutdownBoth")) (ELit (LInt 2)))
-(DTypeSig true "close" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "close" ((PVar "conn")) (EApp (EVar "netClose") (EVar "conn")))
-(DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "closeListener" ((PVar "lis")) (EApp (EVar "netCloseListener") (EVar "lis")))
-(DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d"))))
-(DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DTypeSig true "close" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "close" ((PVar "conn")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netClose") (EVar "conn"))))
+(DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "closeListener" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netCloseListener") (EVar "lis"))))
+(DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d")))))
+(DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withConnection" ((PVar "host") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "connect") (EVar "host")) (EVar "port"))) (ELam ((PVar "conn")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "conn")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn"))) (EVar "r"))))))
-(DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withListener" ((PVar "addr") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "listen") (EVar "addr")) (EVar "port"))) (ELam ((PVar "lis")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "lis")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the listener is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "closeListener") (EVar "lis"))) (EVar "r"))))))
-(DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyEffect ((atom "Net" (name "a"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "serve" ((PVar "lis") (PVar "handle")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EVar "accept") (EVar "lis")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "conn")) () (EBlock (DoLet false false PWild (EApp (EVar "handle") (EVar "conn"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is finished whether or not `handle` succeeded and the loop must go on to the next one; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn")))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))) (EApp (EVar "go") (ELit LUnit))))

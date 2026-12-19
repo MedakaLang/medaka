@@ -1,16 +1,17 @@
 -- Single-process TCP loopback through the ergonomic stdlib/net.mdk API:
 -- listen (ephemeral) -> connect -> accept -> sendString -> close(client)
 -- -> recvString (reads to EOF) -> print the received text.
+import io_error.{toHostText}
 import net.{listen, listenPort, connect, accept, sendString, recvString, close, closeListener}
 
 main = match listen "127.0.0.1" 0
-  Err e => println ("listen failed: " ++ e)
+  Err e => println ("listen failed: " ++ toHostText e)
   Ok lis => match listenPort lis
-    Err e => println ("listenPort failed: " ++ e)
+    Err e => println ("listenPort failed: " ++ toHostText e)
     Ok port => match connect "127.0.0.1" port
-      Err e => println ("connect failed: " ++ e)
+      Err e => println ("connect failed: " ++ toHostText e)
       Ok conn => match accept lis
-        Err e => println ("accept failed: " ++ e)
+        Err e => println ("accept failed: " ++ toHostText e)
         Ok srv =>
           let _ = sendString conn "hello net"
           let _ = close conn
@@ -19,4 +20,4 @@ main = match listen "127.0.0.1" 0
               let _ = close srv
               let _ = closeListener lis
               println s
-            Err e => println ("recvString failed: " ++ e)
+            Err e => println ("recvString failed: " ++ toHostText e)

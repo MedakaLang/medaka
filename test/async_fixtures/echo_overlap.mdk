@@ -3,9 +3,10 @@
 -- does not stall a fast one.  Prints the order events complete in; the fast
 -- client's round trip finishes while the slow client is still asleep.
 -- Also exercises the deadline form: a client that never receives a reply
--- gets `Err "EAGAIN: timed out"` from `recvWithin` and the program still exits,
+-- gets a `TimedOut` error from `recvWithin` and the program still exits,
 -- because closing the listener ends the `serve` loop.
 import async.{Async, liftIO, sleep, spawn, spawnTask, await, concurrent}
+import io_error.{IoError, toHostText}
 import net.{Listener, Connection, listen, listenPort, connect}
 import net as N
 import net_async as A
@@ -20,20 +21,20 @@ log = Ref []
 note : String -> Async e Unit
 note s = liftIO (u => log := s :: !log)
 
-showBytes : Result String Bytes -> String
+showBytes : Result IoError Bytes -> String
 showBytes r = match r
   Ok bs => fromUtf8 (toArray bs)
-  Err e => "Err " ++ e
+  Err e => "Err " ++ toHostText e
 
 -- Every helper is row-polymorphic (`<… | e>`): an effect row in a type
 -- argument is invariant, so the statements of one `defer` block must share
 -- one index, and `main`'s index is the join of all of them.
 
 -- Echo everything until the peer closes.
-echo : Connection * -> Async <Clock, Net | e> (Result String Unit)
+echo : Connection * -> Async <Clock, Net | e> (Result IoError Unit)
 echo conn = deferThen (A.recv conn 64) (r => echoStep conn r)
 
-echoStep : Connection * -> Result String Bytes -> Async <Clock, Net | e> (Result String Unit)
+echoStep : Connection * -> Result IoError Bytes -> Async <Clock, Net | e> (Result IoError Unit)
 echoStep conn (Ok bs) =
   if bytesEmpty bs then deferPure (Ok ())
   else deferThen (A.sendAll conn bs) (_ => echo conn)
@@ -44,7 +45,7 @@ slowClient : Int -> Async <Clock, Net | e> Unit
 slowClient port = defer
   conn <- liftIO (u => connect "127.0.0.1" port)
   match conn
-    Err e => note ("slow: connect failed " ++ e)
+    Err e => note ("slow: connect failed " ++ toHostText e)
     Ok c => defer
       _ <- A.sendString c "slow-1"
       r1 <- A.recv c 64
@@ -62,7 +63,7 @@ fastClient port = defer
   _ <- sleep (millis 50)
   conn <- liftIO (u => connect "127.0.0.1" port)
   match conn
-    Err e => note ("fast: connect failed " ++ e)
+    Err e => note ("fast: connect failed " ++ toHostText e)
     Ok c => defer
       _ <- A.sendString c "fast"
       r <- A.recv c 64
@@ -75,7 +76,7 @@ silentClient : Int -> Async <Clock, Net | e> Unit
 silentClient port = defer
   conn <- liftIO (u => connect "127.0.0.1" port)
   match conn
-    Err e => note ("silent: connect failed " ++ e)
+    Err e => note ("silent: connect failed " ++ toHostText e)
     Ok c => defer
       r <- A.recvWithin (millis 100) c 8
       _ <- note ("silent got " ++ showBytes r)
@@ -83,7 +84,7 @@ silentClient port = defer
       note "silent done"
 
 -- A server that accepts and holds the connection open without replying.
-hold : Connection * -> Async <Clock, Net | e> (Result String Unit)
+hold : Connection * -> Async <Clock, Net | e> (Result IoError Unit)
 hold _ = deferThen (sleep (millis 400)) (_ => deferPure (Ok ()))
 
 main : Async <Clock, Net, Stdout> Unit

@@ -7,13 +7,16 @@ thread.
 `connect`, `accept`, `recv`, `send`, and `sendAll` do what their `net`
 namesakes do, as `Async` tasks that park until the socket is ready.
 `connectWithin`, `recvWithin` and `sendAllWithin` give up after a
-`Duration` with `Err "EAGAIN: timed out"`. `serve` accepts connections in a
-loop, runs each one's handler as a task of its own, and closes the
-connection when the handler finishes.
+`Duration` with an error of kind `io_error.TimedOut`. `serve` accepts
+connections in a loop, runs each one's handler as a task of its own, and
+closes the connection when the handler finishes.
 
 The names are the same as in `net`, so import the module qualified, as
 `import net_async as A`, and call each one through the alias. Run the
 program with `async.run`, or write a `main : Async e Unit`.
+
+Every operation gives `Result IoError a`, as in `net`: a failed `connect`
+names the host and port as the error's subject.
 
 Every operation performs `Net` at the authority of the socket it uses,
 and one that parks also performs `Clock`. Networking works only in a
@@ -22,7 +25,7 @@ program built with `medaka build`.
 ## `connect`
 
 ```
-connect : (host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))
+connect : (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))
 connect host port
 ```
 
@@ -36,16 +39,17 @@ already been closed, so the caller has nothing to release.
 ## `connectWithin`
 
 ```
-connectWithin : Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result String (Connection host))
+connectWithin : Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))
 connectWithin d host port
 ```
 
-`connect` that gives up after `d` with `Err "EAGAIN: timed out"`.
+`connect` that gives up after `d` with an error of kind
+`io_error.TimedOut`.
 
 ## `accept`
 
 ```
-accept : Listener a -> Async <Clock, Net a | e> (Result String (Connection a))
+accept : Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))
 accept lis
 ```
 
@@ -57,7 +61,7 @@ address the listener was granted.
 ## `recv`
 
 ```
-recv : Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)
+recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recv conn n
 ```
 
@@ -69,16 +73,17 @@ empty result means the peer has closed the connection.
 ## `recvWithin`
 
 ```
-recvWithin : Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result String Bytes)
+recvWithin : Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recvWithin d conn n
 ```
 
-`recv` that gives up after `d` with `Err "EAGAIN: timed out"`.
+`recv` that gives up after `d` with an error of kind
+`io_error.TimedOut`.
 
 ## `send`
 
 ```
-send : Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Int)
+send : Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)
 send conn bytes
 ```
 
@@ -89,7 +94,7 @@ than given; `sendAll` is the form that sends everything.
 ## `sendAll`
 
 ```
-sendAll : Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)
+sendAll : Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)
 sendAll conn bytes
 ```
 
@@ -98,16 +103,17 @@ Sends every byte, parking as needed.
 ## `sendAllWithin`
 
 ```
-sendAllWithin : Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result String Unit)
+sendAllWithin : Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)
 sendAllWithin d conn bytes
 ```
 
-`sendAll` that gives up after `d` with `Err "EAGAIN: timed out"`.
+`sendAll` that gives up after `d` with an error of kind
+`io_error.TimedOut`.
 
 ## `sendString`
 
 ```
-sendString : Connection h -> String -> Async <Clock, Net h | e> (Result String Unit)
+sendString : Connection h -> String -> Async <Clock, Net h | e> (Result IoError Unit)
 sendString conn s
 ```
 
@@ -116,7 +122,7 @@ Sends a string as UTF-8, parking as needed.
 ## `close`
 
 ```
-close : Connection h -> Async <Net h | e> (Result String Unit)
+close : Connection h -> Async <Net h | e> (Result IoError Unit)
 close conn
 ```
 
@@ -125,7 +131,7 @@ Closes a connection.
 ## `closeListener`
 
 ```
-closeListener : Listener a -> Async <Net a | e> (Result String Unit)
+closeListener : Listener a -> Async <Net a | e> (Result IoError Unit)
 closeListener lis
 ```
 
@@ -135,7 +141,7 @@ which ends a `serve` loop.
 ## `serve`
 
 ```
-serve : Listener a -> (Connection a -> Async <Clock, Net a | e> (Result String Unit)) -> Async <Clock, Net a | e> (Result String Unit)
+serve : Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)
 serve lis handle
 ```
 
