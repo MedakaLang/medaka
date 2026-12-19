@@ -749,7 +749,7 @@ test "a directory run divides a set knob across its concurrent children" = withS
 -- a positive budget rather than the bad value.
 positiveKnobProbeSource : String
 positiveKnobProbeSource =
-  "import string.{Int.parse}\nimport test.{expectTrue}\n\ntest \"knob\" = expectTrue (getEnv \"MEDAKA_TEST_JOBS\" |> flatMap Int.parse |> map (n => n > 0) |> optionOr False)\n"
+  "import int\nimport test.{expectTrue}\n\ntest \"knob\" = expectTrue (getEnv \"MEDAKA_TEST_JOBS\" |> flatMap Int.parse |> map (n => n > 0) |> optionOr False)\n"
 
 test "a directory run reads an invalid knob as unset" = withScratchDir
   (dir => match writeFile (probeFile dir "p") positiveKnobProbeSource

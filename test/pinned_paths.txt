@@ -29,6 +29,7 @@ scripts/mcp_bench/prototypes/stdio_lease_fixture.c
 scripts/mcp_bench/prototypes/stdio_lease_probe.py
 stdlib/array.mdk
 stdlib/bytes.mdk
+stdlib/char.mdk
 stdlib/core.mdk
 stdlib/crypto/hmac.mdk
 stdlib/crypto/sha256.mdk
