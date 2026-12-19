@@ -106,7 +106,7 @@ hashFile	EXACT	<FileRead path>	Confines the path as a read, then digests the fil
 
 # Environment, command line and build stamps
 args	UNTRACKED	-	Reads the command line, which is fixed when the process starts (EFFECTS-SEMANTICS, "The invocation summary").
-getEnv	EXACT	<Env name>	Reads one environment variable. A name holding a NUL reads the variable named by the text before it, which every bound that admits the whole name also admits unless the bound itself holds a NUL.
+getEnv	EXACT	<Env name>	Reads one environment variable. A name holding a NUL is None: no variable has such a name.
 executablePath	EXACT	<Env>	Reads the path of the running executable.
 currentDir	EXACT	<Env>	Reads the working directory.
 environment	EXACT	<Env>	Reads every environment variable.
@@ -115,7 +115,7 @@ buildCommit	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invoca
 buildDate	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
 
 # Child processes
-runCommand	PENDING	<Exec program>	#5299 Runs the program as a child with this process's environment, working directory, stdin and open sockets, and reads its output back through two temporary files under /tmp. A bare name is searched for on PATH, so the label names a search, and a name holding a NUL runs the text before it.
+runCommand	PENDING	<Exec program>	#5299 Runs the program as a child with this process's environment, working directory, stdin and open sockets, and reads its output back through two temporary files under /tmp. A bare name is searched for on PATH, so the label names a search. A program or argument holding a NUL is refused.
 runCommandBatch	PENDING	<Exec program>	#5299 runCommand for each argument list, at most the given number at once.
 processSubmitRaw	EXACT	<Exec program>	Queues the launch of an absolute program path with exactly the environment and working directory given; a NUL or a relative path is refused, and the child keeps no descriptor above 2. The path is not resolved against a grant (#5299).
 processStartRaw	EXACT	<Exec program>	processSubmitRaw, waiting for the launch.
@@ -159,9 +159,9 @@ assertSnapshot	WIDE	<IO>	No engine implements it: the catalog row is NotProvided
 allocBytes	WIDE	<IO>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
 
 # Network
-netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
-netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
-netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
+netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
+netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
 netListenPort	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
 netTcpAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. An accepted socket is exercised at the listener's authority, whoever connects.
 netSend	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
@@ -176,7 +176,7 @@ listenSocketFd	PURE	-	Answers the descriptor's number, which only ioPoll accepts
 netSetNonblock	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
 netSetNonblockListener	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
 netTryAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
 netConnectCheck	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
 netTryRecv	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
 netTryRecvBytes	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.

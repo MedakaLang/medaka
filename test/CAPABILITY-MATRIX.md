@@ -93,6 +93,12 @@ Follow `.claude/skills/add-primitive` (or the manual version below).
 6. Give it a verdict in `test/EXTERN-ROW-LEDGER.txt`: read what each engine's
    implementation performs and rule on whether the declared row names all of
    it. Changing an existing extern's row needs its verdict given again.
+7. If the extern has an effect row, make the first statement of its C function
+   `mdk_performed_extern("<name>", <k>, <cells>)`, with one cell for each
+   `String` parameter the row names, in order. The performed log
+   (`MEDAKA_PERFORMED_LOG`, `docs/ops/TOOLING-REFERENCE.md`) is how
+   `compiler/tools/containment_gate_test.mdk` compares what a run performs with
+   its manifest, and that gate fails on an effectful extern with no hook.
 
 If you deliberately do not support a primitive on one engine (e.g. it has no
 meaning there, like `net*` on wasm), file it `PERMANENT` with a real reason
