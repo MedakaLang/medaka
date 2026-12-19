@@ -6388,7 +6388,12 @@ emitClosureAllocPatch e lamName callArity nCap =
   let p = freshReg e
   emit
     e
-    (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (nFields + 1))]))
+    (rtLine
+      e
+      p
+      "ptr"
+      "mdk_alloc_fields"
+      (i64Ops [intToString (8 * (nFields + 1))]))
   emit e "  store i64 \{intToString callArity}, ptr \{p}"
   storeFields e p fields 0
   let w = freshReg e
@@ -8643,7 +8648,9 @@ emitDictCell : Emit -> Int -> List String -> String
 emitDictCell e headTag reqWords =
   let n = lengthS reqWords
   let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (n + 1))]))
+  emit
+    e
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
   emit e "  store i64 \{intToString headTag}, ptr \{p}"
   storeFields e p reqWords 0
   let w = freshReg e
@@ -9245,7 +9252,9 @@ emitClosureCell : Emit -> Int -> List String -> (String, LTy)
 emitClosureCell e hdr fields =
   let n = lengthS fields
   let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (n + 1))]))
+  emit
+    e
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
   emit e "  store i64 \{intToString hdr}, ptr \{p}"
   storeFields e p fields 0
   let w = freshReg e
@@ -10114,7 +10123,14 @@ emitCtorAlloc e name [] = (intToString (cellTag e name * 2 + 1), LTCon)
 emitCtorAlloc e name fields =
   let arity = lengthS fields
   let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (arity + 1))]))
+  emit
+    e
+    (rtLine
+      e
+      p
+      "ptr"
+      "mdk_alloc_fields"
+      (i64Ops [intToString (8 * (arity + 1))]))
   emit e "  store i64 \{intToString (cellTag e name)}, ptr \{p}"
   storeFields e p fields 0
   let w = freshReg e
@@ -12032,8 +12048,9 @@ emitTrmcTailCall e env ex loopL pslots =
 -- self-call is NOT emitted — only the leading fields + arg recomputations are,
 -- which is what removes the stack-growing `call`.  Store order (GC-safe,
 -- TRMC-DESIGN §"Risk"): alloc → header → leading fields → link-into-dest → advance;
--- the cell's own self-call slot stays ZEROED (GC_malloc returns zeroed memory; an
--- even/null word is never dereferenced by Boehm) until the next iteration fills it.
+-- the cell's own self-call slot is stored 0 (`@mdk_alloc_fields` leaves a cell's
+-- words unspecified, and a null word is never followed by the collector) until
+-- the next iteration fills it.
 -- For `::`/Cons this is arity 2, selfIdx 1 (offset 16) — the Phase-1 cons shape.
 -- F1(b) SEAM: the dest-offset is COMPUTED from `selfIdx`, not hardcoded "last", so a
 -- future self-call-in-any-field is a detection-only patch (this emit is unchanged).
@@ -12053,7 +12070,12 @@ emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
   let cell = freshReg e
   emit
     e
-    (rtLine e cell "ptr" "mdk_alloc" (i64Ops [intToString (8 * (arity + 1))]))
+    (rtLine
+      e
+      cell
+      "ptr"
+      "mdk_alloc_fields"
+      (i64Ops [intToString (8 * (arity + 1))]))
   emit e "  store i64 \{intToString (cellTag e ctor)}, ptr \{cell}"
   storeFields e cell leadVals 0
   let cellw = freshReg e
@@ -12065,6 +12087,7 @@ emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
   emit
     e
     "  \{newdest} = getelementptr i8, ptr \{cell}, i64 \{intToString (8 * (selfIdx + 1))}"
+  emit e "  store i64 0, ptr \{newdest}"
   emit e "  store ptr \{newdest}, ptr \{destSlot}"
   let argOps = emitArgs e env args
   -- dict-carrying self-call: skip the loop-invariant leading dict slots (see
@@ -12359,9 +12382,8 @@ gDispSpine e members ex =
 
 -- link one Cons cell per peeled head into the destination, in source order:
 -- head value → alloc 24 → tag Cons → store head at +8 → link the cell word into
--- *dest → advance dest to THIS cell's tail slot (+16).  The tail word stays
--- zeroed (GC_malloc) until the next cell/base fills it — the Stage-1 GC-safety
--- argument verbatim.
+-- *dest → advance dest to THIS cell's tail slot (+16).  The tail word is stored
+-- 0 until the next cell/base fills it — the Stage-1 GC-safety argument verbatim.
 emitGDispCells : Emit -> OrdMap (String, LTy) -> List CExpr -> String -> Unit
 emitGDispCells e env xs0 destSlot = go xs0
   where
@@ -12369,7 +12391,7 @@ emitGDispCells e env xs0 destSlot = go xs0
     go (h :: rest) =
       let hv = emitArgs e env [h]
       let cell = freshReg e
-      emit e (rtLine e cell "ptr" "mdk_alloc" (i64Ops ["24"]))
+      emit e (rtLine e cell "ptr" "mdk_alloc_fields" (i64Ops ["24"]))
       emit e "  store i64 \{intToString (cellTag e "Cons")}, ptr \{cell}"
       storeFields e cell hv 0
       let cellw = freshReg e
@@ -12379,6 +12401,7 @@ emitGDispCells e env xs0 destSlot = go xs0
       emit e "  store i64 \{cellw}, ptr \{d}"
       let newdest = freshReg e
       emit e "  \{newdest} = getelementptr i8, ptr \{cell}, i64 16"
+      emit e "  store i64 0, ptr \{newdest}"
       emit e "  store ptr \{newdest}, ptr \{destSlot}"
       go rest
 
@@ -14035,7 +14058,9 @@ lookupOrdinal i ((o, w) :: rest) =
 emitArrayAlloc : Emit -> Int -> List String -> (String, LTy)
 emitArrayAlloc e n fields =
   let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc" (i64Ops [intToString (8 * (n + 1))]))
+  emit
+    e
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
   emit e "  store i64 \{intToString n}, ptr \{p}"
   storeFields e p fields 0
   let w = freshReg e

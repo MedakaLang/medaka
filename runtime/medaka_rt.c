@@ -265,7 +265,14 @@ static int mdk_inline_alloc_ok = 0;
  * conditions of mdk_inline_alloc_ok, plus incremental collection off. */
 static int mdk_atomic_inline_ok = 0;
 
+/* Nonzero when mdk_alloc_fields may use its uncleared kind: the conditions of
+ * mdk_atomic_inline_ok.  mdk_fields_kind is that kind. */
+static int mdk_fields_inline_ok = 0;
+static unsigned mdk_fields_kind;
+
 #if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+static GC_start_callback_proc mdk_prev_start_callback;
+static void GC_CALLBACK mdk_drop_fields_lists(void);
 static GC_push_other_roots_proc mdk_prev_push_other_roots;
 static void GC_CALLBACK mdk_push_atomic_lists(void);
 #endif
@@ -290,6 +297,12 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
    * word; the callback's roots are only complete with the world stopped. */
   mdk_atomic_inline_ok = mdk_inline_alloc_ok && !GC_is_incremental_mode();
 #if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  if (mdk_atomic_inline_ok) {
+    mdk_fields_kind = GC_new_kind(GC_new_free_list(), GC_DS_LENGTH, 1, 0);
+    mdk_fields_inline_ok = 1;
+    mdk_prev_start_callback = GC_get_start_callback();
+    GC_set_start_callback(mdk_drop_fields_lists);
+  }
   mdk_prev_push_other_roots = GC_get_push_other_roots();
   GC_set_push_other_roots(mdk_push_atomic_lists);
 #endif
@@ -524,6 +537,93 @@ void *mdk_alloc_atomic(long long n) {
   mdk_gc_stress_tick();
   return GC_malloc_atomic((size_t)n);
 }
+#endif
+
+/* Allocate `n` bytes for a cell whose caller stores every word of it before its
+ * next allocation: the constructor, closure, dictionary and array cells emitted
+ * code builds (a TRMC cell stores 0 in the hole it fills later).  The contents
+ * are unspecified, so the emitted IR declares it allockind("alloc,uninitialized")
+ * and LLVM keeps every store, a store of zero included.
+ *
+ * On libgc 8.2, requests below MDK_ALLOC_INLINE_LIMIT come from this thread's
+ * free lists of mdk_fields_kind, a pointer-bearing kind created with clearing
+ * off: a fresh block is linked into a list without being zeroed, and a swept
+ * cell keeps its old words.  That saves the zeroing of every block, which is
+ * most of a refill.  Stale words must never be traced, or they would keep dead
+ * cells alive:
+ *   - padding: a cell is a whole number of 16-byte granules, so a request of 8
+ *     mod 16 bytes leaves the cell's last word to no field.  The allocator
+ *     clears the last word of every cell; when a field owns it, the caller's
+ *     store follows.
+ *   - free lists: a listed cell's words are all stale.  The list heads live in
+ *     calloc'd blocks the collector never scans, and mdk_drop_fields_lists, the
+ *     collection start callback, empties every block's lists, so their cells
+ *     are swept like any other unreachable cell.  (Marking listed cells without
+ *     tracing them cost more: the collector rescans marked cells' contents when
+ *     its mark stack overflows.)  The callback runs at the start of every full
+ *     collection, and with incremental mode off every collection is full.  A
+ *     list must not be emptied while a thread is between reading its head and
+ *     storing the next link, so only a thread that allocates may start a
+ *     collection; today only the main worker allocates (see mdk_alloc_atomic).
+ *   - incremental mode, interior pointers: as for mdk_alloc_atomic, every
+ *     request then goes to mdk_alloc.
+ * The blocks are chained on mdk_fields_blocks and never freed, as
+ * mdk_alloc_atomic's are. */
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+static __thread void **mdk_fields_freelists;
+
+/* The chain of per-thread list blocks; slot GC_TINY_FREELISTS of a block holds
+ * the next block, as on mdk_atomic_blocks. */
+static void **mdk_fields_blocks;
+
+static void GC_CALLBACK mdk_drop_fields_lists(void) {
+  if (mdk_prev_start_callback) mdk_prev_start_callback();
+  for (void **b = __atomic_load_n(&mdk_fields_blocks, __ATOMIC_ACQUIRE); b != NULL;
+       b = (void **)b[GC_TINY_FREELISTS])
+    memset(b, 0, GC_TINY_FREELISTS * sizeof(void *));
+}
+
+static __attribute__((noinline)) void *mdk_alloc_fields_refill(long long n) {
+  size_t size = (size_t)n;
+  if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_fields_inline_ok) return mdk_alloc(n);
+  mdk_gc_stress_tick();
+  size_t granules = mdk_refill_granules(size);
+  void **fl = mdk_fields_freelists;
+  void *r;
+  if (fl == NULL) {
+    fl = calloc(GC_TINY_FREELISTS + 1, sizeof(void *));
+    if (fl == NULL) return mdk_alloc(n);
+    void **old = __atomic_load_n(&mdk_fields_blocks, __ATOMIC_RELAXED);
+    do fl[GC_TINY_FREELISTS] = old;
+    while (!__atomic_compare_exchange_n(&mdk_fields_blocks, &old, fl, 1, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED));
+    mdk_fields_freelists = fl;
+  }
+  GC_FAST_MALLOC_GRANS(r, granules, fl, 0, mdk_fields_kind, GC_malloc(size),
+                       ((void **)r)[2 * granules - 1] = 0);
+  return r;
+}
+
+__attribute__((noinline)) void *mdk_alloc_fields(long long n) {
+  size_t size = (size_t)n;
+  void **fl = mdk_fields_freelists;
+  if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
+    size_t granules = mdk_granules(size);
+    void **slot = fl + granules;
+    void *r = *slot;
+    if (__builtin_expect((GC_word)r > GC_TINY_FREELISTS + 1, 1)) {
+      void *next = *(void **)r;
+      *slot = next;
+      ((void **)r)[2 * granules - 1] = 0;
+      GC_PREFETCH_FOR_WRITE(next);
+      return r;
+    }
+  }
+  return mdk_alloc_fields_refill(n);
+}
+
+#else
+void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
 #endif
 
 /* ---- generic arity-aware closure application (partial application / PAPs) ----
