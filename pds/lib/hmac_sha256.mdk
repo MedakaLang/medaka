@@ -9,13 +9,13 @@
    The schedule itself is `stdlib/crypto/hmac.mdk`'s. This module is the length
    guard, not a second implementation of it. -}
 
--- The whole point of this declaration is that it shares `hmac.hmacSha256`'s
+-- The whole point of this declaration is that it shares `hmac.sha256`'s
 -- signature while refusing every key length but 32, so "use the stdlib
 -- version" is the one remedy that cannot apply here.
 -- lint-disable-file rule-stdlib-reimpl
 
 import bytes as B
-import crypto.hmac.{hmacSha256}
+import crypto.hmac
 
 keyBytes : Int
 keyBytes = 32
@@ -31,4 +31,4 @@ hmacSha256FixedKey key message =
   if B.length key /= keyBytes then
     panic "hmac_sha256: expected a 32-byte key"
   else
-    hmacSha256 key message
+    Hmac.sha256 key message

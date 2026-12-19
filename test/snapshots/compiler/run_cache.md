@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
 
 import bytes as B
 import hex as Hex
-import crypto.sha256_fast.{sha256Fast}
+import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
@@ -97,7 +97,7 @@ formatTag : String
 formatTag = "medaka-run-1"
 
 digestOf : B.Bytes -> String
-digestOf object = Hex.encode (sha256Fast object)
+digestOf object = Hex.encode (Sha256Fast.digest object)
 
 -- The entry [dir] holds under [key], or None when it holds none that is whole.
 export
@@ -194,7 +194,7 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("hex") "Hex"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
+(DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
@@ -223,7 +223,7 @@ headerAge file = match statFile file
 (DTypeSig false "formatTag" (TyCon "String"))
 (DFunDef false "formatTag" () (ELit (LString "medaka-run-1")))
 (DTypeSig false "digestOf" (TyFun (TyCon "B.Bytes") (TyCon "String")))
-(DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "object"))))
+(DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "object"))))
 (DTypeSig true "readCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun"))))))
 (DFunDef false "readCachedRun" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOrNone") (EApp (EVar "readFile") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseHeader") (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "entry") (PVar "digest") (PVar "warnings")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOrNone") (EApp (EVar "readFileBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))))) (ELam ((PVar "raw")) (ELet false (PVar "object") (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "raw")) (EIf (EBinOp "==" (EApp (EVar "digestOf") (EVar "object")) (EVar "digest")) (EApp (EVar "Some") (ERecordCreate "CachedRun" ((fa "entry" (EVar "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EVar "object"))))) (EVar "None"))))))))))))
 (DTypeSig false "okOrNone" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
@@ -252,7 +252,7 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("hex") "Hex"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
+(DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
@@ -281,7 +281,7 @@ headerAge file = match statFile file
 (DTypeSig false "formatTag" (TyCon "String"))
 (DFunDef false "formatTag" () (ELit (LString "medaka-run-1")))
 (DTypeSig false "digestOf" (TyFun (TyCon "B.Bytes") (TyCon "String")))
-(DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EVar "object"))))
+(DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "object"))))
 (DTypeSig true "readCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun"))))))
 (DFunDef false "readCachedRun" ((PVar "dir") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOrNone") (EApp (EVar "readFile") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseHeader") (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "entry") (PVar "digest") (PVar "warnings")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOrNone") (EApp (EVar "readFileBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))))) (ELam ((PVar "raw")) (ELet false (PVar "object") (EApp (EVar "B.fromArrayAssumeByteDomain") (EVar "raw")) (EIf (EBinOp "==" (EApp (EVar "digestOf") (EVar "object")) (EVar "digest")) (EApp (EVar "Some") (ERecordCreate "CachedRun" ((fa "entry" (EVar "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EVar "object"))))) (EVar "None"))))))))))))
 (DTypeSig false "okOrNone" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))

@@ -202,7 +202,8 @@ runs:
         if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && \
            [ -f "$CC" ] && [ -f "$MEDAKA_LLVM_BINDIR/ld.lld" ] && [ -f "$gc_archive" ]; then
           if identity="$( { printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH"; \
-            sha256sum "$CC" "$MEDAKA_LLVM_BINDIR/ld.lld" "$gc_archive"; } | sha256sum | cut -d' ' -f1 )"; then
+            sha256sum "$CC" "$MEDAKA_LLVM_BINDIR/ld.lld" "$gc_archive" \
+              runtime/bdwgc/build.sh runtime/bdwgc/*.patch runtime/bdwgc/*.tar.gz; } | sha256sum | cut -d' ' -f1 )"; then
             echo "key=$identity" >> "$GITHUB_OUTPUT"
           else
             echo 'ThinLTO cache disabled: toolchain hashing failed.'
@@ -374,7 +375,7 @@ runs:
         fi
         live="$( { printf '%s\n' "$closure"; \
                    find stdlib -name '*.mdk' -not -name '*_test.mdk' -print; \
-                   find runtime \( -name '*.c' -o -name '*.h' \) -print; } \
+                   find runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print; } \
                  | LC_ALL=C sort -u \
                  | while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done \
                  | sha256sum | cut -d' ' -f1 )"

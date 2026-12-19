@@ -7,25 +7,25 @@ of each word first.
 
 There is no incremental form. A message is hashed in one call.
 
-## `sha256ResumeFrom`
+## `resumeFrom`
 
 ```
-sha256ResumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes
-sha256ResumeFrom priorState priorBytes msg
+resumeFrom : (U32, U32, U32, U32, U32, U32, U32, U32) -> Int -> Bytes -> Bytes
+resumeFrom priorState priorBytes msg
 ```
 
-## `sha256FoldKeyBlock`
+## `foldKeyBlock`
 
 ```
-sha256FoldKeyBlock : Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)
-sha256FoldKeyBlock block
+foldKeyBlock : Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)
+foldKeyBlock block
 ```
 
-## `sha256`
+## `digest`
 
 ```
-sha256 : Bytes -> Bytes
-sha256 msg
+digest : Bytes -> Bytes
+digest msg
 ```
 
 The 32-byte SHA-256 digest of `msg`.

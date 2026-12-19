@@ -13,11 +13,11 @@ those.
 
 There is no incremental form. A message is hashed in one call.
 
-## `sha1`
+## `digest`
 
 ```
-sha1 : Bytes -> Bytes
-sha1 msg
+digest : Bytes -> Bytes
+digest msg
 ```
 
 The 20-byte SHA-1 digest of `msg`.

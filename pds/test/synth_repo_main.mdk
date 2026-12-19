@@ -32,7 +32,7 @@ import lib.sign.{
   SecretKey, secretKeyFromBytes, signCommitDigest, signatureCompact
 }
 import lib.tid.{Tid, tidParse, tidToString}
-import crypto.sha256.{sha256}
+import crypto.sha256
 import shell.blobfile.{blobFileWrite}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistSave}
@@ -162,7 +162,7 @@ unsignedValue did dataCid rev = DcMap [
 signedCommit : String -> SecretKey -> Tid -> Cid -> <Sign "commit"> (Cid, Bytes)
 signedCommit did secret rev dataCid =
   let unsigned = mustEncode (unsignedValue did dataCid rev)
-  let digest = sha256 unsigned
+  let digest = Sha256.digest unsigned
   let signature = match signCommitDigest secret digest
     Ok value => value
     Err message => panic "synth_repo: signing failed: \{message}"

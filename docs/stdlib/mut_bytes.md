@@ -4,18 +4,19 @@ A mutable string of bytes, fixed at its allocated length.
 
 `MutBytes` is the mutable sibling of `bytes.Bytes` and the way to build a
 byte string a byte at a time. `make` allocates `n` zero bytes,
-`setInPlace` writes one, `fill` writes them all, `blit` copies a run from
-one into another, and `freeze` hands back an immutable `Bytes`. `thaw`
-goes the other way. Both `freeze` and `thaw` copy, so neither result
-shares storage with its source.
+`setInPlace` writes one, `fillInPlace` writes them all, `blitInPlace`
+copies a run from one into another, and `freeze` hands back an immutable
+`Bytes`. `thaw` goes the other way. Both `freeze` and `thaw` copy, so
+neither result shares storage with its source.
 
 `length` is the byte count, `get` reads one byte as an `Option`, and
 `mb[i]` is the panicking form. A byte is a `U8`, as in `Bytes`, so a
 write cannot be out of range; every write checks its index.
 
-`length` is also a prelude name, and `make`, `get`, `setInPlace`, `fill`
-and `blit` are also exported by `array`. Import the module qualified, as
-`import mut_bytes as MB`, in a file that also imports `array`.
+`length` is also a prelude name, and `make`, `get`, `setInPlace`,
+`fillInPlace` and `blitInPlace` are also exported by `array`. Import the
+module qualified, as `import mut_bytes as MB`, in a file that also imports
+`array`.
 
 ## `MutBytes`
 
@@ -107,25 +108,25 @@ Panics when `i` is out of range.
 65
 ```
 
-### `fill`
+### `fillInPlace`
 
 ```
-fill : U8 -> MutBytes -> Unit
-fill v _
+fillInPlace : U8 -> MutBytes -> Unit
+fillInPlace v _
 ```
 
 Replaces every byte with `v`.
 
 ```medaka
-> let mb = make 3 in let _ = fill 7 mb in debug mb
+> let mb = make 3 in let _ = fillInPlace 7 mb in debug mb
 "MutBytes \"070707\""
 ```
 
-### `blit`
+### `blitInPlace`
 
 ```
-blit : MutBytes -> Int -> MutBytes -> Int -> Int -> Unit
-blit _ srcOff _ dstOff len
+blitInPlace : MutBytes -> Int -> MutBytes -> Int -> Int -> Unit
+blitInPlace _ srcOff _ dstOff len
 ```
 
 Copies `len` bytes from the first buffer, starting at `srcOff`, into the
@@ -138,9 +139,9 @@ The two buffers may be the same `MutBytes` and the two runs may overlap.
 Every source byte is read as it was before any byte was written.
 
 ```medaka
-> let src = make 2 in let _ = fill 9 src in let dst = make 4 in let _ = blit src 0 dst 1 2 in debug dst
+> let src = make 2 in let _ = fillInPlace 9 src in let dst = make 4 in let _ = blitInPlace src 0 dst 1 2 in debug dst
 "MutBytes \"00090900\""
-> let mb = make 4 in let _ = setInPlace 0 1 mb in let _ = setInPlace 1 2 mb in let _ = blit mb 0 mb 1 2 in debug mb
+> let mb = make 4 in let _ = setInPlace 0 1 mb in let _ = setInPlace 1 2 mb in let _ = blitInPlace mb 0 mb 1 2 in debug mb
 "MutBytes \"01010200\""
 ```
 

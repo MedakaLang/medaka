@@ -1,5 +1,5 @@
 # META
-source_lines=998
+source_lines=999
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -414,7 +414,8 @@ blitInPlace : Array a -> Int -> Array a -> Int -> Int -> Unit
 blitInPlace src srcOff dst dstOff len =
   -- Each bound is `len > length - off` rather than `off + len > length`: the
   -- sum overflows for an `off` near `maxBound`. The negative-argument arms
-  -- come first so the subtraction cannot itself overflow. `mut_bytes.blit` guards the same way.
+  -- come first so the subtraction cannot itself overflow. `mut_bytes.blitInPlace`
+  -- guards the same way.
   if len < 0 then
     panic "Array.blitInPlace: negative length"
   else if srcOff < 0 then

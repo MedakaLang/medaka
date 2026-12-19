@@ -186,7 +186,8 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   degrade to source-only work.
 - 🚨 **[B-RELPATH-DENY]** (#1823) `medaka fmt --write`/`lint` on a relative path can be denied.
   Always pass absolute paths.
-- **[B-ENV]** clang + Boehm GC (`libgc-dev` / `brew install bdw-gc`); `node` ≥24 for
+- **[B-ENV]** clang + `make`/`patch` (`make medaka` builds the patched libgc in
+  `runtime/bdwgc` and links it first; the installed `libgc-dev` / `bdw-gc` is the fallback); `node` ≥24 for
   wasm/sqlite/playground; `gh` 2.101+ from `cli.github.com/packages`. No opam/dune.
   **[B-BOX]** Dedicated Debian 13 x86_64 box, 12 cores/32GB, repo at `/root/medaka`; build
   natively (ignore `scripts/docker-dev.sh`).

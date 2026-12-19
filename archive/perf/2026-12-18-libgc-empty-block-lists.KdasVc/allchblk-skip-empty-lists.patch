@@ -1,0 +1,10 @@
+--- a/allchblk.c
++++ b/allchblk.c
+@@ -723,6 +723,7 @@
+       ++start_list;
+     }
+     for (; start_list <= split_limit; ++start_list) {
++        if (NULL == GC_hblkfreelist[start_list]) continue;
+         result = GC_allochblk_nth(sz, kind, flags, start_list, may_split);
+         if (0 != result)
+             break;
