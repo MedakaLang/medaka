@@ -35,10 +35,10 @@ import string.{
   startsWith,
   stripPrefix,
   stripSuffix,
-  toInt,
   trim,
   unwords,
 }
+import int as Int
 import test.{Expectation(..), expectTrue, pass}
 
 -- # Locating the tree
@@ -491,7 +491,7 @@ testAssertionCounts rows =
    True -}
 export
 testJobs : Unit -> <Exec, Env "MEDAKA_TEST_JOBS"> Int
-testJobs () = match getEnv "MEDAKA_TEST_JOBS" |> flatMap toInt
+testJobs () = match getEnv "MEDAKA_TEST_JOBS" |> flatMap Int.parse
   Some n if n > 0 => n
   _ => onlineProcessors ()
 
@@ -506,7 +506,7 @@ onlineProcessors () =
 
 cpuCountFrom : String -> List String -> <Exec> Option Int
 cpuCountFrom cmd args = match runVerb cmd args
-  Ok (0, out, _) => match toInt (trim out)
+  Ok (0, out, _) => match Int.parse (trim out)
     Some n if n > 0 => Some n
     _ => None
   _ => None

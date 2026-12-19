@@ -50,11 +50,11 @@ import string.{
   lines,
   replaceFirst,
   take,
-  toInt,
   trim,
   unlines,
   words,
 }
+import int
 import test.{Expectation, expectNoFindings, fail, pass}
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, testJobs}
 
@@ -321,7 +321,7 @@ okCount l = do
   i <- indexOf " ok," l
   do
     w <- last (words (take i l))
-    toInt w
+    Int.parse w
 
 export
 lastLineOf : String -> String

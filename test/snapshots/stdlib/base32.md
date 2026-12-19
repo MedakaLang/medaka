@@ -28,7 +28,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
 import string.{toChars}
 import list.{reverse}
-import math.{floorMod}
+import int.{floorMod}
 import u8 as U8
 
 alphabet : String
@@ -206,7 +206,7 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))
@@ -235,7 +235,7 @@ prop "base32 round-trip: decode (encode b) == Ok b" (xs : List Int) =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "alphabet" (TyCon "String"))
 (DFunDef false "alphabet" () (ELit (LString "abcdefghijklmnopqrstuvwxyz234567")))

@@ -8,7 +8,8 @@ import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, filter, indexed, reverse, take}
-import string.{fromChars, isAlphaNumAscii, isLowerAscii, isSpace, join, toChars}
+import string.{fromChars, join, toChars}
+import char.{isAlphaNumAscii, isLowerAscii, isSpace}
 import test.{
   expectSatisfies,
   Expectation,

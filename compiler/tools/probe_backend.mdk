@@ -31,9 +31,16 @@ import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr, joinNl, joinWith, splitNl}
 import string.{
-  drop, fromChars, indexOf, isDigit, startsWith, stripPrefix, take, toChars,
-  toInt
+  drop,
+  fromChars,
+  indexOf,
+  startsWith,
+  stripPrefix,
+  take,
+  toChars,
 }
+import char.{isDigit}
+import int as Int
 import list.{span}
 
 public export data ProbeBackend =
@@ -208,7 +215,7 @@ probePosition splice target s = match stripPrefix ":" s
         if line == "" || col == "" then
           (target, s)
         else
-          let probeLine = toInt line
+          let probeLine = Int.parse line
           match andThen probeLine (spliceLine splice)
             Some n => ("\{target}:\{intToString n}:\{col}", after)
             None => match andThen probeLine (regionLine splice)
@@ -236,7 +243,7 @@ renumberedLine probePath splice header line =
     startsWith " | " rest && isSome (indexOf "\{probePath}:\{digits}:" header)
   if not echoed then
     line
-  else match andThen (toInt digits) (spliceLine splice)
+  else match andThen (Int.parse digits) (spliceLine splice)
     Some n => intToString n ++ rest
     None => line
 
@@ -249,7 +256,7 @@ probeLineIn probePath text = do
   at <- indexOf probePath text
   fromLine <- stripPrefix ":" (drop (at + stringLength probePath) text)
   let (line, afterLine) = digitRun fromLine
-  if startsWith ":" afterLine then toInt line else None
+  if startsWith ":" afterLine then Int.parse line else None
 
 digitRun : String -> (String, String)
 digitRun s =

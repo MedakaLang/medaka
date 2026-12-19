@@ -20,7 +20,8 @@
 
 import test_process.{underRoot}
 import test.{Expectation, expectAll, expectAtLeast, fail, pass}
-import string.{lines, split, startsWith, trim, trimRight, toInt}
+import string.{lines, split, startsWith, trim, trimRight}
+import int
 import fs.{isFile}
 
 -- Value after the first "=", trimmed (awk: sub(/^count[ \t]*=[ \t]*/, "")).
@@ -76,7 +77,7 @@ rise file base cur =
     pass
 
 rowCheck : (String, String) -> <IO, FileRead> Expectation
-rowCheck (file, baseText) = match toInt baseText
+rowCheck (file, baseText) = match Int.parse baseText
   None => fail "\{file}: baseline count is not an integer: \{baseText}"
   Some base => match isFile (underRoot file)
     Err e => fail "\{file}: could not stat: \{e}"

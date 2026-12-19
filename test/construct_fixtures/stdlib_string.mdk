@@ -1,4 +1,5 @@
-import string.{isDigit, fromChar, startsWith}
+import string.{fromChar, startsWith}
+import char.{isDigit}
 
 main : <IO> Unit
 main =

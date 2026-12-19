@@ -23,7 +23,7 @@
 #
 # The stdlib module files (stdlib/<m>.mdki) are served by `check` as well, and
 # have their own positive control (startup4 typechecks one module on the on arm
-# and fifteen on the off arm, which also checks core) and fallback rows: in a
+# and seventeen on the off arm, which also checks core) and fallback rows: in a
 # scratch root a program over two stdlib modules, one importing the other, must
 # give the disabled arm's stdout and exit code plus at most the one stale notice
 # line (core's own line precedes it when the prelude text moved), with the
@@ -74,7 +74,7 @@ mcount() {
 S4ON=$(mcount MEDAKA_ON=1 "$STARTUP4")
 S4OFF=$(mcount MEDAKA_NO_INTERFACE=1 "$STARTUP4")
 [ "$S4ON" = 1 ] || fail "module interfaces not loaded: check startup4 typecheck.module on='$S4ON', want 1"
-[ "$S4OFF" = 16 ] || fail "module interfaces not loaded: check startup4 typecheck.module off='$S4OFF', want 16"
+[ "$S4OFF" = 18 ] || fail "module interfaces not loaded: check startup4 typecheck.module off='$S4OFF', want 18"
 [ "$CON" = 1 ] || fail "interface not loaded: check hello typecheck.module on='$CON', want 1"
 [ "$COFF" = 2 ] || fail "interface not loaded: check hello typecheck.module off='$COFF', want 2"
 S4ERR=$(env MEDAKA_ON=1 timeout 120 "$M" check "$STARTUP4" 2>&1 >/dev/null)
@@ -87,7 +87,7 @@ vmcount() {
 VMON=$(vmcount MEDAKA_ON=1)
 VMOFF=$(vmcount MEDAKA_NO_INTERFACE=1)
 [ "$VMON" = 1 ] || fail "VM module interfaces not loaded: startup4 typecheck.module on='$VMON', want 1"
-[ "$VMOFF" = 16 ] || fail "VM module interfaces not disabled: startup4 typecheck.module off='$VMOFF', want 16"
+[ "$VMOFF" = 18 ] || fail "VM module interfaces not disabled: startup4 typecheck.module off='$VMOFF', want 18"
 echo "module files positive control: VM startup4 typecheck.module on=$VMON off=$VMOFF"
 
 # The parse half of the seed (stdlib/core.mdkd): the on arm neither parses the
@@ -577,7 +577,7 @@ if cmp -s "$FB/root.ifacenewline/stdlib/core.mdki" "$ROOT/stdlib/core.mdki"; the
 # The module files (stdlib/<m>.mdki). The program imports list and path (path
 # imports list and string): on the on arm with every file fresh it typechecks
 # itself alone (1); with core and the modules checked it typechecks core, list,
-# string, seq, path and itself (6). A stale module file must give the disabled arm's
+# char, string, seq, path and itself (7). A stale module file must give the disabled arm's
 # stdout and exit code plus the stale notice, and the modules it names are
 # checked; a missing file and the disabled arm are silent. The scratch root holds
 # no compiler/ directory, so a source edit does not add the stale-binary
@@ -617,7 +617,7 @@ mcheck() {
     cmp -s "$o/a.$k" "$o/b.$k" || fail "module row $ROWNAME: $k differs from the disabled arm"
   done
   want "$(cat "$o/a.code")" 0 "disabled arm exit code (the probe program must check clean)"
-  want "$(cat "$o/a.cnt")" "${OFFN:-6}" "disabled arm typecheck.module (the prelude, the program's modules and the program)"
+  want "$(cat "$o/a.cnt")" "${OFFN:-7}" "disabled arm typecheck.module (the prelude, the program's modules and the program)"
   want "$(cat "$o/b.cnt")" "$2" "enabled arm typecheck.module"
   for k in a.err a.jerr; do
     [ ! -s "$o/$k" ] || fail "module row $ROWNAME: $k is not empty: $(head -c 200 "$o/$k")"
@@ -692,7 +692,7 @@ mcheck removed 3
 mkmroot disabled
 mrow disabled MEDAKA_NO_INTERFACE=1
 mwant disabled
-mcheck disabled 6
+mcheck disabled 7
 
 # (f) a stale import beside a fresh dependent: list's source is edited and its
 # file and path's are kept, so both are checked; string stays served.
@@ -710,15 +710,15 @@ mkmroot prelude
 printf -- '-- edited\n' >> "$FB/root.mprelude/stdlib/core.mdk"
 mdiffers prelude core.mdk
 mrow prelude MEDAKA_ON=1
-mwant prelude "$CORE_LINE" "stdlib module interfaces stale: checking stdlib/list.mdk (prelude), stdlib/seq.mdk (prelude), stdlib/string.mdk (imports), stdlib/path.mdk (imports)"
-mcheck prelude 6
+mwant prelude "$CORE_LINE" "stdlib module interfaces stale: checking stdlib/list.mdk (prelude), stdlib/char.mdk (prelude), stdlib/seq.mdk (prelude), stdlib/string.mdk (imports), stdlib/path.mdk (imports)"
+mcheck prelude 7
 
 # (h) --target wasmgc/edge: the files hold no section for that join, so core and
 # every module are checked, silently.
 mkmroot edge
 mrow edge MEDAKA_ON=1 --target wasmgc/edge
 mwant edge
-mcheck edge 6
+mcheck edge 7
 
 echo "fallback rows: header, truncated, version, missing, interface compiler/newline/missing, decls header/truncated/version/missing/undecodable, parse error, disabled ok"
 # (i) another module's file under u8's name: its header names list, so u8's file
@@ -908,7 +908,7 @@ vmrow fresh MEDAKA_ON=1 json
 
 # A closed path must not accidentally run the served drive.
 VMCLOSED=$(env MEDAKA_VM_LINK=closed MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" run --engine vm "$STARTUP4" 2>&1 >/dev/null | awk -F'\t' '$2 == "typecheck.module" { print $3 }')
-[ "$VMCLOSED" = 15 ] || fail "VM closed fallback: startup4 typecheck.module='$VMCLOSED', want 15"
+[ "$VMCLOSED" = 17 ] || fail "VM closed fallback: startup4 typecheck.module='$VMCLOSED', want 17"
 
 echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge, module, compiler ok"
 # The plain build reports its own parse fallback. A native test's supervisor

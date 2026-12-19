@@ -9,7 +9,7 @@
 
    Positions are codepoint offsets, as in `string.indexOf`. `.` matches any
    codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
-   ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
+   ASCII only, matching `char.isDigit` and `string.toUpperAscii`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
    `isFullMatchBytes`, `findBytes`, `findBytesFrom` and `findAllBytes` match
@@ -66,9 +66,15 @@ import bytes.{Bytes}
 import bytes as B
 import list.{get, reverse}
 import string.{
-  contains, fromChars, fromUtf8, indexOfFrom, isDigit, repeat, sliceClamped,
-  toChars
+  contains,
+  fromChars,
+  fromUtf8,
+  indexOfFrom,
+  repeat,
+  sliceClamped,
+  toChars,
 }
+import char.{isDigit}
 import u8 as U8
 
 -- # Types
@@ -143,7 +149,7 @@ digitRanges = [(48, 57)]
 wordRanges : List (Int, Int)
 wordRanges = [(48, 57), (65, 90), (95, 95), (97, 122)]
 
--- Space is ` \t\n\r`: the ASCII whitespace of `string.isSpace` without form
+-- Space is ` \t\n\r`: the ASCII whitespace of `char.isSpace` without form
 -- feed and vertical tab, which no subject in the census uses, and without the
 -- non-ASCII spaces.
 spaceRanges : List (Int, Int)

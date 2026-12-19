@@ -201,9 +201,9 @@ import string.{
   startsWith,
   stripSuffix,
   take,
-  toInt,
   trim,
 }
+import int
 import time.{Duration, millis, now, nowEpochSeconds}
 import u8 as U8
 
@@ -283,7 +283,7 @@ required name parsed = match flagValue name parsed
 requiredPort : Args -> Result String Int
 requiredPort parsed = do
   text <- required "--port" parsed
-  match toInt text
+  match Int.parse text
     None => Err "--port is not an integer: \{text}"
     Some port =>
       if port < 0 || port > 65535 then
@@ -295,7 +295,7 @@ requiredPort parsed = do
 statsIntervalOf : Args -> Result String Duration
 statsIntervalOf parsed = match flagValue "--stats-interval-ms" parsed
   None => Ok defaultStatsInterval
-  Some text => match toInt text
+  Some text => match Int.parse text
     None => Err "--stats-interval-ms is not an integer: \{text}"
     Some ms =>
       if ms <= 0 then
@@ -339,7 +339,7 @@ requireDidHostnameCase did hostname =
 -- range itself is `makeAppviewRoute`'s, so a row cannot be built out of a port
 -- this process could not dial whatever spelled it.
 egressPortOf : String -> String -> Result String Int
-egressPortOf flag text = match toInt text
+egressPortOf flag text = match Int.parse text
   None => Err "\{flag} is not an integer: \{text}"
   Some port => Ok port
 
@@ -417,7 +417,7 @@ extraAudiences (text :: rest) = do
   Ok (route :: tail)
 
 relayPortOf : String -> Result String Int
-relayPortOf text = match toInt text
+relayPortOf text = match Int.parse text
   None => Err "--relay-port is not an integer: \{text}"
   Some port =>
     if port < 1 || port > 65535 then
@@ -651,7 +651,7 @@ loadCredential dir = do
     Ok given => Ok given
   match lines (trim text)
     [iterationsText, saltText, digestText] => do
-      iterations <- match toInt iterationsText
+      iterations <- match Int.parse iterationsText
         None =>
           Err
             "credential \{credentialPath dir}: first line is not an iteration count"

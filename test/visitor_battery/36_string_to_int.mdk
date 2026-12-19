@@ -1,8 +1,9 @@
-import string.{toInt, toFloat}
+import float
+import int
 
 main =
-  println (toInt "42")
-  println (toInt "-17")
-  println (toInt "abc")
-  println (toInt " 42 ")
-  println (toFloat "3.5")
+  println (Int.parse "42")
+  println (Int.parse "-17")
+  println (Int.parse "abc")
+  println (Int.parse " 42 ")
+  println (Float.parse "3.5")

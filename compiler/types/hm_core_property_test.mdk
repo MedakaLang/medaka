@@ -11,7 +11,8 @@ import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, elemIndex, filter, lookup, unique, reverse}
-import string.{isAlphaNumAscii, join, toChars}
+import string.{join, toChars}
+import char.{isAlphaNumAscii}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
   expectTrue

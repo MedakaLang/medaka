@@ -18,6 +18,7 @@ import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
 import list.{lookup, sort}
 import string as S
+import int
 import test.{expectEach, expectEqual, expectNotEqual}
 import test.vector_ledger.{filesForConsumer}
 import test_process.{medakaRoot, underRoot}
@@ -76,7 +77,7 @@ parseCorpus text =
     now =
       optionOrPanic
         "service_jwt_verify_test: corpus `now` is not an integer"
-        (S.toInt (headerValue "now" corpusLines)),
+        (Int.parse (headerValue "now" corpusLines)),
     rows = filterMap rowOf corpusLines,
   }
 

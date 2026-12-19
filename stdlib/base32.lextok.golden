@@ -29,7 +29,7 @@ IDENT "reverse"
 RBRACE
 NEWLINE
 IMPORT
-IDENT "math"
+IDENT "int"
 DOT_LBRACE
 IDENT "floorMod"
 RBRACE

@@ -1,5 +1,5 @@
 # META
-source_lines=656
+source_lines=659
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -537,6 +537,9 @@ decFold (c :: cs) acc = decFold cs (acc * 10 + (charCode c - 48))
      None -}
 export
 parseDecChecked : String -> Option Int
+-- This reads the digits of an integer literal, `_` separators included, which
+-- `int.parse` refuses.
+-- lint-disable-next-line rule-stdlib-reimpl
 parseDecChecked s =
   let cs = stringToChars s
   let n = arrayLength cs

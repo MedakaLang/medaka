@@ -2,8 +2,9 @@ import csv as C
 import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
 import list.{partitionResults}
 import map.{entries, groupOn}
-import math.{mean, median, percentile, roundInt}
-import string.{dedent, toFixed}
+import math.{mean, median, percentile}
+import float.{roundInt, toFixed}
+import string.{dedent}
 
 log : String
 log =

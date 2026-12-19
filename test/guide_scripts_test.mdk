@@ -16,7 +16,6 @@ import string.{
   contains,
   dedent,
   endsWith,
-  groupThousands,
   lines,
   replaceAll,
   split,
@@ -24,6 +23,7 @@ import string.{
   stripSuffix,
   trim,
 }
+import int.{groupThousands}
 import test.{
   expectAll,
   expectAtLeast,
@@ -726,7 +726,7 @@ test "the page covers each first-round-trip topic" = match pageText ()
         "import fs as F",
         "import fs.{walkDir}",
         "floatToInt (round x)",
-        "math.roundInt",
+        "float.roundInt",
         "`$1`",
         "(m : R.Match)",
         "../stdlib/ENGINES.md",

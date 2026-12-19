@@ -1,5 +1,5 @@
 # META
-source_lines=2330
+source_lines=1922
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -8,20 +8,61 @@ stages=DESUGAR,MARK
 -- byte offset would show.
 
 import string.{
-  StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
-  isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
-  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
-  replaceOnce, indexOf, indexOfFrom, indicesOf, join, lastIndexOf, lines,
-  padLeft, padRight, replaceFirst, replaceAll, reverse, nextChar, sliceBetween,
-  startCursor, split, splitAt, splitOnce, toSeq, startsWith, stripCR,
-  stripPrefix, stripSuffix, take, toInt, toLower, toUpper, toFixed,
-  toSignificant, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
-  trimRight, unlines, unwords, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  StrCursor,
+  caseChunk,
+  toChars,
+  byteLength,
+  center,
+  countOccurrences,
+  cutBetween,
+  dedent,
+  drop,
+  endsWith,
+  fromChars,
+  indent,
+  repeat,
+  replaceOnce,
+  indexOf,
+  indexOfFrom,
+  indicesOf,
+  join,
+  lastIndexOf,
+  lines,
+  padLeft,
+  padRight,
+  replaceFirst,
+  replaceAll,
+  reverse,
+  nextChar,
+  sliceBetween,
+  startCursor,
+  split,
+  splitAt,
+  splitOnce,
+  toSeq,
+  startsWith,
+  stripCR,
+  stripPrefix,
+  stripSuffix,
+  take,
+  toLower,
+  toUpper,
+  toLowerAscii,
+  toUpperAscii,
+  trim,
+  trimAscii,
+  trimLeft,
+  trimRight,
+  unlines,
+  unwords,
+  words,
+  equalsIgnoreCaseAscii,
+  capitalize,
 }
 import string as S
 import list as L
-import math.{floorMod}
+import char.{isSpace}
+import char as Char
 import seq as Q
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
@@ -406,81 +447,6 @@ test "trimAscii keeps an interior space and gives empty for blank input" = expec
 test "words splits on a no-break space and an ideographic space" =
   expectEqual ["a", "b", "c"] (words "a b　c")
 
-test "isSpace accepts exactly the 29 whitespace code points" =
-  expectEqual spaceCodePoints (acceptedCodePoints isSpace)
-
-test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
-  expectEqual asciiAlphaCodes (acceptedCodePoints isAlphaAscii),
-  expectEqual asciiAlphaNumCodes (acceptedCodePoints isAlphaNumAscii),
-  expectEqual asciiUpperCodes (acceptedCodePoints isUpperAscii),
-  expectEqual asciiLowerCodes (acceptedCodePoints isLowerAscii),
-  expectEqual asciiPunctCodes (acceptedCodePoints isPunctAscii),
-]
-
--- Written from the definition of `isAlphaAscii`: the ASCII letters.
-asciiAlphaCodes : List Int
-asciiAlphaCodes = asciiUpperCodes ++ asciiLowerCodes
-
--- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
-asciiAlphaNumCodes : List Int
-asciiAlphaNumCodes = [48..=57] ++ asciiAlphaCodes
-
--- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
-asciiUpperCodes : List Int
-asciiUpperCodes = [65..=90]
-
--- Written from the definition of `isLowerAscii`: the ASCII lowercase letters.
-asciiLowerCodes : List Int
-asciiLowerCodes = [97..=122]
-
--- The 32 ASCII punctuation characters: printable, not a letter, digit or space.
-asciiPunctCodes : List Int
-asciiPunctCodes = [33..=47] ++ [58..=64] ++ [91..=96] ++ [123..=126]
-
--- Python's whitespace set, written out from its definition.
-spaceCodePoints : List Int
-spaceCodePoints =
-  [9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760]
-    ++ [8192..=8202]
-    ++ [8232, 8233, 8239, 8287, 12288]
-
--- The largest Unicode code point.
-maxCodePoint : Int
-maxCodePoint = 1114111
-
--- The code points per block that the sweep walks.
-sweepBlockSize : Int
-sweepBlockSize = 4096
-
--- Every code point 0..=maxCodePoint that `p` accepts, swept in blocks so that no
--- recursion is deeper than one block (the eval engine has no tail calls).
-acceptedCodePoints : (Char -> Bool) -> List Int
-acceptedCodePoints p = acceptedBlocks p (maxCodePoint / sweepBlockSize) []
-
--- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
-acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
-acceptedBlocks p b acc
-  | b < 0 = acc
-  | otherwise =
-    acceptedBlocks
-      p
-      (b - 1)
-      (acceptedIn
-        p
-        (b * sweepBlockSize)
-        (min (b * sweepBlockSize + (sweepBlockSize - 1)) maxCodePoint)
-        acc)
-
--- The code points from `hi` down to `lo` that `p` accepts, ascending.
-acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
-acceptedIn p lo hi acc0 = go hi acc0
-  where
-    go h acc
-      | h < lo = acc
-      | otherwise = match charFromCode h
-        Some c => go (h - 1) (if p c then h :: acc else acc)
-        None => go (h - 1) acc
-
 test "trim of a single space character" =
   expectEqual ("", "", "") (trim " ", trimLeft " ", trimRight " ")
 
@@ -660,43 +626,7 @@ test "lastIndexOf agrees with the codepoint reference on edge inputs" =
     (refPairs refLastIndexOf edgePairs)
     (refPairs lastIndexOf edgePairs)
 
--- # Native toInt, reverse and join
-
-test "toInt reads a signed decimal" =
-  expectEqual (Some 42, Some (-7), Some 7) (toInt "42", toInt "-7", toInt "+7")
-
-test "toInt of an empty or sign-only string is None" =
-  expectEqual (None, None, None) (toInt "", toInt "-", toInt "+")
-
-test "toInt rejects trailing and leading junk" =
-  expectEqual
-    (None, None, None, None)
-    (toInt "12x", toInt "x12", toInt "--1", toInt " 1")
-
-test "toInt rejects a non-ASCII digit" =
-  expectEqual (None, None) (toInt "1é", toInt "٣")
-
-test "toInt accepts leading zeros and negative zero" =
-  expectEqual (Some 7, Some 0, Some 0) (toInt "007", toInt "-0", toInt "+0")
-
-test "toInt holds the Int bounds" =
-  expectEqual
-    (Some 4611686018427387903, Some -4611686018427387904)
-    (toInt "4611686018427387903", toInt "-4611686018427387904")
-
-test "toInt rejects one past either Int bound" =
-  expectEqual
-    (None, None)
-    (toInt "4611686018427387904", toInt "-4611686018427387905")
-
-test "toInt rejects a value far outside the Int range" =
-  expectEqual
-    (None, None, None)
-    (
-      toInt "99999999999999999999",
-      toInt "-99999999999999999999",
-      toInt "9223372036854775807",
-    )
+-- # Native reverse and join
 
 test "reverse keeps multibyte codepoints whole" =
   expectEqual ("óH", "本日", "b😀a") (reverse "Hó", reverse "日本", reverse "a😀b")
@@ -714,63 +644,9 @@ test "join of nothing and of one part" =
 test "unwords joins with single spaces" =
   expectEqual "a b  c" (unwords ["a", "b", "", "c"])
 
--- Reference definitions for toInt, reverse and join: the Medaka code the
+-- Reference definitions for reverse and join: the Medaka code the
 -- native externs replaced, kept so the differential below pins the new
 -- behaviour to it.  They walk Arrays of Char, one codepoint at a time.
-
-refIsDigit : Char -> Bool
--- Oracle: the digit test the Medaka parser used, kept on purpose.
--- lint-disable-next-line rule-stdlib-reimpl
-refIsDigit c = c >= '0' && c <= '9'
-
-refToInt : String -> Option Int
--- Oracle: the Medaka parser the native stringToInt replaced, kept on purpose.
--- lint-disable-next-line rule-stdlib-reimpl
-refToInt s =
-  let a = stringToChars s
-  refParseInt a (arrayLength a)
-
-refParseInt : Array Char -> Int -> Option Int
-refParseInt a n = if n == 0 then None else refParseSign a n (arrayGetUnsafe 0 a)
-
-refParseSign : Array Char -> Int -> Char -> Option Int
-refParseSign a n c
-  | c == '-' = refParseDigits a n 1 0 False True
-  | c == '+' = refParseDigits a n 1 0 False False
-  | otherwise = refParseDigits a n 0 0 False False
-
-refParseDigits : Array Char -> Int -> Int -> Int -> Bool -> Bool -> Option Int
-refParseDigits a n i acc seen negative
-  | i >= n = refFinishInt seen acc negative
-  | otherwise = refParseDigitStep a n i acc seen negative (arrayGetUnsafe i a)
-
-refParseDigitStep : Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Bool ->
-  Bool ->
-  Char ->
-  Option Int
-refParseDigitStep a n i acc _seen negative c =
-  if refIsDigit c then
-    let d = charCode c - 48
-    let limit = if negative then intMinBound else 0 - intMaxBound
-    let multMin = limit / 10
-    if acc < multMin then
-      None
-    else
-      let acc2 = acc * 10
-      if acc2 < limit + d then
-        None
-      else
-        refParseDigits a n (i + 1) (acc2 - d) True negative
-  else
-    None
-
-refFinishInt : Bool -> Int -> Bool -> Option Int
-refFinishInt seen acc negative =
-  if not seen then None else if negative then Some acc else Some (0 - acc)
 
 refReverse : String -> String
 -- Oracle: the codepoint reversal the native stringReverse replaced.
@@ -791,44 +667,6 @@ refJoin : String -> List String -> String
 -- Oracle: the intersperse-then-concat definition the native stringJoin replaced.
 -- lint-disable-next-line rule-stdlib-reimpl
 refJoin sep parts = stringConcat (refIntersperse sep parts)
-
-intTextEdges : List String
-intTextEdges = [
-  "",
-  "-",
-  "+",
-  "0",
-  "-0",
-  "+0",
-  "007",
-  "-7",
-  "+7",
-  "42",
-  "12x",
-  "x12",
-  "--1",
-  "+-1",
-  "-+1",
-  " 1",
-  "1 ",
-  "1é",
-  "é1",
-  "٣",
-  "1\n",
-  "00000000000000000000001",
-  "4611686018427387903",
-  "4611686018427387904",
-  "-4611686018427387904",
-  "-4611686018427387905",
-  "461168601842738790",
-  "-461168601842738790",
-  "4611686018427387900",
-  "9223372036854775807",
-  "-9223372036854775808",
-  "99999999999999999999",
-  "-99999999999999999999",
-  "1234567890",
-]
 
 reverseEdges : List String
 reverseEdges = [
@@ -860,9 +698,6 @@ joinEdges = [
   ("", [""]),
 ]
 
-test "toInt agrees with the Medaka reference on edge inputs" =
-  expectEqual (refPairs2 refToInt intTextEdges) (refPairs2 toInt intTextEdges)
-
 test "reverse agrees with the codepoint reference on edge inputs" =
   expectEqual
     (refPairs2 refReverse reverseEdges)
@@ -879,9 +714,6 @@ refJoinPairs : (String -> List String -> String) ->
   List String
 refJoinPairs _ [] = []
 refJoinPairs f ((sep, parts) :: rest) = f sep parts :: refJoinPairs f rest
-
-prop "toInt reads back every decimal Int" (n : Int) =
-  toInt (intToString n) == Some n
 
 -- The double reverse is the property subject: `s` in its place would make
 -- `s == s` a tautology, so the prop keeps both reversals.
@@ -1466,142 +1298,6 @@ test "replaceOnce counts non-overlapping occurrences" =
 test "cutBetween counts codepoints, not bytes" =
   expectEqual (Ok ("é", "ü", "ö")) (cutBetween "<" ">" "é<ü>ö")
 
--- # toFixed
-
-test "toFixed rounds the exact binary value, so 2.675 gives 2.67" =
-  expectEqual "2.67" (toFixed 2 2.675)
-
-test "toFixed sends exact ties to the even digit" =
-  expectEqual
-    ["0.12", "0.38", "0.62"]
-    [toFixed 2 0.125, toFixed 2 0.375, toFixed 2 0.625]
-
-test "toFixed keeps the sign of negative zero and of a value that rounds to zero" =
-  expectEqual ["-0.00", "-0"] [toFixed 2 (-0.0), toFixed 0 (-0.4)]
-
-test "toFixed treats a negative digit count as 0" =
-  expectEqual "2" (toFixed (-1) 1.5)
-
-test "toFixed clamps the digit count to 100" =
-  expectEqual ("1.5" ++ repeat 99 "0") (toFixed 120 1.5)
-
-test "toFixed prints NaN and the infinities as floatToString does" =
-  expectEqual
-    ["nan", "inf", "-inf"]
-    [toFixed 2 (0.0 / 0.0), toFixed 2 (1.0 / 0.0), toFixed 2 (-1.0 / 0.0)]
-
--- # toSignificant
-
-test "toSignificant sends an exact tie to the even digit" =
-  expectEqual
-    ["2", "0.12", "489584", "1707.43"]
-    [
-      toSignificant 1 2.5,
-      toSignificant 2 0.125,
-      toSignificant 6 489583.5,
-      toSignificant 6 1707.435,
-    ]
-
-test "toSignificant rounds the exact binary value, not the shortest decimal" =
-  expectEqual
-    ["99999.9", "0.000999", "1.234e+04", "9.99999e-08"]
-    [
-      toSignificant 6 99999.95,
-      toSignificant 3 0.0009995,
-      toSignificant 4 12345.0,
-      toSignificant 6 9.999995e-08,
-    ]
-
-test "toSignificant drops trailing zeros and the point with them" =
-  expectEqual
-    ["2", "0.5", "100000", "0.0001"]
-    [
-      toSignificant 6 2.0,
-      toSignificant 6 0.5,
-      toSignificant 6 100000.0,
-      toSignificant 6 0.0001,
-    ]
-
-test "toSignificant uses fixed notation for exponents from -4 below the digit count" =
-  expectEqual
-    ["12345", "123456789012", "0.000123457"]
-    [
-      toSignificant 5 12345.0,
-      toSignificant 12 123456789012.0,
-      toSignificant 6 0.000123456789,
-    ]
-
-test "toSignificant writes exponent notation with a sign and two digits at least" =
-  expectEqual
-    ["1e+06", "1.23e+06", "1e-05", "1.5e-05", "1e+100", "1.23457e+11"]
-    [
-      toSignificant 6 1000000.0,
-      toSignificant 3 1234567.0,
-      toSignificant 6 1e-05,
-      toSignificant 6 1.5e-05,
-      toSignificant 6 1e+100,
-      toSignificant 6 123456789012.0,
-    ]
-
-test "toSignificant carries a rounded-up digit into the next exponent" =
-  expectEqual "1e+06" (toSignificant 6 999999.5)
-
-test "toSignificant writes zero and negative zero" =
-  expectEqual ["0", "-0"] [toSignificant 6 0.0, toSignificant 6 (-0.0)]
-
-test "toSignificant keeps the sign of a negative value" =
-  expectEqual "-123457" (toSignificant 6 (-123456.789))
-
-test "toSignificant shows the exact binary value of 0.1 at 17 digits" =
-  expectEqual "0.10000000000000001" (toSignificant 17 0.1)
-
-test "toSignificant handles a subnormal and the largest Float" =
-  expectEqual
-    ["9.99989e-321", "4.94066e-324", "1.79769e+308"]
-    [
-      toSignificant 6 1e-320,
-      toSignificant 6 5e-324,
-      toSignificant 6 1.7976931348623157e+308,
-    ]
-
-test "toSignificant counts a digit count below 1 as 1" =
-  expectEqual ["4", "4"] [toSignificant 0 3.7, toSignificant (-5) 3.7]
-
-test "toSignificant clamps the digit count to 100" =
-  expectEqual
-    "0.1000000000000000055511151231257827021181583404541015625"
-    (toSignificant 500 0.1)
-
-test "toSignificant prints NaN and the infinities as floatToString does" =
-  expectEqual
-    ["nan", "inf", "-inf"]
-    [
-      toSignificant 6 (0.0 / 0.0),
-      toSignificant 6 (1.0 / 0.0),
-      toSignificant 6 (-1.0 / 0.0),
-    ]
-
--- # Digit grouping
-
-test "groupThousands groups the digits in threes from the right" =
-  expectEqual "1,234,567" (groupThousands 1234567)
-
-test "groupThousands leaves values under 1000 in magnitude unchanged" =
-  expectEqual
-    ["0", "999", "-999"]
-    [groupThousands 0, groupThousands 999, groupThousands (-999)]
-
-test "groupThousands keeps the minus sign in front of the groups" =
-  expectEqual "-1,234,567" (groupThousands (-1234567))
-
-test "groupThousands puts a comma at each group boundary" =
-  expectEqual
-    ["1,000,000", "10,000"]
-    [groupThousands 1000000, groupThousands 10000]
-
-test "groupThousands writes the most negative Int from its digits" =
-  expectEqual "-4,611,686,018,427,387,904" (groupThousands intMinBound)
-
 -- # dedent and indent
 
 -- A raw block indented under its opening quotes reads as its text.
@@ -1716,44 +1412,44 @@ isNarrow : Char -> Bool
 isNarrow c = charCode c < 128
 
 test "the character predicates on the empty string" = expectAll [
-  expectEqual "" (S.takeWhile S.isDigit ""),
-  expectEqual "" (S.dropWhile S.isDigit ""),
-  expectEqual ("", "") (S.span S.isDigit ""),
-  expectEqual "" (S.takeWhileEnd S.isDigit ""),
-  expectEqual "" (S.dropWhileEnd S.isDigit ""),
-  expectTrue (S.all S.isDigit ""),
-  expectFalse (S.any S.isDigit ""),
-  expectEqual None (S.find S.isDigit ""),
-  expectEqual None (S.findIndex S.isDigit ""),
-  expectEqual 0 (S.countWhere S.isDigit ""),
+  expectEqual "" (S.takeWhile Char.isDigit ""),
+  expectEqual "" (S.dropWhile Char.isDigit ""),
+  expectEqual ("", "") (S.span Char.isDigit ""),
+  expectEqual "" (S.takeWhileEnd Char.isDigit ""),
+  expectEqual "" (S.dropWhileEnd Char.isDigit ""),
+  expectTrue (S.all Char.isDigit ""),
+  expectFalse (S.any Char.isDigit ""),
+  expectEqual None (S.find Char.isDigit ""),
+  expectEqual None (S.findIndex Char.isDigit ""),
+  expectEqual 0 (S.countWhere Char.isDigit ""),
   expectEqual [] (S.chars ""),
 ]
 
 test "the character predicates when every character satisfies it" = expectAll [
-  expectEqual "123" (S.takeWhile S.isDigit "123"),
-  expectEqual "" (S.dropWhile S.isDigit "123"),
-  expectEqual ("123", "") (S.span S.isDigit "123"),
-  expectEqual "123" (S.takeWhileEnd S.isDigit "123"),
-  expectEqual "" (S.dropWhileEnd S.isDigit "123"),
-  expectTrue (S.all S.isDigit "123"),
-  expectTrue (S.any S.isDigit "123"),
-  expectEqual (Some '1') (S.find S.isDigit "123"),
-  expectEqual (Some 0) (S.findIndex S.isDigit "123"),
-  expectEqual 3 (S.countWhere S.isDigit "123"),
+  expectEqual "123" (S.takeWhile Char.isDigit "123"),
+  expectEqual "" (S.dropWhile Char.isDigit "123"),
+  expectEqual ("123", "") (S.span Char.isDigit "123"),
+  expectEqual "123" (S.takeWhileEnd Char.isDigit "123"),
+  expectEqual "" (S.dropWhileEnd Char.isDigit "123"),
+  expectTrue (S.all Char.isDigit "123"),
+  expectTrue (S.any Char.isDigit "123"),
+  expectEqual (Some '1') (S.find Char.isDigit "123"),
+  expectEqual (Some 0) (S.findIndex Char.isDigit "123"),
+  expectEqual 3 (S.countWhere Char.isDigit "123"),
   expectEqual ['1', '2', '3'] (S.chars "123"),
 ]
 
 test "the character predicates when no character satisfies it" = expectAll [
-  expectEqual "" (S.takeWhile S.isDigit "abc"),
-  expectEqual "abc" (S.dropWhile S.isDigit "abc"),
-  expectEqual ("", "abc") (S.span S.isDigit "abc"),
-  expectEqual "" (S.takeWhileEnd S.isDigit "abc"),
-  expectEqual "abc" (S.dropWhileEnd S.isDigit "abc"),
-  expectFalse (S.all S.isDigit "abc"),
-  expectFalse (S.any S.isDigit "abc"),
-  expectEqual None (S.find S.isDigit "abc"),
-  expectEqual None (S.findIndex S.isDigit "abc"),
-  expectEqual 0 (S.countWhere S.isDigit "abc"),
+  expectEqual "" (S.takeWhile Char.isDigit "abc"),
+  expectEqual "abc" (S.dropWhile Char.isDigit "abc"),
+  expectEqual ("", "abc") (S.span Char.isDigit "abc"),
+  expectEqual "" (S.takeWhileEnd Char.isDigit "abc"),
+  expectEqual "abc" (S.dropWhileEnd Char.isDigit "abc"),
+  expectFalse (S.all Char.isDigit "abc"),
+  expectFalse (S.any Char.isDigit "abc"),
+  expectEqual None (S.find Char.isDigit "abc"),
+  expectEqual None (S.findIndex Char.isDigit "abc"),
+  expectEqual 0 (S.countWhere Char.isDigit "abc"),
   expectEqual ['a', 'b', 'c'] (S.chars "abc"),
 ]
 
@@ -1806,17 +1502,17 @@ test "all, any and find see wide characters" = expectAll [
 ]
 
 test "findIndex counts characters, not bytes" = expectAll [
-  expectEqual (Some 3) (S.findIndex S.isDigit "é€😀7"),
+  expectEqual (Some 3) (S.findIndex Char.isDigit "é€😀7"),
   expectEqual (Some 2) (S.findIndex (== '😀') "é€😀7"),
   expectEqual (Some 4) (S.findIndex (== '7') "aé€😀7"),
   expectEqual (Some 1) (S.findIndex isWide "a😀"),
-  expectEqual None (S.findIndex S.isDigit "é€😀"),
+  expectEqual None (S.findIndex Char.isDigit "é€😀"),
 ]
 
 test "countWhere counts wide characters once each" = expectAll [
   expectEqual 3 (S.countWhere isWide "aé€😀b"),
   expectEqual 4 (S.countWhere isWide "😀😀é€"),
-  expectEqual 3 (S.countWhere S.isDigit "é1€2😀3"),
+  expectEqual 3 (S.countWhere Char.isDigit "é1€2😀3"),
 ]
 
 test "chars of a string with two-, three- and four-byte characters" =
@@ -1833,7 +1529,8 @@ sample ks =
     (map (k => arrayGetUnsafe (abs k % arrayLength samplePool) samplePool) ks)
 
 predPool : List (Char -> Bool)
-predPool = [S.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
+predPool =
+  [Char.isDigit, isWide, isNarrow, (== 'a'), (/= 'a'), (== '€'), (/= '😀')]
 
 -- Whether `f` holds for every predicate in `predPool`.
 forEachPred : ((Char -> Bool) -> Bool) -> Bool
@@ -1893,111 +1590,6 @@ prop "countWhere agrees with count on the characters" (ks : List Int) =
 prop "chars is the character array as a list" (ks : List Int) =
   let s = sample ks
   S.chars s == toList (toChars s)
-
--- # Radix conversion
-
-test "fromIntRadix writes the digits of a value in the radix" = expectAll [
-  expectEqual (Some "ff") (fromIntRadix 16 255),
-  expectEqual (Some "-101") (fromIntRadix 2 (-5)),
-  expectEqual (Some "z") (fromIntRadix 36 35),
-  expectEqual (Some "0") (fromIntRadix 10 0),
-  expectEqual (Some "0") (fromIntRadix 2 0),
-  expectEqual (Some "-1") (fromIntRadix 36 (-1)),
-]
-
-test "fromIntRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (fromIntRadix 1 5),
-  expectEqual None (fromIntRadix 37 5),
-  expectEqual None (fromIntRadix 0 5),
-  expectEqual None (fromIntRadix (-2) 5),
-]
-
-test "toIntRadix reads either case of a letter digit" = expectAll [
-  expectEqual (Some 255) (toIntRadix 16 "FF"),
-  expectEqual (Some 255) (toIntRadix 16 "ff"),
-  expectEqual (Some 255) (toIntRadix 16 "fF"),
-  expectEqual (Some (-255)) (toIntRadix 16 "-Ff"),
-]
-
-test "toIntRadix allows a negative zero and leading zeros" = expectAll [
-  expectEqual (Some 0) (toIntRadix 10 "-0"),
-  expectEqual (Some 7) (toIntRadix 10 "007"),
-  expectEqual (Some (-7)) (toIntRadix 10 "-007"),
-]
-
-test "toIntRadix refuses text that is not a plain signed number" = expectAll [
-  expectEqual None (toIntRadix 10 ""),
-  expectEqual None (toIntRadix 10 "-"),
-  expectEqual None (toIntRadix 10 "+1"),
-  expectEqual None (toIntRadix 16 "0x1f"),
-  expectEqual None (toIntRadix 10 "1_000"),
-  expectEqual None (toIntRadix 10 " 1"),
-  expectEqual None (toIntRadix 10 "1 "),
-  expectEqual None (toIntRadix 10 "--1"),
-  expectEqual None (toIntRadix 36 "é"),
-]
-
-test "toIntRadix refuses a digit outside the radix" = expectAll [
-  expectEqual None (toIntRadix 2 "12"),
-  expectEqual None (toIntRadix 16 "g"),
-  expectEqual None (toIntRadix 10 "1a"),
-  expectEqual (Some 35) (toIntRadix 36 "Z"),
-]
-
-test "toIntRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (toIntRadix 1 "0"),
-  expectEqual None (toIntRadix 37 "0"),
-  expectEqual None (toIntRadix 0 "0"),
-  expectEqual None (toIntRadix (-10) "0"),
-]
-
--- The text one past the largest `Int` is a one with zeros after it in
--- radix 2 and a 4 with zeros after it in radix 16; one past the smallest has
--- a final digit one higher.
-test "the largest and smallest Int round-trip, and one past either is refused" = expectAll
-  [
-    expectEqual (Some intMaxBound) (toIntRadix 10 "4611686018427387903"),
-    expectEqual (Some intMinBound) (toIntRadix 10 "-4611686018427387904"),
-    expectEqual None (toIntRadix 10 "4611686018427387904"),
-    expectEqual None (toIntRadix 10 "-4611686018427387905"),
-    expectEqual (Some intMaxBound) (toIntRadix 2 (repeat 62 "1")),
-    expectEqual (Some intMinBound) (toIntRadix 2 ("-1" ++ repeat 62 "0")),
-    expectEqual None (toIntRadix 2 ("1" ++ repeat 62 "0")),
-    expectEqual None (toIntRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
-    expectEqual (Some intMaxBound) (toIntRadix 16 "3fffffffffffffff"),
-    expectEqual (Some intMinBound) (toIntRadix 16 "-4000000000000000"),
-    expectEqual None (toIntRadix 16 "4000000000000000"),
-    expectEqual None (toIntRadix 16 "-4000000000000001"),
-    expectEqual (Some intMaxBound) (toIntRadix 36 "z1ci99jj7473"),
-    expectEqual (Some intMinBound) (toIntRadix 36 "-z1ci99jj7474"),
-    expectEqual None (toIntRadix 36 "z1ci99jj7474"),
-    expectEqual None (toIntRadix 36 "-z1ci99jj7475"),
-    expectEqual None (toIntRadix 10 "99999999999999999999"),
-    expectEqual None (toIntRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
-  ]
-
-test "fromIntRadix writes the largest and smallest Int" = expectAll [
-  expectEqual (Some "4611686018427387903") (fromIntRadix 10 intMaxBound),
-  expectEqual (Some "-4611686018427387904") (fromIntRadix 10 intMinBound),
-  expectEqual (Some ("-1" ++ repeat 62 "0")) (fromIntRadix 2 intMinBound),
-  expectEqual (Some "-4000000000000000") (fromIntRadix 16 intMinBound),
-  expectEqual (Some "-z1ci99jj7474") (fromIntRadix 36 intMinBound),
-  expectEqual (Some "z1ci99jj7473") (fromIntRadix 36 intMaxBound),
-]
-
-roundTrips : Int -> Int -> Bool
-roundTrips radix n = match fromIntRadix radix n
-  None => False
-  Some text => eq (toIntRadix radix text) (Some n)
-
-prop "toIntRadix reads back fromIntRadix in a radix drawn from 2 to 36" (r : Int) (n : Int) =
-  roundTrips (floorMod r 35 + 2) n
-
-test "every radix round-trips the extremes and zero" = expectEach [
-  ("max", expectTrue (all (r => roundTrips r intMaxBound) [2..=36])),
-  ("min", expectTrue (all (r => roundTrips r intMinBound) [2..=36])),
-  ("zero", expectTrue (all (r => roundTrips r 0) [2..=36])),
-]
 
 -- # Case-insensitive ASCII comparison
 
@@ -2334,10 +1926,11 @@ test "a suffix walk and a count ask every character once, from the first" = expe
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("char") ((mem "isSpace" false))))
+(DUse false (UseAlias ("char") "Char"))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -2445,30 +2038,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "trimAscii keeps the separators 28 to 31 and the non-ASCII spaces" (EApp (EVar "expectEach") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EApp (EVar "intToString") (EVar "k")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EVar "None")) (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "map") (EVar "trimAscii")) (EApp (EVar "edged") (EVar "k"))))))))) (EListLit (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 12288))))))
 (DTest false "trimAscii keeps an interior space and gives empty for blank input" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "interior")) (EApp (EApp (EVar "expectEqual") (ELit (LString "a b"))) (EApp (EVar "trimAscii") (ELit (LString "a b"))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString ""))))) (ETuple (ELit (LString "all space")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString " \t\r\n"))))))))
 (DTest false "words splits on a no-break space and an ideographic space" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EVar "words") (ELit (LString "a b　c")))))
-(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EApp (EVar "acceptedCodePoints") (EVar "isSpace"))))
-(DTest false "the Ascii predicates accept exactly their ASCII code points" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaNumCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaNumAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiUpperCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isUpperAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiLowerCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isLowerAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiPunctCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isPunctAscii"))))))
-(DTypeSig false "asciiAlphaCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiAlphaCodes" () (EBinOp "++" (EVar "asciiUpperCodes") (EVar "asciiLowerCodes")))
-(DTypeSig false "asciiAlphaNumCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiAlphaNumCodes" () (EBinOp "++" (ERangeList (ELit (LInt 48)) (ELit (LInt 57)) true) (EVar "asciiAlphaCodes")))
-(DTypeSig false "asciiUpperCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiUpperCodes" () (ERangeList (ELit (LInt 65)) (ELit (LInt 90)) true))
-(DTypeSig false "asciiLowerCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiLowerCodes" () (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true))
-(DTypeSig false "asciiPunctCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiPunctCodes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 33)) (ELit (LInt 47)) true) (ERangeList (ELit (LInt 58)) (ELit (LInt 64)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 96)) true)) (ERangeList (ELit (LInt 123)) (ELit (LInt 126)) true)))
-(DTypeSig false "spaceCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "spaceCodePoints" () (EBinOp "++" (EBinOp "++" (EListLit (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 12)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 5760))) (ERangeList (ELit (LInt 8192)) (ELit (LInt 8202)) true)) (EListLit (ELit (LInt 8232)) (ELit (LInt 8233)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)))))
-(DTypeSig false "maxCodePoint" (TyCon "Int"))
-(DFunDef false "maxCodePoint" () (ELit (LInt 1114111)))
-(DTypeSig false "sweepBlockSize" (TyCon "Int"))
-(DFunDef false "sweepBlockSize" () (ELit (LInt 4096)))
-(DTypeSig false "acceptedCodePoints" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "acceptedCodePoints" ((PVar "p")) (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "/" (EVar "maxCodePoint") (EVar "sweepBlockSize"))) (EListLit)))
-(DTypeSig false "acceptedBlocks" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "acceptedBlocks" ((PVar "p") (PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "acceptedIn") (EVar "p")) (EBinOp "*" (EVar "b") (EVar "sweepBlockSize"))) (EApp (EApp (EVar "min") (EBinOp "+" (EBinOp "*" (EVar "b") (EVar "sweepBlockSize")) (EBinOp "-" (EVar "sweepBlockSize") (ELit (LInt 1))))) (EVar "maxCodePoint"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "acceptedIn" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "acceptedIn" ((PVar "p") (PVar "lo") (PVar "hi") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "h") (PVar "acc")) (EIf (EBinOp "<" (EVar "h") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "h")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EIf (EApp (EVar "p") (EVar "c")) (EBinOp "::" (EVar "h") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "hi")) (EVar "acc0"))))
 (DTest false "trim of a single space character" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")) (ELit (LString "")))) (ETuple (EApp (EVar "trim") (ELit (LString " "))) (EApp (EVar "trimLeft") (ELit (LString " "))) (EApp (EVar "trimRight") (ELit (LString " "))))))
 (DTypeSig false "trimPool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "trimPool" () (EApp (EVar "arrayFromList") (EApp (EApp (EVar "flatMap") (ELam ((PVar "k")) (EMatch (EApp (EVar "charFromCode") (EVar "k")) (arm (PCon "Some" (PVar "c")) () (EListLit (EVar "c"))) (arm (PCon "None") () (EListLit))))) (EListLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 1680)) (ELit (LInt 6158)) (ELit (LInt 8192)) (ELit (LInt 8202)) (ELit (LInt 8203)) (ELit (LInt 8232)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)) (ELit (LInt 65279)) (ELit (LInt 173))))))
@@ -2511,33 +2080,11 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "endsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refEndsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "endsWith")) (EVar "edgePairs"))))
 (DTest false "countOccurrences agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refCountOccurrences")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "countOccurrences")) (EVar "edgePairs"))))
 (DTest false "lastIndexOf agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refLastIndexOf")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "lastIndexOf")) (EVar "edgePairs"))))
-(DTest false "toInt reads a signed decimal" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 42))) (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 7)))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "toInt") (ELit (LString "42"))) (EApp (EVar "toInt") (ELit (LString "-7"))) (EApp (EVar "toInt") (ELit (LString "+7"))))))
-(DTest false "toInt of an empty or sign-only string is None" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString ""))) (EApp (EVar "toInt") (ELit (LString "-"))) (EApp (EVar "toInt") (ELit (LString "+"))))))
-(DTest false "toInt rejects trailing and leading junk" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "12x"))) (EApp (EVar "toInt") (ELit (LString "x12"))) (EApp (EVar "toInt") (ELit (LString "--1"))) (EApp (EVar "toInt") (ELit (LString " 1"))))))
-(DTest false "toInt rejects a non-ASCII digit" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "1é"))) (EApp (EVar "toInt") (ELit (LString "٣"))))))
-(DTest false "toInt accepts leading zeros and negative zero" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 0))))) (ETuple (EApp (EVar "toInt") (ELit (LString "007"))) (EApp (EVar "toInt") (ELit (LString "-0"))) (EApp (EVar "toInt") (ELit (LString "+0"))))))
-(DTest false "toInt holds the Int bounds" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 4611686018427387903))) (EApp (EVar "Some") (ELit (LInt -4611686018427387904))))) (ETuple (EApp (EVar "toInt") (ELit (LString "4611686018427387903"))) (EApp (EVar "toInt") (ELit (LString "-4611686018427387904"))))))
-(DTest false "toInt rejects one past either Int bound" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "4611686018427387904"))) (EApp (EVar "toInt") (ELit (LString "-4611686018427387905"))))))
-(DTest false "toInt rejects a value far outside the Int range" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "99999999999999999999"))) (EApp (EVar "toInt") (ELit (LString "-99999999999999999999"))) (EApp (EVar "toInt") (ELit (LString "9223372036854775807"))))))
 (DTest false "reverse keeps multibyte codepoints whole" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "óH")) (ELit (LString "本日")) (ELit (LString "b😀a")))) (ETuple (EApp (EVar "reverse") (ELit (LString "Hó"))) (EApp (EVar "reverse") (ELit (LString "日本"))) (EApp (EVar "reverse") (ELit (LString "a😀b"))))))
 (DTest false "reverse of the empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "reverse") (ELit (LString "")))))
 (DTest false "join puts the separator between each adjacent pair" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a, b, c")) (ELit (LString "")) (ELit (LString "a-b")))) (ETuple (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "join") (ELit (LString "-"))) (EListLit (ELit (LString "a")) (ELit (LString "b")))))))
 (DTest false "join of nothing and of one part" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "x")))) (ETuple (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit)) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit (ELit (LString "x")))))))
 (DTest false "unwords joins with single spaces" (EApp (EApp (EVar "expectEqual") (ELit (LString "a b  c"))) (EApp (EVar "unwords") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "")) (ELit (LString "c"))))))
-(DTypeSig false "refIsDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "refIsDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
-(DTypeSig false "refToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "refToInt" ((PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EVar "refParseInt") (EVar "a")) (EApp (EVar "arrayLength") (EVar "a"))))))
-(DTypeSig false "refParseInt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "refParseInt" ((PVar "a") (PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EVar "None") (EApp (EApp (EApp (EVar "refParseSign") (EVar "a")) (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "a")))))
-(DTypeSig false "refParseSign" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "refParseSign" ((PVar "a") (PVar "n") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "False")) (EVar "True")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "+"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "refParseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int")))))))))
-(DFunDef false "refParseDigits" ((PVar "a") (PVar "n") (PVar "i") (PVar "acc") (PVar "seen") (PVar "negative")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EApp (EVar "refFinishInt") (EVar "seen")) (EVar "acc")) (EVar "negative")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigitStep") (EVar "a")) (EVar "n")) (EVar "i")) (EVar "acc")) (EVar "seen")) (EVar "negative")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "refParseDigitStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))))))))
-(DFunDef false "refParseDigitStep" ((PVar "a") (PVar "n") (PVar "i") (PVar "acc") (PVar "_seen") (PVar "negative") (PVar "c")) (EIf (EApp (EVar "refIsDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48)))) (DoLet false false (PVar "limit") (EIf (EVar "negative") (EVar "intMinBound") (EBinOp "-" (ELit (LInt 0)) (EVar "intMaxBound")))) (DoLet false false (PVar "multMin") (EBinOp "/" (EVar "limit") (ELit (LInt 10)))) (DoExpr (EIf (EBinOp "<" (EVar "acc") (EVar "multMin")) (EVar "None") (EBlock (DoLet false false (PVar "acc2") (EBinOp "*" (EVar "acc") (ELit (LInt 10)))) (DoExpr (EIf (EBinOp "<" (EVar "acc2") (EBinOp "+" (EVar "limit") (EVar "d"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "acc2") (EVar "d"))) (EVar "True")) (EVar "negative")))))))) (EVar "None")))
-(DTypeSig false "refFinishInt" (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "refFinishInt" ((PVar "seen") (PVar "acc") (PVar "negative")) (EIf (EApp (EVar "not") (EVar "seen")) (EVar "None") (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))
 (DTypeSig false "refReverse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "refReverse" ((PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "a"))) (DoExpr (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "i"))) (EVar "a"))))))))
 (DTypeSig false "refIntersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -2546,13 +2093,10 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "refIntersperse" ((PVar "sep") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "sep") (EApp (EApp (EVar "refIntersperse") (EVar "sep")) (EVar "xs")))))
 (DTypeSig false "refJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "refJoin" ((PVar "sep") (PVar "parts")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "refIntersperse") (EVar "sep")) (EVar "parts"))))
-(DTypeSig false "intTextEdges" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "intTextEdges" () (EListLit (ELit (LString "")) (ELit (LString "-")) (ELit (LString "+")) (ELit (LString "0")) (ELit (LString "-0")) (ELit (LString "+0")) (ELit (LString "007")) (ELit (LString "-7")) (ELit (LString "+7")) (ELit (LString "42")) (ELit (LString "12x")) (ELit (LString "x12")) (ELit (LString "--1")) (ELit (LString "+-1")) (ELit (LString "-+1")) (ELit (LString " 1")) (ELit (LString "1 ")) (ELit (LString "1é")) (ELit (LString "é1")) (ELit (LString "٣")) (ELit (LString "1\n")) (ELit (LString "00000000000000000000001")) (ELit (LString "4611686018427387903")) (ELit (LString "4611686018427387904")) (ELit (LString "-4611686018427387904")) (ELit (LString "-4611686018427387905")) (ELit (LString "461168601842738790")) (ELit (LString "-461168601842738790")) (ELit (LString "4611686018427387900")) (ELit (LString "9223372036854775807")) (ELit (LString "-9223372036854775808")) (ELit (LString "99999999999999999999")) (ELit (LString "-99999999999999999999")) (ELit (LString "1234567890"))))
 (DTypeSig false "reverseEdges" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "reverseEdges" () (EListLit (ELit (LString "")) (ELit (LString "a")) (ELit (LString "ab")) (ELit (LString "abc")) (ELit (LString "héllo")) (ELit (LString "日本語")) (ELit (LString "a😀b")) (ELit (LString "é")) (ELit (LString "👍🏽x")) (ELit (LString "ééé")) (ELit (LString "a\nb")) (ELit (LString "日a本"))))
 (DTypeSig false "joinEdges" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinEdges" () (EListLit (ETuple (ELit (LString ", ")) (EListLit)) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")))) (ETuple (ELit (LString "")) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (ETuple (ELit (LString "é")) (EListLit (ELit (LString "日")) (ELit (LString "本")))) (ETuple (ELit (LString "日本")) (EListLit (ELit (LString "")) (ELit (LString "x")) (ELit (LString "")))) (ETuple (ELit (LString "-")) (EListLit (ELit (LString "")) (ELit (LString "")))) (ETuple (ELit (LString " ")) (EListLit (ELit (LString "a😀")) (ELit (LString "b")))) (ETuple (ELit (LString "")) (EListLit)) (ETuple (ELit (LString "")) (EListLit (ELit (LString ""))))))
-(DTest false "toInt agrees with the Medaka reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refToInt")) (EVar "intTextEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "toInt")) (EVar "intTextEdges"))))
 (DTest false "reverse agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refReverse")) (EVar "reverseEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "reverse")) (EVar "reverseEdges"))))
 (DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refJoinPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refJoinPairs") (EVar "join")) (EVar "joinEdges"))))
 (DTypeSig false "refPairs2" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -2560,7 +2104,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTypeSig false "refJoinPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "refJoinPairs" (PWild (PList)) (EListLit))
 (DFunDef false "refJoinPairs" ((PVar "f") (PCons (PTuple (PVar "sep") (PVar "parts")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "sep")) (EVar "parts")) (EApp (EApp (EVar "refJoinPairs") (EVar "f")) (EVar "rest"))))
-(DProp false "toInt reads back every decimal Int" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "toInt") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "Some") (EVar "n"))))
 (DProp false "reverse is an involution" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "s"))) (EVar "s")))
 (DProp false "join with the empty separator is concat" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (EVar "s") (EVar "s"))) (EBinOp "++" (EVar "s") (EVar "s"))))
 (DTest false "join keeps an exact codepoint length on multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EVar "stringLength") (EApp (EApp (EVar "join") (ELit (LString "→"))) (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "")) (ELit (LString "x")))))))
@@ -2665,30 +2208,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "replaceOnce quotes an empty needle with no ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hello")))))
 (DTest false "replaceOnce counts non-overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "baa")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "aaa"))) (ELit (LString "b"))) (ELit (LString "aaaaa")))))
 (DTest false "cutBetween counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LString "é")) (ELit (LString "ü")) (ELit (LString "ö"))))) (EApp (EApp (EApp (EVar "cutBetween") (ELit (LString "<"))) (ELit (LString ">"))) (ELit (LString "é<ü>ö")))))
-(DTest false "toFixed rounds the exact binary value, so 2.675 gives 2.67" (EApp (EApp (EVar "expectEqual") (ELit (LString "2.67"))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 2.675)))))
-(DTest false "toFixed sends exact ties to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0.12")) (ELit (LString "0.38")) (ELit (LString "0.62")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.375))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.625))))))
-(DTest false "toFixed keeps the sign of negative zero and of a value that rounds to zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "-0.00")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EUnOp "-" (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 0))) (EUnOp "-" (ELit (LFloat 0.4)))))))
-(DTest false "toFixed treats a negative digit count as 0" (EApp (EApp (EVar "expectEqual") (ELit (LString "2"))) (EApp (EApp (EVar "toFixed") (EUnOp "-" (ELit (LInt 1)))) (ELit (LFloat 1.5)))))
-(DTest false "toFixed clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (EBinOp "++" (ELit (LString "1.5")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "0"))))) (EApp (EApp (EVar "toFixed") (ELit (LInt 120))) (ELit (LFloat 1.5)))))
-(DTest false "toFixed prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
-(DTest false "toSignificant sends an exact tie to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.12")) (ELit (LString "489584")) (ELit (LString "1707.43")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 1))) (ELit (LFloat 2.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 489583.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1707.435))))))
-(DTest false "toSignificant rounds the exact binary value, not the shortest decimal" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "99999.9")) (ELit (LString "0.000999")) (ELit (LString "1.234e+04")) (ELit (LString "9.99999e-08")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 99999.95))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 0.0009995))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 4))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 9.999995e-08))))))
-(DTest false "toSignificant drops trailing zeros and the point with them" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.5")) (ELit (LString "100000")) (ELit (LString "0.0001")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 2.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 100000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0001))))))
-(DTest false "toSignificant uses fixed notation for exponents from -4 below the digit count" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "12345")) (ELit (LString "123456789012")) (ELit (LString "0.000123457")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 5))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 12))) (ELit (LFloat 123456789012.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.000123456789))))))
-(DTest false "toSignificant writes exponent notation with a sign and two digits at least" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1e+06")) (ELit (LString "1.23e+06")) (ELit (LString "1e-05")) (ELit (LString "1.5e-05")) (ELit (LString "1e+100")) (ELit (LString "1.23457e+11")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1000000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 1234567.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.5e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e+100))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 123456789012.0))))))
-(DTest false "toSignificant carries a rounded-up digit into the next exponent" (EApp (EApp (EVar "expectEqual") (ELit (LString "1e+06"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 999999.5)))))
-(DTest false "toSignificant writes zero and negative zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 0.0)))))))
-(DTest false "toSignificant keeps the sign of a negative value" (EApp (EApp (EVar "expectEqual") (ELit (LString "-123457"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 123456.789))))))
-(DTest false "toSignificant shows the exact binary value of 0.1 at 17 digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.10000000000000001"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 17))) (ELit (LFloat 0.1)))))
-(DTest false "toSignificant handles a subnormal and the largest Float" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "9.99989e-321")) (ELit (LString "4.94066e-324")) (ELit (LString "1.79769e+308")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-320))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 5e-324))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.7976931348623157e+308))))))
-(DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
-(DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
-(DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
-(DTest false "groupThousands groups the digits in threes from the right" (EApp (EApp (EVar "expectEqual") (ELit (LString "1,234,567"))) (EApp (EVar "groupThousands") (ELit (LInt 1234567)))))
-(DTest false "groupThousands leaves values under 1000 in magnitude unchanged" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "999")) (ELit (LString "-999")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 0))) (EApp (EVar "groupThousands") (ELit (LInt 999))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 999)))))))
-(DTest false "groupThousands keeps the minus sign in front of the groups" (EApp (EApp (EVar "expectEqual") (ELit (LString "-1,234,567"))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 1234567))))))
-(DTest false "groupThousands puts a comma at each group boundary" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1,000,000")) (ELit (LString "10,000")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 1000000))) (EApp (EVar "groupThousands") (ELit (LInt 10000))))))
-(DTest false "groupThousands writes the most negative Int from its digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "-4,611,686,018,427,387,904"))) (EApp (EVar "groupThousands") (EVar "intMinBound"))))
 (DTest false "dedent reads a raw block indented under its opening quotes" (EBlock (DoLet false false (PVar "block") (ELit (LString "\n        foo = 1\n        bar = 2\n        "))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "foo = 1\nbar = 2\n"))) (EApp (EVar "dedent") (EVar "block"))))))
 (DTest false "dedent drops one leading newline and no more" (EApp (EApp (EVar "expectEqual") (ELit (LString "\nx"))) (EApp (EVar "dedent") (ELit (LString "\n\nx")))))
 (DTest false "dedent removes the margin every line shares and keeps the rest" (EApp (EApp (EVar "expectEqual") (ELit (LString "a\n  b\n"))) (EApp (EVar "dedent") (ELit (LString "  a\n    b\n")))))
@@ -2718,22 +2237,22 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "isWide" ((PVar "c")) (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))
 (DTypeSig false "isNarrow" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isNarrow" ((PVar "c")) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))
-(DTest false "the character predicates on the empty string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "S.chars") (ELit (LString "")))))))
-(DTest false "the character predicates when every character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "123")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "1")))) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar "3")))) (EApp (EVar "S.chars") (ELit (LString "123")))))))
-(DTest false "the character predicates when no character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "abc")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "c")))) (EApp (EVar "S.chars") (ELit (LString "abc")))))))
+(DTest false "the character predicates on the empty string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "S.chars") (ELit (LString "")))))))
+(DTest false "the character predicates when every character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "123")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "1")))) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar "3")))) (EApp (EVar "S.chars") (ELit (LString "123")))))))
+(DTest false "the character predicates when no character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "abc")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "c")))) (EApp (EVar "S.chars") (ELit (LString "abc")))))))
 (DTest false "a prefix run ends exactly after a two-, three- or four-byte character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "€"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "€")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "😀")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "é€😀x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "é€😀x")))))))
 (DTest false "a suffix run starts exactly at a two-, three- or four-byte character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "aé")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "aé")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "€"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "a€")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "a€")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "xé€😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "xé€😀")))))))
 (DTest false "a run of ASCII around wide characters is cut at the wide ones" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀b"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LString "é€😀b")))) (EApp (EApp (EVar "S.span") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "b"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "aé€😀"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "aé€😀b"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "aé€😀b")))))))
 (DTest false "all, any and find see wide characters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "isWide")) (ELit (LString "é€😀")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "isWide")) (ELit (LString "é€😀x")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "isWide")) (ELit (LString "ab😀")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "isWide")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "é")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "abé")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "€")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "ab€c")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "😀")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "ab😀")))))))
-(DTest false "findIndex counts characters, not bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "😀"))))) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "7"))))) (ELit (LString "aé€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "S.findIndex") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "é€😀")))))))
-(DTest false "countWhere counts wide characters once each" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "😀😀é€")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "é1€2😀3")))))))
+(DTest false "findIndex counts characters, not bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "😀"))))) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "7"))))) (ELit (LString "aé€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "S.findIndex") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "é€😀")))))))
+(DTest false "countWhere counts wide characters once each" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "😀😀é€")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "é1€2😀3")))))))
 (DTest false "chars of a string with two-, three- and four-byte characters" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "é")) (ELit (LChar "€")) (ELit (LChar "😀")))) (EApp (EVar "S.chars") (ELit (LString "aé€😀")))))
 (DTypeSig false "samplePool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "samplePool" () (EApp (EVar "arrayFromList") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar " ")) (ELit (LChar "é")) (ELit (LChar "€")) (ELit (LChar "😀")))))
 (DTypeSig false "sample" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "sample" ((PVar "ks")) (EApp (EVar "fromChars") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (EApp (EVar "arrayLength") (EVar "samplePool")))) (EVar "samplePool")))) (EVar "ks"))))
 (DTypeSig false "predPool" (TyApp (TyCon "List") (TyFun (TyCon "Char") (TyCon "Bool"))))
-(DFunDef false "predPool" () (EListLit (EVar "S.isDigit") (EVar "isWide") (EVar "isNarrow") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "€")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "😀"))))))
+(DFunDef false "predPool" () (EListLit (EVar "Char.isDigit") (EVar "isWide") (EVar "isNarrow") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "€")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "😀"))))))
 (DTypeSig false "forEachPred" (TyFun (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyCon "Bool")) (TyCon "Bool")))
 (DFunDef false "forEachPred" ((PVar "f")) (EApp (EApp (EVar "all") (EVar "f")) (EVar "predPool")))
 (DProp false "a prefix and what follows it are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EBinOp "++" (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (EVar "s")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (EVar "s"))) (EVar "s")))))))
@@ -2748,19 +2267,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DProp false "findIndex agrees with the list function on the characters" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EVar "S.findIndex") (EVar "p")) (EVar "s")) (EApp (EApp (EVar "L.findIndex") (EVar "p")) (EApp (EVar "S.chars") (EVar "s")))))))))
 (DProp false "countWhere agrees with count on the characters" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EVar "S.countWhere") (EVar "p")) (EVar "s")) (EApp (EApp (EVar "count") (EVar "p")) (EApp (EVar "S.chars") (EVar "s")))))))))
 (DProp false "chars is the character array as a list" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EBinOp "==" (EApp (EVar "S.chars") (EVar "s")) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s")))))))
-(DTest false "fromIntRadix writes the digits of a value in the radix" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "ff")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 16))) (ELit (LInt 255)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-101")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (EUnOp "-" (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "z")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (ELit (LInt 35)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "0")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "0")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-1")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EUnOp "-" (ELit (LInt 1))))))))
-(DTest false "fromIntRadix refuses a radix outside 2 to 36" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 1))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 37))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 0))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 5)))))))
-(DTest false "toIntRadix reads either case of a letter digit" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "FF")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "ff")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "fF")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 255))))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-Ff")))))))
-(DTest false "toIntRadix allows a negative zero and leading zeros" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-0")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "007")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 7))))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-007")))))))
-(DTest false "toIntRadix refuses text that is not a plain signed number" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "+1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "0x1f")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1_000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString " 1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1 ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "--1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "é")))))))
-(DTest false "toIntRadix refuses a digit outside the radix" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (ELit (LString "12")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "g")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1a")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 35)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "Z")))))))
-(DTest false "toIntRadix refuses a radix outside 2 to 36" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 1))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 37))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 0))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (EUnOp "-" (ELit (LInt 10)))) (ELit (LString "0")))))))
-(DTest false "the largest and smallest Int round-trip, and one past either is refused" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "1"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 61))) (ELit (LString "0")))) (ELit (LString "1"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "3fffffffffffffff")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-4000000000000000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "4000000000000000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-4000000000000001")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "z1ci99jj7473")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "-z1ci99jj7474")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "z1ci99jj7474")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "-z1ci99jj7475")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "99999999999999999999")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "zzzzzzzzzzzzzzzzzzzz")))))))
-(DTest false "fromIntRadix writes the largest and smallest Int" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (EVar "intMaxBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-4000000000000000")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 16))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-z1ci99jj7474")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "z1ci99jj7473")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EVar "intMaxBound"))))))
-(DTypeSig false "roundTrips" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "roundTrips" ((PVar "radix") (PVar "n")) (EMatch (EApp (EApp (EVar "fromIntRadix") (EVar "radix")) (EVar "n")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "eq") (EApp (EApp (EVar "toIntRadix") (EVar "radix")) (EVar "text"))) (EApp (EVar "Some") (EVar "n"))))))
-(DProp false "toIntRadix reads back fromIntRadix in a radix drawn from 2 to 36" ((pp "r" (TyCon "Int")) (pp "n" (TyCon "Int"))) (EApp (EApp (EVar "roundTrips") (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "r")) (ELit (LInt 35))) (ELit (LInt 2)))) (EVar "n")))
-(DTest false "every radix round-trips the extremes and zero" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "max")) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (EVar "intMaxBound")))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))) (ETuple (ELit (LString "min")) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (EVar "intMinBound")))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))) (ETuple (ELit (LString "zero")) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (ELit (LInt 0))))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))))))
 (DTest false "equalsIgnoreCaseAscii ignores the case of ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Content-Length"))) (ELit (LString "content-length")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ABC"))) (ELit (LString "abc")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aBc-1"))) (ELit (LString "AbC-1")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "")))))))
 (DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "a"))) (ELit (LString "ab")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ab"))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "abc"))) (ELit (LString "abd")))))))
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))
@@ -2823,10 +2329,11 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toSignificant" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("char") ((mem "isSpace" false))))
+(DUse false (UseAlias ("char") "Char"))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -2934,30 +2441,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "trimAscii keeps the separators 28 to 31 and the non-ASCII spaces" (EApp (EVar "expectEach") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EApp (EVar "intToString") (EVar "k")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EVar "None")) (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EMethodRef "map") (EVar "trimAscii")) (EApp (EVar "edged") (EVar "k"))))))))) (EListLit (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 12288))))))
 (DTest false "trimAscii keeps an interior space and gives empty for blank input" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "interior")) (EApp (EApp (EVar "expectEqual") (ELit (LString "a b"))) (EApp (EVar "trimAscii") (ELit (LString "a b"))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString ""))))) (ETuple (ELit (LString "all space")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString " \t\r\n"))))))))
 (DTest false "words splits on a no-break space and an ideographic space" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EVar "words") (ELit (LString "a b　c")))))
-(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EApp (EVar "acceptedCodePoints") (EVar "isSpace"))))
-(DTest false "the Ascii predicates accept exactly their ASCII code points" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaNumCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaNumAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiUpperCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isUpperAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiLowerCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isLowerAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiPunctCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isPunctAscii"))))))
-(DTypeSig false "asciiAlphaCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiAlphaCodes" () (EBinOp "++" (EVar "asciiUpperCodes") (EVar "asciiLowerCodes")))
-(DTypeSig false "asciiAlphaNumCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiAlphaNumCodes" () (EBinOp "++" (ERangeList (ELit (LInt 48)) (ELit (LInt 57)) true) (EVar "asciiAlphaCodes")))
-(DTypeSig false "asciiUpperCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiUpperCodes" () (ERangeList (ELit (LInt 65)) (ELit (LInt 90)) true))
-(DTypeSig false "asciiLowerCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiLowerCodes" () (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true))
-(DTypeSig false "asciiPunctCodes" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "asciiPunctCodes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 33)) (ELit (LInt 47)) true) (ERangeList (ELit (LInt 58)) (ELit (LInt 64)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 96)) true)) (ERangeList (ELit (LInt 123)) (ELit (LInt 126)) true)))
-(DTypeSig false "spaceCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "spaceCodePoints" () (EBinOp "++" (EBinOp "++" (EListLit (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 12)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 5760))) (ERangeList (ELit (LInt 8192)) (ELit (LInt 8202)) true)) (EListLit (ELit (LInt 8232)) (ELit (LInt 8233)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)))))
-(DTypeSig false "maxCodePoint" (TyCon "Int"))
-(DFunDef false "maxCodePoint" () (ELit (LInt 1114111)))
-(DTypeSig false "sweepBlockSize" (TyCon "Int"))
-(DFunDef false "sweepBlockSize" () (ELit (LInt 4096)))
-(DTypeSig false "acceptedCodePoints" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "acceptedCodePoints" ((PVar "p")) (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "/" (EVar "maxCodePoint") (EVar "sweepBlockSize"))) (EListLit)))
-(DTypeSig false "acceptedBlocks" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "acceptedBlocks" ((PVar "p") (PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "acceptedIn") (EVar "p")) (EBinOp "*" (EVar "b") (EVar "sweepBlockSize"))) (EApp (EApp (EMethodRef "min") (EBinOp "+" (EBinOp "*" (EVar "b") (EVar "sweepBlockSize")) (EBinOp "-" (EVar "sweepBlockSize") (ELit (LInt 1))))) (EVar "maxCodePoint"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "acceptedIn" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "acceptedIn" ((PVar "p") (PVar "lo") (PVar "hi") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "h") (PVar "acc")) (EIf (EBinOp "<" (EVar "h") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "h")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EIf (EApp (EVar "p") (EVar "c")) (EBinOp "::" (EVar "h") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "hi")) (EVar "acc0"))))
 (DTest false "trim of a single space character" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")) (ELit (LString "")))) (ETuple (EApp (EVar "trim") (ELit (LString " "))) (EApp (EVar "trimLeft") (ELit (LString " "))) (EApp (EVar "trimRight") (ELit (LString " "))))))
 (DTypeSig false "trimPool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "trimPool" () (EApp (EVar "arrayFromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "k")) (EMatch (EApp (EVar "charFromCode") (EVar "k")) (arm (PCon "Some" (PVar "c")) () (EListLit (EVar "c"))) (arm (PCon "None") () (EListLit))))) (EListLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 1680)) (ELit (LInt 6158)) (ELit (LInt 8192)) (ELit (LInt 8202)) (ELit (LInt 8203)) (ELit (LInt 8232)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)) (ELit (LInt 65279)) (ELit (LInt 173))))))
@@ -3000,33 +2483,11 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "endsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refEndsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "endsWith")) (EVar "edgePairs"))))
 (DTest false "countOccurrences agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refCountOccurrences")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "countOccurrences")) (EVar "edgePairs"))))
 (DTest false "lastIndexOf agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refLastIndexOf")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "lastIndexOf")) (EVar "edgePairs"))))
-(DTest false "toInt reads a signed decimal" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 42))) (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 7)))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "toInt") (ELit (LString "42"))) (EApp (EVar "toInt") (ELit (LString "-7"))) (EApp (EVar "toInt") (ELit (LString "+7"))))))
-(DTest false "toInt of an empty or sign-only string is None" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString ""))) (EApp (EVar "toInt") (ELit (LString "-"))) (EApp (EVar "toInt") (ELit (LString "+"))))))
-(DTest false "toInt rejects trailing and leading junk" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "12x"))) (EApp (EVar "toInt") (ELit (LString "x12"))) (EApp (EVar "toInt") (ELit (LString "--1"))) (EApp (EVar "toInt") (ELit (LString " 1"))))))
-(DTest false "toInt rejects a non-ASCII digit" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "1é"))) (EApp (EVar "toInt") (ELit (LString "٣"))))))
-(DTest false "toInt accepts leading zeros and negative zero" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 0))))) (ETuple (EApp (EVar "toInt") (ELit (LString "007"))) (EApp (EVar "toInt") (ELit (LString "-0"))) (EApp (EVar "toInt") (ELit (LString "+0"))))))
-(DTest false "toInt holds the Int bounds" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 4611686018427387903))) (EApp (EVar "Some") (ELit (LInt -4611686018427387904))))) (ETuple (EApp (EVar "toInt") (ELit (LString "4611686018427387903"))) (EApp (EVar "toInt") (ELit (LString "-4611686018427387904"))))))
-(DTest false "toInt rejects one past either Int bound" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "4611686018427387904"))) (EApp (EVar "toInt") (ELit (LString "-4611686018427387905"))))))
-(DTest false "toInt rejects a value far outside the Int range" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EVar "None") (EVar "None"))) (ETuple (EApp (EVar "toInt") (ELit (LString "99999999999999999999"))) (EApp (EVar "toInt") (ELit (LString "-99999999999999999999"))) (EApp (EVar "toInt") (ELit (LString "9223372036854775807"))))))
 (DTest false "reverse keeps multibyte codepoints whole" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "óH")) (ELit (LString "本日")) (ELit (LString "b😀a")))) (ETuple (EApp (EVar "reverse") (ELit (LString "Hó"))) (EApp (EVar "reverse") (ELit (LString "日本"))) (EApp (EVar "reverse") (ELit (LString "a😀b"))))))
 (DTest false "reverse of the empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "reverse") (ELit (LString "")))))
 (DTest false "join puts the separator between each adjacent pair" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a, b, c")) (ELit (LString "")) (ELit (LString "a-b")))) (ETuple (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "join") (ELit (LString "-"))) (EListLit (ELit (LString "a")) (ELit (LString "b")))))))
 (DTest false "join of nothing and of one part" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "x")))) (ETuple (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit)) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EListLit (ELit (LString "x")))))))
 (DTest false "unwords joins with single spaces" (EApp (EApp (EVar "expectEqual") (ELit (LString "a b  c"))) (EApp (EVar "unwords") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "")) (ELit (LString "c"))))))
-(DTypeSig false "refIsDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "refIsDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
-(DTypeSig false "refToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "refToInt" ((PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EVar "refParseInt") (EVar "a")) (EApp (EVar "arrayLength") (EVar "a"))))))
-(DTypeSig false "refParseInt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "refParseInt" ((PVar "a") (PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EVar "None") (EApp (EApp (EApp (EVar "refParseSign") (EVar "a")) (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "a")))))
-(DTypeSig false "refParseSign" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "refParseSign" ((PVar "a") (PVar "n") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "False")) (EVar "True")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "+"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "refParseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int")))))))))
-(DFunDef false "refParseDigits" ((PVar "a") (PVar "n") (PVar "i") (PVar "acc") (PVar "seen") (PVar "negative")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EApp (EApp (EVar "refFinishInt") (EVar "seen")) (EVar "acc")) (EVar "negative")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigitStep") (EVar "a")) (EVar "n")) (EVar "i")) (EVar "acc")) (EVar "seen")) (EVar "negative")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "refParseDigitStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))))))))
-(DFunDef false "refParseDigitStep" ((PVar "a") (PVar "n") (PVar "i") (PVar "acc") (PVar "_seen") (PVar "negative") (PVar "c")) (EIf (EApp (EVar "refIsDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48)))) (DoLet false false (PVar "limit") (EIf (EVar "negative") (EVar "intMinBound") (EBinOp "-" (ELit (LInt 0)) (EVar "intMaxBound")))) (DoLet false false (PVar "multMin") (EBinOp "/" (EVar "limit") (ELit (LInt 10)))) (DoExpr (EIf (EBinOp "<" (EVar "acc") (EVar "multMin")) (EVar "None") (EBlock (DoLet false false (PVar "acc2") (EBinOp "*" (EVar "acc") (ELit (LInt 10)))) (DoExpr (EIf (EBinOp "<" (EVar "acc2") (EBinOp "+" (EVar "limit") (EVar "d"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refParseDigits") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "acc2") (EVar "d"))) (EVar "True")) (EVar "negative")))))))) (EVar "None")))
-(DTypeSig false "refFinishInt" (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "refFinishInt" ((PVar "seen") (PVar "acc") (PVar "negative")) (EIf (EApp (EVar "not") (EVar "seen")) (EVar "None") (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))
 (DTypeSig false "refReverse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "refReverse" ((PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "a"))) (DoExpr (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "i"))) (EVar "a"))))))))
 (DTypeSig false "refIntersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -3035,13 +2496,10 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "refIntersperse" ((PVar "sep") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "sep") (EApp (EApp (EVar "refIntersperse") (EVar "sep")) (EVar "xs")))))
 (DTypeSig false "refJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "refJoin" ((PVar "sep") (PVar "parts")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "refIntersperse") (EVar "sep")) (EVar "parts"))))
-(DTypeSig false "intTextEdges" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "intTextEdges" () (EListLit (ELit (LString "")) (ELit (LString "-")) (ELit (LString "+")) (ELit (LString "0")) (ELit (LString "-0")) (ELit (LString "+0")) (ELit (LString "007")) (ELit (LString "-7")) (ELit (LString "+7")) (ELit (LString "42")) (ELit (LString "12x")) (ELit (LString "x12")) (ELit (LString "--1")) (ELit (LString "+-1")) (ELit (LString "-+1")) (ELit (LString " 1")) (ELit (LString "1 ")) (ELit (LString "1é")) (ELit (LString "é1")) (ELit (LString "٣")) (ELit (LString "1\n")) (ELit (LString "00000000000000000000001")) (ELit (LString "4611686018427387903")) (ELit (LString "4611686018427387904")) (ELit (LString "-4611686018427387904")) (ELit (LString "-4611686018427387905")) (ELit (LString "461168601842738790")) (ELit (LString "-461168601842738790")) (ELit (LString "4611686018427387900")) (ELit (LString "9223372036854775807")) (ELit (LString "-9223372036854775808")) (ELit (LString "99999999999999999999")) (ELit (LString "-99999999999999999999")) (ELit (LString "1234567890"))))
 (DTypeSig false "reverseEdges" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "reverseEdges" () (EListLit (ELit (LString "")) (ELit (LString "a")) (ELit (LString "ab")) (ELit (LString "abc")) (ELit (LString "héllo")) (ELit (LString "日本語")) (ELit (LString "a😀b")) (ELit (LString "é")) (ELit (LString "👍🏽x")) (ELit (LString "ééé")) (ELit (LString "a\nb")) (ELit (LString "日a本"))))
 (DTypeSig false "joinEdges" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinEdges" () (EListLit (ETuple (ELit (LString ", ")) (EListLit)) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")))) (ETuple (ELit (LString "")) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (ETuple (ELit (LString "é")) (EListLit (ELit (LString "日")) (ELit (LString "本")))) (ETuple (ELit (LString "日本")) (EListLit (ELit (LString "")) (ELit (LString "x")) (ELit (LString "")))) (ETuple (ELit (LString "-")) (EListLit (ELit (LString "")) (ELit (LString "")))) (ETuple (ELit (LString " ")) (EListLit (ELit (LString "a😀")) (ELit (LString "b")))) (ETuple (ELit (LString "")) (EListLit)) (ETuple (ELit (LString "")) (EListLit (ELit (LString ""))))))
-(DTest false "toInt agrees with the Medaka reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refToInt")) (EVar "intTextEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "toInt")) (EVar "intTextEdges"))))
 (DTest false "reverse agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refReverse")) (EVar "reverseEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "reverse")) (EVar "reverseEdges"))))
 (DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refJoinPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refJoinPairs") (EVar "join")) (EVar "joinEdges"))))
 (DTypeSig false "refPairs2" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -3049,7 +2507,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTypeSig false "refJoinPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "refJoinPairs" (PWild (PList)) (EListLit))
 (DFunDef false "refJoinPairs" ((PVar "f") (PCons (PTuple (PVar "sep") (PVar "parts")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "sep")) (EVar "parts")) (EApp (EApp (EVar "refJoinPairs") (EVar "f")) (EVar "rest"))))
-(DProp false "toInt reads back every decimal Int" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "toInt") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "Some") (EVar "n"))))
 (DProp false "reverse is an involution" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "s"))) (EVar "s")))
 (DProp false "join with the empty separator is concat" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (EVar "s") (EVar "s"))) (EBinOp "++" (EVar "s") (EVar "s"))))
 (DTest false "join keeps an exact codepoint length on multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EVar "stringLength") (EApp (EApp (EVar "join") (ELit (LString "→"))) (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "")) (ELit (LString "x")))))))
@@ -3154,30 +2611,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "replaceOnce quotes an empty needle with no ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hello")))))
 (DTest false "replaceOnce counts non-overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "baa")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "aaa"))) (ELit (LString "b"))) (ELit (LString "aaaaa")))))
 (DTest false "cutBetween counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LString "é")) (ELit (LString "ü")) (ELit (LString "ö"))))) (EApp (EApp (EApp (EVar "cutBetween") (ELit (LString "<"))) (ELit (LString ">"))) (ELit (LString "é<ü>ö")))))
-(DTest false "toFixed rounds the exact binary value, so 2.675 gives 2.67" (EApp (EApp (EVar "expectEqual") (ELit (LString "2.67"))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 2.675)))))
-(DTest false "toFixed sends exact ties to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0.12")) (ELit (LString "0.38")) (ELit (LString "0.62")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.375))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 0.625))))))
-(DTest false "toFixed keeps the sign of negative zero and of a value that rounds to zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "-0.00")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EUnOp "-" (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 0))) (EUnOp "-" (ELit (LFloat 0.4)))))))
-(DTest false "toFixed treats a negative digit count as 0" (EApp (EApp (EVar "expectEqual") (ELit (LString "2"))) (EApp (EApp (EVar "toFixed") (EUnOp "-" (ELit (LInt 1)))) (ELit (LFloat 1.5)))))
-(DTest false "toFixed clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (EBinOp "++" (ELit (LString "1.5")) (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "0"))))) (EApp (EApp (EVar "toFixed") (ELit (LInt 120))) (ELit (LFloat 1.5)))))
-(DTest false "toFixed prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
-(DTest false "toSignificant sends an exact tie to the even digit" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.12")) (ELit (LString "489584")) (ELit (LString "1707.43")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 1))) (ELit (LFloat 2.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 2))) (ELit (LFloat 0.125))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 489583.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1707.435))))))
-(DTest false "toSignificant rounds the exact binary value, not the shortest decimal" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "99999.9")) (ELit (LString "0.000999")) (ELit (LString "1.234e+04")) (ELit (LString "9.99999e-08")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 99999.95))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 0.0009995))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 4))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 9.999995e-08))))))
-(DTest false "toSignificant drops trailing zeros and the point with them" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "2")) (ELit (LString "0.5")) (ELit (LString "100000")) (ELit (LString "0.0001")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 2.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.5))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 100000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0001))))))
-(DTest false "toSignificant uses fixed notation for exponents from -4 below the digit count" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "12345")) (ELit (LString "123456789012")) (ELit (LString "0.000123457")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 5))) (ELit (LFloat 12345.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 12))) (ELit (LFloat 123456789012.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.000123456789))))))
-(DTest false "toSignificant writes exponent notation with a sign and two digits at least" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1e+06")) (ELit (LString "1.23e+06")) (ELit (LString "1e-05")) (ELit (LString "1.5e-05")) (ELit (LString "1e+100")) (ELit (LString "1.23457e+11")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1000000.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 3))) (ELit (LFloat 1234567.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.5e-05))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e+100))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 123456789012.0))))))
-(DTest false "toSignificant carries a rounded-up digit into the next exponent" (EApp (EApp (EVar "expectEqual") (ELit (LString "1e+06"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 999999.5)))))
-(DTest false "toSignificant writes zero and negative zero" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "-0")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 0.0))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 0.0)))))))
-(DTest false "toSignificant keeps the sign of a negative value" (EApp (EApp (EVar "expectEqual") (ELit (LString "-123457"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EUnOp "-" (ELit (LFloat 123456.789))))))
-(DTest false "toSignificant shows the exact binary value of 0.1 at 17 digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.10000000000000001"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 17))) (ELit (LFloat 0.1)))))
-(DTest false "toSignificant handles a subnormal and the largest Float" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "9.99989e-321")) (ELit (LString "4.94066e-324")) (ELit (LString "1.79769e+308")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1e-320))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 5e-324))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (ELit (LFloat 1.7976931348623157e+308))))))
-(DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
-(DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
-(DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
-(DTest false "groupThousands groups the digits in threes from the right" (EApp (EApp (EVar "expectEqual") (ELit (LString "1,234,567"))) (EApp (EVar "groupThousands") (ELit (LInt 1234567)))))
-(DTest false "groupThousands leaves values under 1000 in magnitude unchanged" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "0")) (ELit (LString "999")) (ELit (LString "-999")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 0))) (EApp (EVar "groupThousands") (ELit (LInt 999))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 999)))))))
-(DTest false "groupThousands keeps the minus sign in front of the groups" (EApp (EApp (EVar "expectEqual") (ELit (LString "-1,234,567"))) (EApp (EVar "groupThousands") (EUnOp "-" (ELit (LInt 1234567))))))
-(DTest false "groupThousands puts a comma at each group boundary" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "1,000,000")) (ELit (LString "10,000")))) (EListLit (EApp (EVar "groupThousands") (ELit (LInt 1000000))) (EApp (EVar "groupThousands") (ELit (LInt 10000))))))
-(DTest false "groupThousands writes the most negative Int from its digits" (EApp (EApp (EVar "expectEqual") (ELit (LString "-4,611,686,018,427,387,904"))) (EApp (EVar "groupThousands") (EVar "intMinBound"))))
 (DTest false "dedent reads a raw block indented under its opening quotes" (EBlock (DoLet false false (PVar "block") (ELit (LString "\n        foo = 1\n        bar = 2\n        "))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "foo = 1\nbar = 2\n"))) (EApp (EVar "dedent") (EVar "block"))))))
 (DTest false "dedent drops one leading newline and no more" (EApp (EApp (EVar "expectEqual") (ELit (LString "\nx"))) (EApp (EVar "dedent") (ELit (LString "\n\nx")))))
 (DTest false "dedent removes the margin every line shares and keeps the rest" (EApp (EApp (EVar "expectEqual") (ELit (LString "a\n  b\n"))) (EApp (EVar "dedent") (ELit (LString "  a\n    b\n")))))
@@ -3207,22 +2640,22 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "isWide" ((PVar "c")) (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))
 (DTypeSig false "isNarrow" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isNarrow" ((PVar "c")) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))
-(DTest false "the character predicates on the empty string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "S.chars") (ELit (LString "")))))))
-(DTest false "the character predicates when every character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "123")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "1")))) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar "3")))) (EApp (EVar "S.chars") (ELit (LString "123")))))))
-(DTest false "the character predicates when no character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhile") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "abc")))) (EApp (EApp (EVar "S.span") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "c")))) (EApp (EVar "S.chars") (ELit (LString "abc")))))))
+(DTest false "the character predicates on the empty string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "S.chars") (ELit (LString "")))))))
+(DTest false "the character predicates when every character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "123")) (ELit (LString "")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "123"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "1")))) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "123")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar "3")))) (EApp (EVar "S.chars") (ELit (LString "123")))))))
+(DTest false "the character predicates when no character satisfies it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhile") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "abc")))) (EApp (EApp (EVar "S.span") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "abc"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.find") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "c")))) (EApp (EVar "S.chars") (ELit (LString "abc")))))))
 (DTest false "a prefix run ends exactly after a two-, three- or four-byte character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "éa")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "€"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "€")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "€a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "😀")) (ELit (LString "a")))) (EApp (EApp (EVar "S.span") (EVar "isWide")) (ELit (LString "😀a")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "é€😀x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "é€😀x")))))))
 (DTest false "a suffix run starts exactly at a two-, three- or four-byte character" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "aé")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "aé")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "€"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "a€")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "a€")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isWide")) (ELit (LString "xé€😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "x"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isWide")) (ELit (LString "xé€😀")))))))
 (DTest false "a run of ASCII around wide characters is cut at the wide ones" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EApp (EApp (EVar "S.takeWhile") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é€😀b"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LString "é€😀b")))) (EApp (EApp (EVar "S.span") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "b"))) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "aé€😀"))) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "isNarrow")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "S.takeWhile") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "aé€😀b"))) (EApp (EApp (EVar "S.dropWhile") (EVar "isWide")) (ELit (LString "aé€😀b")))))))
 (DTest false "all, any and find see wide characters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.all") (EVar "isWide")) (ELit (LString "é€😀")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.all") (EVar "isWide")) (ELit (LString "é€😀x")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "S.any") (EVar "isWide")) (ELit (LString "ab😀")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "S.any") (EVar "isWide")) (ELit (LString "abc")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "é")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "abé")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "€")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "ab€c")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LChar "😀")))) (EApp (EApp (EVar "S.find") (EVar "isWide")) (ELit (LString "ab😀")))))))
-(DTest false "findIndex counts characters, not bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "😀"))))) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "7"))))) (ELit (LString "aé€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "S.findIndex") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "S.isDigit")) (ELit (LString "é€😀")))))))
-(DTest false "countWhere counts wide characters once each" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "😀😀é€")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "S.isDigit")) (ELit (LString "é1€2😀3")))))))
+(DTest false "findIndex counts characters, not bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "😀"))))) (ELit (LString "é€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EVar "S.findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "7"))))) (ELit (LString "aé€😀7")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "S.findIndex") (EVar "isWide")) (ELit (LString "a😀")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "S.findIndex") (EVar "Char.isDigit")) (ELit (LString "é€😀")))))))
+(DTest false "countWhere counts wide characters once each" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "aé€😀b")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EApp (EVar "S.countWhere") (EVar "isWide")) (ELit (LString "😀😀é€")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EVar "S.countWhere") (EVar "Char.isDigit")) (ELit (LString "é1€2😀3")))))))
 (DTest false "chars of a string with two-, three- and four-byte characters" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "é")) (ELit (LChar "€")) (ELit (LChar "😀")))) (EApp (EVar "S.chars") (ELit (LString "aé€😀")))))
 (DTypeSig false "samplePool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "samplePool" () (EApp (EVar "arrayFromList") (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "1")) (ELit (LChar "2")) (ELit (LChar " ")) (ELit (LChar "é")) (ELit (LChar "€")) (ELit (LChar "😀")))))
 (DTypeSig false "sample" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "sample" ((PVar "ks")) (EApp (EVar "fromChars") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (EApp (EVar "arrayLength") (EVar "samplePool")))) (EVar "samplePool")))) (EVar "ks"))))
 (DTypeSig false "predPool" (TyApp (TyCon "List") (TyFun (TyCon "Char") (TyCon "Bool"))))
-(DFunDef false "predPool" () (EListLit (EVar "S.isDigit") (EVar "isWide") (EVar "isNarrow") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "€")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "😀"))))))
+(DFunDef false "predPool" () (EListLit (EVar "Char.isDigit") (EVar "isWide") (EVar "isNarrow") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "a")))) (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "€")))) (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar "😀"))))))
 (DTypeSig false "forEachPred" (TyFun (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyCon "Bool")) (TyCon "Bool")))
 (DFunDef false "forEachPred" ((PVar "f")) (EApp (EApp (EDictApp "all") (EVar "f")) (EVar "predPool")))
 (DProp false "a prefix and what follows it are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EBinOp "++" (EApp (EApp (EVar "S.takeWhile") (EVar "p")) (EVar "s")) (EApp (EApp (EVar "S.dropWhile") (EVar "p")) (EVar "s"))) (EVar "s")))))))
@@ -3237,19 +2670,6 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DProp false "findIndex agrees with the list function on the characters" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EVar "S.findIndex") (EVar "p")) (EVar "s")) (EApp (EApp (EVar "L.findIndex") (EVar "p")) (EApp (EVar "S.chars") (EVar "s")))))))))
 (DProp false "countWhere agrees with count on the characters" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EApp (EVar "forEachPred") (ELam ((PVar "p")) (EBinOp "==" (EApp (EApp (EVar "S.countWhere") (EVar "p")) (EVar "s")) (EApp (EApp (EDictApp "count") (EVar "p")) (EApp (EVar "S.chars") (EVar "s")))))))))
 (DProp false "chars is the character array as a list" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "sample") (EVar "ks"))) (DoExpr (EBinOp "==" (EApp (EVar "S.chars") (EVar "s")) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s")))))))
-(DTest false "fromIntRadix writes the digits of a value in the radix" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "ff")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 16))) (ELit (LInt 255)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-101")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (EUnOp "-" (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "z")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (ELit (LInt 35)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "0")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "0")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-1")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EUnOp "-" (ELit (LInt 1))))))))
-(DTest false "fromIntRadix refuses a radix outside 2 to 36" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 1))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 37))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 0))) (ELit (LInt 5)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "fromIntRadix") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 5)))))))
-(DTest false "toIntRadix reads either case of a letter digit" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "FF")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "ff")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 255)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "fF")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 255))))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-Ff")))))))
-(DTest false "toIntRadix allows a negative zero and leading zeros" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-0")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "007")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 7))))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-007")))))))
-(DTest false "toIntRadix refuses text that is not a plain signed number" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "+1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "0x1f")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1_000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString " 1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1 ")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "--1")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "é")))))))
-(DTest false "toIntRadix refuses a digit outside the radix" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (ELit (LString "12")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "g")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "1a")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 35)))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "Z")))))))
-(DTest false "toIntRadix refuses a radix outside 2 to 36" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 1))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 37))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 0))) (ELit (LString "0")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (EUnOp "-" (ELit (LInt 10)))) (ELit (LString "0")))))))
-(DTest false "the largest and smallest Int round-trip, and one past either is refused" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "4611686018427387904")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "-4611686018427387905")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "1"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 2))) (EBinOp "++" (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 61))) (ELit (LString "0")))) (ELit (LString "1"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "3fffffffffffffff")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-4000000000000000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "4000000000000000")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (ELit (LString "-4000000000000001")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMaxBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "z1ci99jj7473")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "intMinBound"))) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "-z1ci99jj7474")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "z1ci99jj7474")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "-z1ci99jj7475")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 10))) (ELit (LString "99999999999999999999")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "toIntRadix") (ELit (LInt 36))) (ELit (LString "zzzzzzzzzzzzzzzzzzzz")))))))
-(DTest false "fromIntRadix writes the largest and smallest Int" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "4611686018427387903")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (EVar "intMaxBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-4611686018427387904")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 10))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "++" (ELit (LString "-1")) (EApp (EApp (EVar "repeat") (ELit (LInt 62))) (ELit (LString "0")))))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 2))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-4000000000000000")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 16))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "-z1ci99jj7474")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EVar "intMinBound"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "z1ci99jj7473")))) (EApp (EApp (EVar "fromIntRadix") (ELit (LInt 36))) (EVar "intMaxBound"))))))
-(DTypeSig false "roundTrips" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "roundTrips" ((PVar "radix") (PVar "n")) (EMatch (EApp (EApp (EVar "fromIntRadix") (EVar "radix")) (EVar "n")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "toIntRadix") (EVar "radix")) (EVar "text"))) (EApp (EVar "Some") (EVar "n"))))))
-(DProp false "toIntRadix reads back fromIntRadix in a radix drawn from 2 to 36" ((pp "r" (TyCon "Int")) (pp "n" (TyCon "Int"))) (EApp (EApp (EVar "roundTrips") (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "r")) (ELit (LInt 35))) (ELit (LInt 2)))) (EVar "n")))
-(DTest false "every radix round-trips the extremes and zero" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "max")) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (EVar "intMaxBound")))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))) (ETuple (ELit (LString "min")) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (EVar "intMinBound")))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))) (ETuple (ELit (LString "zero")) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "r")) (EApp (EApp (EVar "roundTrips") (EVar "r")) (ELit (LInt 0))))) (ERangeList (ELit (LInt 2)) (ELit (LInt 36)) true)))))))
 (DTest false "equalsIgnoreCaseAscii ignores the case of ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Content-Length"))) (ELit (LString "content-length")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ABC"))) (ELit (LString "abc")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aBc-1"))) (ELit (LString "AbC-1")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "")))))))
 (DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "a"))) (ELit (LString "ab")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ab"))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "abc"))) (ELit (LString "abd")))))))
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))

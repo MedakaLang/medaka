@@ -11,7 +11,7 @@
 
 import bytes as B
 import list.{head, unique, sort, take}
-import math.{isFinite, isNaN}
+import float.{isFinite, isNaN}
 import random.{
   bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
 }

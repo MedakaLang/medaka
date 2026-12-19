@@ -1,0 +1,296 @@
+-- Tests for the `int` module.
+
+import int.{gcd, lcm, groupThousands, floorMod}
+import int as Int
+import string.{repeat}
+import test.{expectAll, expectEach, expectEqual, expectTrue}
+
+prop "gcd is commutative" (a : Int) (b : Int) = eq (gcd a b) (gcd b a)
+
+prop "gcd divides both arguments (when nonzero)" (a : Int) (b : Int) =
+  let g = gcd a b
+  eq g 0 || a % g == 0 && b % g == 0
+
+prop "lcm is commutative" (a : Int) (b : Int) = eq (lcm a b) (lcm b a)
+
+prop "pow b 2 equals b * b" (b : Int) = eq (Int.pow b 2) (b * b)
+
+prop "pow b 1 equals b" (b : Int) = eq (Int.pow b 1) b
+
+prop "pow b 0 equals 1" (b : Int) = eq (Int.pow b 0) 1
+
+-- # Native Int.parse
+
+test "Int.parse reads a signed decimal" =
+  expectEqual
+    (Some 42, Some (-7), Some 7)
+    (Int.parse "42", Int.parse "-7", Int.parse "+7")
+
+test "Int.parse of an empty or sign-only string is None" =
+  expectEqual (None, None, None) (Int.parse "", Int.parse "-", Int.parse "+")
+
+test "Int.parse rejects trailing and leading junk" =
+  expectEqual
+    (None, None, None, None)
+    (Int.parse "12x", Int.parse "x12", Int.parse "--1", Int.parse " 1")
+
+test "Int.parse rejects a non-ASCII digit" =
+  expectEqual (None, None) (Int.parse "1é", Int.parse "٣")
+
+test "Int.parse accepts leading zeros and negative zero" =
+  expectEqual
+    (Some 7, Some 0, Some 0)
+    (Int.parse "007", Int.parse "-0", Int.parse "+0")
+
+test "Int.parse holds the Int bounds" =
+  expectEqual
+    (Some 4611686018427387903, Some -4611686018427387904)
+    (Int.parse "4611686018427387903", Int.parse "-4611686018427387904")
+
+test "Int.parse rejects one past either Int bound" =
+  expectEqual
+    (None, None)
+    (Int.parse "4611686018427387904", Int.parse "-4611686018427387905")
+
+test "Int.parse rejects a value far outside the Int range" =
+  expectEqual
+    (None, None, None)
+    (
+      Int.parse "99999999999999999999",
+      Int.parse "-99999999999999999999",
+      Int.parse "9223372036854775807",
+    )
+
+-- Reference definitions for Int.parse: the Medaka code the native extern
+-- replaced, kept so the differential below pins the new behaviour to it.  They
+-- walk Arrays of Char, one codepoint at a time.
+
+refIsDigit : Char -> Bool
+-- Oracle: the digit test the Medaka parser used, kept on purpose.
+-- lint-disable-next-line rule-stdlib-reimpl
+refIsDigit c = c >= '0' && c <= '9'
+
+refToInt : String -> Option Int
+-- Oracle: the Medaka parser the native stringToInt replaced, kept on purpose.
+-- lint-disable-next-line rule-stdlib-reimpl
+refToInt s =
+  let a = stringToChars s
+  refParseInt a (arrayLength a)
+
+refParseInt : Array Char -> Int -> Option Int
+refParseInt a n = if n == 0 then None else refParseSign a n (arrayGetUnsafe 0 a)
+
+refParseSign : Array Char -> Int -> Char -> Option Int
+refParseSign a n c
+  | c == '-' = refParseDigits a n 1 0 False True
+  | c == '+' = refParseDigits a n 1 0 False False
+  | otherwise = refParseDigits a n 0 0 False False
+
+refParseDigits : Array Char -> Int -> Int -> Int -> Bool -> Bool -> Option Int
+refParseDigits a n i acc seen negative
+  | i >= n = refFinishInt seen acc negative
+  | otherwise = refParseDigitStep a n i acc seen negative (arrayGetUnsafe i a)
+
+refParseDigitStep : Array Char ->
+  Int ->
+  Int ->
+  Int ->
+  Bool ->
+  Bool ->
+  Char ->
+  Option Int
+refParseDigitStep a n i acc _seen negative c =
+  if refIsDigit c then
+    let d = charCode c - 48
+    let limit = if negative then intMinBound else 0 - intMaxBound
+    let multMin = limit / 10
+    if acc < multMin then
+      None
+    else
+      let acc2 = acc * 10
+      if acc2 < limit + d then
+        None
+      else
+        refParseDigits a n (i + 1) (acc2 - d) True negative
+  else
+    None
+
+refFinishInt : Bool -> Int -> Bool -> Option Int
+refFinishInt seen acc negative =
+  if not seen then None else if negative then Some acc else Some (0 - acc)
+
+intTextEdges : List String
+intTextEdges = [
+  "",
+  "-",
+  "+",
+  "0",
+  "-0",
+  "+0",
+  "007",
+  "-7",
+  "+7",
+  "42",
+  "12x",
+  "x12",
+  "--1",
+  "+-1",
+  "-+1",
+  " 1",
+  "1 ",
+  "1é",
+  "é1",
+  "٣",
+  "1\n",
+  "00000000000000000000001",
+  "4611686018427387903",
+  "4611686018427387904",
+  "-4611686018427387904",
+  "-4611686018427387905",
+  "461168601842738790",
+  "-461168601842738790",
+  "4611686018427387900",
+  "9223372036854775807",
+  "-9223372036854775808",
+  "99999999999999999999",
+  "-99999999999999999999",
+  "1234567890",
+]
+
+test "Int.parse agrees with the Medaka reference on edge inputs" =
+  expectEqual
+    (refPairs2 refToInt intTextEdges)
+    (refPairs2 Int.parse intTextEdges)
+
+refPairs2 : (String -> a) -> List String -> List a
+refPairs2 f xs = map f xs
+
+prop "Int.parse reads back every decimal Int" (n : Int) =
+  Int.parse (intToString n) == Some n
+
+-- # Digit grouping
+
+test "groupThousands groups the digits in threes from the right" =
+  expectEqual "1,234,567" (groupThousands 1234567)
+
+test "groupThousands leaves values under 1000 in magnitude unchanged" =
+  expectEqual
+    ["0", "999", "-999"]
+    [groupThousands 0, groupThousands 999, groupThousands (-999)]
+
+test "groupThousands keeps the minus sign in front of the groups" =
+  expectEqual "-1,234,567" (groupThousands (-1234567))
+
+test "groupThousands puts a comma at each group boundary" =
+  expectEqual
+    ["1,000,000", "10,000"]
+    [groupThousands 1000000, groupThousands 10000]
+
+test "groupThousands writes the most negative Int from its digits" =
+  expectEqual "-4,611,686,018,427,387,904" (groupThousands intMinBound)
+
+-- # Radix conversion
+
+test "Int.toStringRadix writes the digits of a value in the radix" = expectAll [
+  expectEqual (Some "ff") (Int.toStringRadix 16 255),
+  expectEqual (Some "-101") (Int.toStringRadix 2 (-5)),
+  expectEqual (Some "z") (Int.toStringRadix 36 35),
+  expectEqual (Some "0") (Int.toStringRadix 10 0),
+  expectEqual (Some "0") (Int.toStringRadix 2 0),
+  expectEqual (Some "-1") (Int.toStringRadix 36 (-1)),
+]
+
+test "Int.toStringRadix refuses a radix outside 2 to 36" = expectAll [
+  expectEqual None (Int.toStringRadix 1 5),
+  expectEqual None (Int.toStringRadix 37 5),
+  expectEqual None (Int.toStringRadix 0 5),
+  expectEqual None (Int.toStringRadix (-2) 5),
+]
+
+test "Int.parseRadix reads either case of a letter digit" = expectAll [
+  expectEqual (Some 255) (Int.parseRadix 16 "FF"),
+  expectEqual (Some 255) (Int.parseRadix 16 "ff"),
+  expectEqual (Some 255) (Int.parseRadix 16 "fF"),
+  expectEqual (Some (-255)) (Int.parseRadix 16 "-Ff"),
+]
+
+test "Int.parseRadix allows a negative zero and leading zeros" = expectAll [
+  expectEqual (Some 0) (Int.parseRadix 10 "-0"),
+  expectEqual (Some 7) (Int.parseRadix 10 "007"),
+  expectEqual (Some (-7)) (Int.parseRadix 10 "-007"),
+]
+
+test "Int.parseRadix refuses text that is not a plain signed number" = expectAll
+  [
+    expectEqual None (Int.parseRadix 10 ""),
+    expectEqual None (Int.parseRadix 10 "-"),
+    expectEqual None (Int.parseRadix 10 "+1"),
+    expectEqual None (Int.parseRadix 16 "0x1f"),
+    expectEqual None (Int.parseRadix 10 "1_000"),
+    expectEqual None (Int.parseRadix 10 " 1"),
+    expectEqual None (Int.parseRadix 10 "1 "),
+    expectEqual None (Int.parseRadix 10 "--1"),
+    expectEqual None (Int.parseRadix 36 "é"),
+  ]
+
+test "Int.parseRadix refuses a digit outside the radix" = expectAll [
+  expectEqual None (Int.parseRadix 2 "12"),
+  expectEqual None (Int.parseRadix 16 "g"),
+  expectEqual None (Int.parseRadix 10 "1a"),
+  expectEqual (Some 35) (Int.parseRadix 36 "Z"),
+]
+
+test "Int.parseRadix refuses a radix outside 2 to 36" = expectAll [
+  expectEqual None (Int.parseRadix 1 "0"),
+  expectEqual None (Int.parseRadix 37 "0"),
+  expectEqual None (Int.parseRadix 0 "0"),
+  expectEqual None (Int.parseRadix (-10) "0"),
+]
+
+-- The text one past the largest `Int` is a one with zeros after it in
+-- radix 2 and a 4 with zeros after it in radix 16; one past the smallest has
+-- a final digit one higher.
+test "the largest and smallest Int round-trip, and one past either is refused" = expectAll
+  [
+    expectEqual (Some intMaxBound) (Int.parseRadix 10 "4611686018427387903"),
+    expectEqual (Some intMinBound) (Int.parseRadix 10 "-4611686018427387904"),
+    expectEqual None (Int.parseRadix 10 "4611686018427387904"),
+    expectEqual None (Int.parseRadix 10 "-4611686018427387905"),
+    expectEqual (Some intMaxBound) (Int.parseRadix 2 (repeat 62 "1")),
+    expectEqual (Some intMinBound) (Int.parseRadix 2 ("-1" ++ repeat 62 "0")),
+    expectEqual None (Int.parseRadix 2 ("1" ++ repeat 62 "0")),
+    expectEqual None (Int.parseRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
+    expectEqual (Some intMaxBound) (Int.parseRadix 16 "3fffffffffffffff"),
+    expectEqual (Some intMinBound) (Int.parseRadix 16 "-4000000000000000"),
+    expectEqual None (Int.parseRadix 16 "4000000000000000"),
+    expectEqual None (Int.parseRadix 16 "-4000000000000001"),
+    expectEqual (Some intMaxBound) (Int.parseRadix 36 "z1ci99jj7473"),
+    expectEqual (Some intMinBound) (Int.parseRadix 36 "-z1ci99jj7474"),
+    expectEqual None (Int.parseRadix 36 "z1ci99jj7474"),
+    expectEqual None (Int.parseRadix 36 "-z1ci99jj7475"),
+    expectEqual None (Int.parseRadix 10 "99999999999999999999"),
+    expectEqual None (Int.parseRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
+  ]
+
+test "Int.toStringRadix writes the largest and smallest Int" = expectAll [
+  expectEqual (Some "4611686018427387903") (Int.toStringRadix 10 intMaxBound),
+  expectEqual (Some "-4611686018427387904") (Int.toStringRadix 10 intMinBound),
+  expectEqual (Some ("-1" ++ repeat 62 "0")) (Int.toStringRadix 2 intMinBound),
+  expectEqual (Some "-4000000000000000") (Int.toStringRadix 16 intMinBound),
+  expectEqual (Some "-z1ci99jj7474") (Int.toStringRadix 36 intMinBound),
+  expectEqual (Some "z1ci99jj7473") (Int.toStringRadix 36 intMaxBound),
+]
+
+roundTrips : Int -> Int -> Bool
+roundTrips radix n = match Int.toStringRadix radix n
+  None => False
+  Some text => eq (Int.parseRadix radix text) (Some n)
+
+prop "Int.parseRadix reads back Int.toStringRadix in a radix drawn from 2 to 36" (r : Int) (n : Int) =
+  roundTrips (floorMod r 35 + 2) n
+
+test "every radix round-trips the extremes and zero" = expectEach [
+  ("max", expectTrue (all (r => roundTrips r intMaxBound) [2..=36])),
+  ("min", expectTrue (all (r => roundTrips r intMinBound) [2..=36])),
+  ("zero", expectTrue (all (r => roundTrips r 0) [2..=36])),
+]

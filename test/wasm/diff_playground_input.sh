@@ -383,14 +383,14 @@ check_imports_program() {
   if node "$WORK/pg_compile_extra.mjs" "$ROOT" "$WORK/input.mdk" >"$WORK/playground-$prog.wat" 2>"$WORK/playground-$prog.emit.err"; then check_wat "playground-$prog" "$WORK/playground-$prog.wat"; else bad "$prog playground compiler failed"; head -c 600 "$WORK/playground-$prog.wat" "$WORK/playground-$prog.emit.err"; fi
 }
 cat > "$WORK/input.mdk" <<'EOF2'
-import string.{toInt}
+import int
 
 safeDiv : Int -> Int -> Option Int
 safeDiv _ 0 = None
 safeDiv a b = Some (a / b)
 
 parseAndHalve : String -> Result String Int
-parseAndHalve s = match toInt s
+parseAndHalve s = match Int.parse s
   Some n => Ok (n / 2)
   None => Err "not a number: \{s}"
 
@@ -436,14 +436,15 @@ EOF2
 printf '%s\n' '[|99, 1, 2|]' '1' '[|1, 2, 99|]' '2' 'Some b' > "$WORK/expected"
 check_imports_program arrays-vectors
 cat > "$WORK/input.mdk" <<'EOF2'
-import string.{toInt, toFloat}
+import float
+import int
 
 main =
-  println (toInt "42")
-  println (toInt "-17")
-  println (toInt "abc")
-  println (toInt " 42 ")
-  println (toFloat "3.5")
+  println (Int.parse "42")
+  println (Int.parse "-17")
+  println (Int.parse "abc")
+  println (Int.parse " 42 ")
+  println (Float.parse "3.5")
 EOF2
 printf '%s\n' 'Some 42' 'Some (-17)' 'None' 'None' 'Some 3.5' > "$WORK/expected"
 check_imports_program string-to-int

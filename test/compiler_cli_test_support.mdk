@@ -26,12 +26,12 @@ import string.{
   startsWith,
   stripPrefix,
   stripSuffix,
-  toInt,
   toLowerAscii,
   trim,
   unlines,
   words,
 }
+import int
 import regex.{Regex, compileOrPanic, isMatch}
 import test_process.{
   boundedVerb,
@@ -1142,7 +1142,7 @@ alarmExit = 142
 export
 countField : String -> List (String, Int)
 countField word = match split "=" word
-  [name, digits] => match toInt digits
+  [name, digits] => match Int.parse digits
     Some n => [(name, n)]
     None => []
   _ => []

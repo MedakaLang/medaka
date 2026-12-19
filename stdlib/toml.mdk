@@ -60,9 +60,20 @@ import array.{sliceClamped}
 import list.{reverse}
 import map.{Map(..), get, has, insertWith, insert}
 import string.{
-  lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, replaceAll,
-  trimAscii, fromDigit, toDigit, padLeft, isAlphaNumAscii, isDigit
+  lines,
+  startsWith,
+  endsWith,
+  take,
+  drop,
+  indexOf,
+  contains,
+  replaceAll,
+  trimAscii,
+  padLeft,
 }
+import char.{isAlphaNumAscii, isDigit}
+import char as Char
+import int as Int
 import core.{Display}
 
 -- # The document
@@ -195,7 +206,7 @@ hexDigits n
   | otherwise = stringConcat [hexDigits (n / 16), hexDigit (n % 16)]
 
 hexDigit : Int -> String
-hexDigit d = match toDigit d
+hexDigit d = match Char.fromDigit d
   Some c => charToStr c
   None => "?"
 
@@ -274,7 +285,7 @@ hexRun : Array Char -> Int -> Int -> Int -> Option Int
 hexRun arr i count acc
   | count == 0 = Some acc
   | i >= arrayLength arr = None
-  | otherwise = match fromDigit (arrayGetUnsafe i arr)
+  | otherwise = match Char.toDigit (arrayGetUnsafe i arr)
     Some d => hexRun arr (i + 1) (count - 1) (acc * 16 + d)
     None => None
 
@@ -800,7 +811,7 @@ parseKvScalar : String -> String -> Result String (String, TomlValue)
 parseKvScalar tok key
   | tok == "true" = Ok (key, TBool True)
   | tok == "false" = Ok (key, TBool False)
-  | otherwise = match toInt tok
+  | otherwise = match Int.parse tok
     Some n => Ok (key, TInt n)
     None => Err (unsupportedMsg key tok (unreadForm tok))
 
@@ -1494,7 +1505,7 @@ tableIdxOf prefix key =
     let rest = drop (stringLength prefix) key
     do
       d <- indexOf "." rest
-      toInt (stringSlice 0 d rest)
+      Int.parse (stringSlice 0 d rest)
 
 -- The largest entry index of `prefix` over all keys, or -1 when there is none.
 -- It is an index, not a count, so an index at the top of `Int` is not

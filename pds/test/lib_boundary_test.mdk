@@ -67,7 +67,6 @@ import string.{
   endsWith,
   fromChars,
   indexOf,
-  isAlphaNumAscii,
   join,
   lines,
   replaceAll,
@@ -81,6 +80,7 @@ import string.{
   unlines,
   words,
 }
+import char.{isAlphaNumAscii}
 import test.{Expectation(..), expectFindings, expectNoFindings}
 import test_process.{scratchDir, underRoot}
 

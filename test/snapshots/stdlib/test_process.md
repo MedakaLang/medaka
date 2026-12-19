@@ -39,10 +39,10 @@ import string.{
   startsWith,
   stripPrefix,
   stripSuffix,
-  toInt,
   trim,
   unwords,
 }
+import int as Int
 import test.{Expectation(..), expectTrue, pass}
 
 -- # Locating the tree
@@ -495,7 +495,7 @@ testAssertionCounts rows =
    True -}
 export
 testJobs : Unit -> <Exec, Env "MEDAKA_TEST_JOBS"> Int
-testJobs () = match getEnv "MEDAKA_TEST_JOBS" |> flatMap toInt
+testJobs () = match getEnv "MEDAKA_TEST_JOBS" |> flatMap Int.parse
   Some n if n > 0 => n
   _ => onlineProcessors ()
 
@@ -510,7 +510,7 @@ onlineProcessors () =
 
 cpuCountFrom : String -> List String -> <Exec> Option Int
 cpuCountFrom cmd args = match runVerb cmd args
-  Ok (0, out, _) => match toInt (trim out)
+  Ok (0, out, _) => match Int.parse (trim out)
     Some n if n > 0 => Some n
     _ => None
   _ => None
@@ -717,7 +717,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
@@ -764,11 +765,11 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig true "testAssertionCounts" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyEffect ("Exec" (atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA") (atom "Env" "MEDAKA_TEST_JOBS")) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "testAssertionCounts" ((PVar "rows")) (EBlock (DoLet false false (PVar "bin") (EApp (EVar "medakaBin") (ELit LUnit))) (DoLet false false (PVar "argvs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "extraArgs"))) (EApp (EApp (EVar "assertionCountArgs") (EVar "path")) (EVar "extraArgs")))) (EVar "rows"))) (DoLet false false (PVar "spawned") (EApp (EApp (EApp (EVar "runCommandBatch") (EVar "bin")) (EApp (EVar "testJobs") (ELit LUnit))) (EVar "argvs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "zipWith3") (ELam ((PTuple (PVar "path") PWild) (PVar "args") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "gradeAssertionCount") (EVar "bin")) (EVar "path")) (EVar "args")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "bin"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "run"))))) (EVar "rows")) (EVar "argvs")) (EVar "spawned")))))
 (DTypeSig true "testJobs" (TyFun (TyCon "Unit") (TyEffect ("Exec" (atom "Env" "MEDAKA_TEST_JOBS")) None (TyCon "Int"))))
-(DFunDef false "testJobs" ((PLit LUnit)) (EMatch (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_TEST_JOBS"))) (EApp (EVar "flatMap") (EVar "toInt"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (EApp (EVar "onlineProcessors") (ELit LUnit)))))
+(DFunDef false "testJobs" ((PLit LUnit)) (EMatch (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_TEST_JOBS"))) (EApp (EVar "flatMap") (EVar "Int.parse"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (EApp (EVar "onlineProcessors") (ELit LUnit)))))
 (DTypeSig false "onlineProcessors" (TyFun (TyCon "Unit") (TyEffect ("Exec") None (TyCon "Int"))))
 (DFunDef false "onlineProcessors" ((PLit LUnit)) (EBinOp "|>" (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "cmd") (PVar "args"))) (EApp (EApp (EVar "cpuCountFrom") (EVar "cmd")) (EVar "args")))) (EListLit (ETuple (ELit (LString "nproc")) (EListLit)) (ETuple (ELit (LString "getconf")) (EListLit (ELit (LString "_NPROCESSORS_ONLN")))))) (EApp (EVar "optionOr") (ELit (LInt 4)))))
 (DTypeSig false "cpuCountFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "cpuCountFrom" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "toInt") (EApp (EVar "trim") (EVar "out"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
+(DFunDef false "cpuCountFrom" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "Int.parse") (EApp (EVar "trim") (EVar "out"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "assertionCountArgs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "assertionCountArgs" ((PVar "path") (PVar "extraArgs")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test"))) (EVar "extraArgs")) (EListLit (EVar "path") (ELit (LString "--json")))))
 (DTypeSig false "gradeAssertionCount" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))
@@ -812,7 +813,8 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DUse false (UseGroup ("io") ((mem "runVerb" false))))
 (DUse false (UseGroup ("json") ((mem "asInt" false) (mem "get" false) (mem "parse" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith3" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toInt" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "lines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false) (mem "unwords" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectTrue" false) (mem "pass" false))))
 (DTypeSig true "medakaRoot" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "MEDAKA_ROOT")) None (TyCon "String"))))
 (DFunDef false "medakaRoot" ((PLit LUnit)) (EApp (EApp (EVar "Env.getOr") (ELit (LString "MEDAKA_ROOT"))) (ELit (LString "."))))
@@ -859,11 +861,11 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DTypeSig true "testAssertionCounts" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyEffect ("Exec" (atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA") (atom "Env" "MEDAKA_TEST_JOBS")) None (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "testAssertionCounts" ((PVar "rows")) (EBlock (DoLet false false (PVar "bin") (EApp (EVar "medakaBin") (ELit LUnit))) (DoLet false false (PVar "argvs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "extraArgs"))) (EApp (EApp (EVar "assertionCountArgs") (EVar "path")) (EVar "extraArgs")))) (EVar "rows"))) (DoLet false false (PVar "spawned") (EApp (EApp (EApp (EVar "runCommandBatch") (EVar "bin")) (EApp (EVar "testJobs") (ELit LUnit))) (EVar "argvs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "zipWith3") (ELam ((PTuple (PVar "path") PWild) (PVar "args") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "gradeAssertionCount") (EVar "bin")) (EVar "path")) (EVar "args")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "bin"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "run"))))) (EVar "rows")) (EVar "argvs")) (EVar "spawned")))))
 (DTypeSig true "testJobs" (TyFun (TyCon "Unit") (TyEffect ("Exec" (atom "Env" "MEDAKA_TEST_JOBS")) None (TyCon "Int"))))
-(DFunDef false "testJobs" ((PLit LUnit)) (EMatch (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_TEST_JOBS"))) (EApp (EDictApp "flatMap") (EVar "toInt"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (EApp (EVar "onlineProcessors") (ELit LUnit)))))
+(DFunDef false "testJobs" ((PLit LUnit)) (EMatch (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_TEST_JOBS"))) (EApp (EDictApp "flatMap") (EVar "Int.parse"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (EApp (EVar "onlineProcessors") (ELit LUnit)))))
 (DTypeSig false "onlineProcessors" (TyFun (TyCon "Unit") (TyEffect ("Exec") None (TyCon "Int"))))
 (DFunDef false "onlineProcessors" ((PLit LUnit)) (EBinOp "|>" (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "cmd") (PVar "args"))) (EApp (EApp (EVar "cpuCountFrom") (EVar "cmd")) (EVar "args")))) (EListLit (ETuple (ELit (LString "nproc")) (EListLit)) (ETuple (ELit (LString "getconf")) (EListLit (ELit (LString "_NPROCESSORS_ONLN")))))) (EApp (EVar "optionOr") (ELit (LInt 4)))))
 (DTypeSig false "cpuCountFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec") None (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "cpuCountFrom" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "toInt") (EApp (EVar "trim") (EVar "out"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
+(DFunDef false "cpuCountFrom" ((PVar "cmd") (PVar "args")) (EMatch (EApp (EApp (EVar "runVerb") (EVar "cmd")) (EVar "args")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EMatch (EApp (EVar "Int.parse") (EApp (EVar "trim") (EVar "out"))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "assertionCountArgs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "assertionCountArgs" ((PVar "path") (PVar "extraArgs")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test"))) (EVar "extraArgs")) (EListLit (EVar "path") (ELit (LString "--json")))))
 (DTypeSig false "gradeAssertionCount" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))

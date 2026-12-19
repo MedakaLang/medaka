@@ -13,16 +13,16 @@ A `do` block is rewritten into two method calls before it is type-checked. Each
 holding the rest of the block, and the last line stays as it is:
 
 ```medaka
-import string.{toInt}
+import int
 
 viaDo : String -> String -> Option Int
 viaDo a b = do
-  x <- toInt a
-  y <- toInt b
+  x <- Int.parse a
+  y <- Int.parse b
   pure (x + y)
 
 viaAndThen : String -> String -> Option Int
-viaAndThen a b = andThen (toInt a) (x => andThen (toInt b) (y => pure (x + y)))
+viaAndThen a b = andThen (Int.parse a) (x => andThen (Int.parse b) (y => pure (x + y)))
 
 main =
   println (viaDo "20" "22")
@@ -283,7 +283,9 @@ family: it has the same statements and is rewritten into `deferThen` and
 Here is the parser again in that form, with enough combinators to parse a sum:
 
 ```medaka
-import string.{fromChars, isDigit, toChars, toInt}
+import string.{fromChars, toChars}
+import char.{isDigit}
+import int
 
 data Parser (e : Effect) a = Parser (List Char -> <e> Option (a, List Char))
 
@@ -323,7 +325,7 @@ many p = Parser (input => match runParser (many1 p) input
 number : Parser <> Int
 number = defer
   digits <- many1 (satisfy isDigit)
-  deferPure (optionOr 0 (toInt (fromChars digits)))
+  deferPure (optionOr 0 (Int.parse (fromChars digits)))
 
 sumExpr : Parser <> Int
 sumExpr = defer

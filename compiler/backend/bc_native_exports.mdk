@@ -21,6 +21,8 @@ import map as M
 import set as Elems
 import list.{reverse, partition}
 import string as S
+import char as Char
+import int as Int
 import support.ordmap.{omLookup}
 import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
@@ -331,7 +333,7 @@ export
 startsWithDigit : String -> Bool
 startsWithDigit name =
   let chars = S.toChars name
-  arrayLength chars > 0 && S.isDigit (arrayGetUnsafe 0 chars)
+  arrayLength chars > 0 && Char.isDigit (arrayGetUnsafe 0 chars)
 
 -- The types of [libs] that constructors in the program's Core belong to.
 export
@@ -465,7 +467,7 @@ generatedSource _ "lifted-local" name = match reverse (S.split "$" name)
 generatedSource facts "dictionary-worker" name = do
   rest <- S.stripPrefix "$specialize$" name
   colon <- S.indexOf ":" rest
-  width <- S.toInt (S.take colon rest)
+  width <- Int.parse (S.take colon rest)
   Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
 generatedSource facts "static-argument-worker" name = match originOf facts name
   Some (GeneratedOrigin _ [_, source]) => Some (originModule facts source)

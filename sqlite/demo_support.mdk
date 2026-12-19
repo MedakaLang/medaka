@@ -8,7 +8,8 @@
 -- each carrying its own copy.
 
 import lib.recordfmt.{Cell(..), cellToString}
-import string.{toInt, join}
+import string.{join}
+import int
 
 -- | Render a raw row the way `sqlite3`'s default `-list` mode does: the columns
 --   joined by `|`, with NULL as the EMPTY string.  This is what makes a
@@ -88,4 +89,4 @@ printPairs (p :: rest) =
 -- | Parse a CLI arg as an `Int`, defaulting to `0` on a bad parse.
 export
 parseN : String -> Int
-parseN s = optionOr 0 (toInt s)
+parseN s = optionOr 0 (Int.parse s)

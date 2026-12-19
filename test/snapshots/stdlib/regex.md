@@ -1,5 +1,5 @@
 # META
-source_lines=2205
+source_lines=2211
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -13,7 +13,7 @@ stages=DESUGAR,MARK
 
    Positions are codepoint offsets, as in `string.indexOf`. `.` matches any
    codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
-   ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
+   ASCII only, matching `char.isDigit` and `string.toUpperAscii`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
    `isFullMatchBytes`, `findBytes`, `findBytesFrom` and `findAllBytes` match
@@ -70,9 +70,15 @@ import bytes.{Bytes}
 import bytes as B
 import list.{get, reverse}
 import string.{
-  contains, fromChars, fromUtf8, indexOfFrom, isDigit, repeat, sliceClamped,
-  toChars
+  contains,
+  fromChars,
+  fromUtf8,
+  indexOfFrom,
+  repeat,
+  sliceClamped,
+  toChars,
 }
+import char.{isDigit}
 import u8 as U8
 
 -- # Types
@@ -147,7 +153,7 @@ digitRanges = [(48, 57)]
 wordRanges : List (Int, Int)
 wordRanges = [(48, 57), (65, 90), (95, 95), (97, 122)]
 
--- Space is ` \t\n\r`: the ASCII whitespace of `string.isSpace` without form
+-- Space is ` \t\n\r`: the ASCII whitespace of `char.isSpace` without form
 -- feed and vertical tab, which no subject in the census uses, and without the
 -- non-ASCII spaces.
 spaceRanges : List (Int, Int)
@@ -2212,7 +2218,8 @@ spansOrdered (m :: rest) floor =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "isDigit" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Regex" () ((variant "Regex" (ConNamed (field "src" (TyCon "String")) (field "prog" (TyApp (TyCon "Array") (TyCon "Inst"))) (field "ngroups" (TyCon "Int")) (field "multiline" (TyCon "Bool")) (field "required" (TyApp (TyCon "List") (TyCon "String"))) (field "requiredBytes" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "leading" (TyApp (TyCon "Array") (TyCon "Bool")))))) ())
 (DData Public "RegexError" () ((variant "RegexError" (ConNamed (field "message" (TyCon "String")) (field "position" (TyCon "Int"))))) ())
@@ -2599,7 +2606,8 @@ spansOrdered (m :: rest) floor =
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "isDigit" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Regex" () ((variant "Regex" (ConNamed (field "src" (TyCon "String")) (field "prog" (TyApp (TyCon "Array") (TyCon "Inst"))) (field "ngroups" (TyCon "Int")) (field "multiline" (TyCon "Bool")) (field "required" (TyApp (TyCon "List") (TyCon "String"))) (field "requiredBytes" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "leading" (TyApp (TyCon "Array") (TyCon "Bool")))))) ())
 (DData Public "RegexError" () ((variant "RegexError" (ConNamed (field "message" (TyCon "String")) (field "position" (TyCon "Int"))))) ())

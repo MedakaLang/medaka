@@ -53,7 +53,8 @@ import test.vector_runner.{
   spawnFindings,
 }
 import list.{replicate, zip, zipWith}
-import string.{contains, lines, startsWith, toInt, words}
+import string.{contains, lines, startsWith, words}
+import int
 import test.{expectNoFindings}
 import test.mst_vectors_support.{mstCorpora, routeNeeds}
 import test_process.{medakaRoot}
@@ -114,7 +115,7 @@ figureAfter prefix out = match filter (startsWith prefix) (lines out)
   [] => None
   l :: _ => match words (stringSlice (stringLength prefix) (stringLength l) l)
     [] => None
-    w :: _ => toInt w
+    w :: _ => Int.parse w
 
 -- `small` and `large` against an absolute ceiling on `large` and a ceiling
 -- on `large / small`; `what` names the measurement in the finding.
@@ -140,7 +141,7 @@ wordFigure key out = match filterMap (figureInWord key) (words out)
 figureInWord : String -> String -> Option Int
 figureInWord key w =
   if startsWith key w then
-    toInt (stringSlice (stringLength key) (stringLength w) w)
+    Int.parse (stringSlice (stringLength key) (stringLength w) w)
   else
     None
 

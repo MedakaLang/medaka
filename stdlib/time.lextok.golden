@@ -1,6 +1,6 @@
 NEWLINE
 IMPORT
-IDENT "math"
+IDENT "int"
 DOT_LBRACE
 IDENT "floorDiv"
 COMMA
@@ -8,13 +8,16 @@ IDENT "floorMod"
 RBRACE
 NEWLINE
 IMPORT
+IDENT "int"
+AS
+UPPER "Int"
+NEWLINE
+IMPORT
 IDENT "string"
 DOT_LBRACE
 IDENT "padLeft"
 COMMA
 IDENT "sliceClamped"
-COMMA
-IDENT "toInt"
 RBRACE
 NEWLINE
 IMPORT
@@ -1449,7 +1452,9 @@ INDENT
 LET
 IDENT "y"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gy"
 DOT
 IDENT "text"
@@ -1457,7 +1462,9 @@ NEWLINE
 LET
 IDENT "mo"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gmo"
 DOT
 IDENT "text"
@@ -1465,7 +1472,9 @@ NEWLINE
 LET
 IDENT "d"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gd"
 DOT
 IDENT "text"
@@ -1473,7 +1482,9 @@ NEWLINE
 LET
 IDENT "h"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gh"
 DOT
 IDENT "text"
@@ -1481,7 +1492,9 @@ NEWLINE
 LET
 IDENT "mi"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gmi"
 DOT
 IDENT "text"
@@ -1489,7 +1502,9 @@ NEWLINE
 LET
 IDENT "sec"
 EQUAL
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gs"
 DOT
 IDENT "text"
@@ -1503,7 +1518,9 @@ INDENT
 UPPER "Some"
 IDENT "g"
 FAT_ARROW
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "g"
 DOT
 IDENT "text"
@@ -1595,14 +1612,18 @@ DO
 INDENT
 IDENT "oh"
 LARROW
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "goh"
 DOT
 IDENT "text"
 NEWLINE
 IDENT "om"
 LARROW
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gom"
 DOT
 IDENT "text"
@@ -1736,7 +1757,9 @@ INDENT
 UPPER "Some"
 IDENT "g"
 FAT_ARROW
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 LPAREN
 IDENT "sliceClamped"
 INT 0
@@ -1763,37 +1786,49 @@ IDENT "dt"
 LARROW
 IDENT "isoFields"
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gy"
 DOT
 IDENT "text"
 RPAREN
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gmo"
 DOT
 IDENT "text"
 RPAREN
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gd"
 DOT
 IDENT "text"
 RPAREN
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gh"
 DOT
 IDENT "text"
 RPAREN
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gmi"
 DOT
 IDENT "text"
 RPAREN
 LPAREN
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "gs"
 DOT
 IDENT "text"

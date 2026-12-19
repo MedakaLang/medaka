@@ -15,6 +15,7 @@ import test.{
 }
 import list.{zip, indexed, drop, sort}
 import string as S
+import int as Int
 import frontend.ast.{Decl, EffParamTy(..), TyConOrigin(..)}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.parser.{parse, parseLocated}
@@ -179,7 +180,7 @@ test "a truncated file is refused" =
 flipped : String -> String
 flipped "(" = ")"
 flipped ")" = "("
-flipped c = match S.toInt c
+flipped c = match Int.parse c
   Some d => intToString ((d + 1) % 10)
   None => if S.toUpperAscii c /= c then S.toUpperAscii c else "~"
 

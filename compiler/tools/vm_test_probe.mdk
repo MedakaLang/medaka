@@ -1,5 +1,5 @@
 import bytes as B
-import string.{toInt}
+import int as Int
 import tools.vm_run.{PreparedVm}
 
 -- Probe files live in the test runner's private scratch directory. Publish the
@@ -16,7 +16,7 @@ export
 executeVmProbe : String -> List String -> <IO> Result String Unit
 executeVmProbe path arguments = do
   text <- readFile path
-  entry <- match toInt text
+  entry <- match Int.parse text
     Some n if n >= 0 => Ok n
     _ => Err "invalid VM test probe entry in \{path}"
   dataBytes <- readFileBytes (path ++ ".bco")

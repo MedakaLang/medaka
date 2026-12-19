@@ -28,7 +28,8 @@ import bytes.{Bytes}
 import u8 as U8
 import hex.{decode, encode}
 import fs.{readLines}
-import string.{split, toInt, trim}
+import string.{split, trim}
+import int
 
 bytes : String -> Bytes
 bytes value =
@@ -46,7 +47,8 @@ scalar value =
   resultOrPanic "ecdsa_vectors: invalid secret key" (scFromBytes (bytes value))
 
 tcId : String -> Int
-tcId value = optionOrPanic "ecdsa_vectors: invalid tcId: \{value}" (toInt value)
+tcId value =
+  optionOrPanic "ecdsa_vectors: invalid tcId: \{value}" (Int.parse value)
 
 bump : Array Int -> Int -> Unit
 bump counts i = A.setInPlace i (counts[i] + 1) counts

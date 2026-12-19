@@ -30,7 +30,8 @@ import frontend.ast.{Expr(..), Decl(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..), parseResult}
 import driver.diagnostics.{Severity(..)}
-import string.{split, isLowerAscii, isDigit}
+import string.{split}
+import char.{isLowerAscii, isDigit}
 import support.util.{lookupAssoc}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}

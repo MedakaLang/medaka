@@ -1691,36 +1691,13 @@ A value retained from one checked bytecode input.
 
 ## Instances
 
-- `Int`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Num`, [`Bounded`](#bounded-int), [`Arbitrary`](#arbitrary-int), `Generic`
-- `Float`: `Eq`, [`Ord`](#ord-float), `Debug`, `Display`, `Hashable`, `Num`, `Arbitrary`, `Generic`
 - `Bool`: `Eq`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-bool), `Arbitrary`, `Generic`
-- `Char`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-char), `Arbitrary`, `Generic`
 - `Unit`: `Eq`, `Debug`, `Display`, `Hashable`, `Generic`
 - `(a, b)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Arbitrary`](#arbitrary-a-b)
 - `(a, b, c)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
 - `(a, b, c, d)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
 - `(a, b, c, d, e)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
 - `__tuple2__`: [`Bimappable`](#bimappable-__tuple2__)
-
-### `Ord Float`
-
-```
-impl Ord Float
-```
-
-Floats are totally ordered, NaN included:
-
-```
--NaN < -inf < ... < -0.0 = +0.0 < ... < +inf < +NaN
-```
-
-`compare` agrees with `==` on every non-NaN value, so `-0.0` and `0.0`
-compare `Eq`. Two NaNs of the same sign also compare `Eq`, even though
-`nan == nan` is `False`. This makes `list.sort`, `min`, and `max` deterministic
-on data that contains NaN.
-
-`lt`, `gt`, `lte`, and `gte` are the IEEE comparisons, and are all `False`
-when either operand is NaN.
 
 ### `Ord (Option a)`
 
@@ -1745,32 +1722,6 @@ impl Semigroup (Option a) requires Semigroup a
 ```
 
 Lifts `append` over `Some`; `None` is the identity on either side.
-
-### `Bounded Int`
-
-```
-impl Bounded Int
-```
-
-The platform's 63-bit integer limits.
-
-```medaka
-> (minBound : Int) < (maxBound : Int)
-True
-```
-
-### `Bounded Char`
-
-```
-impl Bounded Char
-```
-
-The Unicode scalar values, U+0000 to U+10FFFF.
-
-```medaka
-> charCode (maxBound : Char)
-1114111
-```
 
 ### `Bounded Bool`
 
@@ -1816,14 +1767,6 @@ Pairs map each field independently.
 > mapFirst (x => x + 1) (3, 4)
 (4, 4)
 ```
-
-### `Arbitrary Int`
-
-```
-impl Arbitrary Int
-```
-
-Draws from `-1000` to `1000`. Shrinks towards `0`.
 
 ### `Arbitrary (Option a)`
 

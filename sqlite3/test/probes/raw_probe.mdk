@@ -28,7 +28,7 @@ import lib.raw.{
   sqliteOpenCreate, sqliteOpenExResCode, sqliteOpenReadWrite, sqliteDone,
   sqliteRow, sqliteTransient, sqliteUtf8
 }
-import math.{isInfinite, isNaN}
+import float.{isInfinite, isNaN}
 import test.value_gen.{patternByte}
 import u64 as U64
 

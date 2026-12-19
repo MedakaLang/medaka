@@ -30,7 +30,7 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
-| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`; the `base64` encoders and `base32Encode` build their text without a list and return at 100,000 bytes under `medaka run` (`MedakaLang/medaka#5440`); `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
+| Text and bytes | `int.toStringRadix`, `int.parseRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`; the `base64` encoders and `base32Encode` build their text without a list and return at 100,000 bytes under `medaka run` (`MedakaLang/medaka#5440`); `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.makeDirAll` (now `<FileRead, FileWrite>`) and `makeDirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap`, `HashSet` and `Deque`, and every `Deque` operation returns at 100,000 elements under `medaka run` (`MedakaLang/medaka#5533`); `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
@@ -251,7 +251,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 |---|---|---|---|
 | Strings | 64 names, always valid UTF-8, an opaque cursor | Elixir `String` | solid for ASCII; case mapping follows Unicode 17.0, letter and punctuation classification is ASCII, under `Ascii` names (`isAlphaAscii` and the rest); `isDigit` accepts ASCII digits and `isSpace` also accepts the Unicode spaces (`MedakaLang/medaka#417`) |
 | Unicode | grapheme clusters at Unicode 17 | Elixir, Go `unicode`, Rust `char` | thin: no general categories, no normalization, no caseless comparison |
-| Number formatting | interpolation, `toFixed`, `groupThousands`, padding, `toHex` on fixed widths, `fromIntRadix` and `toIntRadix` | Go `strconv`, Rust `fmt` | thin: no exponent or precision control |
+| Number formatting | interpolation, `float.toFixed`, `int.groupThousands`, padding, `toHex` on fixed widths, `int.toStringRadix` and `int.parseRadix` | Go `strconv`, Rust `fmt` | thin: no exponent or precision control |
 | Bytes and binary | `bytes`, `mut_bytes`, `bytebuilder`, `byteparser`, hex, base32, base64 (padded and unpadded), percent, uvarint | Go `bytes` and `encoding/binary` | solid |
 | Regex | linear-time, RE2 family | Go `regexp`, Rust `regex` crate | solid |
 | Text parsing | `byteparser` in the library; the character-level combinators live in the `parsec` project | Elm `Parser` | missing; `MedakaLang/medaka#2240` (promote the parser, retire the hand-written TOML reader) |
@@ -479,8 +479,8 @@ Adopted under decision triage in the audit of 2026-12-17, each overturnable in o
 Built since: the `insert`, `replaceFirst` and `replaceAll`, `each` and module-name rows,
 and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `core.mapErr` and `fs` (`editFile` and the predicates of `walkFilesSkipping`,
-`walkFilesLenientSkipping` and `walkTree`). Not built: the abstract containers, and the
-`int`, `float` and `char` modules.
+`walkFilesLenientSkipping` and `walkTree`), and the `int`, `float` and `char` modules.
+Not built: the abstract containers.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.
@@ -510,6 +510,23 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
   `Env.args`, `Env.currentDir` (returns `IoError`) and `Env.executablePath`. The primitives
   stay in scope bare. Setting a variable, changing directory, process id, host name,
   platform and home directory need new primitives and stay with unit C5.
+- In `char`, `int` and `float` (2026-12-19, adopted while building and overturnable):
+  each type's functions live in its own module, and nothing is left behind in `string` or
+  `math`. `char` takes the tests on one character (`Char.isDigit`, `Char.isSpace`, the
+  `Ascii` predicates), names the codepoint primitives (`Char.code`, `Char.fromCode`) and
+  the ASCII case pair (`Char.toUpperAscii`, `Char.toLowerAscii`), and holds the
+  hexadecimal digits as `Char.toDigit`, a character to its value, and `Char.fromDigit`, a
+  value to its character. `string.fromDigit` and `string.toDigit` had those two the other
+  way round; one takes a `Char` and the other an `Int`, so an old call does not compile
+  under the new name. `int` takes `Int.parse` (was `string.toInt`), `Int.parseRadix`,
+  `Int.toStringRadix`, `Int.groupThousands`, `Int.toString`, `Int.toFloat`, `Int.floorDiv`,
+  `Int.floorMod`, `Int.gcd`, `Int.lcm` and `Int.pow` (was `math.powInt`). `float` takes
+  `Float.parse` (was `string.toFloat`), `Float.toFixed`, `Float.toSignificant`,
+  `Float.toString`, `isNaN`, `isInfinite` and `isFinite`, and rounding to an integer, which
+  keeps its `Int` suffix (`Float.roundInt`, `floorInt`, `ceilInt` and the new `truncInt`)
+  because the prelude's `round`, `floor`, `ceil` and `trunc` return a `Float`. The bit
+  operations, `minBound`, `maxBound`, `abs` and `rem` have prelude names already and get
+  no second one.
 - In `file` (2026-12-18): `FileError` and `FileErrorKind` are gone and every operation
   returns `IoError`, with the path as its subject. `WrongKind` had no one counterpart: a
   directory where a file was wanted is `IsADirectory`, a path that runs through a file is

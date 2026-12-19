@@ -61,9 +61,9 @@ import string.{
   stripPrefix,
   stripSuffix,
   take,
-  toInt,
   words,
 }
+import int
 import test.{Expectation, fail, pass}
 import test_process.{medakaRoot}
 
@@ -1470,11 +1470,11 @@ test "cost: the hundredth upload writes its own blob and sidecar, and no other b
       sum
         (map
           (l => match get 2 (words l)
-            Some s => optionOr 0 (toInt s)
+            Some s => optionOr 0 (Int.parse s)
             None => 0)
           written)
     blobSize <- match map words (tagged "BLOB-CHURN-ADD size " add)
-      (s :: _) :: _ => match toInt s
+      (s :: _) :: _ => match Int.parse s
         Some n => Ok n
         None =>
           Err "the add route reported a blob size that is not a number: \{s}"

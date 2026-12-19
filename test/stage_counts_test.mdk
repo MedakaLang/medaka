@@ -34,9 +34,17 @@
 import json.{Json(..), jArray, jObject, render}
 import list.{filterMap, unique, sort}
 import string.{
-  byteLength, contains, lines, replaceFirst, split, startsWith, toInt, trim, unlines,
-  words
+  byteLength,
+  contains,
+  lines,
+  replaceFirst,
+  split,
+  startsWith,
+  trim,
+  unlines,
+  words,
 }
+import int
 import test.{
   Expectation,
   expectAll,
@@ -95,7 +103,7 @@ sumByKey pairs =
     (sort (unique (map fst pairs)))
 
 countFor : String -> (String, String) -> Option Int
-countFor k (k2, n) = if k == k2 then toInt n else None
+countFor k (k2, n) = if k == k2 then Int.parse n else None
 
 -- Rows `<probe>.<key>\t<n>` for one spawn, plus its exit code and whether
 -- stdout stayed free of `[stage]` lines.
@@ -607,7 +615,7 @@ lspCount stage name rows =
   sum
     (filterMap
       (r => match split "\t" r
-        [k, n] => if k == "lsp.\{name}.\{stage}" then toInt n else None
+        [k, n] => if k == "lsp.\{name}.\{stage}" then Int.parse n else None
         _ => None)
       rows)
 

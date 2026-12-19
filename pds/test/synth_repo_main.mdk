@@ -23,7 +23,8 @@
 
 import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
-import string.{padLeft, toInt}
+import string.{padLeft}
+import int
 import lib.blob.{blobCid}
 import lib.cid.{Cid, cidForDagCbor, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborEncode}
@@ -244,7 +245,7 @@ defaultSeed = 1
 
 mustInt : String -> Int
 mustInt text =
-  optionOrPanic "synth_repo: malformed integer: \{text}" (toInt text)
+  optionOrPanic "synth_repo: malformed integer: \{text}" (Int.parse text)
 
 main : <Env, FileRead, FileWrite, IO, Sign "commit"> Unit
 main = match args ()

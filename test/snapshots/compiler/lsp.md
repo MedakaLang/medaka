@@ -1,5 +1,5 @@
 # META
-source_lines=3263
+source_lines=3264
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -137,7 +137,8 @@ import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, toInt, indexOf}
+import string.{stripCR, indexOf}
+import int as Int
 import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..)}
@@ -1442,7 +1443,7 @@ parseContentLength : String -> Option Int
 parseContentLength line = do
   m <- find contentLengthRe line
   match m.groups
-    [Some g] => toInt g.text
+    [Some g] => Int.parse g.text
     _ => None
 
 {- ── textDocument/semanticTokens/full ────────────────────────────────────────
@@ -3296,7 +3297,8 @@ unit = ()
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveFile" false) (mem "TrustClass" true))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "startsWith" false) (mem "allList" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "toInt" false) (mem "indexOf" false))))
+(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "indexOf" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "escape" false) (mem "findAll" false) (mem "find" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true))))
@@ -3535,7 +3537,7 @@ unit = ()
 (DTypeSig false "contentLengthRe" (TyCon "Regex"))
 (DFunDef false "contentLengthRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^Content-Length: *([0-9]+)"))))
 (DTypeSig false "parseContentLength" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "parseContentLength" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (EVar "contentLengthRe")) (EVar "line"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text"))) (arm PWild () (EVar "None"))))))
+(DFunDef false "parseContentLength" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (EVar "contentLengthRe")) (EVar "line"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EApp (EVar "Int.parse") (EFieldAccess (EVar "g") "text"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "semanticLegend" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "semanticLegend" () (EListLit (ELit (LString "keyword")) (ELit (LString "class")) (ELit (LString "macro")) (ELit (LString "function")) (ELit (LString "property")) (ELit (LString "string")) (ELit (LString "number")) (ELit (LString "selfParameter"))))
 (DTypeSig false "semanticTokensOptions" (TyCon "Json"))
@@ -3873,7 +3875,8 @@ unit = ()
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveFile" false) (mem "TrustClass" true))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "startsWith" false) (mem "allList" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "toInt" false) (mem "indexOf" false))))
+(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "indexOf" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "escape" false) (mem "findAll" false) (mem "find" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true))))
@@ -4112,7 +4115,7 @@ unit = ()
 (DTypeSig false "contentLengthRe" (TyCon "Regex"))
 (DFunDef false "contentLengthRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^Content-Length: *([0-9]+)"))))
 (DTypeSig false "parseContentLength" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "parseContentLength" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (EVar "contentLengthRe")) (EVar "line"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EApp (EVar "toInt") (EFieldAccess (EVar "g") "text"))) (arm PWild () (EVar "None"))))))
+(DFunDef false "parseContentLength" ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (EVar "contentLengthRe")) (EVar "line"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PList (PCon "Some" (PVar "g"))) () (EApp (EVar "Int.parse") (EFieldAccess (EVar "g") "text"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "semanticLegend" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "semanticLegend" () (EListLit (ELit (LString "keyword")) (ELit (LString "class")) (ELit (LString "macro")) (ELit (LString "function")) (ELit (LString "property")) (ELit (LString "string")) (ELit (LString "number")) (ELit (LString "selfParameter"))))
 (DTypeSig false "semanticTokensOptions" (TyCon "Json"))

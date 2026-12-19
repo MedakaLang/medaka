@@ -1,8 +1,9 @@
 import csv as C
-import string.{repeat, toInt}
+import string.{repeat}
+import int
 
 main =
-  let n = optionOr 1000 (toInt (optionOr "1000" (getEnv "N")))
+  let n = optionOr 1000 (Int.parse (optionOr "1000" (getEnv "N")))
   match C.parse (repeat n "a,b,c\n")
     Ok rows => println "rows: \{length rows}"
     Err e => println "err \{e}"

@@ -1,5 +1,5 @@
 # META
-source_lines=318
+source_lines=319
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -37,7 +37,8 @@ stages=DESUGAR,MARK
 import support.path.{hostTextAt, joinPath, canonicalOrSelf}
 import support.stage_count.{stageExit}
 import support.util.{endsWith, joinNl, joinWith, splitNl, testFileSuffix}
-import string.{split, toInt}
+import string.{split}
+import int as Int
 import driver.build_cmd.{
   BuildOptions(..),
   BuildPaths(..),
@@ -303,7 +304,7 @@ offerIn label target text =
 offerOf : String -> String -> Option GroupOffer
 offerOf target line = match split "\t" line
   [label, real, dir, number, nonce] if real == target => do
-    member <- toInt number
+    member <- Int.parse number
     Some GroupOffer {
       goLabel = label,
       goMember = member,
@@ -325,7 +326,8 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "ppBuildReport" false) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
@@ -391,7 +393,7 @@ offerHolds offer member = match readFile offer.goSource
 (DTypeSig true "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EVar "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EVar "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
-(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "offerHolds" (TyFun (TyCon "GroupOffer") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (arm (PCon "Ok" (PVar "compiled")) () (EBinOp "==" (EVar "compiled") (EVar "member"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 # MARK
@@ -399,7 +401,8 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "ppBuildReport" false) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
@@ -465,6 +468,6 @@ offerHolds offer member = match readFile offer.goSource
 (DTypeSig true "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EDictApp "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
-(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "offerHolds" (TyFun (TyCon "GroupOffer") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "offerHolds" ((PVar "offer") (PVar "member")) (EMatch (EApp (EVar "readFile") (EFieldAccess (EVar "offer") "goSource")) (arm (PCon "Ok" (PVar "compiled")) () (EBinOp "==" (EVar "compiled") (EVar "member"))) (arm (PCon "Err" PWild) () (EVar "False"))))

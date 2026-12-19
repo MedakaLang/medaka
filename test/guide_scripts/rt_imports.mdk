@@ -3,13 +3,14 @@ import fs.{walkDir}
 import list.{sortOn, tally}
 import path.{basename}
 import string as S
+import char
 import string.{lines, padLeft, repeat, trim}
 
 main =
   println (debug (basename "src/lib/main.mdk"))
   println (debug (trim "  padded  "))
   println (S.takeWhile (c => c /= '#') "guide.md#imports")
-  println (debug (S.all S.isDigit "2026"))
+  println (debug (S.all Char.isDigit "2026"))
   println (debug (S.chars "abc"))
   println (padLeft 5 '.' "ab")
   println (repeat 3 "ab")

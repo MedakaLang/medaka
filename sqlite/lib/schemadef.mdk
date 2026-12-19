@@ -55,7 +55,7 @@
 -- writer does not expose.
 --
 -- Residual (documented, not silent): sqlite3's text→number cast accepts a few
--- shapes Medaka's `toInt`/`toFloat` do not (hex literals, `+5`).  `numFromText`
+-- shapes Medaka's `Int.parse`/`Float.parse` do not (hex literals, `+5`).  `numFromText`
 -- trims and then defers to the stdlib, so such a value stays TEXT here while
 -- sqlite3 would store a number.  Everything the oracle exercises — `'5'`, `'2.0'`,
 -- `'1.5'`, `' 7 '`, `'0012'`, `'1e3'`, `'.5'`, `'abc'` — agrees exactly.
@@ -78,8 +78,14 @@ import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import i64
 import string.{
-  toUpperAscii, toInt, toFloat, contains, join, fromChars, trimAscii
+  toUpperAscii,
+  contains,
+  join,
+  fromChars,
+  trimAscii,
 }
+import float
+import int
 import list.{findIndex, reverse}
 
 -- ---------------------------------------------------------------------------
@@ -319,14 +325,14 @@ numFromText : String -> Cell
 numFromText s = intFromText (trimAscii s) s
 
 intFromText : String -> String -> Cell
-intFromText t s = match toInt t
+intFromText t s = match Int.parse t
   Some n => CInt n
   None => match W.parse t
     Some x => CInt64 x
     None => floatOrText t s
 
 floatOrText : String -> String -> Cell
-floatOrText t s = match toFloat t
+floatOrText t s = match Float.parse t
   Some f => intIfExact f
   None => CText s
 
@@ -334,7 +340,7 @@ realFromText : String -> Cell
 realFromText s = realOfTrimmed (trimAscii s) s
 
 realOfTrimmed : String -> String -> Cell
-realOfTrimmed t s = match toFloat t
+realOfTrimmed t s = match Float.parse t
   Some f => CFloat f
   None => CText s
 

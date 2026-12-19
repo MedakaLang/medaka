@@ -109,12 +109,11 @@ import support.util.{
 import string.{
   contains as strContains,
   fromChars,
-  isAlphaAscii,
-  isDigit,
   split as strSplit,
   stripPrefix,
   trimAscii,
 }
+import char.{isAlphaAscii, isDigit}
 
 -- `withStrictDash` (`args`): every `ArgSpec` in this file wraps its spec with
 -- it so an undeclared `-x`-shaped token is rejected as an unknown flag rather

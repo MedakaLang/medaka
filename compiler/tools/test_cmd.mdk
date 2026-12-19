@@ -331,7 +331,8 @@ import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
 import json.{Json(..), jObject, jArray, render}
-import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
+import string.{replaceAll, trimAscii, split, words, indexOf}
+import int as Int
 import list.{take, drop, unique, indexed, zipWith, somes}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
@@ -4600,7 +4601,7 @@ markerOut requests = isNonEmptyL (workerPropRequests requests)
 
 -- The run's seed is the worker's MEDAKA_SEED (`runUnderSeed`).
 seedTestDraws : Unit -> <IO> Unit
-seedTestDraws _ = match flatMap toInt (getEnv "MEDAKA_SEED")
+seedTestDraws _ = match flatMap Int.parse (getEnv "MEDAKA_SEED")
   Some seed => seedRunRng seed
   None => ()
 
@@ -5703,7 +5704,7 @@ export
 parseTestIntFlag : String -> Args -> Result String (Option Int)
 parseTestIntFlag nm a = match flagValue nm a
   None => Ok None
-  Some s => match toInt s
+  Some s => match Int.parse s
     Some n => Ok (Some n)
     None => Err "\{nm} requires an integer value, got `\{s}`"
 
@@ -5819,7 +5820,7 @@ engineOfName _ = None
 export
 initTestSeed : Unit -> <IO> Result String Unit
 initTestSeed _ = match getEnv "MEDAKA_SEED"
-  Some text => match toInt text
+  Some text => match Int.parse text
     Some n => Ok (adoptTestSeed n)
     None => Err "MEDAKA_SEED must be a decimal integer, got \{debug text}"
   None => Ok (adoptTestSeed (entropySeed (osEntropyBytes 8)))
@@ -6467,7 +6468,7 @@ summaryLineFor lead line
     let rest = stringSlice (stringLength lead) (stringLength line) line
     match words rest
       [] => False
-      count :: _ => match map toInt (split countsSep count)
+      count :: _ => match map Int.parse (split countsSep count)
         [Some passed, Some total] =>
           startsWith (summaryCounts passed total) rest
         _ => False

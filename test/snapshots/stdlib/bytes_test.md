@@ -1,5 +1,5 @@
 # META
-source_lines=240
+source_lines=242
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -17,7 +17,7 @@ import bytes.{
   equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
 import list.{intersperse, replicate}
-import math.{floorMod}
+import int.{floorMod}
 import string.{fromUtf8, join, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
@@ -85,7 +85,7 @@ refFold raw i0 end acc0 = go i0 acc0
       if i >= end then acc else go (i + 1) (acc * 64 + refByte raw i % 64)
 
 refChar : Int -> Char
-refChar cp = optionOr '�' (charFromCode cp)
+refChar cp = optionOr '\u{fffd}' (charFromCode cp)
 
 -- The characters `raw` reads as.
 refChars : Array Int -> List Char
@@ -102,7 +102,7 @@ refCharsFrom raw i n =
     if step > 0 then
       refChar (refCodepoint raw i step) :: refCharsFrom raw (i + step) n
     else
-      '�' :: refCharsFrom raw (i - step) n
+      '\u{fffd}' :: refCharsFrom raw (i - step) n
 
 -- Both runtime conversions of `raw` agree with the reference reading.
 lossyAgrees : Array Int -> Bool
@@ -165,17 +165,19 @@ test "bounded byte search returns the first offset in a long window" =
 -- 4000 stray continuation bytes are 4000 maximal subparts; `toChars` sizes
 -- its result from the count the string caches, so the two must agree.
 test "fromUtf8 of stray continuation bytes gives one U+FFFD each" =
-  expectEqual (arrayMake 4000 '�') (toChars (fromUtf8 (arrayMake 4000 0x80)))
+  expectEqual
+    (arrayMake 4000 '\u{fffd}')
+    (toChars (fromUtf8 (arrayMake 4000 0x80)))
 
 test "an overlong encoding is U+FFFD, never the ASCII it spells" =
-  expectEqual [|'�', '�'|] (toChars (fromUtf8 [|0xc0, 0xae|]))
+  expectEqual [|'\u{fffd}', '\u{fffd}'|] (toChars (fromUtf8 [|0xc0, 0xae|]))
 
 -- A 0xFF lead is one ill-formed byte, so the comma after it survives:
 -- 64 of them alternating with commas split into 65 parts, 64 U+FFFD and the
 -- empty part after the last comma.
 test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
   let raw = arrayMakeWith 128 (i => if isEven i then 255 else 44)
-  expectEqual (replicate 64 "�" ++ [""]) (split "," (fromUtf8 raw))
+  expectEqual (replicate 64 "\u{fffd}" ++ [""]) (split "," (fromUtf8 raw))
 
 -- # Case-insensitive ASCII comparison
 
@@ -247,7 +249,7 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -297,7 +299,7 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))

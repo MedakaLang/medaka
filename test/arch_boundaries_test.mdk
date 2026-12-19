@@ -19,11 +19,26 @@ import list.{
 import map as M
 import set as S
 import string.{
-  capitalize, countOccurrences, endsWith, fromChars, split, toChars,
-  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replaceFirst, startsWith,
-  stripPrefix, stripSuffix, trim, trimLeft, unlines, words, indexOf, isDigit,
-  toInt
+  capitalize,
+  countOccurrences,
+  endsWith,
+  fromChars,
+  split,
+  toChars,
+  join,
+  lines,
+  replaceFirst,
+  startsWith,
+  stripPrefix,
+  stripSuffix,
+  trim,
+  trimLeft,
+  unlines,
+  words,
+  indexOf,
 }
+import char.{isAlphaNumAscii, isLowerAscii, isSpace, isDigit}
+import int
 import test.{
   Expectation(..), expectAll, expectAtLeast, expectEqual, expectGolden,
   expectationMessage, fail, pass, expectEach, expectEqualText, expectLessThan,
@@ -308,7 +323,7 @@ countRow : String -> Option (String, Int)
 countRow l = match split "\t" l
   [k, n] =>
     if k /= "" && n /= "" && all isDigit (toList (toChars n)) then
-      map (c => (k, c)) (toInt n)
+      map (c => (k, c)) (Int.parse n)
     else
       None
   _ => None

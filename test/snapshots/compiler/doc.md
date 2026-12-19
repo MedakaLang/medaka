@@ -1255,7 +1255,7 @@ renderRun tbl entries run = go False run
 primitiveLayerBanner : String -> String
 primitiveLayerBanner moduleName
   | preludeOnlyModule moduleName =
-    "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n"
+    "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `float.parse`), and reach for a name on this\n> page only when no library module covers it.\n\n"
   | otherwise = ""
 
 -- The entries the page renders before its closing "Instances" section: every
@@ -1571,7 +1571,7 @@ renderModulePage (ModuleDoc name header entries _) =
 -- An impl entry moves to its head type's owner iff that owner is a DIFFERENT
 -- module than the one that wrote the `impl`.  An impl whose head type has no
 -- owner — a bare type variable (`impl Debug a`), or a builtin with no module
--- named for it (`Int`, `Char`, `Bool`, `Ref`) — STAYS where it was declared.
+-- named for it (`Bool`, `Ref`, `Unit`) — STAYS where it was declared.
 -- An impl with no type arguments at all stays too.
 --
 -- MEASUREMENT that forced clause 2 (packet §3(b) prescribed clause 1 alone, and
@@ -1584,8 +1584,8 @@ renderModulePage (ModuleDoc name header entries _) =
 --
 -- `Array` is declared NOWHERE, so clause 1 alone attributes it to nothing and
 -- the impls would have stayed on `core`.  Clause 2 is what makes the array page
--- true.  Note it leaves the packet's own stated exception intact: `Int` has no
--- `int` module in the set, so `impl Debug Int` still stays in `core`.
+-- true.  A builtin with no module named for it keeps its exception: `Bool` has
+-- no `bool` module in the set, so `impl Debug Bool` still stays in `core`.
 --
 -- Clause ordering matters and is not cosmetic: a type that IS declared keeps
 -- its impls beside its `data` declaration rather than scattering them to a
@@ -2301,7 +2301,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderRun" (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderRun" ((PVar "tbl") (PVar "entries") (PVar "run")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "underSection") (PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderEntry") (EVar "underSection")) (EVar "tbl")) (EVar "entries")) (EVar "e")) (EApp (EApp (EVar "go") (EBinOp "||" (EVar "underSection") (EApp (EVar "isSection") (EVar "e")))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "run"))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `float.parse`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
 (DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
 (DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
@@ -2788,7 +2788,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderRun" (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderRun" ((PVar "tbl") (PVar "entries") (PVar "run")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "underSection") (PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderEntry") (EVar "underSection")) (EVar "tbl")) (EVar "entries")) (EVar "e")) (EApp (EApp (EVar "go") (EBinOp "||" (EVar "underSection") (EApp (EVar "isSection") (EVar "e")))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "run"))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `float.parse`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
 (DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
 (DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))

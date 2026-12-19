@@ -18,7 +18,8 @@ import lib.db.{
 import lib.error.{DbError}
 import lib.value.{Row, Value(..), getFloat, getInt, getString, int, valueAt}
 import list.{zip}
-import string.{toChars, toInt}
+import string.{toChars}
+import int
 import test.probe_common.{
   finish, quietly, refusal, report, unknownCase, withOpen, withReadOnly
 }
@@ -26,7 +27,7 @@ import test.value_gen.{badBase, badTexts, corpus, render}
 
 -- The integer in an environment variable's text, or the fallback.
 intFrom : String -> Int -> Int
-intFrom text fallback = optionOr fallback (toInt text)
+intFrom text fallback = optionOr fallback (Int.parse text)
 
 -- # write
 

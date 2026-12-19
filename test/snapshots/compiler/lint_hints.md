@@ -1,5 +1,5 @@
 # META
-source_lines=429
+source_lines=430
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_hints.mdk — the rewrite-hint engine: a rule that rewrites
@@ -34,7 +34,8 @@ import frontend.ast.{Expr(..), Decl(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..), parseResult}
 import driver.diagnostics.{Severity(..)}
-import string.{split, isLowerAscii, isDigit}
+import string.{split}
+import char.{isLowerAscii, isDigit}
 import support.util.{lookupAssoc}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
@@ -437,7 +438,8 @@ ownsName _ _ = False
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "parseResult" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLowerAscii" false) (mem "isDigit" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
@@ -562,7 +564,8 @@ ownsName _ _ = False
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "parseResult" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLowerAscii" false) (mem "isDigit" false))))
+(DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))

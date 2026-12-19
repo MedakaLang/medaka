@@ -14,7 +14,8 @@ import array as A
 import file as F
 import io_error.{IoError}
 import list.{reverse}
-import string.{capitalize, toChars, toInt, toIntRadix, toLower, toUpper, words}
+import string.{capitalize, toChars, toLower, toUpper, words}
+import int
 import test.{Expectation(..), expectEach, expectEqual, fail, labelFail, pass}
 
 corpusPath : String
@@ -64,11 +65,11 @@ hexValue : String -> Int
 hexValue text =
   optionOrPanic
     "invalid hexadecimal code point in case corpus"
-    (toIntRadix 16 text)
+    (Int.parseRadix 16 text)
 
 decimalValue : String -> Int
 decimalValue text =
-  optionOrPanic "invalid decimal code point in case corpus" (toInt text)
+  optionOrPanic "invalid decimal code point in case corpus" (Int.parse text)
 
 stringOf : Int -> String
 stringOf cp =

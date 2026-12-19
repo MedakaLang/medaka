@@ -128,12 +128,12 @@ import lib.select.{
 }
 import string.{
   toUpperAscii,
-  toInt,
-  toFloat,
   fromChars,
   replaceAll,
   join,
 }
+import float
+import int
 import bytes.{fromArrayAssumeByteDomain, toArray}
 import hex.{decode, encodeUpper}
 import lib.wideint as W
@@ -371,14 +371,14 @@ numFrom sgn ds fr ex = floatFrom "\{sgn}\{ds}\{optText fr}\{optText ex}"
 -- An integer literal outside `Int` is SQLite's 64-bit range still, so it is an
 -- `LInt64` when it fits 64 bits, and malformed only past them.
 intFrom : String -> Parser Literal
-intFrom s = match toInt s
+intFrom s = match Int.parse s
   Some n => deferPure (LInt n)
   None => match W.parse s
     Some x => deferPure (LInt64 x)
     None => failWith "malformed integer literal '\{s}'"
 
 floatFrom : String -> Parser Literal
-floatFrom s = match toFloat s
+floatFrom s = match Float.parse s
   Some f => deferPure (LFloat f)
   None => failWith "malformed float literal '\{s}'"
 

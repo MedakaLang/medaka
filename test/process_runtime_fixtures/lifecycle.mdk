@@ -10,7 +10,8 @@ import process_async.{
   WriteResult(..), WaitResult(..)
 }
 import time.{millis}
-import string.{contains, trim, toInt, split, words}
+import string.{contains, trim, split, words}
+import int
 import list.{last, get}
 import io.{runVerb}
 
@@ -37,7 +38,7 @@ stop p graceMs =
   run (terminateUntil p (millis graceMs) deadline)
 
 readPid path tries = match readFile path
-  Ok s => match toInt (trim s)
+  Ok s => match Int.parse (trim s)
     Some n => Some n
     None => retryPid path tries
   Err _ => retryPid path tries
@@ -179,7 +180,7 @@ fdCount () = match listDir "/proc/self/fd"
 
 parentOf line = match last (split ")" line)
   Some rest => match get 1 (words rest)
-    Some ppid => toInt ppid
+    Some ppid => Int.parse ppid
     None => None
   None => None
 
@@ -188,7 +189,7 @@ childCount () = match (
   runVerb "sh" ["-c", "echo $PPID"],
   runVerb "sh" ["-c", "cat /proc/[0-9]*/stat 2>/dev/null"],
 )
-  (Ok (_, me, _), Ok (_, table, _)) => match toInt (trim me)
+  (Ok (_, me, _), Ok (_, table, _)) => match Int.parse (trim me)
     Some mine => count (line => parentOf line == Some mine) (split "\n" table)
     None => -1
   _ => -1

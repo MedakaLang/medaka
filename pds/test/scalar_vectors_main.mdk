@@ -55,7 +55,8 @@ import lib.scalar.{
 import array as A
 import bytes.{Bytes}
 import hex.{decode, encode}
-import string.{split, startsWith, toInt, trim}
+import string.{split, startsWith, trim}
+import int
 import fs.{readLines}
 
 -- ── Counter layout ───────────────────────────────────────────────────
@@ -248,7 +249,7 @@ printOpCounts counts i =
     printOpCounts counts (i + 1)
 
 parseArgs : List String -> (Int, List String)
-parseArgs ("--stride" :: nStr :: rest) = match toInt nStr
+parseArgs ("--stride" :: nStr :: rest) = match Int.parse nStr
   Some n =>
     if n < 1 then
       panic "scalar_vectors: --stride needs a positive integer"

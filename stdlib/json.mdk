@@ -27,7 +27,9 @@
 
 import core.{Ordering(..), Debug, Display, Option, Result, map}
 import array
-import string.{contains, isAlphaAscii, isDigit, join, repeat, toInt}
+import string.{contains, join, repeat}
+import char.{isAlphaAscii, isDigit}
+import int as Int
 
 -- # The Json type
 
@@ -351,7 +353,7 @@ nestingMessage =
   stringConcat ["nesting deeper than ", intToString maxNesting, " levels"]
 
 -- JSON whitespace is *exactly* space, tab, LF, CR (RFC 8259 section 2), a
--- subset of what `string.isSpace` accepts, so the predicate is spec-bound and
+-- subset of what `char.isSpace` accepts, so the predicate is spec-bound and
 -- stays local.
 isWs : Char -> Bool
 -- lint-disable-next-line rule-duplicate-body
@@ -669,7 +671,7 @@ hasDot : Array Char -> Int -> Bool
 hasDot arr i = i < arrayLength arr && arrayGetUnsafe i arr == '.'
 
 finishInt : Int -> String -> Int -> Result Fault (Json, Int)
-finishInt start tok end = match toInt tok
+finishInt start tok end = match Int.parse tok
   Some n => Ok (JInt n, end)
   None => Err (Fault start intOutOfRange)
 
@@ -1198,7 +1200,7 @@ indexOfStep s =
   let cs = stringToChars s
   let n = arrayLength cs
   if n > 0 && allDigits cs 0 n then
-    if n > 1 && arrayGetUnsafe 0 cs == '0' then None else toInt s
+    if n > 1 && arrayGetUnsafe 0 cs == '0' then None else Int.parse s
   else
     None
 

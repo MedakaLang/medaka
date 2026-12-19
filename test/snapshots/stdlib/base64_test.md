@@ -20,7 +20,7 @@ import base64.{
   encodeUrlSafeUnpadded,
 }
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
-import math.{floorMod}
+import int.{floorMod}
 import string as S
 import test.{expectAll, expectEqual}
 import u8 as U8
@@ -178,7 +178,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 # DESUGAR
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encode" false) (mem "encodeString" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u8") "U8"))
@@ -214,7 +214,7 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 # MARK
 (DUse false (UseGroup ("base64") ((mem "decodeUrlSafe" false) (mem "decodeUrlSafeUnpadded" false) (mem "encode" false) (mem "encodeString" false) (mem "encodeUrlSafe" false) (mem "encodeUrlSafeUnpadded" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DUse false (UseAlias ("u8") "U8"))

@@ -2,7 +2,9 @@ import fs.{glob, makeDirAll, readLines, walkFiles}
 import list.{Down(..), sortOn}
 import map.{countOn, entries}
 import path.{extname}
-import string.{groupThousands, padLeft, padRight, repeat, toFixed}
+import string.{padLeft, padRight, repeat}
+import float.{toFixed}
+import int.{groupThousands}
 
 put path n = resultOrPanic path (writeFile path (repeat n "x = 1\n"))
 

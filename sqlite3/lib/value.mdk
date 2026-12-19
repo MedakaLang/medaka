@@ -12,7 +12,7 @@
 import array as A
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import i64 as I
-import math.{isNaN}
+import float.{isNaN}
 import lib.error.{DbError, ErrorKind(..), bindingError}
 
 {- | One SQLite value: NULL, or a value of one of the four storage classes. -}

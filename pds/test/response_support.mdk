@@ -10,7 +10,8 @@ import json.{Json(..), get, parse}
 import list.{reverse}
 import net.{Connection}
 import test.net_text.{close, recv}
-import string.{contains, drop, indexOf, split, startsWith, toInt, trim}
+import string.{contains, drop, indexOf, split, startsWith, trim}
+import int
 import lib.credential.{
   LoginCheck, LoginVerdict, loginCheckAdvance, loginCheckVerdict
 }
@@ -68,7 +69,7 @@ headContentLength head = do
     Some e => e
     None => B.length head
   value <- decodeUtf8 (B.sliceClamped from end head)
-  toInt (trim value)
+  Int.parse (trim value)
 
 contentLengthField : Bytes
 contentLengthField = encodeUtf8 "\r\ncontent-length:"

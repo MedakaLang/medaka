@@ -149,7 +149,8 @@ import lib.select.{
 }
 import lib.sqlite.{Db}
 import lib.rowtype.{RowType}
-import string.{toInt, toUpperAscii, fromChars, contains, join}
+import string.{toUpperAscii, fromChars, contains, join}
+import int
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -711,7 +712,7 @@ intDigits = defer
   intOf (fromChars ds)
 
 intOf : String -> Parser Int
-intOf s = match toInt s
+intOf s = match Int.parse s
   Some n => deferPure n
   None => failWith "malformed integer '\{s}'"
 

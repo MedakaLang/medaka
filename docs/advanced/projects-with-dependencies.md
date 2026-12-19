@@ -62,7 +62,7 @@ pad n = if n < 10 then "0\{n}" else "\{n}"
 `rounding.mdk` holds a helper:
 
 ```medaka
-import math.{roundInt}
+import float.{roundInt}
 
 export
 roundCents : Float -> Int

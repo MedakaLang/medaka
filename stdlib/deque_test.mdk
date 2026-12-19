@@ -7,7 +7,7 @@
 -- the end run every operation on 100,000 elements.
 
 import list.{drop, head, init, last, reverse}
-import math.{floorMod}
+import int.{floorMod}
 import seq as S
 import test.{
   Expectation,

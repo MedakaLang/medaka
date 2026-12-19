@@ -319,37 +319,35 @@ test "a name the library has under another spelling is answered with it and its 
       (hintableUnboundNames errs),
     expectEqual
       [
-        "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+        "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import char.{isAlphaAscii}`",
         "unbound variable `isUpper`\n  help: did you mean `upper`?",
         "unbound variable `isOdd`",
       ]
-      (map
-        resErrorText
-        (withStdlibExports [("string", ["isAlphaAscii"])] errs)),
+      (map resErrorText (withStdlibExports [("char", ["isAlphaAscii"])] errs)),
     expectEqual
       (Some ("isAlpha", "isAlphaAscii"))
       (resErrorDidYouMean
-        (UnboundVariableRenamed "isAlpha" "isAlphaAscii" ["string"] None)),
+        (UnboundVariableRenamed "isAlpha" "isAlphaAscii" ["char"] None)),
   ]
 
--- This `string` exports the library's spelling of a character class; the
+-- This `char` exports the library's spelling of a character class; the
 -- importer imports another of its names and writes the class as Haskell and
 -- Python do.
 renamedImportGraph : List (String, List Decl)
 renamedImportGraph = [
   (
-    "string",
+    "char",
     desugar
       (parse
         "export\nisAlphaAscii : Int -> Int\nisAlphaAscii n = n\n\nexport\nstep : Int\nstep = 1\n"),
   ),
-  ("entry", desugar (parse "import string.{step}\nmain = isAlpha step\n")),
+  ("entry", desugar (parse "import char.{step}\nmain = isAlpha step\n")),
 ]
 
 test "the other spelling is found in a module the file already imports" =
   expectEqual
     [
-      "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import string.{isAlphaAscii}`",
+      "unbound variable `isAlpha`\n  help: did you mean `isAlphaAscii`? add `import char.{isAlphaAscii}`",
     ]
     (resolvedErrors
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
@@ -462,21 +460,22 @@ test "a type no import binds is one of the names the driver looks up" =
       UnknownInterface "Show" None,
     ])
 
--- A `string` and a `list` with the library's names, and an importer that
--- writes other languages' names for them under an alias.
+-- A `string`, an `int` and a `u8` with the library's names, and an importer
+-- that writes other languages' names for them under an alias.
 memberGuessGraph : String -> List (String, List Decl)
 memberGuessGraph entry = [
   (
     "string",
     desugar
       (parse
-        "export\ntrim : Int -> Int\ntrim n = n\n\nexport\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nsplit : Int -> Int\nsplit n = n\n"),
+        "export\ntrim : Int -> Int\ntrim n = n\n\nexport\nsplit : Int -> Int\nsplit n = n\n"),
   ),
+  ("int", desugar (parse "export\nparse : Int -> Int\nparse n = n\n")),
   (
     "u8",
     desugar
       (parse
-        "export\ntoInt : Int -> Int\ntoInt n = n\n\nexport\nlength : Int -> Int\nlength n = n\n"),
+        "export\nparse : Int -> Int\nparse n = n\n\nexport\nlength : Int -> Int\nlength n = n\n"),
   ),
   ("entry", desugar (parse entry)),
 ]
@@ -496,9 +495,9 @@ test "a member another language names differently is answered with the module's 
       (memberGuessErrors "import string as S\nmain = S.strip 1\n"),
     expectEqual
       [
-        "unbound variable `S.parseInt`: module `string` has no export `parseInt`\n  help: did you mean `S.toInt`?",
+        "unbound variable `I.parseInt`: module `int` has no export `parseInt`\n  help: did you mean `I.parse`?",
       ]
-      (memberGuessErrors "import string as S\nmain = S.parseInt 1\n"),
+      (memberGuessErrors "import int as I\nmain = I.parseInt 1\n"),
     expectEqual
       ["unbound variable `U.parseInt`: module `u8` has no export `parseInt`"]
       (memberGuessErrors "import u8 as U\nmain = U.parseInt 1\n"),
@@ -535,12 +534,12 @@ test "a rename is offered from the modules it is meant in and no other" = expect
   [
     expectEqual
       [
-        "unbound variable `parseInt`\n  help: did you mean `toInt`? add `import string.{toInt}`",
+        "unbound variable `parseInt`\n  help: did you mean `parse`? add `import int.{parse}`",
       ]
-      (renamedWith [("string", ["toInt"]), ("u8", ["toInt"])] "parseInt"),
+      (renamedWith [("int", ["parse"]), ("u8", ["parse"])] "parseInt"),
     expectEqual
       ["unbound variable `parseInt`"]
-      (renamedWith [("u8", ["toInt"])] "parseInt"),
+      (renamedWith [("u8", ["parse"])] "parseInt"),
     expectEqual
       [
         "unbound variable `isPrefixOf`\n  help: did you mean `startsWith`? add `import list.{startsWith}` or `import string.{startsWith}`",

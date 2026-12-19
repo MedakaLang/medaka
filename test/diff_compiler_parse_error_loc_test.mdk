@@ -14,6 +14,7 @@
    neither of which the interpreter binds. -}
 
 import string as S
+import int
 import compiler_cli_test_support.{fixtureStems}
 import test_process.{medakaBin, underRoot, boundedVerb}
 import test.{
@@ -49,7 +50,7 @@ lineAfter rest = match S.indexOf lineKey rest
 charLine : String -> String -> Option (Int, Int)
 charLine chStr rest = match S.indexOf "}" rest
   None => None
-  Some k => match (S.toInt chStr, S.toInt (S.take k rest))
+  Some k => match (Int.parse chStr, Int.parse (S.take k rest))
     (Some c, Some l) => Some (l, c)
     _ => None
 

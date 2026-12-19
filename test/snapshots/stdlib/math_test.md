@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 -- Tests for the statistics functions in `stdlib/math.mdk`.
 
 import math.{mean, median, percentile, stdev}
-import string.{toFixed}
+import float.{toFixed}
 import test.{expectAll, expectEqual, expectNone, expectWithin, fail}
 
 test "mean of an empty list is None" = expectNone (mean [])
@@ -81,7 +81,7 @@ test "percentile outside 0 to 100 is None" =
 test "percentile of an empty list is None" = expectNone (percentile 50.0 [])
 # DESUGAR
 (DUse false (UseGroup ("math") ((mem "mean" false) (mem "median" false) (mem "percentile" false) (mem "stdev" false))))
-(DUse false (UseGroup ("string") ((mem "toFixed" false))))
+(DUse false (UseGroup ("float") ((mem "toFixed" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectWithin" false) (mem "fail" false))))
 (DTest false "mean of an empty list is None" (EApp (EVar "expectNone") (EApp (EVar "mean") (EListLit))))
 (DTest false "mean averages the elements" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LFloat 3.0)))) (EApp (EVar "mean") (EListLit (ELit (LFloat 1.0)) (ELit (LFloat 2.0)) (ELit (LFloat 3.0)) (ELit (LFloat 6.0))))))
@@ -104,7 +104,7 @@ test "percentile of an empty list is None" = expectNone (percentile 50.0 [])
 (DTest false "percentile of an empty list is None" (EApp (EVar "expectNone") (EApp (EApp (EVar "percentile") (ELit (LFloat 50.0))) (EListLit))))
 # MARK
 (DUse false (UseGroup ("math") ((mem "mean" false) (mem "median" false) (mem "percentile" false) (mem "stdev" false))))
-(DUse false (UseGroup ("string") ((mem "toFixed" false))))
+(DUse false (UseGroup ("float") ((mem "toFixed" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectWithin" false) (mem "fail" false))))
 (DTest false "mean of an empty list is None" (EApp (EVar "expectNone") (EApp (EVar "mean") (EListLit))))
 (DTest false "mean averages the elements" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LFloat 3.0)))) (EApp (EVar "mean") (EListLit (ELit (LFloat 1.0)) (ELit (LFloat 2.0)) (ELit (LFloat 3.0)) (ELit (LFloat 6.0))))))

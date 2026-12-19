@@ -38,12 +38,15 @@ NEWLINE
 IMPORT
 IDENT "string"
 DOT_LBRACE
-IDENT "fromDigit"
-COMMA
 IDENT "fromUtf8"
 COMMA
 IDENT "toChars"
 RBRACE
+NEWLINE
+IMPORT
+IDENT "char"
+AS
+UPPER "Char"
 NEWLINE
 IDENT "charAt"
 COLON
@@ -300,7 +303,9 @@ PIPE
 IDENT "otherwise"
 EQUAL
 MATCH
-IDENT "fromDigit"
+UPPER "Char"
+DOT
+IDENT "toDigit"
 LPAREN
 IDENT "charAt"
 IDENT "i"
@@ -316,7 +321,9 @@ UPPER "Some"
 IDENT "hi"
 FAT_ARROW
 MATCH
-IDENT "fromDigit"
+UPPER "Char"
+DOT
+IDENT "toDigit"
 LPAREN
 IDENT "charAt"
 LPAREN

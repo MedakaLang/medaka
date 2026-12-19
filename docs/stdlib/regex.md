@@ -11,7 +11,7 @@ decides: alternation order first, greedy before lazy. So `a|ab` matches
 
 Positions are codepoint offsets, as in `string.indexOf`. `.` matches any
 codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
-ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
+ASCII only, matching `char.isDigit` and `string.toUpperAscii`.
 
 A subject may also be a UTF-8 byte buffer rather than a `String`:
 `isFullMatchBytes`, `findBytes`, `findBytesFrom` and `findAllBytes` match

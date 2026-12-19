@@ -4,7 +4,7 @@ import toml.{
   Toml(..), TomlValue(..), parse, parseKeepingRepeats, tableCount, tableEntry,
   tableEntries, getString, tableNames
 }
-import math.{floorMod}
+import int.{floorMod}
 import test.{
   expectAll, expectEach, expectEqual, expectErrContains, expectOkThen
 }

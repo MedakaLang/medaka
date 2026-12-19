@@ -35,7 +35,8 @@ import bytes.{Bytes}
 import crypto.sha256
 import hex.{decode, encode}
 import list.{replicate, reverse}
-import string.{contains, toInt, toLowerAscii, trim}
+import string.{contains, toLowerAscii, trim}
+import int
 import fs.{readLines}
 
 -- ── Record parsing ───────────────────────────────────────────────────
@@ -76,10 +77,10 @@ applyLine line acc = match splitKV line
   None => (acc, None)
   Some (key, value) =>
     if key == "Len" then
-      (ParseAcc { acc | lenBits = toInt value }, None)
+      (ParseAcc { acc | lenBits = Int.parse value }, None)
     else if key == "Msg" then
       (ParseAcc { acc | msgHex = Some (toLowerAscii value) }, None)
-    else if key == "Repeat" then match toInt value
+    else if key == "Repeat" then match Int.parse value
       Some n => (ParseAcc { acc | repeatN = n }, None)
       None => (acc, None)
     else if key == "MD" then match (acc.lenBits, acc.msgHex)
@@ -265,7 +266,7 @@ runAll (f :: rest) maxBytes totalChecked totalFailed totalSkipped =
         (totalSkipped + s)
 
 parseArgs : List String -> (Int, List String)
-parseArgs ("--max-bytes" :: nStr :: rest) = match toInt nStr
+parseArgs ("--max-bytes" :: nStr :: rest) = match Int.parse nStr
   Some n => (n, rest)
   None => panic "sha256_vector_driver: --max-bytes needs an integer argument"
 parseArgs files = (-1, files)

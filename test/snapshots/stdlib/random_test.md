@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 
 import bytes as B
 import list.{head, unique, sort, take}
-import math.{isFinite, isNaN}
+import float.{isFinite, isNaN}
 import random.{
   bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
 }
@@ -376,7 +376,7 @@ test "bytes of 100000 has that length" = expectEqual big (B.length (bytes big))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "unique" false) (mem "sort" false) (mem "take" false))))
-(DUse false (UseGroup ("math") ((mem "isFinite" false) (mem "isNaN" false))))
+(DUse false (UseGroup ("float") ((mem "isFinite" false) (mem "isNaN" false))))
 (DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "shuffle" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTypeSig false "withSeed" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyVar "a"))) (TyEffect ("Rand") None (TyVar "a")))))
@@ -456,7 +456,7 @@ test "bytes of 100000 has that length" = expectEqual big (B.length (bytes big))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "unique" false) (mem "sort" false) (mem "take" false))))
-(DUse false (UseGroup ("math") ((mem "isFinite" false) (mem "isNaN" false))))
+(DUse false (UseGroup ("float") ((mem "isFinite" false) (mem "isNaN" false))))
 (DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "shuffle" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTypeSig false "withSeed" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyVar "a"))) (TyEffect ("Rand") None (TyVar "a")))))

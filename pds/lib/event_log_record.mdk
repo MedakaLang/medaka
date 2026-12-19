@@ -21,7 +21,8 @@
    `#identity`, an `#account` or a `#sync` without a case for each. -}
 
 import list.{sortBy}
-import string.{padLeft, split, toInt}
+import string.{padLeft, split}
+import int
 
 {- | One entry as it is written down.
 
@@ -175,7 +176,7 @@ eventLogEntryName seq timeSeconds =
 export
 eventLogParseEntryName : String -> Result String (Int, Int)
 eventLogParseEntryName name = match split "-" name
-  [seqText, timeText] => match (toInt seqText, toInt timeText)
+  [seqText, timeText] => match (Int.parse seqText, Int.parse timeText)
     (Some seq, Some timeSeconds) => Ok (seq, timeSeconds)
     _ => Err "eventlog: entry file name is not two numbers: \{name}"
   _ => Err "eventlog: entry file name is not a seq-time pair: \{name}"
@@ -206,8 +207,8 @@ export
 eventLogDecodeEntry : String -> Result String EventLogEntry
 eventLogDecodeEntry text = match split "\t" text
   [seqText, timeText, anchor, frameHex] => match (
-    toInt seqText,
-    toInt timeText,
+    Int.parse seqText,
+    Int.parse timeText,
   )
     (Some seq, Some timeSeconds) => Ok EventLogEntry {
       seq = seq,

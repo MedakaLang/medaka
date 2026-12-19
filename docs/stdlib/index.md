@@ -240,6 +240,24 @@ An immutable string of bytes.
 - [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
 - [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`
 
+## [`char`](char.md)
+
+Operations on `Char`, one Unicode codepoint.
+
+- [`code`](char.md#code): `Char -> Int`
+- [`fromCode`](char.md#fromcode): `Int -> Option Char`
+- [`isDigit`](char.md#isdigit): `Char -> Bool`
+- [`isAlphaAscii`](char.md#isalphaascii): `Char -> Bool`
+- [`isAlphaNumAscii`](char.md#isalphanumascii): `Char -> Bool`
+- [`isSpace`](char.md#isspace): `Char -> Bool`
+- [`isUpperAscii`](char.md#isupperascii): `Char -> Bool`
+- [`isLowerAscii`](char.md#islowerascii): `Char -> Bool`
+- [`isPunctAscii`](char.md#ispunctascii): `Char -> Bool`
+- [`toUpperAscii`](char.md#toupperascii): `Char -> Char`
+- [`toLowerAscii`](char.md#tolowerascii): `Char -> Char`
+- [`toDigit`](char.md#todigit): `Char -> Option Int`
+- [`fromDigit`](char.md#fromdigit): `Int -> Option Char`
+
 ## [`core`](core.md)
 
 The prelude: the types, interfaces, and functions every Medaka program can use without an import.
@@ -528,6 +546,22 @@ Owner-only file permissions and private file writes.
 - [`ownerOnlyMode`](file_mode.md#owneronlymode): `Int`
 - [`isPrivateMode`](file_mode.md#isprivatemode): `Int -> Bool`
 - [`writeFilePrivate`](file_mode.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
+
+## [`float`](float.md)
+
+Operations on `Float`: its text forms, rounding to an integer, and the tests for NaN and infinity.
+
+- [`toString`](float.md#tostring): `Float -> String`
+- [`parse`](float.md#parse): `String -> Option Float`
+- [`toFixed`](float.md#tofixed): `Int -> Float -> String`
+- [`toSignificant`](float.md#tosignificant): `Int -> Float -> String`
+- [`truncInt`](float.md#truncint): `Float -> Int`
+- [`roundInt`](float.md#roundint): `Float -> Int`
+- [`floorInt`](float.md#floorint): `Float -> Int`
+- [`ceilInt`](float.md#ceilint): `Float -> Int`
+- [`isNaN`](float.md#isnan): `Float -> Bool`
+- [`isInfinite`](float.md#isinfinite): `Float -> Bool`
+- [`isFinite`](float.md#isfinite): `Float -> Bool`
 
 ## [`fs`](fs.md)
 
@@ -820,6 +854,22 @@ Signed 64-bit integers, the `I64` type.
 - [`shiftLeft`](i64.md#shiftleft): `I64 -> Int -> I64`
 - [`shiftRight`](i64.md#shiftright): `I64 -> Int -> I64`
 
+## [`int`](int.md)
+
+Operations on `Int`: its text forms, exact division, and integer powers.
+
+- [`toString`](int.md#tostring): `Int -> String`
+- [`parse`](int.md#parse): `String -> Option Int`
+- [`toStringRadix`](int.md#tostringradix): `Int -> Int -> Option String`
+- [`parseRadix`](int.md#parseradix): `Int -> String -> Option Int`
+- [`groupThousands`](int.md#groupthousands): `Int -> String`
+- [`toFloat`](int.md#tofloat): `Int -> Float`
+- [`floorDiv`](int.md#floordiv): `Int -> Int -> Int`
+- [`floorMod`](int.md#floormod): `Int -> Int -> Int`
+- [`gcd`](int.md#gcd): `Int -> Int -> Int`
+- [`lcm`](int.md#lcm): `Int -> Int -> Int`
+- [`pow`](int.md#pow): `Int -> Int -> Int`
+
 ## [`io`](io.md)
 
 Output to standard error, debug printing, and running programs.
@@ -1025,13 +1075,10 @@ An immutable map from keys to values, ordered by key.
 
 ## [`math`](math.md)
 
-Floating-point math and a few integer helpers.
+Floating-point math: angles, interpolation, logarithms and statistics.
 
 - [`toRadians`](math.md#toradians): `Float -> Float`
 - [`toDegrees`](math.md#todegrees): `Float -> Float`
-- [`isNaN`](math.md#isnan): `Float -> Bool`
-- [`isInfinite`](math.md#isinfinite): `Float -> Bool`
-- [`isFinite`](math.md#isfinite): `Float -> Bool`
 - [`lerp`](math.md#lerp): `Float -> Float -> Float -> Float`
 - [`approxEq`](math.md#approxeq): `Float -> Float -> Float -> Bool`
 - [`mean`](math.md#mean): `List Float -> Option Float`
@@ -1039,14 +1086,6 @@ Floating-point math and a few integer helpers.
 - [`stdev`](math.md#stdev): `List Float -> Option Float`
 - [`percentile`](math.md#percentile): `Float -> List Float -> Option Float`
 - [`logBase`](math.md#logbase): `Float -> Float -> Float`
-- [`roundInt`](math.md#roundint): `Float -> Int`
-- [`floorInt`](math.md#floorint): `Float -> Int`
-- [`ceilInt`](math.md#ceilint): `Float -> Int`
-- [`floorDiv`](math.md#floordiv): `Int -> Int -> Int`
-- [`floorMod`](math.md#floormod): `Int -> Int -> Int`
-- [`gcd`](math.md#gcd): `Int -> Int -> Int`
-- [`lcm`](math.md#lcm): `Int -> Int -> Int`
-- [`powInt`](math.md#powint): `Int -> Int -> Int`
 
 ## [`mut_bytes`](mut_bytes.md)
 
@@ -1526,17 +1565,8 @@ The program's own standard input and output as a byte channel, for the async sch
 
 ## [`string`](string.md)
 
-Operations on `String` and `Char`.
+Operations on `String`.
 
-- [`isDigit`](string.md#isdigit): `Char -> Bool`
-- [`isAlphaAscii`](string.md#isalphaascii): `Char -> Bool`
-- [`isAlphaNumAscii`](string.md#isalphanumascii): `Char -> Bool`
-- [`isSpace`](string.md#isspace): `Char -> Bool`
-- [`isUpperAscii`](string.md#isupperascii): `Char -> Bool`
-- [`isLowerAscii`](string.md#islowerascii): `Char -> Bool`
-- [`isPunctAscii`](string.md#ispunctascii): `Char -> Bool`
-- [`fromDigit`](string.md#fromdigit): `Char -> Option Int`
-- [`toDigit`](string.md#todigit): `Int -> Option Char`
 - [`fromChar`](string.md#fromchar): `Char -> String`
 - [`toChars`](string.md#tochars): `String -> Array Char`
 - [`fromChars`](string.md#fromchars): `List Char -> String`
@@ -1544,13 +1574,6 @@ Operations on `String` and `Char`.
 - [`fromUtf8`](string.md#fromutf8): `Array Int -> String`
 - [`length`](string.md#length): `String -> Int`
 - [`byteLength`](string.md#bytelength): `String -> Int`
-- [`toInt`](string.md#toint): `String -> Option Int`
-- [`fromIntRadix`](string.md#fromintradix): `Int -> Int -> Option String`
-- [`toIntRadix`](string.md#tointradix): `Int -> String -> Option Int`
-- [`toFloat`](string.md#tofloat): `String -> Option Float`
-- [`toFixed`](string.md#tofixed): `Int -> Float -> String`
-- [`toSignificant`](string.md#tosignificant): `Int -> Float -> String`
-- [`groupThousands`](string.md#groupthousands): `Int -> String`
 - [`startsWith`](string.md#startswith): `String -> String -> Bool`
 - [`endsWith`](string.md#endswith): `String -> String -> Bool`
 - [`stripPrefix`](string.md#stripprefix): `String -> String -> Option String`

@@ -31,9 +31,23 @@ import test.{
   expectErrContains, expectOkThen, expectTextContainsAll
 }
 import string.{
-  lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join, split,
-  contains, drop, replaceOnce, indexOf, toUpperAscii, toLowerAscii, toChars
+  lines,
+  words,
+  trim,
+  stripSuffix,
+  stripPrefix,
+  startsWith,
+  join,
+  split,
+  contains,
+  drop,
+  replaceOnce,
+  indexOf,
+  toUpperAscii,
+  toLowerAscii,
+  toChars,
 }
+import int
 import list.{sort, lookup, last, unsnoc}
 import crypto.sha256_fast
 import bytes.{encodeUtf8}
@@ -432,7 +446,7 @@ packageOutputVia launcher interfacePath nativePath entry arguments =
 
 parseExit : String -> Result String Int
 parseExit text =
-  okOr "expected.exit is not an Int: \{debug text}" (toInt (trim text))
+  okOr "expected.exit is not an Int: \{debug text}" (Int.parse (trim text))
 
 -- The exit code and stderr of the whole-native build of [dir]/entry.mdk, run to
 -- its end.

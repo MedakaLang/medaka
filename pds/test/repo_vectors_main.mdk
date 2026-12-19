@@ -6,7 +6,8 @@ import mut_bytes as MB
 import u8 as U8
 import hex.{decode}
 import fs.{readLines}
-import string.{contains, join, repeat, split, toInt}
+import string.{contains, join, repeat, split}
+import int
 import lib.blockstore.{BlockStore, blockStoreEmpty, blockStorePut}
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidFromString, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}
@@ -58,7 +59,7 @@ mustCid : String -> Cid
 mustCid text = resultOrPanic "repo_vectors: malformed CID" (cidFromString text)
 
 mustInt : String -> Int
-mustInt text = optionOrPanic "repo_vectors: malformed integer" (toInt text)
+mustInt text = optionOrPanic "repo_vectors: malformed integer" (Int.parse text)
 
 mustTid : String -> Tid
 mustTid text = resultOrPanic "repo_vectors: malformed TID" (tidParse text)

@@ -33,7 +33,7 @@ import time.{
   toEpochSeconds,
   weekday,
 }
-import math.{floorMod}
+import int.{floorMod}
 import string.{length, padLeft, sliceClamped}
 import test.{expectAll, expectAtMost, expectEqual, expectLessThan}
 
@@ -548,7 +548,7 @@ prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectLessThan" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
@@ -640,7 +640,7 @@ prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
-(DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectLessThan" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))

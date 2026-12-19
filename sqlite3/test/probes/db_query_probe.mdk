@@ -20,7 +20,7 @@ import lib.value.{
   Row, Value(..), columnNames, getI64, getInt, getIntNamed, getIntOptNamed,
   getString, int, valueAt
 }
-import math.{isInfinite, isNaN}
+import float.{isInfinite, isNaN}
 import list.{drop, reverse, take}
 import string.{join}
 import test.probe_common.{

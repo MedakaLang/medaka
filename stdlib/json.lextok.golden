@@ -26,16 +26,23 @@ IDENT "string"
 DOT_LBRACE
 IDENT "contains"
 COMMA
-IDENT "isAlphaAscii"
-COMMA
-IDENT "isDigit"
-COMMA
 IDENT "join"
 COMMA
 IDENT "repeat"
-COMMA
-IDENT "toInt"
 RBRACE
+NEWLINE
+IMPORT
+IDENT "char"
+DOT_LBRACE
+IDENT "isAlphaAscii"
+COMMA
+IDENT "isDigit"
+RBRACE
+NEWLINE
+IMPORT
+IDENT "int"
+AS
+UPPER "Int"
 NEWLINE
 PUBLIC
 EXPORT
@@ -3975,7 +3982,9 @@ IDENT "tok"
 IDENT "end"
 EQUAL
 MATCH
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "tok"
 INDENT
 UPPER "Some"
@@ -6928,7 +6937,9 @@ CHAR "0"
 THEN
 UPPER "None"
 ELSE
-IDENT "toInt"
+UPPER "Int"
+DOT
+IDENT "parse"
 IDENT "s"
 NEWLINE
 DEDENT

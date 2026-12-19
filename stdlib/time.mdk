@@ -22,14 +22,15 @@
 -- Hinnant's days-from-civil / civil-from-days algorithm: pure Int
 -- arithmetic, correct across leap years and for negative (pre-1970) epochs.
 -- Medaka's `/` truncates toward zero, so the seconds→days split uses
--- `math.floorDiv`; Hinnant's own `era` adjustments already assume truncating
+-- `int.floorDiv`; Hinnant's own `era` adjustments already assume truncating
 -- division, so they are used verbatim.
 --
 -- The three externs all carry the `<Clock>` effect.  `sleepMs` reuses
 -- `<Clock>` for cohesion with the time domain; there is no `<Sleep>` label.
 
-import math.{floorDiv, floorMod}
-import string.{padLeft, sliceClamped, toInt}
+import int.{floorDiv, floorMod}
+import int as Int
+import string.{padLeft, sliceClamped}
 import regex.{Group, Regex, compileOrPanic, find as reFind}
 
 -- # Durations
@@ -439,14 +440,14 @@ parseIso s = do
   m <- reFind isoRe s
   match m.groups
     (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gms :: [] =>
-      let y = toInt gy.text
-      let mo = toInt gmo.text
-      let d = toInt gd.text
-      let h = toInt gh.text
-      let mi = toInt gmi.text
-      let sec = toInt gs.text
+      let y = Int.parse gy.text
+      let mo = Int.parse gmo.text
+      let d = Int.parse gd.text
+      let h = Int.parse gh.text
+      let mi = Int.parse gmi.text
+      let sec = Int.parse gs.text
       let ms = match gms
-        Some g => toInt g.text
+        Some g => Int.parse g.text
         None => Some 0
       do
         dt <- isoFields y mo d h mi sec ms
@@ -466,11 +467,11 @@ rfc3339Re =
     "^(\\d{4})-(\\d{2})-(\\d{2})[Tt ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(?:[Zz]|([+-])(\\d{2}):(\\d{2}))$"
 
 -- Minutes east of UTC from the sign, hour and minute groups of the offset;
--- all three are absent for `Z`. A group is digits, so `toInt` always answers.
+-- all three are absent for `Z`. A group is digits, so `Int.parse` always answers.
 rfc3339Offset : Option Group -> Option Group -> Option Group -> Option Int
 rfc3339Offset (Some gsign) (Some goh) (Some gom) = do
-  oh <- toInt goh.text
-  om <- toInt gom.text
+  oh <- Int.parse goh.text
+  om <- Int.parse gom.text
   if oh <= 23 && om <= 59 then
     Some (if gsign.text == "-" then 0 - (oh * 60 + om) else oh * 60 + om)
   else
@@ -516,16 +517,16 @@ parseRfc3339 s = do
   match m.groups
     (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gfrac :: gsign :: goh :: gom :: [] =>
       let ms = match gfrac
-        Some g => toInt (sliceClamped 0 3 (g.text ++ "000"))
+        Some g => Int.parse (sliceClamped 0 3 (g.text ++ "000"))
         None => Some 0
       do
         dt <- isoFields
-          (toInt gy.text)
-          (toInt gmo.text)
-          (toInt gd.text)
-          (toInt gh.text)
-          (toInt gmi.text)
-          (toInt gs.text)
+          (Int.parse gy.text)
+          (Int.parse gmo.text)
+          (Int.parse gd.text)
+          (Int.parse gh.text)
+          (Int.parse gmi.text)
+          (Int.parse gs.text)
           ms
         off <- rfc3339Offset gsign goh gom
         Some (shiftDateTime (millis (0 - off * 60000)) dt)

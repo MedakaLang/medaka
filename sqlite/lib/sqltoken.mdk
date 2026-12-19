@@ -21,7 +21,8 @@ import parsec.lib.parser.{
   attempt,
   label,
 }
-import string.{toUpperAscii, fromChars, isAlphaAscii, isAlphaNumAscii}
+import string.{toUpperAscii, fromChars}
+import char.{isAlphaAscii, isAlphaNumAscii}
 
 -- ---------------------------------------------------------------------------
 -- Token helpers (a `lexeme` discipline: every token eats its TRAILING space,

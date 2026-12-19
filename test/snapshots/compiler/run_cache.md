@@ -1,5 +1,5 @@
 # META
-source_lines=188
+source_lines=189
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/run_cache.mdk — the object `run` prepared for a program, kept
@@ -26,7 +26,8 @@ import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
-import string.{endsWith, join, split, toInt}
+import string.{endsWith, join, split}
+import int as Int
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf}
 import support.util.{envOr}
@@ -124,8 +125,8 @@ parseHeader text = do
   let warnings = stringSlice (cut + 1) (stringLength text) text
   match split " " (stringSlice 0 cut text)
     [tag, entryText, digest, lengthText] if tag == formatTag => do
-      entry <- toInt entryText
-      length <- toInt lengthText
+      entry <- Int.parse entryText
+      length <- Int.parse lengthText
       if entry >= 0 && length == stringLength warnings then
         Some (entry, digest, warnings)
       else
@@ -198,7 +199,8 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
 (DUse false (UseAlias ("support" "path") "Path"))
@@ -230,7 +232,7 @@ headerAge file = match statFile file
 (DFunDef false "okOrNone" ((PCon "Ok" (PVar "value"))) (EApp (EVar "Some") (EVar "value")))
 (DFunDef false "okOrNone" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))
-(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EVar "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
+(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EVar "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
 (DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -256,7 +258,8 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
 (DUse false (UseAlias ("support" "path") "Path"))
@@ -288,7 +291,7 @@ headerAge file = match statFile file
 (DFunDef false "okOrNone" ((PCon "Ok" (PVar "value"))) (EApp (EVar "Some") (EVar "value")))
 (DFunDef false "okOrNone" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))
-(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EMethodRef "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
+(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EMethodRef "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
 (DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))

@@ -57,6 +57,7 @@ import support.ordmap.{
   omLookup,
 }
 import string as Str
+import char as Char
 import support.manifest.{
   ManifestLine(..),
   Opener,
@@ -797,8 +798,8 @@ export
 isName : String -> Bool
 isName key = match toList (Str.toChars key)
   first :: rest =>
-    (Str.isAlphaAscii first || first == '_')
-      && all (c => Str.isAlphaNumAscii c || c == '_') rest
+    (Char.isAlphaAscii first || first == '_')
+      && all (c => Char.isAlphaNumAscii c || c == '_') rest
       && key /= "_"
   [] => False
 
@@ -835,7 +836,7 @@ export
 isCommitId : String -> Bool
 isCommitId s =
   stringLength s == 40
-    && all (c => isHexDigit c && not (Str.isUpperAscii c)) (Str.toChars s)
+    && all (c => isHexDigit c && not (Char.isUpperAscii c)) (Str.toChars s)
 
 -- The directory a line names: a git source's cache entry when the package
 -- cache [cache] is known, else the value joined onto [dir].
@@ -871,7 +872,7 @@ dropTrailingSlashes s = match Str.stripSuffix "/" s
 
 safeChar : Char -> Char
 safeChar c =
-  if Str.isAlphaNumAscii c || c == '.' || c == '_' || c == '-' then c else '_'
+  if Char.isAlphaNumAscii c || c == '.' || c == '_' || c == '-' then c else '_'
 
 -- The package cache, `pkg` under the medaka cache directory, absolute; `None`
 -- when no cache directory applies.  The one place a git source's directory is

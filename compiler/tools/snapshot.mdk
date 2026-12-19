@@ -229,9 +229,9 @@ import string.{
   trimRight,
   take,
   drop,
-  toInt,
   toUpperAscii,
 }
+import int as Int
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
 
@@ -1308,7 +1308,7 @@ metaSourceLines : List String -> Int
 metaSourceLines [] = 0
 metaSourceLines (l :: rest) =
   if startsWith "source_lines=" l then
-    optionOr 0 (toInt (drop 13 l))
+    optionOr 0 (Int.parse (drop 13 l))
   else
     metaSourceLines rest
 

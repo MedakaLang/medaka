@@ -176,16 +176,18 @@ Err "app.toml: expected 1 occurrence of `line`, found 2"
 `walkFiles root` lists every file under a directory in a stable order, and `glob`
 takes a pattern such as `"tree/**/*.mdk"`. `countOn` turns a list into a map from
 each key to its count. Sorting by `Down` count puts the biggest first, and the
-second element of the key breaks ties by name. `toFixed` writes a float with a given
-number of places (`toSignificant` a given number of significant digits, as `'%.6g'`
-does), and `groupThousands` puts commas in an integer:
+second element of the key breaks ties by name. `float.toFixed` writes a float with a
+given number of places (`float.toSignificant` a given number of significant digits, as
+`'%.6g'` does), and `int.groupThousands` puts commas in an integer:
 
 ```medaka
 import fs.{glob, makeDirAll, readLines, walkFiles}
 import list.{Down(..), sortOn}
 import map.{countOn, entries}
 import path.{extname}
-import string.{groupThousands, padLeft, padRight, repeat, toFixed}
+import string.{padLeft, padRight, repeat}
+import float.{toFixed}
+import int.{groupThousands}
 
 put path n = resultOrPanic path (writeFile path (repeat n "x = 1\n"))
 
@@ -512,8 +514,8 @@ with the kind `Process` takes:
 line is an `Err` for that line and the rest still parse. `json.atPath` follows a
 list of keys and indexes into a value, each written as a string (`["rows", "0",
 "name"]`), and its `Err` says which step failed.
-`math` has `mean`, `median`, `stdev` and `percentile`, and `roundInt` rounds a float
-to an `Int`. `json.pretty n` prints a value over several lines, indented `n` spaces,
+`math` has `mean`, `median`, `stdev` and `percentile`, and `float.roundInt` rounds a
+float to an `Int`. `json.pretty n` prints a value over several lines, indented `n` spaces,
 and `csv.render` writes rows of fields as CSV, quoting where it must:
 
 ```medaka
@@ -521,8 +523,9 @@ import csv as C
 import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
 import list.{partitionResults}
 import map.{entries, groupOn}
-import math.{mean, median, percentile, roundInt}
-import string.{dedent, toFixed}
+import math.{mean, median, percentile}
+import float.{roundInt, toFixed}
+import string.{dedent}
 
 log : String
 log =
@@ -680,9 +683,9 @@ files it did not write, such as every file of a repository, matches on that `Err
 skips the file, or reads it with `readFileBytes`.
 
 A step that may fail follows another with `flatMap`, which takes the step first and so
-sits after `|>`: `toInt text |> flatMap half`, for a `half : Int -> Option Int`.
-`andThen` takes the value first, `andThen (toInt text) half`, so
-`toInt text |> andThen half` hands it the two the wrong way round and is a type
+sits after `|>`: `Int.parse text |> flatMap half`, for a `half : Int -> Option Int`.
+`andThen` takes the value first, `andThen (Int.parse text) half`, so
+`Int.parse text |> andThen half` hands it the two the wrong way round and is a type
 mismatch.
 
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
@@ -738,7 +741,7 @@ either gives `` unbound variable `walkDir` `` with the help line `` add `import 
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
+  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
@@ -753,7 +756,7 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `sum`, `product`, `elem`, `maximum`, `minimum`, `fst`, `snd`, `optionOr`, `mapErr`,
   `resultOr`, `resultOrPanic`, `intToString`, `debug`. Haskell's prelude has some
   that Medaka's does not: `head`, `take`, `drop`, `zip` and `reverse` come from
-  `list`, and reading a number from text is `string.toInt`, which gives an
+  `list`, and reading a number from text is `int.parse`, which gives an
   `Option Int`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
   `` unbound variable `concatMap` ``, with the help
@@ -778,13 +781,14 @@ import fs.{walkDir}
 import list.{sortOn, tally}
 import path.{basename}
 import string as S
+import char
 import string.{lines, padLeft, repeat, trim}
 
 main =
   println (debug (basename "src/lib/main.mdk"))
   println (debug (trim "  padded  "))
   println (S.takeWhile (c => c /= '#') "guide.md#imports")
-  println (debug (S.all S.isDigit "2026"))
+  println (debug (S.all Char.isDigit "2026"))
   println (debug (S.chars "abc"))
   println (padLeft 5 '.' "ab")
   println (repeat 3 "ab")
@@ -819,10 +823,10 @@ Err (IoError { kind = NotFound, code = "ENOENT", subject = Some "no-such-dir", m
 ### Floats and integers
 
 `round` returns a `Float`. Integer `/` and `%` need an `Int`, so convert with
-`floatToInt (round x)`, or use `math.roundInt` (also `floorInt` and `ceilInt`):
+`floatToInt (round x)`, or use `float.roundInt` (also `floorInt` and `ceilInt`):
 
 ```medaka
-import math.{roundInt}
+import float.{roundInt}
 
 main =
   println (debug (round 7.6))
@@ -838,12 +842,12 @@ main =
 
 Three answers differ from Python's, and only for a negative or a halfway number, so a
 ported script can pass its tests and still be wrong. Integer `/` and `%` round toward
-zero, as in C, where Python's `//` and `%` round down; `math.floorDiv` and
-`math.floorMod` round down. `round` takes a half away from zero, where Python's takes
+zero, as in C, where Python's `//` and `%` round down; `int.floorDiv` and
+`int.floorMod` round down. `round` takes a half away from zero, where Python's takes
 it to the even neighbour:
 
 ```medaka
-import math.{floorDiv, floorMod}
+import int.{floorDiv, floorMod}
 
 main =
   println (debug [(0 - 7) / 2, (0 - 7) % 2])
@@ -1053,7 +1057,7 @@ keep one way out for bad input and call it from anywhere:
 
 ```medaka
 import io.{eprintln}
-import string.{toInt}
+import int
 
 die : String -> <Stderr> a
 die why =
@@ -1061,7 +1065,7 @@ die why =
   exit 2
 
 port : String -> <Stderr> Int
-port text = match toInt text
+port text = match Int.parse text
   Some n => n
   None => die "not a port: \{text}"
 
@@ -1361,10 +1365,11 @@ returns. The CSV probe reads its row count from the environment.
 
 ```medaka
 import csv as C
-import string.{repeat, toInt}
+import string.{repeat}
+import int
 
 main =
-  let n = optionOr 1000 (toInt (optionOr "1000" (getEnv "N")))
+  let n = optionOr 1000 (Int.parse (optionOr "1000" (getEnv "N")))
   match C.parse (repeat n "a,b,c\n")
     Ok rows => println "rows: \{length rows}"
     Err e => println "err \{e}"
@@ -1485,7 +1490,8 @@ import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
 import path.{basename}
 import regex as R
-import string.{contains, lines, replaceAll, split, toFixed, toSignificant, trim}
+import string.{contains, lines, replaceAll, split, trim}
+import float.{toFixed, toSignificant}
 
 matchText : R.Match -> String
 matchText m = m.text

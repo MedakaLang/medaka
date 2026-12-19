@@ -1,5 +1,5 @@
 # META
-source_lines=586
+source_lines=590
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
@@ -39,8 +39,12 @@ import types.tc_types.{DriveInputs}
 import tools.repl.{replResultScheme, needsMore, printParseErr}
 import list.{lookup, unique, span}
 import string.{
-  trimAscii, startsWith, toChars, fromChars, isLowerAscii, isAlphaNumAscii
+  trimAscii,
+  startsWith,
+  toChars,
+  fromChars,
 }
+import char.{isLowerAscii, isAlphaNumAscii}
 
 -- What every input of a session is checked and compiled under.
 public export data ReplHost = ReplHost {
@@ -609,7 +613,8 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "replResultScheme" false) (mem "needsMore" false) (mem "printParseErr" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
-(DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false) (mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
 (DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "loaded") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EVar "loaded") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path"))))))) (EVar "modules"))))))))
@@ -737,7 +742,8 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "replResultScheme" false) (mem "needsMore" false) (mem "printParseErr" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
-(DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false) (mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
 (DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "loaded") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EVar "loaded") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path"))))))) (EVar "modules"))))))))

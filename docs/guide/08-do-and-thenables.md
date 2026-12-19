@@ -104,7 +104,8 @@ turn one into a number and another into a `Category`. Any step can fail, and the
 caller wants to know which one did.
 
 ```medaka
-import string.{split, trim, toFloat}
+import string.{split, trim}
+import float
 import list.{get}
 
 data Category = Food | Housing | Books deriving (Debug)
@@ -130,7 +131,7 @@ field i parts = match get i parts
   None => Err "missing field \{i}"
 
 amountOf : String -> Result String Float
-amountOf s = match toFloat s
+amountOf s = match Float.parse s
   Some f => Ok f
   None => Err "not a number: \{s}"
 

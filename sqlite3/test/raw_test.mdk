@@ -12,9 +12,23 @@ import probe_support.{
   requireTools, runProbeAs, withBuiltProbe
 }
 import string as S
+import char.{isAlphaNumAscii}
+import int
 import string.{
-  contains, cutBetween, endsWith, indexOf, isAlphaNumAscii, join, lastIndexOf,
-  lines, replaceAll, split, startsWith, stripPrefix, toChars, toInt, trim, words
+  contains,
+  cutBetween,
+  endsWith,
+  indexOf,
+  join,
+  lastIndexOf,
+  lines,
+  replaceAll,
+  split,
+  startsWith,
+  stripPrefix,
+  toChars,
+  trim,
+  words,
 }
 import test.{Expectation, expectEach, expectEqual, expectNoFindings, fail, pass}
 import test_process.{boundedVerbSeconds, medakaBin}
@@ -115,7 +129,7 @@ expectedCtl version sourceId number =
 -- The shell's version string as the library number: "3.46.1" is 3046001.
 versionNumber : String -> Result String Int
 versionNumber version = match split "." version
-  [a, b, c] => match (toInt a, toInt b, toInt c)
+  [a, b, c] => match (Int.parse a, Int.parse b, Int.parse c)
     (Some x, Some y, Some z) => Ok (x * 1000000 + y * 1000 + z)
     _ => Err "version \{version} is not three integers"
   _ => Err "version \{version} is not major.minor.patch"

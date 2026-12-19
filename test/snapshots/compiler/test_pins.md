@@ -1,5 +1,5 @@
 # META
-source_lines=518
+source_lines=525
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_pins.mdk -- the typed known-red ledger shared by test
@@ -16,9 +16,16 @@ import support.ordmap.{
 }
 import support.util.{contains, joinNl, lenKey}
 import string.{
-  contains as stringContains, drop, endsWith, indexOf, split, startsWith, toInt,
-  trim, lines
+  contains as stringContains,
+  drop,
+  endsWith,
+  indexOf,
+  split,
+  startsWith,
+  trim,
+  lines,
 }
+import int as Int
 import list.{reverse}
 
 public export data PinKind = PropPin | TestPin deriving (Eq, Debug)
@@ -297,7 +304,7 @@ pinFieldKey key =
       let row = stringSlice 0 dot tail
       let field = drop (dot + 1) tail
       do
-        _ <- toInt row
+        _ <- Int.parse row
         if field == "" then None else Some (row, field)
 
 readPinsGo : OrdMap (List (String, TomlValue)) ->
@@ -525,7 +532,8 @@ pinVerdictDetail (PinChanged issue detail) =
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parseKeepingRepeats" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "toInt" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PinKind" () ((variant "PropPin" (ConPos)) (variant "TestPin" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "PinKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PropPin") (PCon "PropPin")) () (EVar "True")) (arm (PTuple (PCon "TestPin") (PCon "TestPin")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -615,7 +623,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "pinRowsGo" ((PList) (PVar "rows")) (EVar "rows"))
 (DFunDef false "pinRowsGo" ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "rows")) (EMatch (EApp (EVar "pinFieldKey") (EVar "key")) (arm (PCon "None") () (EApp (EApp (EVar "pinRowsGo") (EVar "rest")) (EVar "rows"))) (arm (PCon "Some" (PTuple (PVar "row") (PVar "field"))) () (EBlock (DoLet false false (PVar "prior") (EMatch (EApp (EApp (EVar "omLookup") (EVar "row")) (EVar "rows")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "pinRowsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "row")) (EBinOp "::" (ETuple (EVar "field") (EVar "value")) (EVar "prior"))) (EVar "rows"))))))))
 (DTypeSig false "pinFieldKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "pinFieldKey" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "tail") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "tail"))) (ELam ((PVar "dot")) (ELet false (PVar "row") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "dot")) (EVar "tail")) (ELet false (PVar "field") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "dot") (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "row"))) (ELam (PWild) (EIf (EBinOp "==" (EVar "field") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "row") (EVar "field"))))))))))))))
+(DFunDef false "pinFieldKey" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "tail") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "tail"))) (ELam ((PVar "dot")) (ELet false (PVar "row") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "dot")) (EVar "tail")) (ELet false (PVar "field") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "dot") (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "row"))) (ELam (PWild) (EIf (EBinOp "==" (EVar "field") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "row") (EVar "field"))))))))))))))
 (DTypeSig false "readPinsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TestPin")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))))
 (DFunDef false "readPinsGo" ((PVar "rows") (PVar "i0") (PVar "n") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "row") (EApp (EVar "intToString") (EVar "i"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "row")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": no such row"))))) (arm (PCon "Some" (PVar "fields")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readPin") (EApp (EVar "Toml") (EVar "fields"))) (EVar "i"))) (ELam ((PVar "pin")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "pin") (EVar "acc"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig true "parsePins" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin")))))
@@ -677,7 +685,8 @@ pinVerdictDetail (PinChanged issue detail) =
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" false) (mem "parseKeepingRepeats" false) (mem "getString" false) (mem "getInt" false) (mem "getArray" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "toInt" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PinKind" () ((variant "PropPin" (ConPos)) (variant "TestPin" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "PinKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PropPin") (PCon "PropPin")) () (EVar "True")) (arm (PTuple (PCon "TestPin") (PCon "TestPin")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -767,7 +776,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "pinRowsGo" ((PList) (PVar "rows")) (EVar "rows"))
 (DFunDef false "pinRowsGo" ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "rows")) (EMatch (EApp (EVar "pinFieldKey") (EVar "key")) (arm (PCon "None") () (EApp (EApp (EVar "pinRowsGo") (EVar "rest")) (EVar "rows"))) (arm (PCon "Some" (PTuple (PVar "row") (PVar "field"))) () (EBlock (DoLet false false (PVar "prior") (EMatch (EApp (EApp (EVar "omLookup") (EVar "row")) (EVar "rows")) (arm (PCon "Some" (PVar "found")) () (EVar "found")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "pinRowsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "row")) (EBinOp "::" (ETuple (EVar "field") (EVar "value")) (EVar "prior"))) (EVar "rows"))))))))
 (DTypeSig false "pinFieldKey" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "pinFieldKey" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "tail") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "tail"))) (ELam ((PVar "dot")) (ELet false (PVar "row") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "dot")) (EVar "tail")) (ELet false (PVar "field") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "dot") (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toInt") (EVar "row"))) (ELam (PWild) (EIf (EBinOp "==" (EVar "field") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "row") (EVar "field"))))))))))))))
+(DFunDef false "pinFieldKey" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "tail") (EApp (EApp (EVar "drop") (ELit (LInt 4))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "tail"))) (ELam ((PVar "dot")) (ELet false (PVar "row") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "dot")) (EVar "tail")) (ELet false (PVar "field") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "dot") (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "row"))) (ELam (PWild) (EIf (EBinOp "==" (EVar "field") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "row") (EVar "field"))))))))))))))
 (DTypeSig false "readPinsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TestPin")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))))
 (DFunDef false "readPinsGo" ((PVar "rows") (PVar "i0") (PVar "n") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "row") (EApp (EVar "intToString") (EVar "i"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "row")) (EVar "rows")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": no such row"))))) (arm (PCon "Some" (PVar "fields")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readPin") (EApp (EVar "Toml") (EVar "fields"))) (EVar "i"))) (ELam ((PVar "pin")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "pin") (EVar "acc"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig true "parsePins" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin")))))

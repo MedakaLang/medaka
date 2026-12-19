@@ -49,8 +49,15 @@ import set as S
 import set.{Set}
 import regex.{Regex, isFullMatch, compileOrPanic}
 import string.{
-  contains, endsWith, indexOf, join, split, startsWith, toInt, toLowerAscii
+  contains,
+  endsWith,
+  indexOf,
+  join,
+  split,
+  startsWith,
+  toLowerAscii,
 }
+import int
 import string.{byteLength}
 import lib.atsyntax.{
   validateAtIdentifier,
@@ -697,7 +704,7 @@ datetimeValid text =
     && utcYearInRange text
 
 digitsAt : Int -> Int -> String -> Int
-digitsAt from to text = optionOr 0 (toInt (stringSlice from to text))
+digitsAt from to text = optionOr 0 (Int.parse (stringSlice from to text))
 
 -- Only an offset can move the instant into another year: a positive one
 -- from the first minutes of January 1st, a negative one from the last of

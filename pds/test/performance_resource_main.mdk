@@ -64,7 +64,8 @@ import lib.store.{
 import lib.tid.{Tid, tidParse, tidToString}
 import list.{reverse}
 import crypto.sha256
-import string.{contains, toInt}
+import string.{contains}
+import int
 import test.fixture_support.{testKey, testNonce}
 import test.response_support.{firstLineText}
 import lib.jwt.{mintAccessToken}
@@ -585,23 +586,26 @@ runInboundAlloc n bodyBytes =
 
 main : <Env, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 main = match args ()
-  ["car", nText] => match toInt nText
+  ["car", nText] => match Int.parse nText
     Some n => runCar n
     None => panic "performance_resource: invalid CAR size"
-  ["mst", nText] => match toInt nText
+  ["mst", nText] => match Int.parse nText
     Some n => runMst n
     None => panic "performance_resource: invalid MST size"
-  ["mst-insert", nText] => match toInt nText
+  ["mst-insert", nText] => match Int.parse nText
     Some n => runMstInsert n
     None => panic "performance_resource: invalid MST insert size"
-  ["export", nText] => match toInt nText
+  ["export", nText] => match Int.parse nText
     Some n => runExport n
     None => panic "performance_resource: invalid export size"
-  ["rehydrate", nText] => match toInt nText
+  ["rehydrate", nText] => match Int.parse nText
     Some n => runRehydrate n
     None => panic "performance_resource: invalid rehydrate size"
   ["limits"] => runLimits ()
-  ["inbound-alloc", nText, bodyText] => match (toInt nText, toInt bodyText)
+  ["inbound-alloc", nText, bodyText] => match (
+    Int.parse nText,
+    Int.parse bodyText,
+  )
     (Some n, Some bodyBytes) => runInboundAlloc n bodyBytes
     _ => panic "performance_resource: invalid inbound-alloc args"
   _ =>
