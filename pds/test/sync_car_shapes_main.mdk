@@ -56,7 +56,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, sort, zip}
 import string.{contains, join, split, startsWith, toLowerAscii}
 import lib.car.{carBlocks, carDecode, carRoots}

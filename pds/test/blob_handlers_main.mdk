@@ -19,7 +19,7 @@
    corpus location itself. -}
 
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import json.{Json(..), get, render}

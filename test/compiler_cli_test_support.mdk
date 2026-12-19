@@ -4,7 +4,7 @@
    contracts, and match diagnostics without tying those mechanics to one test
    corpus. -}
 
-import fs.{expectUnitCount, fixtureFiles, mkdirAll}
+import fs.{expectUnitCount, fixtureFiles, makeDirAll}
 import array as A
 import io.{getEnvOr, runVerb}
 import json.{Json(..), get, parse}
@@ -87,11 +87,12 @@ writeTree : String ->
   List (String, String) ->
   <Exec, FileRead, FileWrite> Result String Unit
 writeTree _ [] = Ok ()
-writeTree dir ((rel, text) :: rest) = match mapErr display (mkdirAll (dirname "\{dir}/\{rel}"))
-  Err e => Err e
-  Ok () => match writeFile "\{dir}/\{rel}" text
-    Err e => Err "\{dir}/\{rel}: \{e}"
-    Ok () => writeTree dir rest
+writeTree dir ((rel, text) :: rest) =
+  match mapErr display (makeDirAll (dirname "\{dir}/\{rel}"))
+    Err e => Err e
+    Ok () => match writeFile "\{dir}/\{rel}" text
+      Err e => Err "\{dir}/\{rel}: \{e}"
+      Ok () => writeTree dir rest
 
 -- The lines after the first line that starts with `from`, up to (not
 -- including) the next line that starts with `to`.

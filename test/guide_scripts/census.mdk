@@ -1,5 +1,4 @@
-import fs.{glob, mkdirAll, walkFiles}
-import io.{readLines}
+import fs.{glob, makeDirAll, readLines, walkFiles}
 import list.{Down(..), sortOn}
 import map.{countOn, entries}
 import path.{extname}
@@ -8,8 +7,8 @@ import string.{groupThousands, padLeft, padRight, repeat, toFixed}
 put path n = resultOrPanic path (writeFile path (repeat n "x = 1\n"))
 
 makeTree _ =
-  resultOrPanic "mkdir" (mkdirAll "tree/src/sub")
-  resultOrPanic "mkdir" (mkdirAll "tree/docs")
+  resultOrPanic "mkdir" (makeDirAll "tree/src/sub")
+  resultOrPanic "mkdir" (makeDirAll "tree/docs")
   put "tree/src/a.mdk" 1200
   put "tree/src/b.mdk" 30
   put "tree/src/sub/c.mdk" 4

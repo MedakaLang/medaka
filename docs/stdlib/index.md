@@ -519,6 +519,8 @@ Files and directories: reading, writing, listing, walking and removing them.
 
 - [`readFile`](fs.md#readfile): `(path : String) -> <FileRead path> Result IoError String`
 - [`readFileBytes`](fs.md#readfilebytes): `(path : String) -> <FileRead path> Result IoError Bytes`
+- [`readLines`](fs.md#readlines): `(path : String) -> <FileRead path> Result IoError (List String)`
+- [`writeFilePrivate`](fs.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 - [`writeFile`](fs.md#writefile): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 - [`writeFileBytes`](fs.md#writefilebytes): `(path : String) -> Bytes -> <FileWrite path> Result IoError Unit`
 - [`appendFile`](fs.md#appendfile): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
@@ -548,8 +550,8 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result IoError Unit`
 - [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result IoError Unit`
-- [`mkdirAll`](fs.md#mkdirall): `String -> <FileRead, FileWrite> Result IoError Unit`
-- [`mkdirAllDurably`](fs.md#mkdiralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
+- [`makeDirAll`](fs.md#makedirall): `String -> <FileRead, FileWrite> Result IoError Unit`
+- [`makeDirAllDurably`](fs.md#makediralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result IoError (List String)`
 - [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result IoError (List String)`
 - [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result IoError (List String)`
@@ -804,15 +806,13 @@ Signed 64-bit integers, the `I64` type.
 
 ## [`io`](io.md)
 
-Output to standard error, debug printing, and helpers for files and the environment.
+Output to standard error, debug printing, running programs, and the environment.
 
 - [`ownerOnlyMode`](io.md#owneronlymode): `Int`
 - [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
-- [`writeFilePrivate`](io.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 - [`eprint`](io.md#eprint): `Display a => a -> <Stderr> Unit`
 - [`eprintln`](io.md#eprintln): `Display a => a -> <Stderr> Unit`
 - [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
-- [`readLines`](io.md#readlines): `(path : String) -> <FileRead path> Result IoError (List String)`
 - [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
 - [`getEnvOr`](io.md#getenvor): `(name : String) -> String -> <Env name> String`

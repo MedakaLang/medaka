@@ -2,7 +2,7 @@
 -- directory below test_process.scratchDir; no shell fixture or shared checkout
 -- is needed.
 
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import io.{runVerb}
 import support.path.{dirOf, joinPath}
 import test.{Expectation, expectEqual, expectTrue, fail}
@@ -13,7 +13,7 @@ fixtureRoot : String -> <Exec, FileRead, FileWrite> Result String String
 fixtureRoot tag = do
   base <- scratchDir ()
   let root = joinPath base ("test_pins_" ++ tag)
-  map (() => root) (mapErr display (mkdirAll root))
+  map (() => root) (mapErr display (makeDirAll root))
 
 writeTree : String ->
   List (String, String) ->
@@ -21,7 +21,7 @@ writeTree : String ->
 writeTree _ [] = Ok ()
 writeTree root ((rel, text) :: rest) = do
   let path = joinPath root rel
-  _ <- mapErr display (mkdirAll (dirOf path))
+  _ <- mapErr display (makeDirAll (dirOf path))
   _ <- writeFile path text
   writeTree root rest
 
@@ -134,7 +134,7 @@ unreadableLedgerExpectation () = match fixtureRoot "unreadable"
   Ok root => match writeTree root [("main.mdk", "main = 1\n")]
     Err err => fail err
     Ok () =>
-      match mapErr display (mkdirAll (joinPath root "medaka-test-pins.toml"))
+      match mapErr display (makeDirAll (joinPath root "medaka-test-pins.toml"))
         Err err => fail err
         Ok () => expectTrue (match loadPinContext (joinPath root "main.mdk")
           Err _ => True
@@ -213,7 +213,7 @@ referencedDirectoryExpectation () = match fixtureRoot "directory"
     ("main.mdk", "main = 1\n"),
   ]
     Err err => fail err
-    Ok () => match mapErr display (mkdirAll (joinPath root "not_a_file.mdk"))
+    Ok () => match mapErr display (makeDirAll (joinPath root "not_a_file.mdk"))
       Err err => fail err
       Ok () => expectTrue (match loadPinContext (joinPath root "main.mdk")
         Err _ => True

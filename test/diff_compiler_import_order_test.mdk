@@ -117,7 +117,7 @@
    so an emitter-verdict regression is legible on its own. -}
 
 import compiler_cli_test_support.{emitterBin, inFreshDirOf, spawnEach, stageRun}
-import fs.{fixtureDirs, fixtureFiles, mkdirAll}
+import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{
   chunks, drop, errs, indexed, lookup, mapWithIndex, unique, oks, permutations,
@@ -515,7 +515,7 @@ specField key spec = match somes (map (stripPrefix "\{key}:") (lines spec))
 stageCase : String ->
   String ->
   <Exec, FileRead, FileWrite, IO> Result String Unit
-stageCase dir work = match mkdirAll work
+stageCase dir work = match makeDirAll work
   Err e => Err "could not create \{work}: \{e}"
   Ok _ => match runVerb "cp" ["-a", "\{dir}/.", "\{work}/"]
     Err e => Err "could not copy \{dir}: \{e}"

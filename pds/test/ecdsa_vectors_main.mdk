@@ -27,7 +27,7 @@ import bytes as B
 import bytes.{Bytes}
 import u8 as U8
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split, toInt, trim}
 
 bytes : String -> Bytes

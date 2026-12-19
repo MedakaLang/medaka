@@ -16,9 +16,8 @@
    name the file and the rule and never the value. -}
 
 import bytes.{Bytes, fromArrayAssumeByteDomain}
-import fs.{isDir}
+import fs.{isDir, writeFilePrivate}
 import hex.{encode}
-import io.{writeFilePrivate}
 import lib.did_key.{didKeyFromPublicKey}
 import lib.jwt.{serverSecretBytes}
 import lib.sign.{publicKeyCompressed, publicKeyForSecret, secretKeyFromBytes}

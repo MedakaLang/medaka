@@ -99,9 +99,9 @@ import array as A
 import async.{Async, liftIO, runMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
-import fs.{isDir}
+import fs.{isDir, writeFilePrivate}
 import hex.{decode, encode}
-import io.{isPrivateMode, writeFilePrivate}
+import io.{isPrivateMode}
 import io_error.{Kind(..)}
 import lib.blob.{validMimeShape}
 import lib.credential.{

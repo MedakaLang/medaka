@@ -16,7 +16,7 @@
    have a roster row or a reasoned `exempt` row — a file that has neither
    fails this gate rather than going uncounted. -}
 
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
 import test.inlang_roster_support.{interpreterSuites}

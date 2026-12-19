@@ -15,7 +15,7 @@ import lib.secp256k1.{
 import array as A
 import bytes.{Bytes}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split, trim}
 
 n : String

@@ -27,7 +27,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectTextContainsAll, expectFalse, fail, pass
 }
-import fs.{fixtureFiles, mkdirAll, copyFile}
+import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, render, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
@@ -271,9 +271,12 @@ test "MCP file checks serve stdlib interfaces and scope a stale verdict to its r
       coordinateCall 2 "medaka_check" (jObject [("source", JString "main = 1")])
         ++ "\n"
     let staged = do
-      _ <- mapErr display (mkdirAll stdlib)
+      _ <- mapErr display (makeDirAll stdlib)
       _ <- traverse
-        (name => mapErr display (copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}"))
+        (name =>
+          mapErr
+            display
+            (copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}"))
         [
           "core.mdk", "runtime.mdk", "core.mdki", "core.mdkd", "u8.mdk",
           "u8.mdki", "u8.mdkd"
@@ -1129,7 +1132,7 @@ test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" = withScratchDir
         (jObject [("file", JString pinned), ("check", JBool True)]),
       coordinateCall 3 "medaka_fmt" (coordinateFile free),
     ]
-    match mapErr display (mkdirAll (dir ++ "/test"))
+    match mapErr display (makeDirAll (dir ++ "/test"))
       Err e => fail e
       Ok () => match (
         writeOk (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
@@ -1394,8 +1397,8 @@ lintFaultRun dir =
         ),
       ])
   match (
-    mkdirAll "\{dir}/a",
-    mkdirAll "\{dir}/b",
+    makeDirAll "\{dir}/a",
+    makeDirAll "\{dir}/b",
     writeOk
       "\{dir}/a/medaka.toml"
       "[package]\nname = \"a\"\n\n[dependencies]\nx = \"../nonexist_a\"\n",
@@ -1478,7 +1481,7 @@ targetFaultRun dir =
       (jObject [("file", JString main), ("engine", JString "eval")]),
   ]
   match (
-    mkdirAll "\{dir}/app",
+    makeDirAll "\{dir}/app",
     writeOk
       "\{dir}/app/medaka.toml"
       "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n",
@@ -1575,7 +1578,7 @@ stdlibTypeAtRun dir =
         ("symbol", JString "sortBy"),
       ])
   match (
-    mkdirAll "\{dir}/app",
+    makeDirAll "\{dir}/app",
     writeOk "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n",
     writeOk main sortByMain,
     writeOk request (stringConcat [call, "\n"]),
@@ -1643,7 +1646,7 @@ inlineHomeCase dir =
   let home = "\{dir}/home"
   let request = "\{dir}/inline.jsonl"
   let staged = do
-    _ <- mapErr display (mkdirAll home)
+    _ <- mapErr display (makeDirAll home)
     _ <- writeFile "\{home}/util.mdk" """export f : String -> String
 f x = x
 """
@@ -1770,7 +1773,7 @@ pathKeyCase dir =
   let work = "\{dir}/w"
   let request = "\{dir}/path_key.jsonl"
   match (
-    mkdirAll "\{work}/proj:x",
+    makeDirAll "\{work}/proj:x",
     writeOk "\{work}/proj:x/medaka.toml" "[package]\nname = \"px\"\n",
     writeOk "\{work}/proj:x/util.mdk" "export\nf : Int -> Int\nf x = x + 1\n",
     writeOk

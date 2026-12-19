@@ -4,7 +4,7 @@
 -- delayed read, an interface method, and partial applications.  The one read
 -- admitted is through an opened existential, whose function is bounded by the
 -- bare label and so holds the whole domain.
-import io.{readLines}
+import fs.{readLines}
 import fs.{isDir}
 import io_error.{toHostText}
 

@@ -24,7 +24,7 @@ import support.path.{joinPath, canonicalOrSelf}
 import support.util.{envOr, isNonEmptyL, joinNl, listLen}
 import list.{indexed, partition, reverse, splitAt, zip}
 import string.{toInt}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import frontend.ast.{Expr}
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
@@ -212,7 +212,7 @@ placed homes c
 writtenGroup : String -> (Int, List Candidate) -> <IO> Option Group
 writtenGroup dir (number, candidates) =
   let groupDir = joinPath dir "g\{intToString number}"
-  match mkdirAll groupDir
+  match makeDirAll groupDir
     Err _ => None
     Ok _ =>
       let nonce =

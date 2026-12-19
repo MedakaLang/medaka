@@ -54,7 +54,7 @@ import driver.package_graph.{
   setDependencyLine,
   shadowedBy,
 }
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import list.{drop, take}
 import string as Str
 import support.manifest.{Opener(..), readManifestText}
@@ -497,7 +497,7 @@ test "the directory above a spelling is named by growing a relative one" = expec
   ]
 
 test "the walk up from a directory under no manifest ends at the root" = withScratchDir
-  (dir => match mapErr display (mkdirAll "\{dir}/a/b")
+  (dir => match mapErr display (makeDirAll "\{dir}/a/b")
     Err e => Fail e "a made directory" "none"
     Ok _ =>
       expectEqual
@@ -505,7 +505,7 @@ test "the walk up from a directory under no manifest ends at the root" = withScr
         [findManifestDir "\{dir}/a/b", findManifestDir "\{dir}/a/b/../.."])
 
 test "a manifest above a spelling that ends in .. is found under that spelling" = withScratchDir
-  (dir => match mapErr display (mkdirAll "\{dir}/a/b")
+  (dir => match mapErr display (makeDirAll "\{dir}/a/b")
     Err e => Fail e "a made directory" "none"
     Ok _ => match writeFile "\{dir}/medaka.toml" ""
       Err e => Fail e "a written manifest" "none"
@@ -856,7 +856,7 @@ writeTree : String -> List (String, String) -> <IO> Result String Unit
 writeTree dir files =
   forEach
     ((path, text) => do
-      _ <- mapErr display (mkdirAll (dirOf "\{dir}/\{path}"))
+      _ <- mapErr display (makeDirAll (dirOf "\{dir}/\{path}"))
       writeFile "\{dir}/\{path}" text)
     files
 
@@ -1742,7 +1742,7 @@ test "a dependency directory without a manifest is not read, and is refused at i
       ]))
 
 test "a dependency manifest that cannot be read is read, with its fault" = withScratchDir
-  (dir => match mapErr display (mkdirAll "\{dir}/dep/medaka.toml")
+  (dir => match mapErr display (makeDirAll "\{dir}/dep/medaka.toml")
     Err e => fail e
     Ok _ =>
       judgedTree

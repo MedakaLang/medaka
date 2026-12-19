@@ -12,12 +12,15 @@
    `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
    what an entry is, and the composed operations `copyFile`, `editFile`,
    `replaceDurably`,
-   `replaceDurablyBytes`, `mkdirAll`, `mkdirAllDurably`, `walkDir`,
+   `replaceDurablyBytes`, `makeDirAll`, `makeDirAllDurably`, `walkDir`,
    `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
    `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
    (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+
+   `readLines` reads a file as a list of lines, and `writeFilePrivate` writes
+   a file that only its owner may read or write.
 
    `listDir` returns a directory's names in no particular order. `walkFiles`,
    `glob` and `fixtureFilesIn` list theirs in plain string order.
@@ -54,7 +57,7 @@ import io_error.{
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, split, startsWith,
+  contains, drop, endsWith, indexOf, lastIndexOf, lines, split, startsWith,
   stripPrefix, stripSuffix, take
 }
 
@@ -82,6 +85,34 @@ readFileBytes path =
   map
     fromArrayAssumeByteDomain
     (mapErr (fromHostTextAt path) (Host.readFileBytesRaw path))
+
+-- `string.lines` keeps the empty line a final newline produces and reads an
+-- empty text as one empty line; `readLines` gives neither, so one final `\n`
+-- is removed before the split.
+splitLines : String -> List String
+-- lint-disable-next-line rule-stdlib-reimpl
+splitLines s =
+  let n = stringByteLength s
+  if n == 0 then
+    []
+  else if stringEndsWith "\n" s then
+    lines (stringSliceBytes 0 (n - 1) s)
+  else
+    lines s
+
+{- | The lines of a file, or `Err` when the file cannot be read.
+
+   Lines are split on `\n`, with a `\r` before it removed. A trailing
+   newline does not produce a final empty line.
+
+   > mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
+   Err NotFound -}
+export
+readLines : (path : String) -> <FileRead path> Result IoError (List String)
+readLines path = map splitLines (readFile path)
+
+-- | See [file modes and private writes](file_mode.md).
+export import file_mode.{writeFilePrivate}
 
 {- | Writes a string to a file, replacing any existing contents.
 
@@ -124,7 +155,7 @@ listDir path = mapErr (fromHostTextAt path) (Host.listDirRaw path)
 {- | Makes a directory.
 
    The parent must exist, and a path that exists already is an `Err` of kind
-   `io_error.AlreadyExists`. `mkdirAll` makes the parents too and accepts a
+   `io_error.AlreadyExists`. `makeDirAll` makes the parents too and accepts a
    directory that is already there. -}
 export
 makeDir : (path : String) -> <FileWrite path> Result IoError Unit
@@ -420,7 +451,7 @@ editFile path f = do
    included: if it does the result is an `io_error.AlreadyExists` error about
    `dst` and nothing is written. A `src` that is a file is a
    `io_error.NotADirectory` error about `src`. The missing parents of `dst` are
-   created, as by `mkdirAll`. All of `src` is listed before the first write, so
+   created, as by `makeDirAll`. All of `src` is listed before the first write, so
    a `src` that cannot be walked writes nothing, and a `dst` inside `src`
    copies `src` as it was. Each file is copied by `copyFile`. The first step
    that fails stops the copy, returns its error, whose subject is the path it
@@ -447,7 +478,7 @@ copyTree src dst =
     else do
       dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
       files <- walkFiles src
-      () <- mkdirAll dst
+      () <- makeDirAll dst
       copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
 
 -- Whether `path` is named in its parent directory. `fileExists` follows
@@ -544,7 +575,7 @@ unspeakable full e =
    rename leaves `staged` behind, so a caller that stages into a directory
    it later lists must remove that residue itself. The directory holding
    `staged` is not flushed, and neither is the entry of `target`'s
-   directory in its own parent; `mkdirAllDurably` covers that.
+   directory in its own parent; `makeDirAllDurably` covers that.
 
    When `target` is a symbolic link, the rename replaces the link with a
    regular file and the file it named is left as it was. To rewrite that
@@ -628,10 +659,10 @@ keptMode target = match Host.fileModeRaw target
    link is a `io_error.NotFound` error, not the link's
    `io_error.AlreadyExists`. The error's subject is `path`. -}
 export
-mkdirAll : String -> <FileRead, FileWrite> Result IoError Unit
-mkdirAll path = mapErr (about path) (makeDirs path)
+makeDirAll : String -> <FileRead, FileWrite> Result IoError Unit
+makeDirAll path = mapErr (about path) (makeDirs path)
 
--- `mkdirAll` before its `Err` is named for `path`: the host's own text, where a
+-- `makeDirAll` before its `Err` is named for `path`: the host's own text, where a
 -- failure while making a parent names that parent, which the walk reads codes
 -- from.
 makeDirs : String -> <FileRead, FileWrite> Result String Unit
@@ -657,25 +688,25 @@ existingDir path e = match isDir path
   _ => Err e
 
 -- The examples use absolute paths: a relative one resolves against the directory the doctests run from, and would create directories there.
-{- | Creates a directory and every missing parent, like `mkdirAll`, and
+{- | Creates a directory and every missing parent, like `makeDirAll`, and
    makes each directory it creates durable by flushing that directory's
    parent right after creating it.
 
    An existing directory is left alone and nothing is flushed. Anything else
-   at the path is answered as `mkdirAll` answers it.
+   at the path is answered as `makeDirAll` answers it.
 
    Known limit: a directory that already exists is taken to be durable.
    That is false for a directory whose creator stopped between creating it
    and flushing its parent. A later call finds it present and skips the
    flush, so a crash after that can still lose it.
 
-   > mapErr (e => e.kind) (mkdirAllDurably "/dev/null")
+   > mapErr (e => e.kind) (makeDirAllDurably "/dev/null")
    Err AlreadyExists
-   > mapErr (e => e.kind) (mkdirAllDurably "/dev/null/sub")
+   > mapErr (e => e.kind) (makeDirAllDurably "/dev/null/sub")
    Err NotADirectory -}
 export
-mkdirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
-mkdirAllDurably path = match durableWalk path
+makeDirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
+makeDirAllDurably path = match durableWalk path
   Ok () => Ok ()
   Err (Unmade e) => Err e
   Err (Unflushed e) => Err e
@@ -684,19 +715,19 @@ mkdirAllDurably path = match durableWalk path
 -- lint-disable-next-line rule-clone-type
 data DurableErr = Unmade IoError | Unflushed IoError
 
--- A failed flush below means nothing further is created; a failed creation below means `path`'s own `mkdirAll` answer is the verdict.
+-- A failed flush below means nothing further is created; a failed creation below means `path`'s own `makeDirAll` answer is the verdict.
 durableWalk : String -> <FileRead, FileWrite> Result DurableErr Unit
 durableWalk path =
   if path == "" || path == "." || path == "/" || isDir path == Ok True then
     Ok ()
   else match durableWalk (dirname path)
-    Ok () => match mkdirAll path
+    Ok () => match makeDirAll path
       Err e => Err (Unmade e)
       Ok () => match Host.fsyncRaw (dirname path)
         Err e => Err (Unflushed (fromHostTextAt (dirname path) e))
         Ok () => Ok ()
     Err (Unflushed e) => Err (Unflushed e)
-    Err (Unmade pe) => match mkdirAll path
+    Err (Unmade pe) => match makeDirAll path
       Err e => Err (Unmade e)
       Ok () => Err (Unmade pe)
 

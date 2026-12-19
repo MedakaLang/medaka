@@ -483,7 +483,7 @@ in its title and grades in its body.
 `"stdlib/"`, and `callOpen` is the grading call's opening text up to the
 quote of its name argument, such as `"floorExpectation \""`.
 `sourceLines` is the roster module's own source, read with
-`io.readLines`. A block whose title and grading call name different
+`fs.readLines`. A block whose title and grading call name different
 units counts for neither; `disagreeingFloorBlocks` reports those. The
 roster comes before the scanned lines, as in `unrosteredUnits`.
 

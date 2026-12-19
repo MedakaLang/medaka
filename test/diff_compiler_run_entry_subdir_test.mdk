@@ -30,7 +30,7 @@
    Runs under `medaka test --native`: it spawns subprocesses and writes its
    fixture tree into a scratch directory. -}
 
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{join, unlines}
 import test.{
   Expectation, expectAll, expectEqualLines, expectTextContainsAll, fail
@@ -652,7 +652,7 @@ shadowListLines () = [
 
 makeAll : List String -> <FileWrite, IO> Result String Unit
 makeAll [] = Ok ()
-makeAll (d :: rest) = match mapErr display (mkdirAll d)
+makeAll (d :: rest) = match mapErr display (makeDirAll d)
   Err e => Err e
   Ok _ => makeAll rest
 

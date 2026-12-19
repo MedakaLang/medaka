@@ -5,7 +5,7 @@
 -- tree evaluator and natively. The tests that walk a tree with links in it are in
 -- `stdlib/fs_links_test.mdk`.
 
-import fs.{copyFile, copyTree, errCode, mkdirAll, stat}
+import fs.{copyFile, copyTree, errCode, makeDirAll, stat}
 import io_error.{IoError}
 import path.{join}
 import string.{repeat}
@@ -294,7 +294,7 @@ test "copyTree keeps the permission bits of the files it copies" = withScratchDi
   (dir =>
     let src = join dir "src"
     let dst = join dir "dst"
-    match mkdirAll (join src "bin")
+    match makeDirAll (join src "bin")
       Err e => fail "setup failed: \{e}"
       Ok _ =>
         let tool = join src "bin/tool"

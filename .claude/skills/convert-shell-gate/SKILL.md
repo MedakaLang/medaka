@@ -50,7 +50,7 @@ deletion, references = orchestrator (`test-conversion-orchestrator`).
   go red (python dict/list semantics differ from membership). Each wave's auditors found this.
 - Spell each corpus dir literally (`underRoot "test/lsp_fixtures"`); corpus-coverage greps it.
 - File IO native: `readFile`/`writeFile` (no import, return `Result`), `readFileBytes` for
-  raw bytes, `fs.{mkdirAll}`. No `cat`/`printf >`/`mkdir` spawns. Chain `Result`s with `do`.
+  raw bytes, `fs.{makeDirAll}`. No `cat`/`printf >`/`mkdir` spawns. Chain `Result`s with `do`.
 - Scratch dirs: `withScratchDir (dir => …)` only; bare `scratchDir` is one dir shared by all
   blocks. Prove order independence: `python3 <repo>/.claude/skills/convert-shell-gate/run_blocks.py <medaka> <file>`
   (each block alone); for blocks sharing state, also swap two blocks once and rerun.
@@ -157,7 +157,7 @@ test "<script name>: <what it checks>" = check
   `expectSpawnFails`/`expectSpawnFailsAll` (nonzero exit AND a diagnostic).
 - `compiler_cli_test_support` (test/): `runMedaka args` (out++err), `boundedInTree secs cmd args`
   (sets MEDAKA_ROOT/EMITTER), fixtureIn, fixtureStems, `expectCheckAccept`, `expectCheckReject`.
-- `fs`: `fixtureFiles`, `fixtureDirs`, `walkDir`, `mkdirAll`, `isFile`, `isDir`.
+- `fs`: `fixtureFiles`, `fixtureDirs`, `walkDir`, `makeDirAll`, `isFile`, `isDir`.
 - `test`: `expectGolden`, `expectEqualText`, `expectEqualLines`, `expectTextContainsAll`,
   `expectLineContainsAll`, `expectAll`, `expectEach`, `expectAtLeast`, `expectNoFindings`,
   `expectFindings`, `expectTrue`, `expectFalse`, `expectEqual`, `fail`, `pass`.

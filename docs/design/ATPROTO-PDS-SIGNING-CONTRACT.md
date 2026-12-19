@@ -49,7 +49,7 @@ The contract:
   bound is a bound on a broken entropy source: a uniform 32-byte value falls
   outside `[1, n)` with probability below 2^-127);
 - the file is written at mode `0600` through the one private-write primitive
-  (`io.writeFilePrivate`), which is the mode `serve` requires to read it back;
+  (`fs.writeFilePrivate`), which is the mode `serve` requires to read it back;
 - an existing path is REFUSED, never overwritten: overwriting a signing key
   destroys the only value that can sign the account's next commit;
 - the scalar reaches its file and nothing else. What `keygen` prints is the

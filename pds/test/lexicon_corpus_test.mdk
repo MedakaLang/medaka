@@ -9,7 +9,7 @@
    `validate: true`). An undecided verdict agrees with an `ok` row, since
    the write is accepted either way. -}
 
-import io.{readLines}
+import fs.{readLines}
 import json.{Json(..), get, parse}
 import list.{filter}
 import string.{split}

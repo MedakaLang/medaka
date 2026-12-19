@@ -17,7 +17,7 @@ import bytes as B
 import bytes.{Bytes, fromU8Array}
 import hex.{decode}
 import string.{toInt, trim, words}
-import io.{readLines}
+import fs.{readLines}
 import lib.pbkdf2.{int32Be, pbkdf2HmacSha256}
 
 -- "passwd"

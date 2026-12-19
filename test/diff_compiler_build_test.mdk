@@ -41,7 +41,7 @@ import test.{
   fail,
   pass,
 }
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, makeDirAll}
 import io.{getEnvOr}
 import string.{
   contains, startsWith, stripSuffix, take, replaceAll, trim, words, lines
@@ -241,7 +241,7 @@ gcPrefix dir inc lib required names =
   let present = filter (n => fileExists "\{lib}/\{n}") names
   if not (any (n => elem n present) required) then
     Err "none of \{debug required} is installed in \{lib}"
-  else match mkdirAll "\{dir}/lib"
+  else match makeDirAll "\{dir}/lib"
     Err e => Err "could not make \{dir}/lib: \{e}"
     Ok _ =>
       let links =
@@ -415,7 +415,7 @@ abiProbe dir = match abiProbeSetup dir
   Err e => fail "ABI probe setup: \{e}"
   Ok _ => match readFile "\{medakaRoot ()}/runtime/medaka_abi.h"
     Err e => fail "ABI header: \{e}"
-    Ok header => match mkdirAll "\{dir}/root/runtime"
+    Ok header => match makeDirAll "\{dir}/root/runtime"
       Err e => fail "ABI root setup: \{e}"
       Ok _ => match linkAll [
         ("\{medakaRoot ()}/compiler", "\{dir}/root/compiler"),

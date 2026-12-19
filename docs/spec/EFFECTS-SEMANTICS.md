@@ -1542,7 +1542,7 @@ that is in place when the path is checked. Four edges bound that claim:
   `medaka build --target wasm` accepts a program only when no grant it writes
   for a function that can reach a file operation needs a check: each is the
   whole domain or a set of exact paths (no `*`). A grant parameter a wrapper
-  forwards (`io.readLines`, `fs.isFile`) is not written there, and holds only
+  forwards (`fs.readLines`, `fs.isFile`) is not written there, and holds only
   what its callers write, so a wrapper builds under a whole-domain caller. A
   narrower grant (`"cfg/*"`) is a compile-time error at the call that writes
   it, in the program's own code. A closed declared file bound that needs a

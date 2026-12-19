@@ -47,7 +47,7 @@ import driver.loader.{
 }
 import list.{isSortedBy}
 import path.{normalize}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import io.{runCommandOk}
 import temp.{createDirIn}
 import args.{
@@ -473,7 +473,7 @@ stripSlash s =
 
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  () <- mapErr display (mkdirAll root)
+  () <- mapErr display (makeDirAll root)
   mapErr display (createDirIn root)
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its

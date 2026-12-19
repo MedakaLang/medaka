@@ -48,16 +48,15 @@
 
    - `EEXIST` is read as the error token of the host's message (`errCode`),
      because the file primitives return no typed errno. `stdlib/fs`'s
-     `mkdirAll` already turns on the same distinction.
+     `makeDirAll` already turns on the same distinction.
    - The window is a bet that a live server writes a twenty-byte file at least
      once every `lockStaleAfterMillis`. A holder stalled longer than that can
      have its lock reclaimed under it, and will find out at its next beat.
      `--force-lock` covers the other direction — taking a lock immediately
      rather than waiting the window out. -}
 
-import io.{writeFilePrivate}
 import string.{stripPrefix, toInt, trim}
-import fs.{errCode}
+import fs.{errCode, writeFilePrivate}
 import time.{Duration, millis, nowEpochMillis, sleep}
 import shell.datadir.{DataDir(..)}
 

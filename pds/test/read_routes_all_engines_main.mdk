@@ -49,7 +49,7 @@
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import u8 as U8
 import http.{Request, parseRequest, serializeResponse}
-import io.{readLines}
+import fs.{readLines}
 import json.{Json(..), get}
 import string.{contains, join, split, startsWith, toLowerAscii, trim}
 import lib.handlers.{pdsServer, serverLinksEmpty}

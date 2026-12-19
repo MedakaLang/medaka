@@ -15,7 +15,7 @@ import test_process.{
   expectSpawnOkLine, expectSpawnFailsAll
 }
 import test.{Expectation, expectAll, expectEqualText, fail, pass}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import io.{runVerb}
 import string.{
   startsWith, contains, lines, stripPrefix, split, join, drop, replaceFirst
@@ -254,8 +254,8 @@ wasmCheckIn work = match prepare work
 
 prepare : String -> <FileRead, FileWrite, Exec> Result String String
 prepare work = do
-  _ <- mapErr display (mkdirAll "\{work}/wasm-only")
-  _ <- mapErr display (mkdirAll "\{work}/combined")
+  _ <- mapErr display (makeDirAll "\{work}/wasm-only")
+  _ <- mapErr display (makeDirAll "\{work}/combined")
   writeFile "\{work}/wasm_snapshot_input.mdk" wasmSource
   Ok work
 

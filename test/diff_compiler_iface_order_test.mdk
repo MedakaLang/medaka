@@ -162,7 +162,7 @@ import test_process.{medakaBin, underRoot, boundedVerbSeconds, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectAtLeast, expectSatisfies, fail, pass
 }
-import fs.{fixtureFiles, fixtureDirs, isDir, isFile, mkdirAll}
+import fs.{fixtureFiles, fixtureDirs, isDir, isFile, makeDirAll}
 import regex.{Regex, isMatch, compileOrPanic}
 import string as S
 import list.{head, sort, take, drop, reverse, removeAt}
@@ -418,7 +418,7 @@ runOrders : String ->
 runOrders _ _ _ _ [] _ = Ok []
 runOrders cdir base entry chunks (o :: rest) k = do
   let work = "\{base}/p\{intToString k}"
-  _ <- mapErr display (mkdirAll work)
+  _ <- mapErr display (makeDirAll work)
   files <- fixtureFiles cdir
   _ <- copyAll work files
   _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))

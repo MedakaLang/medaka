@@ -22,7 +22,7 @@
 import bytes.{Bytes, decodeUtf8}
 import json.{Json(..), jObject, parse, render}
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split, startsWith}
 import lib.dagcbor.{dagCborDecode}
 import lib.handlers.{recordServer}

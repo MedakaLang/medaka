@@ -187,7 +187,7 @@ main = println (countLines ())
 
 (The file does not exist where the examples are run, so the count is 0. That is
 itself the point: the effect and the failure are separate, and the row was
-checked before anything ran.) The `io` module's `readLines`, which reads a file
+checked before anything ran.) The `fs` module's `readLines`, which reads a file
 and splits it, is declared the same way, `(path : String) -> <FileRead path>
 ...`, so a function that calls it can carry a narrow bound.
 

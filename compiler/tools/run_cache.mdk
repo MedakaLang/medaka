@@ -19,7 +19,7 @@
 import bytes as B
 import hex as Hex
 import crypto.sha256_fast.{sha256Fast}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
 import string.{endsWith, join, split, toInt}
@@ -138,7 +138,7 @@ export
 writeCachedRun : String -> String -> CachedRun -> <IO> Unit
 writeCachedRun dir key run =
   let written = do
-    _ <- mapErr display (mkdirAll dir)
+    _ <- mapErr display (makeDirAll dir)
     _ <- stagedBytes (objectPath dir key) (B.toArray run.object)
     staged (headerPath dir key) (renderHeader run)
   match written

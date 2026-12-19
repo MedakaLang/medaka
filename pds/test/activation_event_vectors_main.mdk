@@ -40,7 +40,7 @@
 import bytes as B
 import bytes.{Bytes, sliceClamped}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import list.{lookup, sort}
 import string.{join, split, startsWith}
 import lib.car.{Car, carBlocks, carDecode, carRoots}

@@ -79,7 +79,7 @@ import compiler_cli_test_support.{
   batchSection, boundedInTree, chompNewlines, stripUnitAutoPrint,
   summarizeSweep, sweepUnits
 }
-import fs.{fixtureDirs, fixtureFiles, mkdirAll}
+import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{dropWhile, findMap, reverse, somes, sort}
 import path.{basename, dirname, stem}
@@ -690,7 +690,7 @@ writeAll ((path, src) :: rest) = match writeFile path src
 
    `scratchDir ()` makes one root per call; the once-cell below makes it
    once per process. Nothing in this module removes the root;
-   `mkdirAll` keeps each test independent of it. -}
+   `makeDirAll` keeps each test independent of it. -}
 ffiScratchCell : Ref (Option (Result String String))
 ffiScratchCell = Ref None
 
@@ -702,7 +702,7 @@ ffiScratch () = match !ffiScratchCell
       Err e => Err e
       Ok root =>
         let dir = "\{root}/ffi"
-        map (() => dir) (mapErr display (mkdirAll dir))
+        map (() => dir) (mapErr display (makeDirAll dir))
     ffiScratchCell := Some v
     v
 

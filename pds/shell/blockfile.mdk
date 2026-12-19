@@ -23,7 +23,7 @@
    same name.
 
    A DIRECTORY this module creates is barriered the same way, into the
-   directory its dentry was written into (`stdlib/fs`'s `mkdirAllDurably`): a
+   directory its dentry was written into (`stdlib/fs`'s `makeDirAllDurably`): a
    shard whose own entry a crash loses takes every block beneath it, however
    durable those blocks' bytes and their entries already are. Only a creation
    owes that barrier — a directory already on disk wrote no dentry — so a

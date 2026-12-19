@@ -10,7 +10,7 @@ import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
 }
 import test.{Expectation, expectAll, expectEach, expectAtLeast, fail, pass}
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, makeDirAll}
 import path.{stem}
 import string.{lines}
 import list.{filter}
@@ -199,7 +199,9 @@ repairArm w =
   let rdir = "\{w}/objcache_repair"
   let src = underRoot "test/construct_fixtures/tuple_neq.mdk"
   expectAll [
-    gradeWrite "self-repair: mkdir cache dir" (mapErr display (mkdirAll rdir)),
+    gradeWrite
+      "self-repair: mkdir cache dir"
+      (mapErr display (makeDirAll rdir)),
     gradeExit
       "self-repair seed build"
       (spawn (repairEnv rdir) (buildArgs src "\{w}/repair_seed")),

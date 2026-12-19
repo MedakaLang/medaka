@@ -74,7 +74,7 @@ import backend.extern_catalog.{
   wasmHostKeys,
 }
 import backend.wasm_preamble.{hostImportSigOf, stderrByteKey}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import list.{span}
 import string.{
   contains,
@@ -661,9 +661,9 @@ test "red: a BOUNDARY key into no corpus fixture is named" =
 -- The pin and mention checks need fixtures in a state the real corpora never
 -- hold, so they run against a scratch tree.
 test "BOUNDARY keys: a fixture needs a pin and must name the extern" = withScratchDir
-  (dir => match mkdirAll "\{dir}/test/llvm_fixtures"
+  (dir => match makeDirAll "\{dir}/test/llvm_fixtures"
     Err e => expectEqual "scratch fixtures" "failed: \{e}"
-    Ok _ => match mkdirAll "\{dir}/test/engine_value_pins/llvm"
+    Ok _ => match makeDirAll "\{dir}/test/engine_value_pins/llvm"
       Err e => expectEqual "scratch pins" "failed: \{e}"
       Ok _ => match writeCells dir
         Err e => expectEqual "scratch cells" "failed: \{e}"

@@ -1,17 +1,21 @@
 # io
 
-Output to standard error, debug printing, and helpers for files and
-the environment.
+Output to standard error, debug printing, running programs, and the
+environment.
 
 The primitive operations are in scope without an import: `readFile`,
 `writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
 `getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
 `ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
-This module adds the convenience layer on top of them.
+This module adds the convenience layer on top of them: `eprint`,
+`eprintln`, `inspect`, `runCommandOk`, `runVerb`, and `getEnvOr`, and it
+re-exports `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file
+operations with a typed error, `fs.readLines` and `fs.writeFilePrivate`
+among them, are in `fs`.
 
-File operations return `Result String a`, with the host's error message
-in `Err`. An action runs where it is written, so `match readFile path`
-works directly.
+The file primitives return `Result String a`, with the host's error
+message in `Err`. An action runs where it is written, so `match readFile
+path` works directly.
 
 ## File permissions
 
@@ -27,14 +31,6 @@ See [file modes and private writes](file_mode.md).
 
 ```
 isPrivateMode : Int -> Bool
-```
-
-See [file modes and private writes](file_mode.md).
-
-### `writeFilePrivate`
-
-```
-writeFilePrivate : (path : String) -> String -> <FileWrite path> Result IoError Unit
 ```
 
 See [file modes and private writes](file_mode.md).
@@ -79,20 +75,6 @@ a newline.
 Unlike `println`, strings and characters are quoted and constructors are
 shown by name, so the output reads as Medaka source. Use it to trace
 values without writing a `Display` instance.
-
-## Files
-
-### `readLines`
-
-```
-readLines : (path : String) -> <FileRead path> Result IoError (List String)
-readLines path
-```
-
-The lines of a file, or `Err` when the file cannot be read.
-
-Lines are split on `\n`, with a `\r` before it removed. A trailing
-newline does not produce a final empty line.
 
 ## Commands
 

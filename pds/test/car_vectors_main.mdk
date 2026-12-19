@@ -4,7 +4,7 @@ import bytes as B
 import bytes.{Bytes, fromU8Array}
 import u8 as U8
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import list.{reverse}
 import string.{split, startsWith}
 import lib.blockstore.{blockStoreHas, blockStoreSize}

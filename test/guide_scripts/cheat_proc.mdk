@@ -1,11 +1,11 @@
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import string.{trim}
 
 main =
   let sh script = runCommand "sh" ["-c", script]
   let stdout (_, out, _) = out
   let merged (_, out, err) = out ++ err
-  resultOrPanic "setup" (mkdirAll "src")
+  resultOrPanic "setup" (makeDirAll "src")
   resultOrPanic "setup" (writeFile "src/a.mdk" "")
   resultOrPanic "setup" (writeFile "src/b.mdk" "")
   -- cells

@@ -6,7 +6,7 @@
 -- `stdlib/fs_test.mdk`.
 
 import fs.{
-  FileKind(..), entryKind, isDir, mkdirAll, removeTree, walkFiles,
+  FileKind(..), entryKind, isDir, makeDirAll, removeTree, walkFiles,
   walkFilesLenient, walkFilesLenientSkipping, withTempDir
 }
 import io_error.{Kind(..)}
@@ -19,7 +19,7 @@ import test_process.{makeSymlink, withScratchDir}
 -- `nested/up` to the root again, as `..`.
 buildLinkTree : String -> <FileRead, FileWrite> Result String Unit
 buildLinkTree root = do
-  () <- mapErr display (mkdirAll (join root "nested"))
+  () <- mapErr display (makeDirAll (join root "nested"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "nested/b.txt") "b"
   () <- makeSymlink "nowhere" (join root "dangling")
@@ -83,7 +83,7 @@ test "removeTree removes the tree and leaves what its links point at" = withScra
   (outside => withScratchDir (dir =>
     let tree = join dir "tree"
     let keep = join outside "keep.txt"
-    match mkdirAll tree
+    match makeDirAll tree
       Err e => fail "setup failed: \{e}"
       Ok _ => match buildLinkTree tree
         Err e => fail "setup failed: \{e}"
@@ -105,7 +105,7 @@ test "removeTree of a link removes the link and not its target" = withScratchDir
   (dir =>
     let target = join dir "target"
     let link = join dir "link"
-    match mkdirAll target
+    match makeDirAll target
       Err e => fail "setup failed: \{e}"
       Ok _ => match writeFile (join target "f.txt") "x"
         Err e => fail "setup failed: \{e}"

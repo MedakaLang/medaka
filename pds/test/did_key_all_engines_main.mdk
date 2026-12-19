@@ -4,7 +4,7 @@
 import bytes as B
 import bytes.{Bytes, fromU8Array}
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import string.{split, stripPrefix, toInt, trim}
 import lib.did_key.{didKeyFromPublicKey, publicKeyFromDidKey}
 import lib.multiformats.{

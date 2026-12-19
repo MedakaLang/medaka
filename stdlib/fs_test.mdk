@@ -5,7 +5,7 @@ import bytes as B
 import file as F
 import fs.{
   FileKind(..), copyFile, copyTree, editFile, entryKind, errCode, findProgram,
-  fixtureFilesIn, glob, isDir, isFile, mkdirAll, mkdirAllDurably,
+  fixtureFilesIn, glob, isDir, isFile, makeDirAll, makeDirAllDurably, readLines,
   replaceDurably, replaceDurablyBytes, stat, walkDir, walkFiles,
   walkFilesLenient, walkFilesSkipping, walkTree
 }
@@ -17,7 +17,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, expectTrue, fail, pass
 }
-import io.{ownerOnlyMode, readLines, runVerb}
+import io.{ownerOnlyMode, runVerb}
 import test_process.{makeSymlink, scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
@@ -98,7 +98,7 @@ buildErrorFixtures : String -> <FileRead, FileWrite> Result String Unit
 buildErrorFixtures root = do
   () <- writeFile (join root "f.txt") "x"
   () <- writeFileBytes (join root "bad.bin") [|0x61, 0xc0, 0xae|]
-  () <- mapErr display (mkdirAll (join root "full/inner"))
+  () <- mapErr display (makeDirAll (join root "full/inner"))
   Ok ()
 
 -- Each host failure opens with its errno name.
@@ -115,8 +115,8 @@ test "file externs open an Err with the errno token of the failure" = withScratc
       expectEqual "ENOTCAPABLE" (codeOf (readUnderCfg "../f.txt")),
     ])
 
-test "mkdirAll of a directory that exists is Ok" =
-  withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
+test "makeDirAll of a directory that exists is Ok" =
+  withScratchDir (dir => expectEqual (Ok ()) (makeDirAll dir))
 
 -- `file.txt`, a regular file; `adir`, a directory; and links `dangling`,
 -- `tofile` and `todir`.
@@ -124,7 +124,7 @@ buildMkdirFixtures : String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 buildMkdirFixtures root = do
   () <- writeFile (join root "file.txt") "x"
-  () <- mapErr display (mkdirAll (join root "adir"))
+  () <- mapErr display (makeDirAll (join root "adir"))
   _ <- runVerb "ln" ["-s", "nowhere", join root "dangling"]
   _ <- runVerb "ln" ["-s", join root "file.txt", join root "tofile"]
   _ <- runVerb "ln" ["-s", join root "adir", join root "todir"]
@@ -142,96 +142,98 @@ withMkdirFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
 withMkdirFixtures check = withBuilt buildMkdirFixtures check
 
-test "mkdirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "file.txt"))))
+test "makeDirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (ioCode (makeDirAll (join dir "file.txt"))))
 
-test "mkdirAll of a dangling link is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "dangling"))))
+test "makeDirAll of a dangling link is an EEXIST Err" = withMkdirFixtures
+  (dir => expectEqual "EEXIST" (ioCode (makeDirAll (join dir "dangling"))))
 
-test "mkdirAll of a link to a file is an EEXIST Err" = withMkdirFixtures (dir =>
-  expectEqual "EEXIST" (ioCode (mkdirAll (join dir "tofile"))))
+test "makeDirAll of a link to a file is an EEXIST Err" = withMkdirFixtures
+  (dir => expectEqual "EEXIST" (ioCode (makeDirAll (join dir "tofile"))))
 
-test "mkdirAll of a link to a directory is Ok" =
-  withMkdirFixtures (dir => expectEqual (Ok ()) (mkdirAll (join dir "todir")))
+test "makeDirAll of a link to a directory is Ok" =
+  withMkdirFixtures (dir => expectEqual (Ok ()) (makeDirAll (join dir "todir")))
 
-test "mkdirAll of an existing directory named with a trailing slash is Ok" =
-  withMkdirFixtures (dir => expectEqual (Ok ()) (mkdirAll (join dir "adir/")))
+test "makeDirAll of an existing directory named with a trailing slash is Ok" =
+  withMkdirFixtures (dir => expectEqual (Ok ()) (makeDirAll (join dir "adir/")))
 
-test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
+test "makeDirAll of a new nested path is Ok and creates it" = withMkdirFixtures
   (dir =>
     let nested = join dir "n1/n2/n3"
-    expectEqual (Ok (), Ok True) (mkdirAll nested, isDir nested))
+    expectEqual (Ok (), Ok True) (makeDirAll nested, isDir nested))
 
-test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
+test "makeDirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
   (dir =>
     expectEqual
       (Err "ENOTDIR: \{join dir "file.txt/sub"}: Not a directory")
-      (text (mkdirAll (join dir "file.txt/sub"))))
+      (text (makeDirAll (join dir "file.txt/sub"))))
 
-test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
+test "makeDirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (ioCode (mkdirAll (join dir "dangling/x"))),
-    expectEqual "ENOENT" (ioCode (mkdirAll (join dir "dangling/x/y"))),
+    expectEqual "ENOENT" (ioCode (makeDirAll (join dir "dangling/x"))),
+    expectEqual "ENOENT" (ioCode (makeDirAll (join dir "dangling/x/y"))),
   ])
 
--- `mkdirAllDurably` answers a path that is not an existing directory as
--- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
--- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
-test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "dangling"))))
+-- `makeDirAllDurably` answers a path that is not an existing directory as
+-- `makeDirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
+-- `ENOENT`), so the link reaches `makeDirAll` and its `EEXIST`.
+test "makeDirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (ioCode (makeDirAllDurably (join dir "dangling"))))
 
-test "mkdirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "file.txt"))))
+test "makeDirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (ioCode (makeDirAllDurably (join dir "file.txt"))))
 
-test "mkdirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
-  (dir => expectEqual "EEXIST" (ioCode (mkdirAllDurably (join dir "tofile"))))
+test "makeDirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
+  (dir => expectEqual "EEXIST" (ioCode (makeDirAllDurably (join dir "tofile"))))
 
-test "mkdirAllDurably of /dev/null is an EEXIST Err" =
-  expectEqual "EEXIST" (ioCode (mkdirAllDurably "/dev/null"))
+test "makeDirAllDurably of /dev/null is an EEXIST Err" =
+  expectEqual "EEXIST" (ioCode (makeDirAllDurably "/dev/null"))
 
-test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+test "makeDirAllDurably below a dangling link is the ENOENT Err of makeDirAll" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (ioCode (mkdirAllDurably (join dir "dangling/x"))),
+    expectEqual "ENOENT" (ioCode (makeDirAllDurably (join dir "dangling/x"))),
     expectEqual
       (Err "ENOENT: \{join dir "dangling/x"}: No such file or directory")
-      (text (mkdirAllDurably (join dir "dangling/x"))),
+      (text (makeDirAllDurably (join dir "dangling/x"))),
   ])
 
-test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+test "makeDirAllDurably two levels below a dangling link is the ENOENT Err of makeDirAll" = withMkdirFixtures
   (dir => expectAll [
-    expectEqual "ENOENT" (ioCode (mkdirAllDurably (join dir "dangling/x/y"))),
+    expectEqual "ENOENT" (ioCode (makeDirAllDurably (join dir "dangling/x/y"))),
     expectEqual
       (Err "ENOENT: \{join dir "dangling/x/y"}: No such file or directory")
-      (text (mkdirAllDurably (join dir "dangling/x/y"))),
+      (text (makeDirAllDurably (join dir "dangling/x/y"))),
   ])
 
-test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
-  (dir => expectEqual (Ok ()) (mkdirAllDurably (join dir "adir")))
+test "makeDirAllDurably of an existing directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (makeDirAllDurably (join dir "adir")))
 
-test "mkdirAllDurably of a link to a directory is Ok" = withMkdirFixtures
-  (dir => expectEqual (Ok ()) (mkdirAllDurably (join dir "todir")))
+test "makeDirAllDurably of a link to a directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (makeDirAllDurably (join dir "todir")))
 
-test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
+test "makeDirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
   (dir =>
     let nested = join dir "n1/n2/n3"
-    expectEqual (Ok (), Ok True) (mkdirAllDurably nested, isDir nested))
+    expectEqual (Ok (), Ok True) (makeDirAllDurably nested, isDir nested))
 
-test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
+test "makeDirAllDurably below a regular file is the ENOTDIR Err of makeDirAll" = withMkdirFixtures
   (dir => expectAll [
     expectEqual
       (Err "ENOTDIR: \{join dir "file.txt/sub"}: Not a directory")
-      (text (mkdirAllDurably (join dir "file.txt/sub"))),
+      (text (makeDirAllDurably (join dir "file.txt/sub"))),
     expectEqual
       (Err "ENOTDIR: \{join dir "tofile/x/y"}: Not a directory")
-      (text (mkdirAllDurably (join dir "tofile/x/y"))),
+      (text (makeDirAllDurably (join dir "tofile/x/y"))),
   ])
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
 buildTree : String -> <FileRead, FileWrite> Result String Unit
 buildTree root = do
-  () <- mapErr display (mkdirAll (join root "sub/deep"))
-  () <- mapErr display (mkdirAll (join root "zed"))
+  () <- mapErr display (makeDirAll (join root "sub/deep"))
+  () <- mapErr display (makeDirAll (join root "zed"))
   () <- writeFile (join root "a.txt") "a"
   () <- writeFile (join root "sub/b.txt") "b"
   () <- writeFile (join root "sub/c.txt") "c"
@@ -292,7 +294,7 @@ buildWide root dirs0 files = go dirs0
       | dirs == 0 = Ok ()
       | otherwise =
         let dir = join root "d\{intToString dirs}"
-        match mapErr display (mkdirAll dir)
+        match mapErr display (makeDirAll dir)
           Err e => Err e
           Ok _ => match writeEmptyFiles dir files
             Err e => Err e
@@ -405,9 +407,9 @@ test "editFile on a missing file is an Err naming the path" = withScratchDir
 -- `zed/e.txt`, and an `empty/inner` directory holding no file.
 buildGlobTree : String -> <FileRead, FileWrite> Result String Unit
 buildGlobTree root = do
-  () <- mapErr display (mkdirAll (join root "sub/deep"))
-  () <- mapErr display (mkdirAll (join root "zed"))
-  () <- mapErr display (mkdirAll (join root "empty/inner"))
+  () <- mapErr display (makeDirAll (join root "sub/deep"))
+  () <- mapErr display (makeDirAll (join root "zed"))
+  () <- mapErr display (makeDirAll (join root "empty/inner"))
   () <- writeFile (join root "zed/e.txt") "e"
   () <- writeFile (join root "sub/deep/d.mdk") "d"
   () <- writeFile (join root "sub/x.mdk") "x"
@@ -510,7 +512,7 @@ test "glob under a missing prefix directory is an Err naming it" = withGlobTree
 -- `dang/top.txt`, and `dang/deep/broken`, a link to a file that does not exist.
 buildDangling : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 buildDangling root = do
-  () <- mapErr display (mkdirAll (join root "dang/deep"))
+  () <- mapErr display (makeDirAll (join root "dang/deep"))
   () <- writeFile (join root "dang/top.txt") "t"
   _ <- runVerb "ln" ["-s", "nowhere", join root "dang/deep/broken"]
   Ok ()
@@ -574,7 +576,7 @@ test "walkFiles orders by whole path when a name sorts before the slash" = withS
 
 buildTricky : String -> <FileRead, FileWrite> Result String Unit
 buildTricky dir = do
-  () <- mapErr display (mkdirAll (join dir "a"))
+  () <- mapErr display (makeDirAll (join dir "a"))
   () <- writeFile (join dir "a/x") ""
   () <- writeFile (join dir "a b") ""
   () <- writeFile (join dir "a-d") ""
@@ -588,12 +590,12 @@ buildTricky dir = do
 -- `sub/.dot/d.mdk`, and the directory `empty/nested`, which holds no file.
 buildDotTree : String -> <FileRead, FileWrite> Result String Unit
 buildDotTree root = do
-  () <- mapErr display (mkdirAll (join root ".git/objects"))
-  () <- mapErr display (mkdirAll (join root ".git/.hidden"))
-  () <- mapErr display (mkdirAll (join root ".venv/lib"))
-  () <- mapErr display (mkdirAll (join root "sub/inner"))
-  () <- mapErr display (mkdirAll (join root "sub/.dot"))
-  () <- mapErr display (mkdirAll (join root "empty/nested"))
+  () <- mapErr display (makeDirAll (join root ".git/objects"))
+  () <- mapErr display (makeDirAll (join root ".git/.hidden"))
+  () <- mapErr display (makeDirAll (join root ".venv/lib"))
+  () <- mapErr display (makeDirAll (join root "sub/inner"))
+  () <- mapErr display (makeDirAll (join root "sub/.dot"))
+  () <- mapErr display (makeDirAll (join root "empty/nested"))
   () <- writeFile (join root ".env") "e"
   () <- writeFile (join root "a.mdk") "a"
   () <- writeFile (join root ".git/config") "c"
@@ -1011,7 +1013,7 @@ test "copyTree refuses an existing file as dst and writes nothing" = withSourceT
     ])
 
 test "copyTree refuses an existing directory as dst and writes nothing" = withSourceTree
-  (src dst => match mkdirAll dst
+  (src dst => match makeDirAll dst
     Err e => fail "setup failed: \{e}"
     Ok _ => expectAll [
       expectEqual
@@ -1411,7 +1413,7 @@ test "replaceDurably creates a new file at the owner-only mode" = withScratchDir
 -- and `dir/up` (a link to its own parent).
 buildTreeKinds : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 buildTreeKinds root = do
-  () <- mapErr display (mkdirAll (join root "tree/dir"))
+  () <- mapErr display (makeDirAll (join root "tree/dir"))
   () <- writeFile (join root "tree/file.txt") "x"
   () <- writeFile (join root "tree/dir/inner.txt") "i"
   _ <- runVerb "ln" ["-s", "file.txt", join root "tree/lnfile"]
@@ -1509,7 +1511,7 @@ test "walkTree of a missing root is no entries and one problem naming the root" 
 test "walkTree keeps a path that holds a colon and a space intact" = withScratchDir
   (dir =>
     let sub = join dir "x: y"
-    match mkdirAll sub
+    match makeDirAll sub
       Err e => fail "setup failed: \{e}"
       Ok _ => match writeFile (join sub "a: b.txt") "t"
         Err e => fail "setup failed: \{e}"
@@ -1527,7 +1529,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
   (dir =>
     let sub = join dir "closed"
     match (
-      mkdirAll sub,
+      makeDirAll sub,
       runVerb "chmod" ["000", sub],
       runVerb "id" ["-u"],
     )

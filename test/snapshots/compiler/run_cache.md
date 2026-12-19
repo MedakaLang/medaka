@@ -23,7 +23,7 @@ stages=DESUGAR,MARK
 import bytes as B
 import hex as Hex
 import crypto.sha256_fast.{sha256Fast}
-import fs.{mkdirAll}
+import fs.{makeDirAll}
 import list.{sortBy, take}
 import path as Path
 import string.{endsWith, join, split, toInt}
@@ -142,7 +142,7 @@ export
 writeCachedRun : String -> String -> CachedRun -> <IO> Unit
 writeCachedRun dir key run =
   let written = do
-    _ <- mapErr display (mkdirAll dir)
+    _ <- mapErr display (makeDirAll dir)
     _ <- stagedBytes (objectPath dir key) (B.toArray run.object)
     staged (headerPath dir key) (renderHeader run)
   match written
@@ -195,7 +195,7 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
@@ -234,7 +234,7 @@ headerAge file = match statFile file
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
 (DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "mkdirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
+(DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "makeDirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
 (DTypeSig false "staged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "staged" ((PVar "target") (PVar "text")) (ELet false (PVar "stage") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ".new"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "stage")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "rename") (EVar "stage")) (EVar "target"))))))
 (DTypeSig false "stagedBytes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -253,7 +253,7 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "toInt" false))))
@@ -292,7 +292,7 @@ headerAge file = match statFile file
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
 (DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "mkdirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
+(DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "makeDirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
 (DTypeSig false "staged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "staged" ((PVar "target") (PVar "text")) (ELet false (PVar "stage") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ".new"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "stage")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "rename") (EVar "stage")) (EVar "target"))))))
 (DTypeSig false "stagedBytes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))

@@ -61,7 +61,7 @@ P0 is a mature core. What exists today, from `STDLIB.md` + `stdlib/*.mdk` +
 | Area | Present | Missing |
 |------|---------|---------|
 | **Math** | `pi`, `e`, `floatRem`, bit-ops, `abs`/`signum` (via `Num`), bounds | **sqrt, cbrt, hypot, sin/cos/tan + inverse, exp, log/log2/log10, pow, floor, ceil, round, trunc, isNan/isInf, gcd/lcm** |
-| **Filesystem** | read/write/append, listDir, makeDir, fileExists, realpath | **removeFile, rename, copy, stat/metadata (size/mtime/is-dir), mkdirAll, walkDir, tempFile/tempDir, removeDir** |
+| **Filesystem** | read/write/append, listDir, makeDir, fileExists, realpath | **removeFile, rename, copy, stat/metadata (size/mtime/is-dir), makeDirAll, walkDir, tempFile/tempDir, removeDir** |
 | **Path** | *none in stdlib* (`compiler/support/path.mdk` has dirname/basename/join/chopExt, compiler-private) | **a real `path` module: join, dirname, basename, extension/splitExt, normalize, isAbsolute, components, relative** |
 | **Networking** | **none** — no socket externs at all | **TCP/UDP sockets, DNS resolve, (later) HTTP, TLS** |
 | **Bytes** | byteparser/bytebuilder (big-endian), UTF-8 codecs | **little-endian variants, base64/hex codecs, a byte-buffer ergonomic layer** |
@@ -155,7 +155,7 @@ Cost legend for §3–4:
 |---|---|---|---|---|
 | **`math`** | libm float ops: `sqrt cbrt hypot exp log log2 log10 pow sin cos tan asin acos atan atan2 floor ceil round trunc`; pure: `isNan isInf isFinite degrees radians lerp gcd lcm` | **[extern]** for the ~20 libm leaves (each mechanical) + **[pure]** wrappers | ~20 externs + ~150 LOC Medaka | Universal table-stakes; blocks graphics/geometry/stats/sqlite-math; each extern is a copy-paste of the `floatRem` shape |
 | **`path`** | `join dirname basename extension splitExt stem normalize isAbsolute components relative` | **[pure]** — promote+extend `compiler/support/path.mdk` | ~200 LOC Medaka | Cheapest P1 win; pure string; already 80% written; unblocks fs+build tooling |
-| **`fs` extend** | `removeFile rename copyFile removeDir mkdirAll walkDir stat`(size/mtime/isDir/isFile) `tempDir tempFile` | **[extern]** for `unlink/rename/rmdir/stat` + **[pure]** for `copyFile`(read+write), `mkdirAll`/`walkDir`(recurse over `listDir`) | ~5 externs + ~150 LOC | Anchor (a); reuses existing `<FileRead>`/`<FileWrite>` labels; high everyday value |
+| **`fs` extend** | `removeFile rename copyFile removeDir makeDirAll walkDir stat`(size/mtime/isDir/isFile) `tempDir tempFile` | **[extern]** for `unlink/rename/rmdir/stat` + **[pure]** for `copyFile`(read+write), `makeDirAll`/`walkDir`(recurse over `listDir`) | ~5 externs + ~150 LOC | Anchor (a); reuses existing `<FileRead>`/`<FileWrite>` labels; high everyday value |
 | **`bytes` flesh-out** | little-endian `le*` in byteparser/bytebuilder; a `bytes` module with a byte-buffer ergonomic layer over `vector Int`; `slice/concat/toHex/fromHex` | **[pure]** (endianness = arithmetic over existing byte arrays) | ~250 LOC | Anchor (d); all pure; makes byteparser symmetric and usable for real formats |
 | **`base64` / `hex`** | `base64.encode/decode`, `hex.encode/decode` over `Array Int`/`String` | **[pure]** | ~120 LOC | Not named by anchors but ubiquitous, trivially pure, and needed by fs/net/json-adjacent work |
 | **`time` (basic)** | `monotonicSec`(new extern), `sleep`(extern); pure `Duration`/`Instant` types + arithmetic; civil calendar `Date`/`DateTime` (days↔y/m/d is pure), ISO-8601 format/parse (pure) | **[extern]** for 2 clock/sleep externs (reuse `<Clock>`) + **[pure]** calendar | 2 externs + ~300 LOC | `wallTimeSec` alone is too thin; monotonic clock + Duration is table-stakes in all 5 langs; calendar is pure and high-value. **Timezones deferred to P2.** |
@@ -219,7 +219,7 @@ per-extern (per the "defer seed re-mints" practice).
 ### Per-tier cost summary
 
 - **[pure] items** (`path`, `base64`/`hex`, `bytes` endianness, `csv`, calendar
-  math, `copyFile`/`walkDir`/`mkdirAll`): no re-mint needed unless the compiler
+  math, `copyFile`/`walkDir`/`makeDirAll`): no re-mint needed unless the compiler
   imports them; new modules are import-by-bare-name, not auto-prelude, so they
   don't perturb the compiler build. **Cheapest, Sonnet-friendly, parallelizable.**
 - **[extern] items** (math libm, fs `unlink`/`rename`/`stat`, clock/`sleep`):
@@ -324,7 +324,7 @@ implementation agent.
    `stdlib/bytes.mdk` buffer/slice/concat/toHex/fromHex layer over `vector`.
    **[pure]. Sonnet.** (Depends on #2 for hex.)
 5. **`fs` extend** — externs `removeFile`/`rename`/`removeDir`/`stat` (batch with
-   #3's re-mint if possible), then pure `copyFile`/`mkdirAll`/`walkDir`/`tempDir`
+   #3's re-mint if possible), then pure `copyFile`/`makeDirAll`/`walkDir`/`tempDir`
    in `stdlib/fs.mdk` (or extend `io.mdk`). **[extern + pure]. Opus** owns the
    extern batch (route/emit registration + stat's struct return); **Sonnet** can
    do the pure recursion helpers.

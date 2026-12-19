@@ -30,7 +30,7 @@
 
 import bytes.{Bytes}
 import hex.{decode, encode}
-import io.{readLines}
+import fs.{readLines}
 import list.{reverse, zip}
 import string.{split, startsWith, toInt}
 import lib.car.{carBlocks, carDecode, carRoots}

@@ -1,6 +1,6 @@
 -- A stdlib wrapper with a named argument, a higher-order function applying a file
 -- extern, and a file extern mapped over a list.
-import io.{readLines}
+import fs.{readLines}
 import io_error.{toHostText}
 
 app : (a -> <e> b) -> a -> <e> b

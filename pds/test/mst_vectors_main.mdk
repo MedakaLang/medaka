@@ -3,7 +3,7 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
 import hex.{decode}
-import io.{readLines}
+import fs.{readLines}
 import list.{reverse, sortBy}
 import string.{join, split, startsWith, toInt}
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidFromString, cidToString}

@@ -41,7 +41,7 @@ import array.{setInPlace}
 import bytes.{Bytes}
 import hex.{decode, encode}
 import string.{split, startsWith, toInt, trim}
-import io.{readLines}
+import fs.{readLines}
 
 -- ── Counter layout ───────────────────────────────────────────────────
 -- `counts` holds the per-op OK count, indexed by `opIndex`.
