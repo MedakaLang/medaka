@@ -72,10 +72,10 @@ names above, with the nearest-key lookups `getBelow`, `getAtMost`, `getAtLeast` 
 `hash_set` counterparts (`alterInPlace`, `clearInPlace`, `fromListWith`, `isDisjoint`,
 `symmetricDifference`), and for `list` `takeEnd`, `dropEnd`, `findLast`, `stripPrefix`,
 `stripSuffix`, `combinations` and `adjustAt`. `vector.truncate` is `truncateInPlace`, and
-`map.update` is not built because `alter` covers it. Not built: `set.map` and
-`hash_set.filter`, which wait on a compiler defect (a module's own constrained function
-named like a prelude method misruns when called inside that module), and `map.keySet`,
-which would make every program that imports `map` load `set`. For the same reason
+`map.update` is not built because `alter` covers it. `set.map` and `hash_set.filter`
+followed once `MedakaLang/medaka#5705` was fixed (a module's own constrained function
+named like a prelude method was called with no dictionary inside that module). Not built:
+`map.keySet`, which would make every program that imports `map` load `set`. For the same reason
 `restrictKeys` and `withoutKeys` take any `Foldable` of keys, not a `Set`.
 
 ### Decided, not yet built
