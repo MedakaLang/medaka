@@ -1,0 +1,336 @@
+# test/EXTERN-ROW-LEDGER.txt: a verdict on the effect row of every extern
+#
+# The checker believes the row written on each `extern` in stdlib/runtime.mdk.
+# Those rows are written by hand, so they are part of the trusted base: a row
+# that names less than its implementation performs is a hole no type error can
+# show.  This file records, for each extern, a ruling on whether the native
+# runtime (runtime/), the VM's bindings (runtime/vm/) and the tree evaluator
+# (compiler/eval/eval.mdk) perform only what the row says.
+#
+# compiler/backend/extern_catalog_gate_test.mdk requires one row here per
+# extern, and requires the row column to equal the row the declaration writes.
+# Adding an extern, or changing one's row, fails that test until the extern is
+# ruled on here.  Rule on it by reading its implementation on every engine.
+#
+# FORMAT (tab-separated; `#` lines and blank lines are ignored)
+#   extern <TAB> verdict <TAB> declared row <TAB> reason
+#
+#   The declared row is every capability annotation of the declaration in the
+#   order written (`<FileRead src, FileWrite dst>`), or `-` when it has none.
+#
+# VERDICTS
+#   PURE       No row.  A function of its arguments: it reads and writes nothing
+#              else, and for every argument value it returns a well-formed value
+#              or ends the process with a message.
+#   UNTRACKED  No row, by a ruling of the language.  It changes a value the
+#              caller holds (a Ref, an Array, a ByteBlock), ends the process, or
+#              reads a fact fixed before the program starts (the command line,
+#              the build stamps: EFFECTS-SEMANTICS, "The invocation summary").
+#   EXACT      The row names what the implementations perform.  A reason may add
+#              an act that hands the program nothing (stdout flushed before a
+#              read, so prompts appear in order).
+#   WIDE       The row grants more than the implementations perform.
+#   LISTED     It performs something its row does not name, and that is accepted:
+#              the reason says what, and the effects threat model lists it.
+#   PENDING    `#<issue>` then the reason: the row is wrong or unsettled, and the
+#              issue tracks it.
+#
+# An extern marked (internal) is one user code cannot name: it is on
+# `internalExterns` in compiler/frontend/resolve.mdk, reachable only from the
+# standard library and from modules compiled with `--allow-internal`.  The
+# unchecked ones among them are memory-safe only under the checks their
+# stdlib callers make first.
+
+# Console and stdin
+putStr	EXACT	<Stdout>	Writes the string's bytes to stdout. A closed reader ends the process as SIGPIPE does.
+putStrLn	EXACT	<Stdout>	putStr followed by a newline.
+ePutStr	EXACT	<Stderr>	Writes the string's bytes to stderr. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
+ePutStrLn	EXACT	<Stderr>	ePutStr followed by a newline.
+flushStdout	EXACT	<Stdout>	Flushes the stdout buffer.
+readLine	EXACT	<Stdin>	Reads one line from stdin. Stdout bytes the program already wrote are flushed first, so the streams keep their order. A read error ends the process with a message on stderr, as a panic does.
+readLineOpt	EXACT	<Stdin>	readLine, answering None at end of input.
+readAll	EXACT	<Stdin>	Reads stdin to its end. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
+readAllBytes	EXACT	<Stdin>	readAll, answering the bytes.
+readExactly	EXACT	<Stdin>	Reads up to n bytes from stdin; a count the allocator cannot serve ends the process. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
+byteBlockWriteStdout	EXACT	<Stdout>	(internal) Writes the block's bytes to stdout.
+byteBlockWriteStderr	EXACT	<Stderr>	(internal) Writes the block's bytes to stderr. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
+stdioOpenRaw	EXACT	<Stdin, Stdout>	Takes over stdin and stdout for non-blocking use: until release, the line readers see end of input and the printing externs write to stderr.
+stdioTryReadRaw	EXACT	<Stdin>	Reads at most 4096 bytes from the original stdin. The token is checked against the live one, so a stale or invented Int is refused.
+stdioTryWriteRaw	EXACT	<Stdout>	Writes a checked window of the block to the original stdout. The token is checked against the live one, so a stale or invented Int is refused.
+stdioFdRaw	EXACT	<Stdin, Stdout>	Answers the number of the original stdin or stdout descriptor, which only ioPoll accepts. The token is checked against the live one, so a stale or invented Int is refused.
+stdioReleaseRaw	EXACT	<Stdin, Stdout>	Flushes, then puts stdin and stdout back. The token is checked against the live one, so a stale or invented Int is refused.
+
+# References
+Ref	PURE	-	Allocates a cell holding the value.
+setRef	UNTRACKED	-	Overwrites the cell of a Ref the caller holds.
+__setRef__	UNTRACKED	-	setRef under the name `r := v` desugars to.
+
+# Files
+fileOpenReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Confines the path as a read, opens it read-only and refuses a directory.
+fileOpenWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Confines the path as a write, creates or opens it, re-checks the opened file against the grant and only then truncates.
+fileOpenAppendRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. As fileOpenWriteRaw, appending and never truncating.
+fileReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Reads at most 1 MiB; a size outside that is EINVAL.
+fileWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Writes the low byte of each element.
+fileWriteBlockRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Writes the block's bytes.
+fileSeekReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Seeks to an absolute offset; a negative one is EINVAL.
+fileSeekWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Seeks to an absolute offset; a negative one is EINVAL.
+fileCloseReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Closes the stream.
+fileCloseWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Closes the stream.
+readFile	EXACT	<FileRead path>	Confines the path as a read, then reads the file and validates it as UTF-8.
+copyFileRaw	LISTED	<FileRead src, FileWrite dst>	Confines the source as a read and the destination as a write. Between the two it stages the source's bytes in an unnamed temporary file (tmpfile(3)), which no path names and the program cannot reach.
+readFileBytes	EXACT	<FileRead path>	Confines the path as a read, then reads the file's bytes.
+writeFile	EXACT	<FileWrite path>	Confines the path as a write, then creates or truncates the file and writes the text.
+writeFileBytes	EXACT	<FileWrite path>	Confines the path as a write, then writes the low byte of each element.
+writeFileMode	EXACT	<FileWrite path>	Confines the path as a write, then creates or truncates the file with the mode's low twelve bits and writes the text.
+appendFile	EXACT	<FileWrite path>	Confines the path as a write, then appends the text.
+appendFileExceptStdout	EXACT	<FileWrite path>	Confines the path as a write, opens it for append and refuses a file that is stdout's by device and inode, reading only fd 1's metadata to tell.
+fileExists	EXACT	<FileRead path>	Confines the path as a read, then tests for it. A refused path ends the process, since a Bool carries no refusal.
+pathEntryExists	EXACT	<FileRead path>	Confines the path as an entry read, then tests for the entry without following it. A refused path ends the process.
+fileMode	EXACT	<FileRead path>	Confines the path as a read, then reads its permission bits.
+canonicalizePath	EXACT	<FileRead path>	Confines the path as a read, then resolves it with realpath(3).
+listDir	EXACT	<FileRead path>	Confines the path as a read, then lists the directory's names.
+createPrivateEntryRaw	EXACT	<FileWrite path>	(internal) Confines the path as an entry write, then creates the file or directory exclusively with owner-only permissions.
+makeDir	EXACT	<FileWrite path>	Confines the path as an entry write, then creates the directory.
+removeFile	EXACT	<FileWrite path>	Confines the path as an entry write, then unlinks it.
+rename	EXACT	<FileWrite src, FileWrite dst>	Confines each path as an entry write against its own grant, then renames.
+fsync	EXACT	<FileWrite path>	Confines the path as a write, then flushes the file or directory to its device.
+removeDir	EXACT	<FileWrite path>	Confines the path as an entry write, then removes the empty directory.
+statFile	EXACT	<FileRead path>	Confines the path as a read, then reads its size, kind and modification time.
+isSymlink	EXACT	<FileRead path>	Confines the path as an entry read, then tests whether the entry is a link.
+setFileMode	EXACT	<FileWrite path>	Confines the path as an entry write, then sets its permission bits; bits outside 0..4095 are EINVAL.
+makeTempDir	LISTED	<FileWrite>	The row is the whole FileWrite domain, since the caller does not choose the directory's parent. It reads TMPDIR, and the working directory when TMPDIR is relative, with no Env label, and the program sees both inside the path returned.
+readLink	EXACT	<FileRead path>	Confines the path as an entry read, then reads the link's text. The text is data and is not confined.
+createSymlink	EXACT	<FileWrite path>	Confines the link's path as an entry write, then creates it. The target is stored unresolved and charged nowhere: reaching a file through the link is confined when it is opened.
+setModifiedTime	EXACT	<FileWrite path>	Confines the path as a write, then sets its modification time.
+hashFile	EXACT	<FileRead path>	Confines the path as a read, then digests the file's bytes.
+
+# Environment, command line and build stamps
+args	UNTRACKED	-	Reads the command line, which is fixed when the process starts (EFFECTS-SEMANTICS, "The invocation summary").
+getEnv	EXACT	<Env name>	Reads one environment variable. A name holding a NUL reads the variable named by the text before it, which every bound that admits the whole name also admits unless the bound itself holds a NUL.
+executablePath	EXACT	<Env>	Reads the path of the running executable.
+currentDir	EXACT	<Env>	Reads the working directory.
+environment	EXACT	<Env>	Reads every environment variable.
+buildFingerprint	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
+buildCommit	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
+buildDate	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
+
+# Child processes
+runCommand	PENDING	<Exec program>	#5299 Runs the program as a child with this process's environment, working directory, stdin and open sockets, and reads its output back through two temporary files under /tmp. A bare name is searched for on PATH, so the label names a search, and a name holding a NUL runs the text before it.
+runCommandBatch	PENDING	<Exec program>	#5299 runCommand for each argument list, at most the given number at once.
+processSubmitRaw	EXACT	<Exec program>	Queues the launch of an absolute program path with exactly the environment and working directory given; a NUL or a relative path is refused, and the child keeps no descriptor above 2. The path is not resolved against a grant (#5299).
+processStartRaw	EXACT	<Exec program>	processSubmitRaw, waiting for the launch.
+processRetryStartRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
+processCheckStartRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
+processAbortStartRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
+processPollExitRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. Seeing the leader of a process group exit kills what is left of the group.
+processCloseStdinRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
+processDisposeRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
+processSignalRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. Only SIGTERM and SIGKILL can be sent.
+processTryReadRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. The stream and the limit are checked before the read.
+processTryWriteRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. The window is checked against the block's length before the write.
+processStreamFdRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. Answers a descriptor's number, which only ioPoll accepts.
+processPidRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores. Answers the child's pid, which no extern accepts.
+
+# Ending the process
+exit	UNTRACKED	-	Ends the process with the status's low eight bits; buffered stdout is flushed on the way out.
+panic	UNTRACKED	-	The message goes to stderr and the process ends with status 1: a panic carries no label (the 2026-07-14 ruling), so a program with no Stderr label can still write one message there by ending.
+indexError	UNTRACKED	-	panic with the index-out-of-bounds code.
+indexErrorAt	UNTRACKED	-	panic with the index-out-of-bounds code and the index.
+indexErrorAtSite	UNTRACKED	-	(internal) indexErrorAt with a source site, which is checked against the site table before it is read.
+panicAt	UNTRACKED	-	(internal) panic with a source site, which is checked against the site table before it is read.
+sliceError	UNTRACKED	-	panic with the slice-out-of-bounds code and both ends.
+__fallthrough__	UNTRACKED	-	The end of a desugared guard chain: raises the no-clause-matched signal, which the next clause catches or which ends the process as a panic does.
+
+# Run driver, VM and measurement hooks
+stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it.
+enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it.
+vmLoadObject	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmPackageInterface	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmRunInt	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmRunScalar	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmOpenSession	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmLoadInput	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmRunValue	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmReadBinding	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmValueScalar	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmExecuteReported	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+setAbortReport	LISTED	-	(internal) Replaces the text an abort writes to stderr. It names no Stderr label; the VM and the tree evaluator bind it to do nothing, so a guest cannot rewrite the host's report.
+assertSnapshot	WIDE	<IO>	No engine implements it: the catalog row is NotProvided on all three, and no stdlib function calls it.
+allocBytes	WIDE	<IO>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
+
+# Network
+netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netListenPort	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netTcpAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. An accepted socket is exercised at the listener's authority, whoever connects.
+netSend	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netSendFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netRecv	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netShutdown	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netClose	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. Closing works on a descriptor of any kind.
+netCloseListener	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. Closing works on a descriptor of any kind.
+netSetTimeout	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+socketFd	PURE	-	Answers the descriptor's number, which only ioPoll accepts.
+listenSocketFd	PURE	-	Answers the descriptor's number, which only ioPoll accepts.
+netSetNonblock	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
+netSetNonblockListener	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
+netTryAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. No grant reaches the runtime, so the bound is the checker's alone (#3592), and a host holding a NUL names the text before it.
+netConnectCheck	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netTryRecv	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netTryRecvBytes	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netTrySend	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netTrySendFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netSendBytesFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The window is checked against the block's length.
+netTrySendBytesFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The window is checked against the block's length.
+fetchText	PENDING	<Net url>	#3592 Only the wasm host implements it, through the embedding host's fetch, which follows a redirect to another origin.
+
+# Signals, readiness and the clock
+pdsSignalStart	EXACT	<Signal>	Installs a SIGTERM handler and answers the read end of the pipe it writes to.
+pdsSignalRequested	EXACT	<Signal>	Reads the flag the SIGTERM handler sets.
+ioPoll	LISTED	<Clock>	Waits until a descriptor is ready or the time is up, which is a timed wait (EFFECTS-SEMANTICS, the paragraph before "The invocation summary"). It takes descriptors as numbers and does not check the caller holds them, so a program with Clock alone can learn which numbers are open and whether stdin or another descriptor is ready, though not read one.
+wallTimeSec	EXACT	<Clock>	Reads the wall clock.
+monotonicSec	EXACT	<Clock>	Reads the monotonic clock.
+sleepMs	EXACT	<Clock>	Sleeps. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
+
+# Randomness
+randomInt	LISTED	<Rand>	The first draw of a process seeds the generator from MEDAKA_SEED when it is set, else from the operating system, and reads that variable with no Env label.
+randomBool	LISTED	<Rand>	The first draw of a process seeds the generator from MEDAKA_SEED when it is set, else from the operating system, and reads that variable with no Env label.
+randomFloat	LISTED	<Rand>	The first draw of a process seeds the generator from MEDAKA_SEED when it is set, else from the operating system, and reads that variable with no Env label.
+randomChar	LISTED	<Rand>	The first draw of a process seeds the generator from MEDAKA_SEED when it is set, else from the operating system, and reads that variable with no Env label.
+setSeed	EXACT	<Rand>	Sets the generator's state.
+randomState	LISTED	<Rand>	The first draw of a process seeds the generator from MEDAKA_SEED when it is set, else from the operating system, and reads that variable with no Env label. The state answered before any draw is that seed, so the variable's value is readable.
+restoreRandomState	EXACT	<Rand>	Sets the generator's state.
+osEntropyBytes	EXACT	<Rand>	Reads bytes from the operating system's entropy source.
+
+# Values: hashing, numbers, arrays, fixed-width integers, byte blocks, strings
+hashInt	PURE	-	SplitMix64 finalizer of the Int, masked to 2^30-1.
+hashFloat	PURE	-	Normalises +-0.0 and every NaN then SplitMix64 mix, masked to 2^30-1.
+hashString	PURE	-	FNV-1a over the String cell bytes with fixed basis/prime, masked to 2^30-1.
+hashStringHex	PURE	-	A 64-bit digest of the string's bytes with fixed constants, as 16 hex characters.
+hashChar	PURE	-	SplitMix64 finalizer of the codepoint, masked to 2^30-1.
+hashBool	PURE	-	Returns 0/1.
+pi	PURE	-	Float constant.
+e	PURE	-	Float constant.
+intMinBound	PURE	-	The constant -2^62.
+intMaxBound	PURE	-	The constant 2^62-1.
+charMinBound	PURE	-	The constant U+0000.
+charMaxBound	PURE	-	The constant U+10FFFF.
+intToFloat	PURE	-	sitofp of the untagged Int.
+floatToInt	PURE	-	NaN gives 0 and a value out of range saturates at the Int bounds.
+floatRem	PURE	-	fmod(a,b); x rem 0 gives NaN, no trap.
+bitAnd	PURE	-	Bitwise op on untagged Ints, result retagged.
+bitOr	PURE	-	Bitwise op on untagged Ints, result retagged.
+bitXor	PURE	-	Bitwise op on untagged Ints, result retagged.
+shiftLeft	PURE	-	A negative amount ends the process with a message; an amount of 63 or more gives 0.
+shiftRight	PURE	-	A negative amount ends the process with a message; an amount of 63 or more gives the sign fill.
+bitNot	PURE	-	Bitwise op on untagged Ints, result retagged.
+sqrt	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+cbrt	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+exp	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+log	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+log2	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+log10	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+sin	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+cos	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+tan	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+asin	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+acos	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+atan	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+sinh	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+cosh	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+tanh	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+floor	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+ceil	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+round	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+trunc	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+pow	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+atan2	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+hypot	PURE	-	libm call on the unboxed double; out-of-domain input gives NaN/inf, no trap.
+intBitsToFloat	PURE	-	memcpy of the untagged 63-bit Int word into a double and boxes it.
+bytesToFloat64	PURE	-	(internal) Reads eight bytes of an Array Int as a Float; an offset outside the array ends the process with a message.
+floatToBytes64	PURE	-	memcpy of the double bits into a fresh 8-element Array of tagged bytes 0..255.
+intToString	PURE	-	Decimal render directly into a fresh String cell, magnitude in unsigned space.
+floatToString	PURE	-	Shortest round-trip lexeme via snprintf("%.*e")+strtod loop, copied into a String cell.
+floatToFixed	PURE	-	snprintf("%.*f") into a 420-byte stack buffer after clamping digits to 0..100; NaN/inf rendered before snprintf.
+floatToSignificant	PURE	-	snprintf("%.*g") into a 160-byte buffer after clamping digits to 1..100; NaN/inf handled first.
+debugStringLit	PURE	-	Two-pass measure+write of the escaped literal, then mdk_str_lit.
+debugCharLit	PURE	-	Quoted/escaped literal of the Char via mdk_escape_bytes into a 16-byte buffer.
+arrayLength	PURE	-	Loads the count word of the Array cell.
+arrayMake	PURE	-	Allocates and fills the array; a negative length, or one the allocator cannot serve, ends the process with a message.
+arrayMakeWith	PURE	-	Allocates as arrayMake does, then calls the callback once per index in order: it performs what the callback performs, through the row variable, and nothing else.
+arrayGetUnsafe	UNTRACKED	-	(internal) Loads the element at an index. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+arraySetUnsafe	UNTRACKED	-	(internal) Stores an element at an index. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+arrayCopy	PURE	-	mdk_alloc + memcpy of 8*(n+1) bytes.
+arrayBlit	UNTRACKED	-	(internal) Copies a run of elements between arrays. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+arrayFill	UNTRACKED	-	(internal) Stores one value into every slot of the array, by the array's own length.
+arrayFromList	PURE	-	Counts the cons chain then copies heads into a fresh array.
+u8Truncate	PURE	-	(internal) Keeps the low 8 bits.
+u8ToInt	PURE	-	(internal) Identity on the tagged word.
+u16Truncate	PURE	-	(internal) Keeps the low 16 bits.
+u16ToInt	PURE	-	(internal) Identity on the tagged word.
+u32Truncate	PURE	-	(internal) Keeps the low 32 bits.
+u32ToInt	PURE	-	(internal) Identity on the tagged word.
+intBitAnd	PURE	-	(internal) bitAnd under another name.
+intBitOr	PURE	-	(internal) bitOr under another name.
+intBitXor	PURE	-	(internal) bitXor under another name.
+intBitNot	PURE	-	(internal) bitNot under another name.
+intShiftLeft	PURE	-	(internal) shiftLeft under another name.
+intShiftRight	PURE	-	(internal) shiftRight under another name.
+u64Truncate	PURE	-	(internal) Sign-extends the 63-bit Int to 64 bits.
+u64TruncateToInt	PURE	-	(internal) Keeps the low 63 bits.
+u64BitAnd	PURE	-	(internal) 64-bit bitwise op on the unboxed payloads, rebox.
+u64BitOr	PURE	-	(internal) 64-bit bitwise op on the unboxed payloads, rebox.
+u64BitXor	PURE	-	(internal) 64-bit bitwise op on the unboxed payloads, rebox.
+u64ShiftLeft	PURE	-	(internal) An amount outside 0..63 gives 0.
+u64ShiftRight	PURE	-	(internal) An amount outside 0..63 gives 0.
+u64MulHigh	PURE	-	(internal) High 64 bits of the 128-bit product.
+i32Truncate	PURE	-	(internal) Low 32 bits sign-extended.
+i32ToInt	PURE	-	(internal) Identity on the tagged word.
+i64FromBits	PURE	-	(internal) Same 64-bit payload under the I64/U64 header.
+i64ToBits	PURE	-	(internal) Same 64-bit payload under the I64/U64 header.
+byteBlockMake	PURE	-	(internal) Allocates a zeroed block; a negative length, or one the allocator cannot serve, ends the process with a message.
+byteBlockLength	PURE	-	Reads the count word.
+byteBlockGetUnsafe	UNTRACKED	-	(internal) Loads the byte at an index. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+byteBlockSetUnsafe	UNTRACKED	-	(internal) Stores a byte at an index. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+byteBlockCopyUnsafe	UNTRACKED	-	(internal) Copies the first n bytes into a fresh block. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+byteBlockBlit	UNTRACKED	-	(internal) Copies a run of bytes between blocks. No bounds check: it is memory-safe only under the check its stdlib caller makes first.
+byteBlockFromIntArray	PURE	-	(internal) Fresh block of array-length bytes, low 8 bits of each element.
+byteBlockToIntArray	PURE	-	Array of tagged byte values 0..255 via mdk_array_alloc.
+byteBlockFromString	PURE	-	Fresh block memcpy of the String cell bytes.
+byteBlockToString	PURE	-	(internal) mdk_str_lossy over the block bytes: well-formed UTF-8 verbatim, ill-formed subparts become U+FFFD.
+sha256Native	PURE	-	(internal) FIPS 180-4 SHA-256 of the whole block into a fresh 32-byte block.
+stringToChars	PURE	-	Decodes UTF-8 to an Array Char sized from cached cp_count; loop bounded by both cp_count and byte_len, tail zero-filled.
+stringFromChars	PURE	-	Encodes each Char as UTF-8 into one string. It trusts each Char to be a scalar value, which every source of a Char guarantees: literals, charFromCode, stringToChars.
+stringToUtf8Bytes	PURE	-	Copies the cell bytes into an Array of tagged Ints 0..255.
+stringFromUtf8Bytes	PURE	-	Takes low 8 bits of each element into a buffer, then mdk_str_lossy: valid UTF-8 verbatim, each ill-formed subpart replaced by U+FFFD.
+charToStr	PURE	-	Encodes the Char as UTF-8, trusting it to be a scalar value as stringFromChars does.
+charCode	PURE	-	Identity re-type of the tagged Char word.
+charFromCode	PURE	-	Some c only when 0<=n<=0x10FFFF and not in D800..DFFF, else None.
+stringLength	PURE	-	Loads cached cp_count@16.
+stringByteLength	PURE	-	Loads byte_len@8 of the String cell.
+stringSlice	PURE	-	Codepoint-indexed slice [lo,hi): lo/hi clamped to [0,cp_count], hi>=lo, byte offsets via cursor walk.
+stringCodepointAtByte	PURE	-	(internal) Decodes the codepoint at a byte offset packed as cp*8+width; offset outside [0,byte_len) gives 0.
+stringSliceBytes	PURE	-	(internal) Byte-range slice; panics unless 0<=lo<=hi<=byte_len and neither end on a continuation byte.
+stringConcat	PURE	-	Two passes over the list: sum byte_len/cp_count then memcpy into one cell.
+stringIndexOf	PURE	-	mdk_find_bytes then codepoint count of the prefix, returns Option.
+stringStartsWith	PURE	-	memcmp over the prefix after length check.
+stringEndsWith	PURE	-	memcmp over the suffix region after length check.
+stringCountOccurrences	PURE	-	Non-overlapping count via mdk_find_bytes; 0 for empty needle.
+stringFindBytesFrom	PURE	-	(internal) Byte-offset search from a start offset, -1 when from is outside [0,byte_len].
+stringLastIndexOf	PURE	-	Repeated mdk_find_bytes, last hit, codepoint count.
+stringToInt	PURE	-	Byte-level parser, limits checked before multiply and add so no overflow; None outside the 63-bit Int range or non-digits.
+stringJoin	PURE	-	Same two-pass layout as concat with separator.
+stringReverse	PURE	-	Copies each UTF-8 sequence whole from the end into a cell of the same size/count.
+stringCompare	PURE	-	memcmp on the common prefix then length.
+stringToFloat	PURE	-	strtod on the cell bytes; Some only when end == bytes+len.
+charIsAlpha	PURE	-	Hand-written ASCII-only predicate on the codepoint; no ctype.h.
+charIsSpace	PURE	-	Hand-written ASCII-only predicate on the codepoint; no ctype.h.
+charIsUpper	PURE	-	Hand-written ASCII-only predicate on the codepoint; no ctype.h.
+charIsLower	PURE	-	Hand-written ASCII-only predicate on the codepoint; no ctype.h.
+charIsPunct	PURE	-	Hand-written ASCII-only predicate on the codepoint; no ctype.h.
+charToUpper	PURE	-	ASCII-only +-32 map on the codepoint, other codepoints unchanged; no toupper/tolower.
+charToLower	PURE	-	ASCII-only +-32 map on the codepoint, other codepoints unchanged; no toupper/tolower.
+stringToUpper	PURE	-	Byte-wise ASCII case map into a same-size cell copying cp_count.
+stringToLower	PURE	-	Byte-wise ASCII case map into a same-size cell copying cp_count.

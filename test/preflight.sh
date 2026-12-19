@@ -1132,9 +1132,9 @@ while IFS= read -r f; do
       else
         echo "preflight: note — gate '${_p%.sh}' is DELETED in this diff; nothing to run for it."
       fi ;;
-    # The extern domain-verdict ledger: a loose file under test/ that
-    # `_fixture_dir_for` cannot see, read by the capability matrix only.
-    test/EXTERN-DOMAIN-LEDGER.txt) add 'diff_compiler_capability_matrix' ;;
+    # The extern domain-verdict and row-verdict ledgers: loose files under test/
+    # that `_fixture_dir_for` cannot see, read by the capability matrix only.
+    test/EXTERN-DOMAIN-LEDGER.txt | test/EXTERN-ROW-LEDGER.txt) add 'diff_compiler_capability_matrix' ;;
     # The engines body is a tool (test/CI-COVERAGE-TOOLS.txt) that the three part
     # gates exec, so editing it means running them.
     test/lib_engines_differential.sh) add 'diff_compiler_engines_part*' ;;
