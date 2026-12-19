@@ -2968,6 +2968,23 @@ prepare = []
 link = "production"
 
 [[gate]]
+name = "diff_compiler_verified_tree"
+area = "infra"
+shard = "gates_6"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "exec"
+migration = "shell:trust-anchor"
+run = "test/diff_compiler_verified_tree.sh"
+oracles = []
+sources = [".github/workflows/ci.yml", "test/diff_compiler_verified_tree.sh"]
+corpus = []
+toolchain = []
+prepare = []
+link = "production"
+
+[[gate]]
 name = "diff_compiler_references_scaling"
 area = "infra"
 shard = "gates_5"

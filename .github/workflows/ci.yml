@@ -47,6 +47,15 @@ name: CI
 # backstop for a different hole: all gate shards pass on an ill-typed compiler
 # (`make medaka` does not gate on type errors).
 #
+# ── A tree that already passed is not run twice ─────────────────────────────────
+# A `pull_request` or `merge_group` run whose checked-out tree is byte-identical
+# to one an earlier run passed with the whole compiler suite (and at least this
+# run's library-project reach) skips its heavy steps the way a prose-only change
+# does: `detect`'s `id: verified` step finds the record, the `verified-tree` job
+# at the end of this file writes it. This narrows nothing: the merged tree was
+# tested in full, just by an earlier run. Half the queue entries of December
+# 2026 were such repeats (a PR up to date with `main` at its last push).
+#
 # ⚠️ THE LIBRARY-PROJECT GATES RUN ONLY WHERE THE DIFF REACHES THEIR PROJECT, on
 # `pull_request` and `merge_group` alike (Val, 2026-12-17;
 # docs/ops/CI-ARCHITECTURE.md §3.4). A library project is a manifest-bearing
@@ -132,7 +141,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      docs_only: ${{ steps.classify.outputs.docs_only }}
+      # `docs_only` also reads `true` when this exact tree already passed a full
+      # run (`id: verified` below): every heavy step then skips through the same
+      # guards a prose-only change takes. A failed or skipped lookup leaves the
+      # classifier's own answer.
+      docs_only: ${{ steps.verified.outputs.reuse == 'true' && 'true' || steps.classify.outputs.docs_only }}
       # #1931/#1932. FOUR more outputs from the SAME single pass over changed.txt (one
       # classifier, N outputs — never a second walk that could drift from this one).
       #
@@ -175,6 +188,14 @@ jobs:
       # staying `false`/empty for `merge_group`. A single output cannot mean
       # both things without one consumer eventually inheriting the wrong one.
       project_reach: ${{ steps.reach.outputs.project_reach }}
+      # The verified-tree reuse (`id: verified`). `tree` is the checked-out
+      # tree; `wide` says this run runs the whole compiler suite, so a pass may
+      # be recorded for its tree; `reuse` says an earlier run already passed
+      # this tree at least as widely, and `verified_by` names that run.
+      tree: ${{ steps.verified.outputs.tree }}
+      wide: ${{ steps.verified.outputs.wide }}
+      reuse: ${{ steps.verified.outputs.reuse }}
+      verified_by: ${{ steps.verified.outputs.verified_by }}
     steps:
       - uses: actions/checkout@v4
 
@@ -687,6 +708,101 @@ jobs:
           echo "project_reach=$reach" >> "$GITHUB_OUTPUT"
           echo "▶ $EVENT PROJECT REACH: $reach"
           echo "  The compiler gate suite (registry \`project = \"compiler\"\`) is outside this scoping, as are soundness, compiler-soundness, wasm and seed-health."
+
+      # ── A tree that already passed is not tested again ───────────────────────
+      # A queue entry whose merged tree is byte-identical to a tree an earlier
+      # run of this workflow passed in full has been tested: same sources, same
+      # workflow, same gates. That happens whenever a PR was up to date with
+      # `main` at its last push. The earlier run recorded the pass as an
+      # artifact named for the tree (`verified-tree` job at the end of this
+      # file); finding one that covers this run makes `docs_only` read `true`,
+      # so every heavy step skips through its existing guard and every required
+      # check still reports.
+      #
+      # "Covers": the recorded run was `wide` (docs_only=false,
+      # compiler_touched=true, narrow=false, so the whole compiler suite ran)
+      # and its project reach includes this run's (`full` includes everything;
+      # `none` is included in everything). Only `pull_request` and `merge_group`
+      # reuse; `schedule`, `push` and `workflow_dispatch` always run in full,
+      # so the daily run of main still tests every tree that reached it.
+      #
+      # FAILS CLOSED, to a full run: any lookup or download error, a fork's
+      # artifact, a record whose tree or breadth does not match, or no record.
+      # test/diff_compiler_verified_tree.sh runs this step body under each.
+      - name: Has this exact tree already passed a full run?
+        id: verified
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          DOCS_ONLY: ${{ steps.classify.outputs.docs_only }}
+          COMPILER_TOUCHED: ${{ steps.classify.outputs.compiler_touched }}
+          NARROW: ${{ steps.gateset.outputs.narrow }}
+          REACH: ${{ steps.reach.outputs.project_reach }}
+        run: |
+          set -u
+          no() {
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            echo "▶ FULL RUN: $1"
+            exit 0
+          }
+          tree="$(git rev-parse 'HEAD^{tree}')" || tree=""
+          case "$tree" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+            *) echo "wide=false" >> "$GITHUB_OUTPUT"; no "could not read the checked-out tree." ;;
+          esac
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          wide=false
+          if [ "$DOCS_ONLY" = false ] && [ "$COMPILER_TOUCHED" = true ] && [ "$NARROW" = false ] && [ -n "$REACH" ]; then
+            wide=true
+          fi
+          echo "wide=$wide" >> "$GITHUB_OUTPUT"
+          echo "tree $tree; this run is wide=$wide, project reach '$REACH'."
+          case "$EVENT" in
+            pull_request|merge_group) ;;
+            *) no "event is '$EVENT'; only pull_request and merge_group reuse an earlier pass." ;;
+          esac
+          [ "$DOCS_ONLY" != true ] || no "docs-only change; its heavy steps skip anyway."
+          [ -n "$REACH" ] || no "the project reach is unresolved."
+          name="verified-tree-$tree"
+          if ! gh api "repos/$REPO/actions/artifacts?name=$name&per_page=20" \
+                 --jq ".artifacts[] | select(.expired == false and .workflow_run.repository_id == $REPO_ID and .workflow_run.head_repository_id == $REPO_ID) | .workflow_run.id" \
+                 > "$RUNNER_TEMP/verified_runs.txt"; then
+            no "the artifact lookup failed."
+          fi
+          [ -s "$RUNNER_TEMP/verified_runs.txt" ] || no "no earlier run recorded a pass of this tree."
+          covers() {
+            # covers <recorded reach> <this run's reach>
+            [ "$1" = full ] && return 0
+            [ "$2" = none ] && return 0
+            [ "$2" = full ] && return 1
+            for p in $2; do
+              case " $1 " in *" $p "*) ;; *) return 1 ;; esac
+            done
+            return 0
+          }
+          for rid in $(sort -u "$RUNNER_TEMP/verified_runs.txt"); do
+            case "$rid" in ''|*[!0-9]*) continue ;; esac
+            dir="$RUNNER_TEMP/verified-$rid"
+            gh run download "$rid" -R "$REPO" -n "$name" -D "$dir" >/dev/null 2>&1 || { echo "run $rid: record not downloadable"; continue; }
+            rec="$dir/verified-tree.txt"
+            [ -f "$rec" ] || { echo "run $rid: no record file"; continue; }
+            r_tree="$(sed -n 's/^tree=//p' "$rec")"
+            r_wide="$(sed -n 's/^wide=//p' "$rec")"
+            r_reach="$(sed -n 's/^project_reach=//p' "$rec")"
+            [ "$r_tree" = "$tree" ] || { echo "run $rid: record names tree '$r_tree'"; continue; }
+            [ "$r_wide" = true ] || { echo "run $rid: record is not wide"; continue; }
+            [ -n "$r_reach" ] || { echo "run $rid: record has no project reach"; continue; }
+            if covers "$r_reach" "$REACH"; then
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              echo "verified_by=$rid" >> "$GITHUB_OUTPUT"
+              echo "▶ REUSE: run $rid passed tree $tree in full (project reach '$r_reach' covers '$REACH'); every heavy step skips."
+              exit 0
+            fi
+            echo "run $rid: its project reach '$r_reach' does not cover '$REACH'"
+          done
+          no "no recorded pass of this tree covers this run."
 
   # ── Build ./medaka ONCE per run, not per job (#1928) ───────────────────────
   # `make medaka` is a pure function of the checkout, so it runs once here and the
@@ -1584,7 +1700,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'diff_compiler_prose_classifier' 'build_cmd' 'pds/test/constant_time_signing' 'sqlite/test/index_write_oracle' 'sqlite/test/writer_oracle' 'cross_project_deps' 'diff_compiler_build' 'diff_compiler_call_arity' 'stdlib_import_profiles' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dict_semantics_ir' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_doc_stdlib_reference' 'diff_compiler_stdlib_conventions' 'diff_compiler_ir_scaling' 'diff_compiler_lint_baseline' 'diff_compiler_lsp' 'diff_compiler_reach_fail_open' 'diff_compiler_run_check_agreement' 'diff_compiler_run_stdout_flush' 'diff_compiler_snapshot_bless' 'diff_compiler_snapshot_frontend' 'diff_compiler_snapshot_wasm_input' 'effect_param_domain' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'emit_identity_selftest' 'diff_compiler_cli_reject_floor' 'stage_counts' 'diff_interface_onoff' 'diff_compiler_mcp_collector'"
+            pattern: "'diff_compiler_prose_classifier' 'build_cmd' 'pds/test/constant_time_signing' 'sqlite/test/index_write_oracle' 'sqlite/test/writer_oracle' 'cross_project_deps' 'diff_compiler_build' 'diff_compiler_call_arity' 'stdlib_import_profiles' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dict_semantics_ir' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_doc_stdlib_reference' 'diff_compiler_stdlib_conventions' 'diff_compiler_ir_scaling' 'diff_compiler_lint_baseline' 'diff_compiler_lsp' 'diff_compiler_reach_fail_open' 'diff_compiler_verified_tree' 'diff_compiler_run_check_agreement' 'diff_compiler_run_stdout_flush' 'diff_compiler_snapshot_bless' 'diff_compiler_snapshot_frontend' 'diff_compiler_snapshot_wasm_input' 'effect_param_domain' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'emit_identity_selftest' 'diff_compiler_cli_reject_floor' 'stage_counts' 'diff_interface_onoff' 'diff_compiler_mcp_collector'"
           - name: gates_7
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -2366,7 +2482,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-cost, gate-balance, gate-budget]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-cost, gate-balance, gate-budget, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2397,3 +2513,86 @@ jobs:
           gate-label: "daily full run of main"
           workflow: ci.yml
           event: schedule
+
+  # ── verified-tree: record that this tree passed in full ──────────────────────
+  # The producer half of the reuse in `detect` (`id: verified`). A `wide` run
+  # (the whole compiler suite ran: docs_only=false, compiler_touched=true,
+  # narrow=false) whose every job passed uploads a small artifact named for its
+  # checked-out tree, holding that tree, `wide=true` and its project reach. A
+  # later `pull_request` or `merge_group` run of the same tree finds it and
+  # skips its heavy steps. A run that itself reused a record records nothing.
+  #
+  # ⚠️ NOT a required context, and skipped at job level on a run that is not
+  # wide; it only ever adds a record, never a verdict. `needs:` lists every
+  # other job but `daily-main`, and the first step refuses to record when the
+  # list and this file's jobs differ, so a job added later cannot be left out
+  # of what a record vouches for.
+  verified-tree:
+    name: record a fully verified tree
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-cost, gate-balance, gate-budget]
+    if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # A job missing from `needs:` is an error (red); a job that did not pass
+      # only means there is nothing to record.
+      - name: Every other job of this run passed
+        id: green
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -u
+          printf '%s' "$RESULTS" | python3 -c '
+          import json, os, re, sys
+          needs = json.load(sys.stdin)
+          jobs, inside = set(), False
+          for line in open(".github/workflows/ci.yml"):
+              if line.startswith("jobs:"):
+                  inside = True
+                  continue
+              m = re.match(r"^  ([a-z][a-z0-9_-]*):\s*$", line)
+              if inside and m:
+                  jobs.add(m.group(1))
+          want = jobs - {"verified-tree", "daily-main"}
+          if set(needs) != want:
+              sys.exit("needs: and the jobs of ci.yml differ: missing %s, extra %s"
+                       % (sorted(want - set(needs)), sorted(set(needs) - want)))
+          bad = sorted(k for k, v in needs.items() if v["result"] != "success")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("ok=%s\n" % ("false" if bad else "true"))
+          if bad:
+              print("not recording: not green: " + " ".join(bad))
+          else:
+              print("every job of this run passed: " + " ".join(sorted(needs)))
+          '
+
+      - name: Write the record
+        if: steps.green.outputs.ok == 'true'
+        env:
+          TREE: ${{ needs.detect.outputs.tree }}
+          REACH: ${{ needs.detect.outputs.project_reach }}
+        run: |
+          set -eu
+          [ "$TREE" = "$(git rev-parse 'HEAD^{tree}')" ] || { echo "detect's tree '$TREE' is not this checkout's"; exit 1; }
+          [ -n "$REACH" ] || { echo "no project reach to record"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/verified-tree"
+          {
+            echo "tree=$TREE"
+            echo "wide=true"
+            echo "project_reach=$REACH"
+            echo "run=$GITHUB_RUN_ID"
+            echo "event=$GITHUB_EVENT_NAME"
+            echo "sha=$GITHUB_SHA"
+          } > "$RUNNER_TEMP/verified-tree/verified-tree.txt"
+          cat "$RUNNER_TEMP/verified-tree/verified-tree.txt"
+
+      - name: Upload the record
+        if: steps.green.outputs.ok == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-tree-${{ needs.detect.outputs.tree }}
+          path: ${{ runner.temp }}/verified-tree/verified-tree.txt
+          retention-days: 7
+          if-no-files-found: error
