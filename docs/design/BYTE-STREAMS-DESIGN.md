@@ -11,7 +11,7 @@ four such things and they share nothing.
 
 | Family | Read | Write | End of stream | Error | Row |
 |---|---|---|---|---|---|
-| `file` | `read : Reader p -> Int -> Result FileError Bytes` | `write : Writer p -> Bytes -> Result FileError Unit` | empty `Bytes` | `FileError` | `<FileRead p>`, `<FileWrite p>` |
+| `file` | `read : Reader p -> Int -> Result IoError Bytes` | `write : Writer p -> Bytes -> Result IoError Unit` | empty `Bytes` | `IoError` | `<FileRead p>`, `<FileWrite p>` |
 | `net` | `recv : Connection h -> Int -> Result String Bytes` | `sendAll : Connection h -> Bytes -> Result String Unit` | empty `Bytes` | `String` | `<Net h>` |
 | `net_async` | `recv : Connection h -> Int -> Async … (Result String Bytes)` | `sendAll`, the same in `Async` | empty `Bytes` | `String` | `<Clock, Net h \| e>` |
 | `process` | `tryRead : Process p -> OutputStream -> Int -> Result ProcessError (Option Bytes)` | `tryWrite`, with an offset and a count | `Option` | `ProcessError` | `<Exec p>` |

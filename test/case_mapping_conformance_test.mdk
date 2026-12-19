@@ -12,6 +12,7 @@
 
 import array as A
 import file as F
+import io_error.{IoError}
 import list.{reverse}
 import string.{capitalize, toChars, toInt, toIntRadix, toLower, toUpper, words}
 import test.{Expectation(..), expectEach, expectEqual, fail, labelFail, pass}
@@ -111,7 +112,7 @@ mappingRow code rest =
     ],
   )
 
-gradeLine : Grade -> String -> Result F.FileError Grade
+gradeLine : Grade -> String -> Result IoError Grade
 gradeLine grade line = match words line
   [] => Ok grade
   "#" :: "section:" :: name :: _ =>

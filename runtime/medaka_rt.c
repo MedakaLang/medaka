@@ -6781,8 +6781,8 @@ static int mdk_file_error_kind(int code) {
     case EEXIST: return 3;
     case EINVAL:
     case EOVERFLOW: return 4;
-    case EISDIR:
-    case ENOTDIR: return 5;
+    case EISDIR: return 5;
+    case ENOTDIR: return 8;
     case EBADF: return 6;
     default: return 7;
   }
