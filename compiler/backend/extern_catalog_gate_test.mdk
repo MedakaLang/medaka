@@ -27,6 +27,20 @@ import backend.emit_target.{profileColumn}
                counted, green state that keeps the residual visible
      EXEMPT    not a value-comparable function, the reason says which
 
+   Row leg: the checker believes the row written on each extern, so each
+   extern, pure or not, has one verdict in `test/EXTERN-ROW-LEDGER.txt` on
+   whether its implementations perform only what that row says. The verdict
+   records the row it was given at, and a declaration that no longer writes
+   that row fails here until it is ruled on again:
+     PURE       no row: a function of its arguments
+     UNTRACKED  no row: it changes a value the caller holds, ends the
+                process, or reads a fact fixed before the program starts
+     EXACT      the row is what the implementations perform
+     WIDE       the row grants more than the implementations perform
+     LISTED     it performs something the row does not name, which is
+                accepted and which the effects threat model lists
+     PENDING    `#<issue>  <reason>`: the row is wrong or unsettled
+
    Every check function takes its inputs as text, so a block can feed it a
    scratch `runtime.mdk`, ledger or fixture tree and show the check go red.
 
@@ -81,6 +95,7 @@ import string.{
   drop,
   join,
   lines,
+  replaceFirst,
   split,
   startsWith,
   take,
@@ -430,6 +445,121 @@ domainFindings root runtimeSrc ledgerSrc =
       (n => "pure extern `\{n}` has no row in test/EXTERN-DOMAIN-LEDGER.txt")
       (minus pure seen)
 
+-- # The row ledger
+
+-- One capability annotation, given the text after its `<`.
+capabilityOf : String -> Option String
+capabilityOf after =
+  if after /= ""
+    && contains (take 1 after) upperAlphabet then match split ">" after
+    row :: _ => Some "<\{row}>"
+    [] => None
+  else
+    None
+
+-- The capability annotations of a declaration, in the order written
+-- (`<FileRead src, FileWrite dst>`), or `-` when it has none.
+declaredRow : String -> String
+declaredRow decl = match split "<" decl
+  [] => "-"
+  _ :: tails => match filterMap capabilityOf tails
+    [] => "-"
+    rows => join " " rows
+
+-- Each extern of `runtime.mdk` with the row it declares.
+declaredRows : String -> List (String, String)
+declaredRows runtimeSrc =
+  filterMap
+    (d => map (n => (n, declaredRow d)) (declName d))
+    (declGroups (lines runtimeSrc))
+
+-- A row-ledger row: extern, verdict, the row ruled on, and the reason.
+rowLedgerRows : String -> List (String, String, String, String)
+rowLedgerRows src =
+  filterMap
+    (l =>
+      if trim l == "" || startsWith "#" (trim l) then
+        None
+      else match split "\t" l
+        ext :: cls :: row :: why => Some (ext, cls, row, join "\t" why)
+        [ext, cls] => Some (ext, cls, "", "")
+        [ext] => Some (ext, "", "", "")
+        [] => None)
+    (lines src)
+
+verdictExtern : (String, String, String, String) -> String
+verdictExtern (ext, _, _, _) = ext
+
+-- A verdict against what it claims of the declared row: PURE and UNTRACKED are
+-- verdicts on an extern with no row, EXACT and WIDE on one with a row, and
+-- LISTED and PENDING on either.
+classFindings : String -> String -> String -> String -> List String
+classFindings ext cls actual why = match cls
+  "PURE" => rowless
+  "UNTRACKED" => rowless
+  "EXACT" => rowed
+  "WIDE" => rowed
+  "LISTED" => []
+  "PENDING" =>
+    if isIssueRef why then
+      []
+    else
+      [
+        "row ledger: PENDING row `\{ext}` must begin its reason with an issue reference (#NNN); got `\{why}`",
+      ]
+  other => [
+    "row ledger: `\{ext}` has unknown verdict `\{other}` (want PURE, UNTRACKED, EXACT, WIDE, LISTED or PENDING)",
+  ]
+  where
+    rowless =
+      if actual == "-" then
+        []
+      else
+        [
+          "row ledger: `\{ext}` is ruled \{cls} and declares the row `\{actual}`",
+        ]
+    rowed =
+      if actual == "-" then
+        ["row ledger: `\{ext}` is ruled \{cls} and declares no row"]
+      else
+        []
+
+verdictFindings : List (String, String) ->
+  (String, String, String, String) ->
+  List String
+verdictFindings declared (ext, cls, row, why) =
+  match find (d => fst d == ext) declared
+    None => ["row ledger: `\{ext}` names no runtime.mdk extern"]
+    Some (_, actual) =>
+      (if row == actual then
+          []
+        else
+          [
+            "row ledger: `\{ext}` was ruled on at `\{row}` and runtime.mdk declares `\{actual}`; rule on the declared row",
+          ])
+        ++ (if trim why == "" then
+          ["row ledger: `\{ext}` gives no reason"]
+        else
+          [])
+        ++ classFindings ext cls actual why
+
+-- Every way the row ledger can disagree with the declarations: an extern
+-- with no verdict, a verdict given at a row the declaration no longer writes,
+-- and a verdict that contradicts the row.
+rowLedgerFindings : String -> String -> List String
+rowLedgerFindings runtimeSrc ledgerSrc =
+  let rows = rowLedgerRows ledgerSrc
+  let declared = declaredRows runtimeSrc
+  let seen = map verdictExtern rows
+  flatMap (verdictFindings declared) rows
+    ++ map (n => "row ledger has two rows for `\{n}`") (duplicates seen)
+    ++ map
+      (n => "extern `\{n}` has no verdict in test/EXTERN-ROW-LEDGER.txt")
+      (minus (map fst declared) seen)
+
+rowLedgerText : Unit -> <IO, FileRead> Result String String
+rowLedgerText () = readFile (underRoot "test/EXTERN-ROW-LEDGER.txt")
+
 -- # Inputs
 
 runtimeTextCell : Ref (Option (Result String String))
@@ -656,6 +786,131 @@ test "red: a BOUNDARY key into no corpus fixture is named" =
     "sqrt\tBOUNDARY\tllvm/zz_no_such_fixture\tpoints nowhere"
     [
       "`sqrt` BOUNDARY key `llvm/zz_no_such_fixture`: missing fixture test/llvm_fixtures/zz_no_such_fixture.mdk",
+    ]
+
+-- # The row ledger
+
+test "row ledger: every extern has one verdict, given at the row it declares" =
+  match (runtimeText (), rowLedgerText ())
+    (Ok src, Ok ledger) => expectAll [
+      labelFail
+        "externs derived"
+        (expectAtLeast 250 (length (declaredRows src))),
+      labelFail
+        "rows derived"
+        (expectEqual
+          [
+            "<Stdout>",
+            "<FileRead src, FileWrite dst>",
+            "<Exec program>",
+            "-",
+            "-",
+          ]
+          (map
+            (n =>
+              optionOr
+                "missing"
+                (map snd (find (d => fst d == n) (declaredRows src))))
+            ["putStr", "copyFileRaw", "runCommand", "arrayMakeWith", "exit"])),
+      expectNoFindings "row ledger" (Ok (rowLedgerFindings src ledger)),
+    ]
+    (Err e, _) => expectEqual "read runtime.mdk" "failed: \{e}"
+    (_, Err e) => expectEqual "read EXTERN-ROW-LEDGER.txt" "failed: \{e}"
+
+-- Red controls: each feeds the real ledger, with the named externs' rows
+-- removed and `extra` appended, the declarations as `redeclare` leaves them.
+rowRed : String ->
+  List String ->
+  String ->
+  (String -> String) ->
+  List String ->
+  <IO, FileRead> Expectation
+rowRed label dropped extra redeclare expected = match (
+  runtimeText (),
+  rowLedgerText (),
+)
+  (Ok src, Ok ledger) =>
+    let kept =
+      filter
+        (l => not (any (e => startsWith "\{e}\t" l) dropped))
+        (split "\n" ledger)
+    labelFail
+      label
+      (expectEqual
+        expected
+        (rowLedgerFindings (redeclare src) "\{join "\n" kept}\n\{extra}\n"))
+  (Err e, _) => expectEqual "read runtime.mdk" "failed: \{e}"
+  (_, Err e) => expectEqual "read EXTERN-ROW-LEDGER.txt" "failed: \{e}"
+
+test "red: an extern with no verdict is named" =
+  rowRed
+    "missing verdict"
+    ["exit"]
+    ""
+    identity
+    ["extern `exit` has no verdict in test/EXTERN-ROW-LEDGER.txt"]
+
+test "red: a new extern is named until it is ruled on" =
+  rowRed
+    "new extern"
+    []
+    ""
+    (src => "\{src}\nextern zzNew : Unit -> <Net> Unit\n")
+    ["extern `zzNew` has no verdict in test/EXTERN-ROW-LEDGER.txt"]
+
+test "red: a row changed after its verdict is named" = rowRed
+  "changed row"
+  []
+  ""
+  (replaceFirst
+    "extern putStr : String -> <Stdout> Unit"
+    "extern putStr : String -> Unit")
+  [
+    "row ledger: `putStr` was ruled on at `<Stdout>` and runtime.mdk declares `-`; rule on the declared row",
+    "row ledger: `putStr` is ruled EXACT and declares no row",
+  ]
+
+test "red: a verdict of no row on an extern that declares one is named" =
+  rowRed
+    "PURE with a row"
+    ["putStr"]
+    "putStr\tPURE\t<Stdout>\tit prints"
+    identity
+    ["row ledger: `putStr` is ruled PURE and declares the row `<Stdout>`"]
+
+test "red: a verdict naming an unknown extern is named" = rowRed
+  "unknown extern"
+  []
+  "zzNotAnExtern\tPURE\t-\tno such extern"
+  identity
+  ["row ledger: `zzNotAnExtern` names no runtime.mdk extern"]
+
+test "red: a duplicate verdict is named" = rowRed
+  "duplicate"
+  []
+  "sqrt\tPURE\t-\ta second verdict"
+  identity
+  ["row ledger has two rows for `sqrt`"]
+
+test "red: an unknown verdict and a missing reason are named" =
+  rowRed
+    "unknown verdict"
+    ["sqrt"]
+    "sqrt\tFINE\t-\t"
+    identity
+    [
+      "row ledger: `sqrt` gives no reason",
+      "row ledger: `sqrt` has unknown verdict `FINE` (want PURE, UNTRACKED, EXACT, WIDE, LISTED or PENDING)",
+    ]
+
+test "red: a PENDING verdict without an issue reference is named" =
+  rowRed
+    "bad PENDING"
+    ["sqrt"]
+    "sqrt\tPENDING\t-\tnot ruled on yet"
+    identity
+    [
+      "row ledger: PENDING row `sqrt` must begin its reason with an issue reference (#NNN); got `not ruled on yet`",
     ]
 
 -- The pin and mention checks need fixtures in a state the real corpora never
