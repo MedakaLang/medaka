@@ -96,6 +96,14 @@ search for.
   symlink swapped inside the granted tree between the two can escape it.
   Closing this needs resolution beneath the granted directory (`openat` with
   `O_NOFOLLOW`, or `openat2`). [#3585](https://github.com/MedakaLang/medaka/issues/3585)
+- **A bound is read when its function is entered.** A program cannot move a
+  bound it is running under by putting a link at a name the bound is spelled
+  through. A function called again reads its bound again, so one that planted
+  such a link on an earlier call is bounded by what the link then names, and by
+  the bounds around it.
+- **Names move within a write bound.** `rename` needs `FileWrite` on both names
+  alone, so a read bound that lies inside a write bound does not hold against
+  the program's own renames.
 - **The wasm host confines a file operation as native does, with two
   differences.** A pattern grant such as `"cfg/*"` builds for
   `medaka build --target wasm`, and the host checks each path, compared as

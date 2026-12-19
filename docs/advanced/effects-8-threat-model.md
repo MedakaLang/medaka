@@ -93,6 +93,9 @@ gives in full:
 
 - The path and the bound are both resolved to real paths before they are
   compared, so a symbolic link inside `notes/` that points outside it is refused.
+- A bound is resolved once, when its function is entered, and `main` is entered
+  when the program starts. A program that replaces `notes` itself with a link
+  does not move the bound: the bound still names the directory that was there.
 - A dangling link is refused, wherever it points, because it has no real path to
   compare. A name that simply does not exist inside the bound is `ENOENT`.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
@@ -163,6 +166,17 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   where `TMPDIR` says. Neither path is one the program chooses, but the path
   `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
   `Env` label.
+- **A function that is called again.** A bound is resolved each time its
+  function is entered. A function that put a link under its own bound on one
+  call is bounded on the next call by what the link then names. It never
+  reaches past the bounds around it, so the program's manifest still holds.
+- **Moving files inside a directory the program may write.** `rename` needs
+  `FileWrite` on both names and nothing more. A program that may write `logs/*`
+  and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and
+  read it. Read a write bound as readable wherever a read bound lies inside it.
+- **A link the host re-points while the program runs.** A bound that was
+  already entered keeps naming the old target, so a path through the new one
+  is refused until the function is entered again.
 - **A timed wait on a descriptor.** `ioPoll` carries `Clock` alone, and its
   answer tells a program whether standard input has data waiting, without the
   `Stdin` label. It reads nothing.
@@ -183,10 +197,6 @@ These are open, and each is the thing to search the tracker for.
 - **File confinement checks a path, then uses it.** A link swapped in between
   the check and the open can escape the bound.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **A file bound follows a link the program makes itself.** A bound is resolved
-  again at each call. So a program that may write the name one of its own
-  bounds is spelled through can put a link there, and the bound then names
-  whatever the link points at. Found in December 2026, and not yet fixed.
 - **A `Net` bound holds of strings only.** The socket operations are given no
   bound at run time, a host is not normalized, and a socket handle that is used
   after it was closed acts on whatever descriptor took its number. On the wasm
