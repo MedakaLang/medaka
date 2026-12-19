@@ -229,7 +229,7 @@ import types.repr.{
   normalize,
   tupleSpine,
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
@@ -1627,7 +1627,7 @@ refileDeterminedRows mctx _ =
   let table = mctx.mcCells.determinedRowsRef.value
   if not (IdMap.isEmpty table) then
     let entries = reverseL (flatMap identity (IdMap.values table))
-    mctx.mcCells.determinedRowsRef := Tip
+    mctx.mcCells.determinedRowsRef := Map.empty
     fold (_ entry => fileDeterminedRow mctx (fst entry) (snd entry)) () entries
 
 -- Every variable of the goal is one the boundary holds rigid, so a commit could
@@ -1661,8 +1661,8 @@ goalWindowOf gctx obls =
   let goals = indexed obls
   GoalWindow {
     gwGoals = goals,
-    gwByIndex = fold (m (i, o) => IdMap.insert i o m) Tip goals,
-    gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Tip goals),
+    gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,
+    gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Map.empty goals),
   }
 
 fileGoal : GraphCtx ->

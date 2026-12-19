@@ -3,7 +3,7 @@
 
 import test.{expectAll, expectEqual, expectGreaterThan, expectLessThan}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import support.opcount.{opSnap, setOpCounting}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{
@@ -74,10 +74,10 @@ finish solver protected =
   (closeSummaryScope
     solver
     protected
-    Tip
+    M.empty
     noScopeRoles
-    Tip
-    Tip
+    M.empty
+    M.empty
     capabilityEscape
     makeJoin
     makeResidual
@@ -88,15 +88,15 @@ finishRetained solver rows =
   let retained =
     fold
       (roots row => fold (acc id => M.insert id () acc) roots (tailIds row))
-      Tip
+      M.empty
       rows
   (closeSummaryScope
     solver
-    Tip
-    Tip
+    M.empty
+    M.empty
     noScopeRoles
     retained
-    Tip
+    M.empty
     capabilityEscape
     makeJoin
     makeResidual
@@ -108,16 +108,16 @@ finishMonomorphic solver rows =
   let retained =
     fold
       (roots row => fold (acc id => M.insert id () acc) roots (tailIds row))
-      Tip
+      M.empty
       rows
   let roles = { noScopeRoles | rlOutwardRows = retained }
   (closeSummaryScope
     solver
-    Tip
-    Tip
+    M.empty
+    M.empty
     roles
     retained
-    Tip
+    M.empty
     capabilityEscape
     makeJoin
     makeResidual
@@ -128,13 +128,13 @@ finishBorrowed solver rows =
   let cells =
     fold
       (acc row => M.insert (effvarId (tailCell row)) (tailCell row) acc)
-      Tip
+      M.empty
       rows
   let retained = M.mapWithKey (_ _ => ()) cells
   (closeSummaryScope
     solver
-    Tip
-    Tip
+    M.empty
+    M.empty
     noScopeRoles
     retained
     cells
@@ -220,9 +220,9 @@ test "an inner scope transfers a relation over an outer allowance to its owner" 
   recordRelation solver False "value" pureRow choice
   openSummaryScope solver 20 2
   recordRelation solver False "closed-slot" choice pureRow
-  let inner = finish solver Tip
+  let inner = finish solver M.empty
   let before = tailIds choice
-  let outer = finish solver Tip
+  let outer = finish solver M.empty
   expectAll [
     expectEqual 0 (length inner),
     expectEqual [11] before,
@@ -235,7 +235,7 @@ test "an inner scope transfers a relation over an outer signature root to its ow
   let solver = newSolver ()
   openSummaryScope solver 10 1
   let root = openTail 11
-  let protected = M.insert 11 () Tip
+  let protected = M.insert 11 () M.empty
   openSummaryScope solver 20 2
   recordRelation solver False "closed-slot" root pureRow
   let inner = finish solver protected
@@ -401,7 +401,7 @@ test "a direct filtered cycle assigns its residual tail the pure least solution"
   let residual = openTail 1001
   recordBodyLower solver summary (withAudit residual)
   recordRelation solver False "direct" summary (withAudit residual)
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectAll [
     expectEqual 0 (length failures),
     expectEqual "Audit" (rowLabels summary),
@@ -422,7 +422,7 @@ test "a mutual filtered cycle preserves the summary lower bound without widening
     right
     (EffRow [] (Some (makeJoin [tailCell left, tailCell residual])))
   recordRelation solver False "mutual" left (withAudit residual)
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectAll [
     expectEqual 0 (length failures),
     expectEqual "Audit" (rowLabels left),
@@ -437,7 +437,7 @@ test "an unprotected lower-only leaf remains external instead of being closed by
   let summary = newSummary solver 251
   let callback = openTail 2501
   recordBodyLower solver summary (withAudit callback)
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectAll [
     expectEqual 0 (length failures),
     expectEqual "Audit" (rowLabels summary),
@@ -457,7 +457,7 @@ test "a monomorphic member's choice is solved by the enclosing scope, and a tail
   let afterInner = (tailIds choice, tailIds observed)
   recordBodyLower solver summary (withAudit choice)
   recordBodyLower solver summary observed
-  let outerFailures = finish solver Tip
+  let outerFailures = finish solver M.empty
   expectAll [
     expectEqual 0 (length innerFailures),
     expectEqual ([2601], [2602]) afterInner,
@@ -478,7 +478,7 @@ test "a monomorphic member's choice takes the lower bound its enclosing scope gi
   let innerFailures = finishMonomorphic solver [choice]
   recordRelation solver False "assigned" auditRow choice
   recordBodyLower solver summary choice
-  let outerFailures = finish solver Tip
+  let outerFailures = finish solver M.empty
   expectAll [
     expectEqual 0 (length innerFailures),
     expectEqual 0 (length outerFailures),
@@ -497,7 +497,7 @@ test "an ambiguous multi-tail upper bound leaves both alternatives untouched" =
     EffRow [auditAtom] (Some (makeJoin [tailCell first, tailCell second]))
   recordBodyLower solver summary auditRow
   recordRelation solver False "ambiguous-upper" summary upper
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectAll [
     expectEqual 0 (length failures),
     expectEqual "Audit" (rowLabels summary),
@@ -516,7 +516,7 @@ test "protected callback rows remain distinct external payload" =
     M.insert
       (effvarId (tailCell callback))
       ()
-      (M.insert (effvarId (tailCell unrelated)) () Tip)
+      (M.insert (effvarId (tailCell unrelated)) () M.empty)
   recordBodyLower solver summary (withAudit callback)
   let failures = finish solver protected
   expectAll [
@@ -531,7 +531,7 @@ test "a concrete Audit lower bound fails a pure relation" =
   let solver = newSolver ()
   openSummaryScope solver 350 1
   recordRelation solver False "pure-bound" auditRow pureRow
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectAll [
     expectEqual ["pure-bound"] (failureContexts failures),
     expectEqual "Audit" (rowLabels (headFailureLower failures)),
@@ -544,7 +544,7 @@ test "a solved summary cannot satisfy a pure contract" =
   let summary = newSummary solver 376
   recordBodyLower solver summary auditRow
   recordRelation solver False "outer-unresolved" summary pureRow
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   expectEqual ["outer-unresolved"] (failureContexts failures)
 
 headFailureLower : List (SummaryFailure c) -> EffRow
@@ -562,9 +562,9 @@ test "an inner scope defers an outer summary relation to its owner" =
   openSummaryScope solver 500 2
   recordRelation solver False "from-inner" outer pureRow
   let beforeInnerClose = tailIds outer
-  let innerFailures = finish solver Tip
+  let innerFailures = finish solver M.empty
   recordBodyLower solver outer auditRow
-  let outerFailures = finish solver Tip
+  let outerFailures = finish solver M.empty
   expectAll [
     expectEqual [401] beforeInnerClose,
     expectEqual 0 (length innerFailures),
@@ -577,11 +577,11 @@ test "an inner protected callback remains external after its relation transfers 
   let outer = newSummary solver 451
   openSummaryScope solver 500 2
   let callback = openTail 5001
-  let innerProtected = M.insert (effvarId (tailCell callback)) () Tip
+  let innerProtected = M.insert (effvarId (tailCell callback)) () M.empty
   recordRelation solver False "inner-callback" outer (withAudit callback)
   let innerFailures = finish solver innerProtected
   recordBodyLower solver outer auditRow
-  let outerFailures = finish solver Tip
+  let outerFailures = finish solver M.empty
   expectAll [
     expectEqual 0 (length innerFailures),
     expectEqual 0 (length outerFailures),
@@ -603,14 +603,14 @@ test "transferred constraints retain flexible endpoints at the parent level" =
   openSummaryScope solver 700 2
   let cell = Ref (EUnbound 701 2)
   let local = EffRow [] (Some cell)
-  let protected = M.insert 701 () Tip
+  let protected = M.insert 701 () M.empty
   recordRelation solver False "retained" local outer
   let innerFailures = finish solver protected
   let level = match !cell
     EUnbound _ n => n
     _ => -1
   recordBodyLower solver outer auditRow
-  let outerFailures = finish solver Tip
+  let outerFailures = finish solver M.empty
   expectAll [
     expectEqual 0 (length innerFailures),
     expectEqual 1 level,
@@ -638,7 +638,7 @@ measureChain count owner firstId =
   seedChain solver rows
   setOpCounting True
   let before = opSnap ()
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   let operations = opSnap () - before
   setOpCounting False
   (failures, operations)
@@ -658,7 +658,7 @@ measureDiamond count owner firstId =
     (EffRow [] (Some (makeJoin (map tailCell branches))))
   setOpCounting True
   let before = opSnap ()
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   let operations = opSnap () - before
   setOpCounting False
   (failures, operations)
@@ -704,7 +704,7 @@ measureFanIn count owner firstId =
   setOpCounting True
   let operationsBefore = opSnap ()
   let allocationBefore = allocBytes ()
-  let failures = finish solver Tip
+  let failures = finish solver M.empty
   let allocation = allocBytes () - allocationBefore
   let operations = opSnap () - operationsBefore
   setOpCounting False

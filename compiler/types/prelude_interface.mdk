@@ -21,7 +21,7 @@ import types.invocation_basis.{publishInvocationView}
 import frontend.ast.{Ty, TabKey, DataVis, Variant}
 import list.{mapAccum, zip}
 import map as M
-import map.{Map(..), entries}
+import map.{Map, entries}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromPairs}
 import support.util.{joinWith, lookupAssoc, reverseL, isNonEmptyL}
 import types.effect_rows.{Atom, atomKey, renderAtom}

@@ -49,7 +49,7 @@ import types.tc_types.{
   StampCtx(..), TcEnv(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys,
   omLookup, OrdMap
@@ -1375,7 +1375,7 @@ memberOfIds mctx members =
           (liveVarIdsOf mctx m),
         k + 1,
       ))
-      (Tip, 0)
+      (Map.empty, 0)
       members)
 
 -- The verdict on the goals boundaries left to quiescence, once every group of the
@@ -1583,7 +1583,7 @@ processTopGroups env sigs defs names exported =
   let _ =
     fold
       (seen u => reportUnsolvedExport env.teDyn.dcModule grouped seen u)
-      Tip
+      Map.empty
       unsolved
   result
 
@@ -1601,14 +1601,15 @@ rootCellsOf exported schemes =
   flatMap
     ((name, scheme) =>
       if omHasKey name exported then match unquantifiedAuthIds scheme
-        Tip => []
+        ids if Map.isEmpty ids => []
         ids => [(name, ids)]
       else
         [])
     schemes
 
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
-failureMentions Tip _ = False
+failureMentions ids _
+  | Map.isEmpty ids = False
 failureMentions ids failure = match failure.esfAuthority
   Some (lo, hi) =>
     anyList (c => IdMap.has (authvarId c) ids) (authVars lo ++ authVars hi)
@@ -1729,11 +1730,14 @@ processSCC outer sigs grouped0 members =
       env.teDyn.dcModule
       (Some groupCtx)
       (quantifiableAuthorities env2 grouped scopedMembers)
-      (fold (acc member => memberEffectRoots member acc) Tip scopedMembers)
+      (fold
+        (acc member => memberEffectRoots member acc)
+        Map.empty
+        scopedMembers)
       (fold
         (acc member =>
           borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
-        Tip
+        Map.empty
         scopedMembers)
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
@@ -1928,8 +1932,8 @@ scopeMembers mctx parent grouped members0 = go members0
           smName = name,
           smMono = mono,
           smOwned = owned,
-          smDeclaredRoots = Ref Tip,
-          smDeclaredAuths = Ref Tip,
+          smDeclaredRoots = Ref Map.empty,
+          smDeclaredAuths = Ref Map.empty,
           smSigned = Ref False,
           smRecursive = Ref None,
           smForce = force,

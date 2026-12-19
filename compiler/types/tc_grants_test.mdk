@@ -9,7 +9,7 @@
 
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{EvId(..), Expr(..), Loc(..), Pat(..), TyConOrigin(..)}
-import map.{Map(..), get}
+import map.{get}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
 import types.effect_authority.{Authority(..), Authvar(..)}

@@ -331,7 +331,7 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
-import map.{Map(..)}
+import map.{Map}
 import support.util.{
   allList,
   anyList,
@@ -792,7 +792,13 @@ blockRecLet env x xloc bid e =
   }  -- PLAN.md #11 / RETPOS soundness
   recordLocalBind env.teDyn.dcModule x xloc bid t1  -- LSP hover (block rec-let bypasses inferPat)
   let sch =
-    genBindingRestricted env.teDyn Tip (residualsOf 0 residuals) True pureRow t1  -- #866
+    genBindingRestricted
+      env.teDyn
+      Map.empty
+      (residualsOf 0 residuals)
+      True
+      pureRow
+      t1  -- #866
   registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
@@ -826,7 +832,7 @@ blockLet env (PVar x xloc bid) e =
   let sch =
     genBindingRestricted
       env.teDyn
-      Tip
+      Map.empty
       (residualsOf 0 residuals)
       (isNonexpansive env e)
       pureRow
@@ -2183,7 +2189,13 @@ inferRecLet outer x xloc bid e1 e2 =
   }  -- PLAN.md #11 / RETPOS soundness
   recordLocalBind env.teDyn.dcModule x xloc bid t1  -- LSP hover (recursive PVar let bypasses inferPat)
   let sch =
-    genBindingRestricted env.teDyn Tip (residualsOf 0 residuals) True pureRow t1  -- #866
+    genBindingRestricted
+      env.teDyn
+      Map.empty
+      (residualsOf 0 residuals)
+      True
+      pureRow
+      t1  -- #866
   registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   infer
@@ -2346,7 +2358,7 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
   let sch =
     genBindingRestricted
       env.teDyn
-      Tip
+      Map.empty
       (residualsOf 0 residuals)
       (isNonexpansive env e1)
       pureRow
@@ -3011,11 +3023,11 @@ preunifySigsEx mctx xs0 = go xs0
           member.smDeclaredRoots :=
             effectRowRoots
               (optionOr pureRow forceBound)
-              (effectRoots signedMono Tip)
+              (effectRoots signedMono Map.empty)
           member.smDeclaredAuths :=
             authRowRoots
               (optionOr pureRow forceBound)
-              (authRoots signedMono Tip)
+              (authRoots signedMono Map.empty)
           member.smForceBound := forceBound
           let (declaredScheme, declaredTvs) = sigToSchemeTvs mctx ty
           let (Forall ids eids aids _ declaredForce declaredValue) =

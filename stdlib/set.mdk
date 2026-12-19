@@ -7,7 +7,7 @@
 
    `toList` and the `Foldable` methods visit elements in ascending order,
    except `foldRight`, which combines from the largest down.
-   The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
+   The `Set { x, ... }` literal builds a set; the empty set is `Set.empty`. For
    elements that are `Hashable` but not `Ord`, or when order does not
    matter, see `hash_set`. -}
 
@@ -44,13 +44,12 @@ import core.{
 import list.{intersperse, isSortedBy, sort, sortBy}
 import seq.{Seq, unfold}
 
-{- | The set type.
+{- | An immutable set of distinct elements, ordered by `Ord`.
 
-   `Tip` is the empty tree and `Bin` is an interior node holding its
-   subtree's size, an element, and the left and right subtrees. The
-   constructors are visible for pattern matching, but build sets with the
-   functions in this module, which keep the tree balanced. -}
-public export data Set a = Tip | Bin Int a (Set a) (Set a)
+   The type is abstract: a set is made by `empty`, `singleton`, `fromList` or
+   a `Set { x, ... }` literal, and read and changed through this module's
+   functions, which keep the tree balanced. -}
+export data Set a = Tip | Bin Int a (Set a) (Set a)
 
 -- ── Internal smart constructors (mirror map.mdk) ────────────────────────
 
@@ -115,8 +114,15 @@ doubleR _x1 _ _t4 = panic "Set.doubleR: malformed left subtree"
 
 -- # Construction
 
--- The empty set is `Monoid.empty` (see `impl Monoid (Set a)` below); use
--- `Tip` internally.
+{- | The set with no elements.
+
+   It needs no `Ord a`, where the prelude's `empty` at this type does.
+
+   > toList (insert 1 empty)
+   [1] -}
+export
+empty : Set a
+empty = Tip
 
 {- | A set with one element.
 

@@ -17,7 +17,7 @@ import types.effect_param_decode.{dtopIn}
 import types.effect_domain.{Param}
 import list.{mapAccum}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 
 -- Public module ids can name both a user module and the shipped prelude.
 -- This owner exists only while checked schemes are being summarized.
@@ -83,7 +83,7 @@ publishManifests domains resolveOps inputs =
             more,
             CapabilityManifest { request = request, atoms = frozen },
           ))
-        Tip
+        M.empty
         inputs
     match flatMap validateManifest manifests
       [] => Ok manifests
@@ -92,7 +92,7 @@ publishManifests domains resolveOps inputs =
 -- Compatibility callers freeze their atom batch with the same identity rules.
 export
 freezeAtoms : List (String, Param) -> List Atom -> List FrozenAtom
-freezeAtoms domains atoms = snd (freezeAtomsWith domains Tip atoms)
+freezeAtoms domains atoms = snd (freezeAtomsWith domains M.empty atoms)
 
 freezeAtomsWith : List (String, Param) ->
   Map Int FrozenVariable ->

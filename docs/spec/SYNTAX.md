@@ -1251,7 +1251,7 @@ the module path in CamelCase, each `_`-separated word capitalized (`map` → `Ma
 `hash_map` → `HashMap`, `crypto.sha256` → `Sha256`, `u32` → `U32`). Whatever names the
 import form brings into scope, everything the module exports can be written through
 the qualifier, in each position a module alias covers (below): a value `Map.size`, a
-type `Map.Map k v`, a constructor `Map.Tip` in an expression or a pattern, an
+type `Map.Map k v`, a constructor `Json.JNull` in an expression or a pattern, an
 interface in an `impl` head or a constraint.
 
 ```medaka-project

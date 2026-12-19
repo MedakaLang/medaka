@@ -27,7 +27,7 @@ import types.repr.{
 import types.effect_rows.{Atom, EffRow, effrowLabels, atomsUnion}
 import support.util.{joinWith}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 
 public export data Variance = VCo | VContra | VInv
 
@@ -48,7 +48,7 @@ public export data InvocationOps = InvocationOps {
 export
 invocationSummary : InvocationOps -> Scheme -> List Atom
 invocationSummary ops (Forall _ _ _ _ force mono) =
-  let st = reach ops VCo mono (Walk [] Tip)
+  let st = reach ops VCo mono (Walk [] M.empty)
   atomsUnion (effrowLabels force) (walkAtoms st)
 
 -- The walk's state: the atoms charged so far, and the openings done, each

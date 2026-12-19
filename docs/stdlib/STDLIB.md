@@ -720,7 +720,8 @@ Persistent **ordered** containers, keyed by `Ord`. Both implemented:
 
 **Representation.** `Map k v` is a **weight-balanced binary search tree** (the
 Adams / Haskell `Data.Map` scheme): `data Map k v = Tip | Bin Int k v (Map k v)
-(Map k v)`, where the cached `Int` is the subtree size. A single smart
+(Map k v)`, where the cached `Int` is the subtree size. The constructors are
+not exported: the type is abstract. A single smart
 constructor `balance` (`delta = 3`, `ratio = 2`) keeps neither subtree more than
 3× its sibling, so every operation is O(log n) and `size` is O(1). The structure
 is persistent — operations return a fresh map sharing all untouched subtrees.
@@ -775,14 +776,14 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
 ### `set` ✅ implemented (`stdlib/set.mdk`)
 
 A **standalone** weight-balanced element tree (`data Set a = Tip | Bin Int a (Set
-a) (Set a)`) — chosen over a `Map a Unit` wrapper to keep the module
+a) (Set a)`, constructors not exported) — chosen over a `Map a Unit` wrapper to keep the module
 self-contained (a wrapper would need qualified imports to dodge map's
 identically-named `insert`/`union`/… exports) and drop the per-node `Unit`. The
 balancing mirrors map.mdk's; the property tests re-verify it (depth 15 for 1000
 ascending inserts).
 
-- **Construction:** `empty` (= `Monoid.empty`/`Tip`), `singleton`, `fromList`
-  (drops duplicates)
+- **Construction:** `empty` (standalone, needs no `Ord`; `Monoid.empty` is the
+  same value), `singleton`, `fromList` (drops duplicates)
 - **Query:** `size` (O(1)), `has`; `isEmpty`/`length`/`elem`/`toList`/`sum`/
   `maximum`/`any`/`all` via `Foldable Set` (folds over elements in ascending
   order; `foldRight` combines from the largest down)

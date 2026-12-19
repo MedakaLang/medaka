@@ -53,7 +53,6 @@ COMMA
 IDENT "unfold"
 RBRACE
 NEWLINE
-PUBLIC
 EXPORT
 DATA
 UPPER "Map"
@@ -865,6 +864,18 @@ IDENT "_t4"
 EQUAL
 IDENT "panic"
 STRING "Map.doubleR: malformed left subtree"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "empty"
+COLON
+UPPER "Map"
+IDENT "k"
+IDENT "v"
+NEWLINE
+IDENT "empty"
+EQUAL
+UPPER "Tip"
 NEWLINE
 EXPORT
 NEWLINE

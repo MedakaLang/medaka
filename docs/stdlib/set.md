@@ -9,28 +9,40 @@ structure they have in common.
 
 `toList` and the `Foldable` methods visit elements in ascending order,
 except `foldRight`, which combines from the largest down.
-The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
+The `Set { x, ... }` literal builds a set; the empty set is `Set.empty`. For
 elements that are `Hashable` but not `Ord`, or when order does not
 matter, see `hash_set`.
 
 ## `Set`
 
 ```
-data Set a
-  = Tip
-  | Bin Int a (Set a) (Set a)
+data Set a  -- abstract: the constructors are not exported
 ```
 
-The set type.
+An immutable set of distinct elements, ordered by `Ord`.
 
-`Tip` is the empty tree and `Bin` is an interior node holding its
-subtree's size, an element, and the left and right subtrees. The
-constructors are visible for pattern matching, but build sets with the
-functions in this module, which keep the tree balanced.
+The type is abstract: a set is made by `empty`, `singleton`, `fromList` or
+a `Set { x, ... }` literal, and read and changed through this module's
+functions, which keep the tree balanced.
 
 Instances: [`Foldable`](#foldable-set), [`Eq`](#eq-set-a), [`Ord`](#ord-set-a), [`Hashable`](#hashable-set-a), [`Debug`](#debug-set-a), [`Display`](#display-set-a), [`Semigroup`](#semigroup-set-a), [`FromEntries`](#fromentries-set-a-a), [`Monoid`](#monoid-set-a)
 
 ## Construction
+
+### `empty`
+
+```
+empty : Set a
+```
+
+The set with no elements.
+
+It needs no `Ord a`, where the prelude's `empty` at this type does.
+
+```medaka
+> toList (insert 1 empty)
+[1]
+```
 
 ### `singleton`
 

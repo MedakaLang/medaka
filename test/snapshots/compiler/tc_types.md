@@ -56,7 +56,7 @@ import support.ordmap.{
 import support.util.{lookupAssoc, reverseL}
 import list.{take}
 import map.{
-  Map(..),
+  Map,
   entries,
 }
 import types.effect_rows.{
@@ -3972,7 +3972,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -4281,7 +4281,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))

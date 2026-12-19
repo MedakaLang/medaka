@@ -58,7 +58,7 @@ import frontend.ast.{
 }
 import list.{drop, take, mapAccum}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omDelete, omLookup, omHasKey, omRestrict,
   omFromPairs
@@ -827,7 +827,7 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false) (mem "EvTable" false) (mem "Ident" false) (mem "Decl" true) (mem "EvEntry" true) (mem "EvVal" true) (mem "EvId" true) (mem "IfaceMethod" true) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "mapAccum" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omRestrict" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lenKey" false) (mem "listLen" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))
@@ -945,7 +945,7 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false) (mem "EvTable" false) (mem "Ident" false) (mem "Decl" true) (mem "EvEntry" true) (mem "EvVal" true) (mem "EvId" true) (mem "IfaceMethod" true) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "mapAccum" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omRestrict" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lenKey" false) (mem "listLen" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))

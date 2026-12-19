@@ -1,5 +1,5 @@
 # META
-source_lines=786
+source_lines=808
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `countOn`, `groupOn`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
@@ -15,6 +15,28 @@ import map as M
 import hash_map as HM
 import seq as Q
 import set as S
+
+-- A map with a key type that has no `Ord`: only `M.empty` can make one.
+data Opaque = Opaque Int
+
+emptyOf : List k -> M.Map k Int
+emptyOf _ = M.empty
+
+test "empty has no entries and needs no Ord" =
+  expectEqual
+    (0, True)
+    (M.size (emptyOf [Opaque 1]), M.isEmpty (emptyOf [Opaque 1]))
+
+test "empty is the prelude's empty at an ordered key" =
+  expectEqual (M.empty : M.Map Int String) (empty : M.Map Int String)
+
+test "empty is the identity of union on either side" =
+  let m : M.Map Int String = M.fromList [(1, "a"), (2, "b")]
+  expectEqual (m, m) (M.union M.empty m, M.union m M.empty)
+
+test "inserting into empty gives a well-formed singleton" =
+  let m = M.insert 3 "c" M.empty
+  expectEqual (True, [(3, "c")]) (M.wellFormed m, entries m)
 
 test "countOn of an empty list is empty" =
   expectEqual [] (entries (countOn (x => x) ([] : List Int)))
@@ -796,6 +818,13 @@ prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List 
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseAlias ("set") "S"))
+(DData Private "Opaque" () ((variant "Opaque" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "emptyOf" (TyFun (TyApp (TyCon "List") (TyVar "k")) (TyApp (TyApp (TyCon "M.Map") (TyVar "k")) (TyCon "Int"))))
+(DFunDef false "emptyOf" (PWild) (EVar "M.empty"))
+(DTest false "empty has no entries and needs no Ord" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "True"))) (ETuple (EApp (EVar "M.size") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))) (EApp (EVar "M.isEmpty") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))))))
+(DTest false "empty is the prelude's empty at an ordered key" (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "M.empty") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))) (EAnnot (EVar "empty") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))
+(DTest false "empty is the identity of union on either side" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "m") (EVar "m"))) (ETuple (EApp (EApp (EVar "M.union") (EVar "M.empty")) (EVar "m")) (EApp (EApp (EVar "M.union") (EVar "m")) (EVar "M.empty")))))))
+(DTest false "inserting into empty gives a well-formed singleton" (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EVar "M.insert") (ELit (LInt 3))) (ELit (LString "c"))) (EVar "M.empty"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "M.wellFormed") (EVar "m")) (EApp (EVar "entries") (EVar "m")))))))
 (DTest false "countOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countOn counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -943,6 +972,13 @@ prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List 
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseAlias ("set") "S"))
+(DData Private "Opaque" () ((variant "Opaque" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "emptyOf" (TyFun (TyApp (TyCon "List") (TyVar "k")) (TyApp (TyApp (TyCon "M.Map") (TyVar "k")) (TyCon "Int"))))
+(DFunDef false "emptyOf" (PWild) (EVar "M.empty"))
+(DTest false "empty has no entries and needs no Ord" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "True"))) (ETuple (EApp (EVar "M.size") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))) (EApp (EVar "M.isEmpty") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))))))
+(DTest false "empty is the prelude's empty at an ordered key" (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "M.empty") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))) (EAnnot (EMethodRef "empty") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))
+(DTest false "empty is the identity of union on either side" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "m") (EVar "m"))) (ETuple (EApp (EApp (EVar "M.union") (EVar "M.empty")) (EVar "m")) (EApp (EApp (EVar "M.union") (EVar "m")) (EVar "M.empty")))))))
+(DTest false "inserting into empty gives a well-formed singleton" (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EVar "M.insert") (ELit (LInt 3))) (ELit (LString "c"))) (EVar "M.empty"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c")))))) (ETuple (EApp (EVar "M.wellFormed") (EVar "m")) (EApp (EVar "entries") (EVar "m")))))))
 (DTest false "countOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countOn counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countOn") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupOn of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupOn") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))

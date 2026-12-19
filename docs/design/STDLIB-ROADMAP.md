@@ -498,8 +498,9 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `walkFilesLenientSkipping` and `walkTree`), the `int`, `float` and `char` modules, and
 the first modules per type: `time.duration`, `time.date_time` and `json.decoder` (was
 `json_decode`).
-`HashMap`, `HashSet`, `Vector` and `Duration` are abstract.
-Not built: abstract `Map`, `Set` and `DateTime`, and the other modules per type.
+`Map`, `Set`, `HashMap`, `HashSet`, `Vector` and `Duration` are abstract. `map` and `set`
+each export `empty`, which needs no `Ord`; compiler source writes it `Map.empty`.
+Not built: abstract `DateTime`, and the other modules per type.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
   array or a vector keeps `set`.

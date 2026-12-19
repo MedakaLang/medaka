@@ -1,7 +1,8 @@
-bin 5
-tip
+array 5
+array 0
 found answer
-missing 1
-1
+not a string at 1
+missing 2
+2
 found v3
-6
+string x

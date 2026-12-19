@@ -263,7 +263,7 @@ import types.repr.{
   ppPredArgsShared,
   ppTyAtom,
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   omDelete,
   omEmpty,
@@ -871,7 +871,7 @@ connectedTiedIds gctx enclosing members obls =
   match enclosing ++ flatMap monoArgUnboundIds members
     [] => []
     seedList =>
-      let seeds = idSetOf seedList Tip
+      let seeds = idSetOf seedList Map.empty
       let reached = connectedIds gctx seeds obls
       filterList
         (id => IdMap.has id reached && not (IdMap.has id seeds))
@@ -1945,7 +1945,7 @@ rejectWithheldAmbiguity mctx rigidIds withheld obls =
 -- The goals of [obls] that mention a still-open variable of [withheld].
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
 withheldGoals gctx withheld obls =
-  let heldIds = idSetOf (flatMap monoUnboundIds withheld) Tip
+  let heldIds = idSetOf (flatMap monoUnboundIds withheld) Map.empty
   filterList
     (o =>
       anyList

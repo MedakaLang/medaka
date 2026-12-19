@@ -160,7 +160,7 @@ import types.repr.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.effect_rows.{EffRow(..), pureRow}
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, omMapValues, omSize,
   OrdMap
@@ -695,7 +695,7 @@ generalizeGroup env residuals index ((LetBind name clauses _ _, (_, sch)) :: res
       name
       (genBindingRestricted
         env.teDyn
-        Tip
+        Map.empty
         (residualsOf index residuals)
         isVal
         pureRow

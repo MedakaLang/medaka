@@ -11,7 +11,7 @@ import types.effect_rows.{EffLabel(..)}
 import types.target_profile.{hostLabels}
 import support.util.{filterList, joinWith, allList, anyList}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 
 public export data PolicyVerdict =
   | PolicyAdmitted
@@ -132,7 +132,7 @@ entriesUnder key policy =
 
 notProvenLine : List (String, EffParamTy) -> (FrozenAtom, Permit) -> List String
 notProvenLine policy (atom, Forbidden) =
-  let vars = M.values (variablesInto atom.authority Tip)
+  let vars = M.values (variablesInto atom.authority M.empty)
   match (vars, entriesFor atom policy)
     ([], _) => []
     (_, []) => []

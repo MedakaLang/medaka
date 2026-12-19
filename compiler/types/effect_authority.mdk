@@ -18,7 +18,7 @@ import support.util.{
 }
 import string.{trimLeft}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 
 -- `AProduct` is one element of a Product domain whose axes are terms rather
 -- than values: every axis of the label's schema, in declaration order, each a
@@ -185,7 +185,7 @@ filterVars (_ :: ms) = filterVars ms
 export
 authNorm : Authority -> Authority
 authNorm a =
-  let (consts, tuples, vars) = collect [a] (Parts [] [] Tip)
+  let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
   match dantichain consts
     [c] => if isSubTop c then AConst c else assemble [c] tuples vars
     cs => assemble cs tuples vars
@@ -272,7 +272,7 @@ authRetag top a = match authNorm a
 export
 authWidenValue : Authority -> Authority
 authWidenValue a =
-  let (consts, tuples, vars) = collect [a] (Parts [] [] Tip)
+  let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
   let cs = dantichain consts
   if listLen cs > setCardCap then
     assemble [fold djoinN (headOr cs) cs] tuples vars
@@ -323,11 +323,11 @@ authIsTop a = match authNorm a
 -- a Product tuple's axes included.
 export
 authVars : Authority -> List (Ref Authvar)
-authVars a = M.values (varsInto a Tip)
+authVars a = M.values (varsInto a M.empty)
 
 varsInto : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 varsInto a acc =
-  let (_, tuples, vars) = collect [a] (Parts [] [] Tip)
+  let (_, tuples, vars) = collect [a] (Parts [] [] M.empty)
   fold
     (m t => match t
       AProduct axes => fold (m2 ax => varsInto (snd ax) m2) m axes

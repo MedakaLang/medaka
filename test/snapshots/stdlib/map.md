@@ -1,5 +1,5 @@
 # META
-source_lines=1788
+source_lines=1794
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
    Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
    and the folds visit entries in ascending key order (`foldRight` combines
    from the largest key down). The `Map { k => v }`
-   literal builds a map; the empty map is `empty`. For keys that are
+   literal builds a map; the empty map is `Map.empty`. For keys that are
    `Hashable` but not `Ord`, or when order does not matter, see
    `hash_map`. -}
 
@@ -52,13 +52,12 @@ import core.{
 import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
 import seq.{Seq, unfold}
 
-{- | The map type.
+{- | An immutable map from keys to values, ordered by key.
 
-   `Tip` is the empty tree and `Bin` is an interior node holding its
-   subtree's size, a key, a value, and the left and right subtrees. The
-   constructors are visible for pattern matching, but build maps with the
-   functions in this module, which keep the tree balanced. -}
-public export data Map k v = Tip | Bin Int k v (Map k v) (Map k v)
+   The type is abstract: a map is made by `empty`, `singleton`, `fromList` or
+   a `Map { k => v }` literal, and read and changed through this module's
+   functions, which keep the tree balanced. -}
+export data Map k v = Tip | Bin Int k v (Map k v) (Map k v)
 
 -- ── Internal smart constructors ─────────────────────────────────────────
 
@@ -139,8 +138,15 @@ doubleR _k1 _v1 _ _t4 = panic "Map.doubleR: malformed left subtree"
 
 -- # Construction
 
--- The empty map is `Monoid.empty` (see `impl Monoid (Map k v)` below); use
--- the `Tip` constructor directly inside this module.
+{- | The map with no entries.
+
+   It needs no `Ord k`, where the prelude's `empty` at this type does.
+
+   > entries (insert 1 "a" empty)
+   [(1, "a")] -}
+export
+empty : Map k v
+empty = Tip
 
 {- | A map with one entry.
 
@@ -1795,7 +1801,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
-(DData Public "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
+(DData Abstract "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "bin" ((PVar "k") (PVar "v") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))
 (DTypeSig false "balance" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
@@ -1826,6 +1832,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "doubleR" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "doubleR" ((PVar "k1") (PVar "v1") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "t1") (PCon "Bin" PWild (PVar "k3") (PVar "v3") (PVar "t2") (PVar "t3"))) (PVar "t4")) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k3")) (EVar "v3")) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k2")) (EVar "v2")) (EVar "t1")) (EVar "t2"))) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k1")) (EVar "v1")) (EVar "t3")) (EVar "t4"))))
 (DFunDef false "doubleR" ((PVar "_k1") (PVar "_v1") PWild (PVar "_t4")) (EApp (EVar "panic") (ELit (LString "Map.doubleR: malformed left subtree"))))
+(DTypeSig true "empty" (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))
+(DFunDef false "empty" () (EVar "Tip"))
 (DTypeSig true "singleton" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "singleton" ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "k")) (EVar "v")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
@@ -2212,7 +2220,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
-(DData Public "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
+(DData Abstract "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "bin" ((PVar "k") (PVar "v") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))
 (DTypeSig false "balance" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
@@ -2243,6 +2251,8 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "doubleR" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "doubleR" ((PVar "k1") (PVar "v1") (PCon "Bin" PWild (PVar "k2") (PVar "v2") (PVar "t1") (PCon "Bin" PWild (PVar "k3") (PVar "v3") (PVar "t2") (PVar "t3"))) (PVar "t4")) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k3")) (EVar "v3")) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k2")) (EVar "v2")) (EVar "t1")) (EVar "t2"))) (EApp (EApp (EApp (EApp (EVar "bin") (EVar "k1")) (EVar "v1")) (EVar "t3")) (EVar "t4"))))
 (DFunDef false "doubleR" ((PVar "_k1") (PVar "_v1") PWild (PVar "_t4")) (EApp (EVar "panic") (ELit (LString "Map.doubleR: malformed left subtree"))))
+(DTypeSig true "empty#shadow" (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))
+(DFunDef false "empty#shadow" () (EVar "Tip"))
 (DTypeSig true "singleton" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
 (DFunDef false "singleton" ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "k")) (EVar "v")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))

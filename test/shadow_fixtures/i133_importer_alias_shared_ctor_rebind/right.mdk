@@ -1,0 +1,6 @@
+public export data Right = Tip | Node Int Right
+
+export
+holds : Int -> Right -> Bool
+holds _ Tip = False
+holds n (Node m rest) = n == m || holds n rest

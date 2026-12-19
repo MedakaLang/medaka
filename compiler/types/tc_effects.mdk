@@ -146,7 +146,7 @@ import frontend.ast.{
   orElseLoc,
   Lit(..),
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{omFromNames, omHasKey, omInsert, omLookup}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..), noScopeRoles, SummaryFailure}
@@ -292,7 +292,7 @@ scopeRolesOf members =
     fold
       ((acc, index) (role, mono) =>
         let ids = match role
-          RoleQuantifies => IdMap.keys (qualifierAuthIds mono Tip)
+          RoleQuantifies => IdMap.keys (qualifierAuthIds mono Map.empty)
           _ => []
         (
           fold
@@ -301,7 +301,7 @@ scopeRolesOf members =
             ids,
           index + 1,
         ))
-      (Tip, 0)
+      (Map.empty, 0)
       members
   ScopeRoles {
     rlQuantified =
@@ -309,24 +309,25 @@ scopeRolesOf members =
         (acc id indices => match indices
           [index] => IdMap.insert id index acc
           _ => acc)
-        Tip
+        Map.empty
         (fst owners),
     rlOutward =
       fold
         (acc (role, mono) => match role
           RoleMonomorphic => authIdsIn mono acc
           _ => acc)
-        Tip
+        Map.empty
         members,
     rlOutwardRows =
       fold
         (acc (role, mono) => match role
           RoleMonomorphic => effectRoots mono acc
           _ => acc)
-        Tip
+        Map.empty
         members,
-    rlTyped = Some (fold (acc (_, mono) => authIdsIn mono acc) Tip members),
-    rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Tip) members,
+    rlTyped =
+      Some (fold (acc (_, mono) => authIdsIn mono acc) Map.empty members),
+    rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
   }
 
 -- Close a local binding scope over [members]: whether each generalizes, and
@@ -352,8 +353,11 @@ finishValueEffectsKeeping dyn generalizing =
     dyn.dcModule
     dyn.dcGroup
     (scopeRolesOf members)
-    (fold (acc mono => effectRoots mono acc) Tip monos)
-    (fold (acc mono => borrowedEffectCells dyn.dcModule mono acc) Tip monos)
+    (fold (acc mono => effectRoots mono acc) Map.empty monos)
+    (fold
+      (acc mono => borrowedEffectCells dyn.dcModule mono acc)
+      Map.empty
+      monos)
 
 -- A local binding carries no signature of its own.
 localRole : Bool -> BindingRole
@@ -561,7 +565,7 @@ export
 finishEffectContract : DynCtx -> (Map Int Unit, Map Int Unit) -> Unit
 finishEffectContract dyn (saved, savedAuths) =
   resolvePendingJoins dyn dyn.dcModule.mcCells.currentLevel.value
-  finishEffectSummaryScope dyn.dcModule dyn.dcGroup Tip Tip
+  finishEffectSummaryScope dyn.dcModule dyn.dcGroup Map.empty Map.empty
   dyn.dcModule.mcCells.rigidEffvarsRef := saved
   dyn.dcModule.mcCells.rigidAuthvarsRef := savedAuths
 
@@ -1146,7 +1150,8 @@ noteArgumentShape env top prelude q e xt =
   if prelude then
     ()
   else
-    let seen = fold (m c => IdMap.insert (authvarId c) () m) Tip (authVars q)
+    let seen =
+      fold (m c => IdMap.insert (authvarId c) () m) Map.empty (authVars q)
     markBinders
       env.teDyn.dcModule.mcCells.displayHiddenBindersRef
       (filterList

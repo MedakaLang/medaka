@@ -1,5 +1,5 @@
 # META
-source_lines=424
+source_lines=428
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -17,7 +17,7 @@ import types.effect_authority.{
   authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
-import map.{Map(..), has, insert}
+import map.{Map, has, insert}
 
 -- A label is its spelling together with the identity of the declaration it
 -- names: `OriginBuiltin` for the language's own labels, the declaring module
@@ -267,7 +267,7 @@ joinRows makeJoin left right = collectRows makeJoin [left, right]
 export
 collectRows : (List (Ref Effvar) -> Ref Effvar) -> List EffRow -> EffRow
 collectRows makeJoin rows =
-  let (atoms, cells) = rowFlatGo rows (Seen Tip Tip) [] []
+  let (atoms, cells) = rowFlatGo rows (Seen Map.empty Map.empty) [] []
   match cells
     [] => EffRow atoms None
     [cell] => EffRow atoms (Some cell)
@@ -297,7 +297,7 @@ solveSummaryCell owner cell row = match !cell
 
 export
 rowHasSummary : EffRow -> Bool
-rowHasSummary row = hasSummaryRows [row] Tip
+rowHasSummary row = hasSummaryRows [row] Map.empty
 
 hasSummaryRows : List EffRow -> Map Int Unit -> Bool
 hasSummaryRows [] _ = False
@@ -324,14 +324,18 @@ isJoinCell cell = match !cell
 
 export
 rowFlat : EffRow -> (List Atom, List (Ref Effvar))
-rowFlat row = rowFlatGo [row] (Seen Tip Tip) [] []
+rowFlat row = rowFlatGo [row] (Seen Map.empty Map.empty) [] []
 
 export
 rowFlatMembers : List Atom ->
   List (Ref Effvar) ->
   (List Atom, List (Ref Effvar))
 rowFlatMembers labels members =
-  rowFlatGo (EffRow labels None :: pushMembers members []) (Seen Tip Tip) [] []
+  rowFlatGo
+    (EffRow labels None :: pushMembers members [])
+    (Seen Map.empty Map.empty)
+    []
+    []
 
 -- A row tail is a DAG: joins deliberately share member cells.  Traversing a
 -- shared join once per incoming edge is exponential for a diamond-shaped row.
@@ -434,7 +438,8 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "authJoin" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "has" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "has" false) (mem "insert" false))))
+(DUse false (UseAlias ("map") "Map"))
 (DData Public "EffLabel" () ((variant "EffLabel" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
 (DData Public "Atom" () ((variant "Atom" (ConPos (TyCon "EffLabel") (TyCon "Authority")))) ())
 (DTypeSig true "effLabelName" (TyFun (TyCon "EffLabel") (TyCon "String")))
@@ -530,7 +535,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "joinRows" (PWild (PVar "left") (PCon "EffRow" (PList) (PCon "None"))) (EVar "left"))
 (DFunDef false "joinRows" ((PVar "makeJoin") (PVar "left") (PVar "right")) (EApp (EApp (EVar "collectRows") (EVar "makeJoin")) (EListLit (EVar "left") (EVar "right"))))
 (DTypeSig true "collectRows" (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyCon "EffRow"))))
-(DFunDef false "collectRows" ((PVar "makeJoin") (PVar "rows")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "rows")) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit))) (DoExpr (EMatch (EVar "cells") (arm (PList) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EVar "None"))) (arm (PList (PVar "cell")) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EVar "cell")))) (arm (PVar "cells") () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EApp (EVar "makeJoin") (EVar "cells")))))))))
+(DFunDef false "collectRows" ((PVar "makeJoin") (PVar "rows")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "rows")) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit))) (DoExpr (EMatch (EVar "cells") (arm (PList) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EVar "None"))) (arm (PList (PVar "cell")) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EVar "cell")))) (arm (PVar "cells") () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EApp (EVar "makeJoin") (EVar "cells")))))))))
 (DTypeSig true "effvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Int")))
 (DFunDef false "effvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EVar "id")) (arm (PCon "ELink" (PVar "id") PWild) () (EVar "id")) (arm (PCon "EJoin" (PVar "id") PWild PWild) () (EVar "id")) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EVar "id"))))
 (DTypeSig true "linkRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
@@ -538,7 +543,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "solveSummaryCell" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "solveSummaryCell" ((PVar "owner") (PVar "cell") (PVar "row")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ESummary" (PVar "id") PWild (PVar "actualOwner")) ((GBool (EBinOp "==" (EVar "owner") (EVar "actualOwner")))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "ELink") (EVar "id")) (EVar "row")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "effect summary solved outside its owning scope"))))))
 (DTypeSig true "rowHasSummary" (TyFun (TyCon "EffRow") (TyCon "Bool")))
-(DFunDef false "rowHasSummary" ((PVar "row")) (EApp (EApp (EVar "hasSummaryRows") (EListLit (EVar "row"))) (EVar "Tip")))
+(DFunDef false "rowHasSummary" ((PVar "row")) (EApp (EApp (EVar "hasSummaryRows") (EListLit (EVar "row"))) (EVar "Map.empty")))
 (DTypeSig false "hasSummaryRows" (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "Bool"))))
 (DFunDef false "hasSummaryRows" ((PList) PWild) (EVar "False"))
 (DFunDef false "hasSummaryRows" ((PCons (PCon "EffRow" PWild (PCon "None")) (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "hasSummaryRows") (EVar "rest")) (EVar "seen")))
@@ -546,9 +551,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "isJoinCell" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool")))
 (DFunDef false "isJoinCell" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EJoin" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "rowFlat" (TyFun (TyCon "EffRow") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
-(DFunDef false "rowFlat" ((PVar "row")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EListLit (EVar "row"))) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit)))
+(DFunDef false "rowFlat" ((PVar "row")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EListLit (EVar "row"))) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit)))
 (DTypeSig true "rowFlatMembers" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
-(DFunDef false "rowFlatMembers" ((PVar "labels") (PVar "members")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "EffRow") (EVar "labels")) (EVar "None")) (EApp (EApp (EVar "pushMembers") (EVar "members")) (EListLit)))) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit)))
+(DFunDef false "rowFlatMembers" ((PVar "labels") (PVar "members")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "EffRow") (EVar "labels")) (EVar "None")) (EApp (EApp (EVar "pushMembers") (EVar "members")) (EListLit)))) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit)))
 (DData Private "Seen" () ((variant "Seen" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) ())
 (DTypeSig false "seenUnbound" (TyFun (TyCon "Int") (TyFun (TyCon "Seen") (TyCon "Bool"))))
 (DFunDef false "seenUnbound" ((PVar "id") (PCon "Seen" (PVar "unbounds") PWild)) (EApp (EApp (EVar "has") (EVar "id")) (EVar "unbounds")))
@@ -589,7 +594,8 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "authJoin" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "has" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "has" false) (mem "insert" false))))
+(DUse false (UseAlias ("map") "Map"))
 (DData Public "EffLabel" () ((variant "EffLabel" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
 (DData Public "Atom" () ((variant "Atom" (ConPos (TyCon "EffLabel") (TyCon "Authority")))) ())
 (DTypeSig true "effLabelName" (TyFun (TyCon "EffLabel") (TyCon "String")))
@@ -685,7 +691,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "joinRows" (PWild (PVar "left") (PCon "EffRow" (PList) (PCon "None"))) (EVar "left"))
 (DFunDef false "joinRows" ((PVar "makeJoin") (PVar "left") (PVar "right")) (EApp (EApp (EVar "collectRows") (EVar "makeJoin")) (EListLit (EVar "left") (EVar "right"))))
 (DTypeSig true "collectRows" (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyCon "EffRow"))))
-(DFunDef false "collectRows" ((PVar "makeJoin") (PVar "rows")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "rows")) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit))) (DoExpr (EMatch (EVar "cells") (arm (PList) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EVar "None"))) (arm (PList (PVar "cell")) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EVar "cell")))) (arm (PVar "cells") () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EApp (EVar "makeJoin") (EVar "cells")))))))))
+(DFunDef false "collectRows" ((PVar "makeJoin") (PVar "rows")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "rows")) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit))) (DoExpr (EMatch (EVar "cells") (arm (PList) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EVar "None"))) (arm (PList (PVar "cell")) () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EVar "cell")))) (arm (PVar "cells") () (EApp (EApp (EVar "EffRow") (EVar "atoms")) (EApp (EVar "Some") (EApp (EVar "makeJoin") (EVar "cells")))))))))
 (DTypeSig true "effvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Int")))
 (DFunDef false "effvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EVar "id")) (arm (PCon "ELink" (PVar "id") PWild) () (EVar "id")) (arm (PCon "EJoin" (PVar "id") PWild PWild) () (EVar "id")) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EVar "id"))))
 (DTypeSig true "linkRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
@@ -693,7 +699,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "solveSummaryCell" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "solveSummaryCell" ((PVar "owner") (PVar "cell") (PVar "row")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ESummary" (PVar "id") PWild (PVar "actualOwner")) ((GBool (EBinOp "==" (EVar "owner") (EVar "actualOwner")))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "ELink") (EVar "id")) (EVar "row")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "effect summary solved outside its owning scope"))))))
 (DTypeSig true "rowHasSummary" (TyFun (TyCon "EffRow") (TyCon "Bool")))
-(DFunDef false "rowHasSummary" ((PVar "row")) (EApp (EApp (EVar "hasSummaryRows") (EListLit (EVar "row"))) (EVar "Tip")))
+(DFunDef false "rowHasSummary" ((PVar "row")) (EApp (EApp (EVar "hasSummaryRows") (EListLit (EVar "row"))) (EVar "Map.empty")))
 (DTypeSig false "hasSummaryRows" (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "Bool"))))
 (DFunDef false "hasSummaryRows" ((PList) PWild) (EVar "False"))
 (DFunDef false "hasSummaryRows" ((PCons (PCon "EffRow" PWild (PCon "None")) (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "hasSummaryRows") (EVar "rest")) (EVar "seen")))
@@ -701,9 +707,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "isJoinCell" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool")))
 (DFunDef false "isJoinCell" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EJoin" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "rowFlat" (TyFun (TyCon "EffRow") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
-(DFunDef false "rowFlat" ((PVar "row")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EListLit (EVar "row"))) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit)))
+(DFunDef false "rowFlat" ((PVar "row")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EListLit (EVar "row"))) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit)))
 (DTypeSig true "rowFlatMembers" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
-(DFunDef false "rowFlatMembers" ((PVar "labels") (PVar "members")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "EffRow") (EVar "labels")) (EVar "None")) (EApp (EApp (EVar "pushMembers") (EVar "members")) (EListLit)))) (EApp (EApp (EVar "Seen") (EVar "Tip")) (EVar "Tip"))) (EListLit)) (EListLit)))
+(DFunDef false "rowFlatMembers" ((PVar "labels") (PVar "members")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "EffRow") (EVar "labels")) (EVar "None")) (EApp (EApp (EVar "pushMembers") (EVar "members")) (EListLit)))) (EApp (EApp (EVar "Seen") (EVar "Map.empty")) (EVar "Map.empty"))) (EListLit)) (EListLit)))
 (DData Private "Seen" () ((variant "Seen" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) ())
 (DTypeSig false "seenUnbound" (TyFun (TyCon "Int") (TyFun (TyCon "Seen") (TyCon "Bool"))))
 (DFunDef false "seenUnbound" ((PVar "id") (PCon "Seen" (PVar "unbounds") PWild)) (EApp (EApp (EVar "has") (EVar "id")) (EVar "unbounds")))

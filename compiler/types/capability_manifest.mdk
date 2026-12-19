@@ -3,7 +3,7 @@ import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..), domainKey, isSubTop}
 import support.util.{lenKey}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import list.{mapAccum}
 
 public export data EntryKey = EntryKey { moduleId : String, binding : String }
@@ -81,7 +81,7 @@ findManifest request (m :: rest) =
 export
 validateManifest : CapabilityManifest -> List ManifestDefect
 validateManifest manifest =
-  let (_, defects) = mapAccum validateAtom (Tip, Tip) manifest.atoms
+  let (_, defects) = mapAccum validateAtom (M.empty, M.empty) manifest.atoms
   problem (manifest.request.entry.binding == "") "empty entry binding"
     ++ flatMap identity defects
 
@@ -126,7 +126,7 @@ axisNames names =
         M.insert name () seen,
         problem (name == "" || M.has name seen) "empty or repeated product axis",
       ))
-      Tip
+      M.empty
       names
   flatMap identity defects
 

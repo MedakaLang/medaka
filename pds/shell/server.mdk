@@ -93,7 +93,7 @@ import lib.ratelimit.{
   stepHandleUpdate,
 }
 import hex.{encode}
-import map.{Map(..), delete, get, insert}
+import map.{Map, delete, get, insert}
 import lib.event_log_record.{
   EventLogEntry(..),
   eventLogFirstSeq,
@@ -1928,7 +1928,7 @@ makeServing trustedProxy egress signer inFlight =
     (ProxyCensus inFlight (Ref 0) (Ref []))
     (newBufferCensus ())
     (newEgressCensus ())
-    (DerivationCensus (Ref 0) (Ref Tip))
+    (DerivationCensus (Ref 0) (Ref Map.empty))
     (Ref False)
     signer
 

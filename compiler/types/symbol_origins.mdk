@@ -3,7 +3,7 @@ import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{joinWith}
-import map.{Map(..), get, insert}
+import map.{Map, get, insert}
 
 public export data SymbolOrigin =
   | ModuleOrigin String String
@@ -29,8 +29,11 @@ public export data CoreSymbolOrigins = CoreSymbolOrigins {
 
 export
 emptyOrigins : SymbolOrigins
-emptyOrigins =
-  SymbolOrigins { functions = Tip, constructors = omEmpty, impls = omEmpty }
+emptyOrigins = SymbolOrigins {
+  functions = Map.empty,
+  constructors = omEmpty,
+  impls = omEmpty,
+}
 
 export
 originKey : SymbolOrigin -> String
