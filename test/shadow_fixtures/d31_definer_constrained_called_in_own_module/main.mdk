@@ -1,0 +1,8 @@
+-- L2 rung 2: inside `box`, whose `deriving` refers to the prelude through an alias, the
+-- bare `map` is the module's own constrained `map`, as `Box.map` is from outside
+import box.{Box(..), inside, insideUnboxed}
+
+main =
+  println (debug (Box.map (x => x * 2) (Box [1, 2, 3])))
+  println (debug (insideUnboxed ()))
+  println (debug (inside ()))
