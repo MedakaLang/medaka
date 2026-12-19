@@ -1,5 +1,5 @@
 # META
-source_lines=731
+source_lines=733
 stages=DESUGAR,MARK
 # SOURCE
 {- | A growable, mutable array.
@@ -38,9 +38,11 @@ import core.{
 -- through a list.
 import array as A
 
-{- | The vector type. Its fields are the backing array and the element
-   count, both mutable. -}
-public export data Vector a = Vector (Ref (Array a)) (Ref Int)
+{- | A growable array.
+
+   The type is abstract: a vector is made by `new`, `fromList` or `fromArray`
+   and read and changed through this module's functions. -}
+export data Vector a = Vector (Ref (Array a)) (Ref Int)
 
 -- Live element count (internal; the public name is `Foldable.length`).
 count : Vector a -> Int
@@ -737,7 +739,7 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Option" false) (mem "Index" false) (mem "IndexMut" false))))
 (DUse false (UseAlias ("array") "A"))
-(DData Public "Vector" ("a") ((variant "Vector" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "Vector" ("a") ((variant "Vector" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "count" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "count" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))
 (DTypeSig true "new" (TyFun (TyCon "Unit") (TyApp (TyCon "Vector") (TyVar "a"))))
@@ -855,7 +857,7 @@ prop "Display Vector shows only the live range and agrees with Eq" (xs : List In
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Option" false) (mem "Index" false) (mem "IndexMut" false))))
 (DUse false (UseAlias ("array") "A"))
-(DData Public "Vector" ("a") ((variant "Vector" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DData Abstract "Vector" ("a") ((variant "Vector" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyVar "a"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig false "count" (TyFun (TyApp (TyCon "Vector") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "count" ((PCon "Vector" PWild (PVar "len"))) (EUnOp "!" (EVar "len")))
 (DTypeSig true "new" (TyFun (TyCon "Unit") (TyApp (TyCon "Vector") (TyVar "a"))))
