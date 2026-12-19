@@ -548,6 +548,8 @@ public export data LinkedInstance = LinkedInstance {
 public export data Unfolding =
   -- a literal value: zero parameters
   | Literal Lit
+  -- a nullary constructor, by its Core name: zero parameters
+  | NullaryCtor String
   -- the one argument itself
   | Identity
   -- the head applied to the arguments, of which there are the arity

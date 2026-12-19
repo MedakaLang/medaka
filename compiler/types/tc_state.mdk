@@ -29,7 +29,7 @@ import types.tc_types.{
   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
   predicateSlotIndexOf
 }
-import map.{Map(..)}
+import map.{Map}
 import list.{take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
@@ -715,8 +715,8 @@ freshGraphRun : Unit -> GraphRun
 freshGraphRun _ = GraphRun {
   tyvarCounter = Ref 0,
   effvarCounter = Ref 0,
-  ctorExistentialsRef = Ref Tip,
-  patternAuthIdsRef = Ref Tip,
+  ctorExistentialsRef = Ref Map.empty,
+  patternAuthIdsRef = Ref Map.empty,
   anyExistentialsRef = Ref False,
   goals = Ref [],
   numlitRefs = Ref [],
@@ -789,8 +789,8 @@ graphLineageRun lineage =
   -- module adds its own, whose variables are this drive's, and a bound an earlier
   -- check left would be read against them.  A served module's come back with its
   -- trees.  The tables keyed by names are kept (`GrantState`).
-  grants.gsSourceless := Tip
-  grants.gsBodies := Tip
+  grants.gsSourceless := Map.empty
+  grants.gsBodies := Map.empty
   grants.gsBounds := omEmpty
   grants.gsValueBounds := omEmpty
   GraphRun { fresh |
@@ -835,16 +835,16 @@ freshModuleCells seed mid = ModuleCells {
   fileValueFlows = wNew (),
   openEffectScopes = Ref [],
   fileBoundCandidates = Ref [],
-  rigidEffvarsRef = Ref Tip,
-  rigidAuthvarsRef = Ref Tip,
+  rigidEffvarsRef = Ref Map.empty,
+  rigidAuthvarsRef = Ref Map.empty,
   effectSitesRef = Ref omEmpty,
   rowFailureReportedRef = Ref omEmpty,
   typeErrorKeySetRef = Ref omEmpty,
-  escapedExistentialsRef = Ref Tip,
-  openedAuthvarsRef = Ref Tip,
-  indexSubstitutedRef = Ref Tip,
-  extendedBindersRef = Ref Tip,
-  displayHiddenBindersRef = Ref Tip,
+  escapedExistentialsRef = Ref Map.empty,
+  openedAuthvarsRef = Ref Map.empty,
+  indexSubstitutedRef = Ref Map.empty,
+  extendedBindersRef = Ref Map.empty,
+  displayHiddenBindersRef = Ref Map.empty,
   openedExistentialsRef = Ref [],
   openedExistentialsStackRef = Ref [],
   recordByNameRef = Ref omEmpty,
@@ -863,11 +863,11 @@ freshModuleCells seed mid = ModuleCells {
   aliasMethodOriginsRef = Ref omEmpty,
   implObls = wNew (),
   poisonedVars = Ref [],
-  deferrableVarIds = Ref Tip,
+  deferrableVarIds = Ref Map.empty,
   liveMemberMonosRef = Ref [],
   quiescentGoalsRef = Ref [],
   heldLiveGoalsRef = Ref [],
-  determinedRowsRef = Ref Tip,
+  determinedRowsRef = Ref Map.empty,
   declaredSigVarIds = Ref omEmpty,
   tupleCallCandidates = Ref [],
   numlitVarLocs = Ref [],
@@ -907,7 +907,7 @@ freshModuleCells seed mid = ModuleCells {
   typeErrors = wNew (),
   typeErrorMsgSetRef = Ref omEmpty,
   ambiguitySitesRef = Ref omEmpty,
-  ambiguityVarsRef = Ref Tip,
+  ambiguityVarsRef = Ref Map.empty,
   errorsDetected = Ref 0,
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
@@ -1021,15 +1021,15 @@ freshLocalAbsState _ = LocalAbsState {
 
 freshGrantState : Unit -> GrantState
 freshGrantState _ = GrantState {
-  gsOccs = Ref Tip,
-  gsGrantOnly = Ref Tip,
+  gsOccs = Ref Map.empty,
+  gsGrantOnly = Ref Map.empty,
   gsTopIds = Ref omEmpty,
   gsLocalIds = Ref omEmpty,
   gsMethods = Ref omEmpty,
-  gsBodies = Ref Tip,
+  gsBodies = Ref Map.empty,
   gsLastInst = Ref None,
   gsLastMethodInst = Ref None,
-  gsSourceless = Ref Tip,
+  gsSourceless = Ref Map.empty,
   gsFresh = Ref 0,
   gsBounds = Ref omEmpty,
   gsValueBounds = Ref omEmpty,

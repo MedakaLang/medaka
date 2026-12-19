@@ -75,7 +75,7 @@ import types.tc_types.{
   SiteKind(..), Windowed(..)
 }
 import map as IdMap
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}
 import support.util.{
   allList,
@@ -118,7 +118,7 @@ effectRowCells row cells =
 
 export
 cellIdSet : List (Ref Effvar) -> Map Int Unit
-cellIdSet cells = cellIdSetGo cells Tip
+cellIdSet cells = cellIdSetGo cells Map.empty
 
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 cellIdSetGo [] ids = ids
@@ -461,9 +461,9 @@ recordAuthCells : List Int ->
   Mono ->
   List (String, Mono) ->
   Map Int (Ref Authvar)
-recordAuthCells [] _ _ = Tip
+recordAuthCells [] _ _ = Map.empty
 recordAuthCells _ result fields =
-  fold (m f => authCellsIn (snd f) m) (authCellsIn result Tip) fields
+  fold (m f => authCellsIn (snd f) m) (authCellsIn result Map.empty) fields
 
 export
 applyParams : Mono -> List Mono -> Mono
@@ -571,7 +571,7 @@ unquantifiedAuthIds (Forall _ _ auths residual force mono) =
     (acc id => IdMap.delete id acc)
     (fold
       (acc r => authTermIds r.arUpper (authTermIds r.arLower acc))
-      (authIdsIn mono (rowAuthIds force Tip))
+      (authIdsIn mono (rowAuthIds force Map.empty))
       residual)
     auths
 
@@ -743,7 +743,7 @@ authRowRoots row roots =
   IdMap.foldWithKey
     (acc id _ => IdMap.insert id () acc)
     roots
-    (authRowCells row Tip)
+    (authRowCells row Map.empty)
 
 -- replace a row's bound tail effvar with its fresh instance from [esub], so each
 -- call site of a polymorphic HOF gets its own effect variable
@@ -882,7 +882,7 @@ dedupI : List Int -> List Int
 dedupI [] = []
 dedupI [x] = [x]
 dedupI [x, y] = if x == y then [x] else [x, y]
-dedupI xs = reverseL (dedupIGo xs Tip [])
+dedupI xs = reverseL (dedupIGo xs Map.empty [])
 
 dedupIGo : List Int -> Map Int Unit -> List Int -> List Int
 dedupIGo [] _ result = result
@@ -919,7 +919,7 @@ authRoots t roots =
   IdMap.foldWithKey
     (acc id _ => IdMap.insert id () acc)
     roots
-    (authCellsIn t Tip)
+    (authCellsIn t Map.empty)
 
 export
 substMono : GraphCtx ->

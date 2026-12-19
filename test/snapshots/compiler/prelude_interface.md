@@ -25,7 +25,7 @@ import types.invocation_basis.{publishInvocationView}
 import frontend.ast.{Ty, TabKey, DataVis, Variant}
 import list.{mapAccum, zip}
 import map as M
-import map.{Map(..), entries}
+import map.{Map, entries}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromPairs}
 import support.util.{joinWith, lookupAssoc, reverseL, isNonEmptyL}
 import types.effect_rows.{Atom, atomKey, renderAtom}
@@ -304,7 +304,7 @@ keysMatch a b
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" false) (mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomKey" false) (mem "renderAtom" false))))
@@ -361,7 +361,7 @@ keysMatch a b
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" false) (mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomKey" false) (mem "renderAtom" false))))

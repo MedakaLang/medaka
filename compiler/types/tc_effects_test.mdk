@@ -12,7 +12,7 @@
 import test.{Expectation, expectAll, expectEqual, expectTrue}
 import frontend.ast.{EvId(..), Expr(..), Loc(..), Pat(..), Ty, TyConOrigin(..)}
 import frontend.parser.{parse}
-import map.{Map(..), get}
+import map.{Map, get}
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{contains, isEmptyL}
 import list.{sort}
@@ -116,7 +116,10 @@ closeOver rows =
   let m = fresh ()
   beginEffectSummaryScope m ()
   let summary = collectProducedSummary m rows
-  (summary, finishEffectSummaryScopeKeeping m None noScopeRoles Tip Tip)
+  (
+    summary,
+    finishEffectSummaryScopeKeeping m None noScopeRoles Map.empty Map.empty,
+  )
 
 -- The effects of the summary the rows [rows] join into, after its scope closed.
 summaryOf : List EffRow -> List String
@@ -298,7 +301,7 @@ test "an index-only variable whose cell a body arrow carries as its tail was per
   ]
 
 test "binders mark each authority cell once by its id" =
-  let table = Ref Tip
+  let table = Ref Map.empty
   markBinders table [authCell 3, authCell 3, authCell 8]
   expectAll [
     expectEqual (Some ()) (get 3 table.value),

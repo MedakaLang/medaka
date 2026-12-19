@@ -17,7 +17,7 @@
 import bytes.{Bytes, decodeUtf8}
 import hex.{encode}
 import list.{reverse, sortBy}
-import map.{Map(..), has, insert}
+import map.{Map, has, insert}
 import lib.blockstore.{BlockStore, blockStoreGet}
 import lib.car.{carEncode}
 import lib.cid.{Cid, cidToString}
@@ -147,7 +147,7 @@ syncCommitBlocks before after keys addedRecords commitCid commitBytes = do
       ++ proof
       ++ addedRecords
       ++ [(commitCid, commitBytes)]
-  Ok (sortBlocks (dedupe union Tip []))
+  Ok (sortBlocks (dedupe union Map.empty []))
 
 {- | The MST nodes this write brought into existence.
 

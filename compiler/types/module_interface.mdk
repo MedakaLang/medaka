@@ -54,7 +54,7 @@ import frontend.ast.{
 }
 import list.{drop, take, mapAccum}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omDelete, omLookup, omHasKey, omRestrict,
   omFromPairs

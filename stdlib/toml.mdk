@@ -58,7 +58,7 @@
 
 import array.{sliceClamped}
 import list.{reverse}
-import map.{Map(..), get, has, insertWith, insert}
+import map.{Map, get, has, insertWith, insert}
 import string.{
   lines,
   startsWith,
@@ -1036,10 +1036,10 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
 repeatReason : List Header -> List Entry -> Option String
 repeatReason headers entries = orElseWith (orElseWith (repeatedTable
   headers
-  Tip
-  Tip) (_ =>
-  firstRepeat entries Tip)) (_ =>
-  keyAsTable headers (keyLines entries Tip))
+  Map.empty
+  Map.empty) (_ =>
+  firstRepeat entries Map.empty)) (_ =>
+  keyAsTable headers (keyLines entries Map.empty))
 
 -- Each key with the line that defines it.
 keyLines : List Entry -> Map String Int -> Map String Int
@@ -1589,7 +1589,7 @@ entryKeyOf prefix k = match tableIdxOf prefix k
 groupEntries : String ->
   List (String, TomlValue) ->
   Map Int (List (String, TomlValue))
-groupEntries _ [] = Tip
+groupEntries _ [] = Map.empty
 groupEntries prefix ((k, v) :: rest) =
   let groups = groupEntries prefix rest
   match entryKeyOf prefix k

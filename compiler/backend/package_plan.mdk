@@ -75,7 +75,7 @@ planPackage emission program =
   if not (isEmpty defects) then
     Err defects
   else do
-    bindings <- bindingRows facts binds M.Tip
+    bindings <- bindingRows facts binds M.empty
     Ok PackagePlan {
       bindings = map snd (M.entries bindings),
       methods = methodRows impls,
@@ -107,7 +107,7 @@ methodRows impls =
               pmArity = entryValueArity entry,
             }
             rows)
-      M.Tip
+      M.empty
       impls)
 
 -- One row per instance of `EmitPlan.methodTables` whose impl has a recorded

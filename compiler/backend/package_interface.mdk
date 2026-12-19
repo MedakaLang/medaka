@@ -95,6 +95,7 @@ unfoldingRow row = match row.luTarget
 
 shapeNode : Unfolding -> SExp
 shapeNode (Literal l) = SList [SAtom "lit", litNode l]
+shapeNode (NullaryCtor c) = SList [SAtom "ctor", SAtom c]
 shapeNode Identity = SAtom "id"
 shapeNode (ForwardWithLiteral lit n head loc) =
   SList [SAtom "with-literal", litNode lit, shapeNode (Forward n head loc)]
@@ -213,6 +214,7 @@ readUnfolding _ = shapeErr "invalid unfolding row"
 
 readShape : SExp -> Result String Unfolding
 readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
+readShape (SList [SAtom "ctor", SAtom c]) = Ok (NullaryCtor c)
 readShape (SAtom "id") = Ok Identity
 readShape (SList [SAtom "with-literal", literal, fwd]) = do
   lit <- readLit literal
@@ -415,7 +417,7 @@ linkedInstancesOf instances methods =
           (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
             :: optionOr [] (M.get m.pmKey acc))
           acc)
-      M.Tip
+      M.empty
       methods
   map
     ((i : PackageInstance) => LinkedInstance {

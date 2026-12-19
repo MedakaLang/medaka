@@ -1,19 +1,22 @@
-import lib.{buildMap, lookupIn, sizeOf}
-import map as M
+import lib.{buildArray, lookupIn, sizeOf}
+import json as J
 
 -- Native builds, bytecode matches the constructors.
-shape : M.Map Int String -> String
-shape M.Tip = "tip"
-shape (M.Bin n _ _ _ _) = "bin \{n}"
+shape : J.Json -> String
+shape J.JNull = "null"
+shape (J.JArray items) = "array \{length items}"
+shape (J.JString s) = "string \{s}"
+shape _ = "other"
 
 main =
-  let built = buildMap 5
+  let built = buildArray 5
   println (shape built)
-  println (shape (buildMap 0))
+  println (shape (buildArray 0))
   -- Bytecode builds, native queries and sizes.
-  let mine = M.Bin 1 42 "answer" M.Tip M.Tip
-  println (lookupIn 42 mine)
+  let mine = J.JArray [|J.JString "answer", J.JNull|]
+  println (lookupIn 0 mine)
   println (lookupIn 1 mine)
+  println (lookupIn 2 mine)
   println (display (sizeOf mine))
-  println (lookupIn 3 built)
-  println (display (sizeOf (M.insert 99 "x" built)))
+  println (lookupIn 2 built)
+  println (shape (J.JString "x"))

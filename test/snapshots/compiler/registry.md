@@ -162,7 +162,7 @@ import support.ordmap.{
 }
 import support.util.{lenKey, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
-import map.{Map(..), entries, get, insert, has, delete, size, mapWithKey}
+import map.{Map, entries, get, insert, has, delete, size, mapWithKey}
 
 -- ── identKey ─────────────────────────────────────────────────────────────
 
@@ -384,7 +384,7 @@ public export data Registry v = Registry (Map RegKey (RegKey, v))
 
 export
 regEmpty : Registry v
-regEmpty = Registry Tip
+regEmpty = Registry Map.empty
 
 export
 regLookupK : RegKey -> Registry v -> Option v
@@ -463,7 +463,7 @@ public export data MultiRegistry v = MultiRegistry (Map RegKey (RegKey, List v))
 
 export
 mregEmpty : MultiRegistry v
-mregEmpty = MultiRegistry Tip
+mregEmpty = MultiRegistry Map.empty
 
 export
 mregAddK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
@@ -556,7 +556,7 @@ mregAddAll k (v :: vs) acc = mregAddAll k vs (mregAddK k v acc)
 export data SetRegistry = SetRegistry (Map RegKey RegKey)
 
 sregEmpty : SetRegistry
-sregEmpty = SetRegistry Tip
+sregEmpty = SetRegistry Map.empty
 
 sregAddK : RegKey -> SetRegistry -> SetRegistry
 sregAddK k (SetRegistry m) = SetRegistry (insert k k m)
@@ -1553,7 +1553,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseAlias ("map") "Map"))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "type")))
 (DFunDef false "nsTag" ((PCon "NsIface")) (ELit (LString "iface")))
@@ -1601,7 +1602,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regKeyRender" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "keys")))) (ELit (LString "")))) (EApp (EVar "tabKeys") (EVar "keys"))) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "ordKey")) (EVar "ords")))))
 (DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyVar "v")))))) ())
 (DTypeSig true "regEmpty" (TyApp (TyCon "Registry") (TyVar "v")))
-(DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Tip")))
+(DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Map.empty")))
 (DTypeSig true "regLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "v"))) (EVar "v"))) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m"))))
 (DTypeSig true "regLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
@@ -1631,7 +1632,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "regEntries") (EVar "newer"))) (EVar "older")))
 (DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))) ())
 (DTypeSig true "mregEmpty" (TyApp (TyCon "MultiRegistry") (TyVar "v")))
-(DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Tip")))
+(DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Map.empty")))
 (DTypeSig true "mregAddK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "::" (EVar "v") (EVar "vs")))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
@@ -1656,7 +1657,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "mregAddAll" ((PVar "k") (PCons (PVar "v") (PVar "vs")) (PVar "acc")) (EApp (EApp (EApp (EVar "mregAddAll") (EVar "k")) (EVar "vs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "k")) (EVar "v")) (EVar "acc"))))
 (DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyCon "RegKey"))))) ())
 (DTypeSig false "sregEmpty" (TyCon "SetRegistry"))
-(DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Tip")))
+(DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Map.empty")))
 (DTypeSig false "sregAddK" (TyFun (TyCon "RegKey") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "k")) (EVar "m"))))
 (DTypeSig false "sregAdd" (TyFun (TyCon "Ident") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
@@ -1826,7 +1827,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
-(DUse false (UseGroup ("map") ((mem "Map" true) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseAlias ("map") "Map"))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "type")))
 (DFunDef false "nsTag" ((PCon "NsIface")) (ELit (LString "iface")))
@@ -1874,7 +1876,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regKeyRender" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "keys")))) (ELit (LString "")))) (EApp (EVar "tabKeys") (EVar "keys"))) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "ordKey")) (EVar "ords")))))
 (DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyVar "v")))))) ())
 (DTypeSig true "regEmpty" (TyApp (TyCon "Registry") (TyVar "v")))
-(DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Tip")))
+(DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Map.empty")))
 (DTypeSig true "regLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "v"))) (EVar "v"))) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m"))))
 (DTypeSig true "regLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
@@ -1904,7 +1906,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "regEntries") (EVar "newer"))) (EVar "older")))
 (DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))) ())
 (DTypeSig true "mregEmpty" (TyApp (TyCon "MultiRegistry") (TyVar "v")))
-(DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Tip")))
+(DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Map.empty")))
 (DTypeSig true "mregAddK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "::" (EVar "v") (EVar "vs")))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
@@ -1929,7 +1931,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "mregAddAll" ((PVar "k") (PCons (PVar "v") (PVar "vs")) (PVar "acc")) (EApp (EApp (EApp (EVar "mregAddAll") (EVar "k")) (EVar "vs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "k")) (EVar "v")) (EVar "acc"))))
 (DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyCon "RegKey"))))) ())
 (DTypeSig false "sregEmpty" (TyCon "SetRegistry"))
-(DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Tip")))
+(DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Map.empty")))
 (DTypeSig false "sregAddK" (TyFun (TyCon "RegKey") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "k")) (EVar "m"))))
 (DTypeSig false "sregAdd" (TyFun (TyCon "Ident") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))

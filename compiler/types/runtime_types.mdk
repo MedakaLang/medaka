@@ -20,7 +20,7 @@
 
 import frontend.ast.{BinderId(..), TyConOrigin(..)}
 import types.repr.{Mono(..), Tyvar(..)}
-import map.{Map(..), get, insert}
+import map.{Map, get, insert}
 
 -- The runtime-type domain.  Each case is a distinction some emitter draws today
 -- by recovering it from the program's shape; the table states it instead.  The
@@ -76,7 +76,7 @@ export type BinderTypeTable = Map Int BinderRow
 
 export
 emptyBinderTypes : BinderTypeTable
-emptyBinderTypes = Tip
+emptyBinderTypes = Map.empty
 
 -- Add [row] under its ordinal.  An ordinal the table already holds is
 -- overwritten: the same binder recorded twice by one elaboration names the same

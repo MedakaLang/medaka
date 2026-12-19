@@ -19,8 +19,7 @@ depth Leaf = 0
 depth (Node _ l r) = 1 + max (depth l) (depth r)
 
 theirs : M.Map Int String -> String
-theirs M.Tip = "library tip"
-theirs (M.Bin n _ _ _ _) = "library bin \{n}"
+theirs m = if M.isEmpty m then "library tip" else "library bin \{M.size m}"
 
 mine : Map -> String
 mine Empty = "user empty"
@@ -30,6 +29,7 @@ main =
   println (S.join "," (lines "x"))
   println (S.join "," (S.lines "a\nb"))
   println (theirs (M.fromList []))
+  println (theirs M.empty)
   println (theirs (M.fromList [(1, "a"), (2, "b")]))
   println (mine Empty)
   println (mine (Map 3 "c"))

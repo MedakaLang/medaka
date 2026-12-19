@@ -391,7 +391,7 @@ filedUnderA _ =
   let a = freshVar m ()
   let b = freshVar m ()
   m.mcCells.determinedRowsRef :=
-    IdMap.insert (idOf a) [(commitRow, [a])] IdMap.Tip
+    IdMap.insert (idOf a) [(commitRow, [a])] IdMap.empty
   (m, a, b)
 
 test "a commit filed under a variable stays under it while that variable still heads its goal" =
@@ -430,7 +430,7 @@ test "two commits under two variables unified into one are both filed under it" 
     IdMap.insert
       (idOf b)
       [(commitRow, [b])]
-      (IdMap.insert (idOf a) [(commitRow, [a])] IdMap.Tip)
+      (IdMap.insert (idOf a) [(commitRow, [a])] IdMap.empty)
   unify m a b
   refileDeterminedRows m ()
   expectEqual

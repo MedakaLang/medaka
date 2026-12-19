@@ -2,7 +2,7 @@
 -- Expected output 100560: the number of distinct keys plus the sum of count * key length,
 -- recomputed outside Medaka.
 import string.{split, join}
-import map.{Map(..), insertWith, size, foldWithKey}
+import map.{Map, insertWith, size, foldWithKey}
 
 mkWords : Int -> List String -> List String
 mkWords n acc =
@@ -19,7 +19,7 @@ count ws m = match ws
 workload : Unit -> Int
 workload _ =
   let text = join " " (mkWords 20000 [])
-  let m = count (split " " text) Tip
+  let m = count (split " " text) Map.empty
   let weight = foldWithKey (a k v => a + v * stringLength k) 0 m
   size m + weight
 

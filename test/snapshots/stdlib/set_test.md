@@ -1,5 +1,5 @@
 # META
-source_lines=486
+source_lines=508
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `Hashable (Set a)`, `Eq (Set a)` and `Ord (Set a)` impls and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
@@ -11,6 +11,28 @@ import test.{
   Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual
 }
 import seq as Q
+
+-- A set of a type that has no `Ord`: only `S.empty` can make one.
+data Opaque = Opaque Int
+
+emptyOf : List a -> S.Set a
+emptyOf _ = S.empty
+
+test "empty has no elements and needs no Ord" =
+  expectEqual
+    (0, True)
+    (S.size (emptyOf [Opaque 1]), isEmpty (emptyOf [Opaque 1]))
+
+test "empty is the prelude's empty at an ordered element" =
+  expectEqual (S.empty : S.Set Int) (empty : S.Set Int)
+
+test "empty is the identity of union on either side" =
+  let s : S.Set Int = S.fromList [1, 2]
+  expectEqual (s, s) (S.union S.empty s, S.union s S.empty)
+
+test "inserting into empty gives a well-formed singleton" =
+  let s = S.insert 3 S.empty
+  expectEqual (True, [3]) (S.wellFormed s, toList s)
 
 test "Hashable Set: equal sets built in different orders hash equal" =
   expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
@@ -494,6 +516,13 @@ prop "split halves are well formed and partition around the element" (x : Int) (
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectGreaterThan" false) (mem "expectNotEqual" false))))
 (DUse false (UseAlias ("seq") "Q"))
+(DData Private "Opaque" () ((variant "Opaque" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "emptyOf" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "S.Set") (TyVar "a"))))
+(DFunDef false "emptyOf" (PWild) (EVar "S.empty"))
+(DTest false "empty has no elements and needs no Ord" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "True"))) (ETuple (EApp (EVar "S.size") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))) (EApp (EVar "isEmpty") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))))))
+(DTest false "empty is the prelude's empty at an ordered element" (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "S.empty") (TyApp (TyCon "S.Set") (TyCon "Int")))) (EAnnot (EVar "empty") (TyApp (TyCon "S.Set") (TyCon "Int")))))
+(DTest false "empty is the identity of union on either side" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "s") (EVar "s"))) (ETuple (EApp (EApp (EVar "S.union") (EVar "S.empty")) (EVar "s")) (EApp (EApp (EVar "S.union") (EVar "s")) (EVar "S.empty")))))))
+(DTest false "inserting into empty gives a well-formed singleton" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "S.insert") (ELit (LInt 3))) (EVar "S.empty"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EVar "S.wellFormed") (EVar "s")) (EApp (EVar "toList") (EVar "s")))))))
 (DTest false "Hashable Set: equal sets built in different orders hash equal" (EApp (EApp (EVar "expectEqual") (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))))))
 (DTest false "Hashable Set: different elements hash differently" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "Hashable Set: a Set is a usable HashMap key" (EBlock (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (ELit (LString "x")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "x")))) (EApp (EApp (EVar "HM.get") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))) (EVar "t"))))))
@@ -577,6 +606,13 @@ prop "split halves are well formed and partition around the element" (x : Int) (
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectGreaterThan" false) (mem "expectNotEqual" false))))
 (DUse false (UseAlias ("seq") "Q"))
+(DData Private "Opaque" () ((variant "Opaque" (ConPos (TyCon "Int")))) ())
+(DTypeSig false "emptyOf" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "S.Set") (TyVar "a"))))
+(DFunDef false "emptyOf" (PWild) (EVar "S.empty"))
+(DTest false "empty has no elements and needs no Ord" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EVar "True"))) (ETuple (EApp (EVar "S.size") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))) (EApp (EMethodRef "isEmpty") (EApp (EVar "emptyOf") (EListLit (EApp (EVar "Opaque") (ELit (LInt 1)))))))))
+(DTest false "empty is the prelude's empty at an ordered element" (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "S.empty") (TyApp (TyCon "S.Set") (TyCon "Int")))) (EAnnot (EMethodRef "empty") (TyApp (TyCon "S.Set") (TyCon "Int")))))
+(DTest false "empty is the identity of union on either side" (EBlock (DoLet false false (PVar "s") (EAnnot (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (TyApp (TyCon "S.Set") (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "s") (EVar "s"))) (ETuple (EApp (EApp (EVar "S.union") (EVar "S.empty")) (EVar "s")) (EApp (EApp (EVar "S.union") (EVar "s")) (EVar "S.empty")))))))
+(DTest false "inserting into empty gives a well-formed singleton" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "S.insert") (ELit (LInt 3))) (EVar "S.empty"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LInt 3))))) (ETuple (EApp (EVar "S.wellFormed") (EVar "s")) (EApp (EMethodRef "toList") (EVar "s")))))))
 (DTest false "Hashable Set: equal sets built in different orders hash equal" (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))))))
 (DTest false "Hashable Set: different elements hash differently" (EApp (EApp (EVar "expectNotEqual") (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "Hashable Set: a Set is a usable HashMap key" (EBlock (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (ELit (LString "x")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "x")))) (EApp (EApp (EVar "HM.get") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))) (EVar "t"))))))

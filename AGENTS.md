@@ -61,7 +61,7 @@ over grep/Bash** (`docs/ops/MCP.md`).
 Doc-comment register: `stdlib/README.md` § "Writing documentation".
 
 Imports: `import map.{Map, get}` · `import map.*` · `import map as M` (then `M.get`, `M.Map`,
-`M.Tip`). `import m.{f} as A` is rejected.
+`M.empty`). `import m.{f} as A` is rejected.
 - ⚠️ **[P-IMPORT-BINDS]** Every import but `as` also binds the module's qualifier, its last
   path segment in CamelCase (`hash_map` → `HashMap.`, `crypto.sha256` → `Sha256.`). Bare
   `import map` binds only `Map.`, and brings `map`'s `impl`s into dispatch scope. `import a.b`

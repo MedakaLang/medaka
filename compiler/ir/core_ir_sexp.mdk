@@ -513,7 +513,7 @@ binderTypesSexp (prog@(CProgram _ _ _ _ _ facts)) =
   match ids
     [] => None
     _ =>
-      let (occ, firsts) = denseIds ids BM.Tip 0 [] []
+      let (occ, firsts) = denseIds ids BM.empty 0 [] []
       let byOrd =
         BM.fromList (map (r => (binderOrdinal r.brId, r)) facts.factBinders)
       let rows = flatMap (binderRowSexp byOrd) (reverseL firsts)

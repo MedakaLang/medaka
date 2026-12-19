@@ -13,7 +13,7 @@ import types.effect_authority.{
   authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
-import map.{Map(..), has, insert}
+import map.{Map, has, insert}
 
 -- A label is its spelling together with the identity of the declaration it
 -- names: `OriginBuiltin` for the language's own labels, the declaring module
@@ -263,7 +263,7 @@ joinRows makeJoin left right = collectRows makeJoin [left, right]
 export
 collectRows : (List (Ref Effvar) -> Ref Effvar) -> List EffRow -> EffRow
 collectRows makeJoin rows =
-  let (atoms, cells) = rowFlatGo rows (Seen Tip Tip) [] []
+  let (atoms, cells) = rowFlatGo rows (Seen Map.empty Map.empty) [] []
   match cells
     [] => EffRow atoms None
     [cell] => EffRow atoms (Some cell)
@@ -293,7 +293,7 @@ solveSummaryCell owner cell row = match !cell
 
 export
 rowHasSummary : EffRow -> Bool
-rowHasSummary row = hasSummaryRows [row] Tip
+rowHasSummary row = hasSummaryRows [row] Map.empty
 
 hasSummaryRows : List EffRow -> Map Int Unit -> Bool
 hasSummaryRows [] _ = False
@@ -320,14 +320,18 @@ isJoinCell cell = match !cell
 
 export
 rowFlat : EffRow -> (List Atom, List (Ref Effvar))
-rowFlat row = rowFlatGo [row] (Seen Tip Tip) [] []
+rowFlat row = rowFlatGo [row] (Seen Map.empty Map.empty) [] []
 
 export
 rowFlatMembers : List Atom ->
   List (Ref Effvar) ->
   (List Atom, List (Ref Effvar))
 rowFlatMembers labels members =
-  rowFlatGo (EffRow labels None :: pushMembers members []) (Seen Tip Tip) [] []
+  rowFlatGo
+    (EffRow labels None :: pushMembers members [])
+    (Seen Map.empty Map.empty)
+    []
+    []
 
 -- A row tail is a DAG: joins deliberately share member cells.  Traversing a
 -- shared join once per incoming edge is exponential for a diamond-shaped row.

@@ -1,16 +1,19 @@
-import map as M
+import json as J
 
--- The native half: builds a library Map and queries one.
+-- The native half: builds a library Json value and queries one.
 export
-buildMap : Int -> M.Map Int String
-buildMap n = M.fromList (map (i => (i, "v\{i}")) [1..=n])
+buildArray : Int -> J.Json
+buildArray n = J.jArray (map (i => J.JString "v\{i}") [1..=n])
 
 export
-lookupIn : Int -> M.Map Int String -> String
-lookupIn k m = match M.get k m
-  Some v => "found \{v}"
+lookupIn : Int -> J.Json -> String
+lookupIn k doc = match J.at k doc
+  Some (J.JString v) => "found \{v}"
+  Some _ => "not a string at \{k}"
   None => "missing \{k}"
 
 export
-sizeOf : M.Map Int String -> Int
-sizeOf = M.size
+sizeOf : J.Json -> Int
+sizeOf doc = match J.asArray doc
+  Some items => length items
+  None => 0

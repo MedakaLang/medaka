@@ -1067,7 +1067,7 @@ table = [
     "R-UNKNOWN-CTOR",
   accepts
     "i133_importer_alias_shared_ctor_rebind/main.mdk"
-    "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
+    "L2: `import left as L` before `import right.{Right(..), holds}` binds no bare `Tip`, so the bare `Tip` stays right's on every engine: no (MedakaLang/medaka#3606)"
     "no\n",
   rejectsOne
     "i134_importer_ctor_occurrence_reads_scope/main.mdk"

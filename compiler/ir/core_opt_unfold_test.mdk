@@ -445,6 +445,56 @@ f = k
 main = f
 """)
 
+shades : String
+shades =
+  """
+data Shade = Dark | Light | Tint Int
+rank : Shade -> Int
+rank Dark = 1
+rank Light = 2
+rank (Tint n) = n
+"""
+
+test "a read of a value bound to a nullary constructor becomes the constructor" =
+  expectCase
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"Light\" AGlobal)"
+    "2"
+    (passCase
+      propagateAll
+      "f"
+      "\{shades}k : Shade\nk = Light\nf : Shade\nf = k\nmain = rank f\n")
+
+test "a read of a value bound to a constructor application stays a read" =
+  expectCase
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"k\" AGlobal)"
+    "7"
+    (passCase
+      propagateAll
+      "f"
+      "\{shades}k : Shade\nk = Tint 7\nf : Shade\nf = k\nmain = rank f\n")
+
+test "a constructor value's name rebound by a local is left alone" =
+  expectCase
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"k\" AGlobal)"
+    "1"
+    (passCase
+      propagateAll
+      "f"
+      "\{shades}k : Shade\nk = Light\nf : Shade -> Shade\nf k = k\nmain = rank (f Dark)\n")
+
+test "a value marked noinline keeps its reads" =
+  expectCase
+    "(CVar \"k\" AGlobal)"
+    "(CVar \"k\" AGlobal)"
+    "2"
+    (passCase
+      (p => propagateLiteralGlobals ["k"] (inlineAll p))
+      "f"
+      "\{shades}k : Shade\nk = Light\nf : Shade\nf = k\nmain = rank f\n")
+
 test "a read whose name a local binder rebinds is left alone" =
   expectCase
     "(CVar \"k\" AGlobal)"

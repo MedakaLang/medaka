@@ -7,7 +7,7 @@ import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..), domainKey, isSubTop}
 import support.util.{lenKey}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import list.{mapAccum}
 
 public export data EntryKey = EntryKey { moduleId : String, binding : String }
@@ -85,7 +85,7 @@ findManifest request (m :: rest) =
 export
 validateManifest : CapabilityManifest -> List ManifestDefect
 validateManifest manifest =
-  let (_, defects) = mapAccum validateAtom (Tip, Tip) manifest.atoms
+  let (_, defects) = mapAccum validateAtom (M.empty, M.empty) manifest.atoms
   problem (manifest.request.entry.binding == "") "empty entry binding"
     ++ flatMap identity defects
 
@@ -130,7 +130,7 @@ axisNames names =
         M.insert name () seen,
         problem (name == "" || M.has name seen) "empty or repeated product axis",
       ))
-      Tip
+      M.empty
       names
   flatMap identity defects
 
@@ -189,7 +189,7 @@ validateAxes _ variables _ =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "domainKey" false) (mem "isSubTop" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false))))
 (DData Public "EntryKey" () ((variant "EntryKey" (ConNamed (field "moduleId" (TyCon "String")) (field "binding" (TyCon "String"))))) ())
 (DData Public "InvocationProtocol" () ((variant "HostInvocation" (ConPos)) (variant "ExecutedMain" (ConPos))) ())
@@ -216,7 +216,7 @@ validateAxes _ variables _ =
 (DFunDef false "findManifest" ((PVar "request") (PList)) (EApp (EVar "RequestedMissing") (EVar "request")))
 (DFunDef false "findManifest" ((PVar "request") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "requestEqual") (EVar "request")) (EFieldAccess (EVar "m") "request")) (EApp (EVar "Published") (EVar "m")) (EApp (EApp (EVar "findManifest") (EVar "request")) (EVar "rest"))))
 (DTypeSig true "validateManifest" (TyFun (TyCon "CapabilityManifest") (TyApp (TyCon "List") (TyCon "ManifestDefect"))))
-(DFunDef false "validateManifest" ((PVar "manifest")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "validateAtom")) (ETuple (EVar "Tip") (EVar "Tip"))) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding") (ELit (LString "")))) (ELit (LString "empty entry binding"))) (EApp (EApp (EVar "flatMap") (EVar "identity")) (EVar "defects"))))))
+(DFunDef false "validateManifest" ((PVar "manifest")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "validateAtom")) (ETuple (EVar "M.empty") (EVar "M.empty"))) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding") (ELit (LString "")))) (ELit (LString "empty entry binding"))) (EApp (EApp (EVar "flatMap") (EVar "identity")) (EVar "defects"))))))
 (DTypeSig false "problem" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ManifestDefect")))))
 (DFunDef false "problem" ((PCon "True") (PVar "message")) (EListLit (EApp (EVar "ManifestDefect") (EVar "message"))))
 (DFunDef false "problem" ((PCon "False") PWild) (EListLit))
@@ -228,7 +228,7 @@ validateAxes _ variables _ =
 (DFunDef false "paramProblems" ((PCon "PProduct" (PVar "axes"))) (EBinOp "++" (EApp (EVar "axisNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "axes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "paramProblems") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes"))))
 (DFunDef false "paramProblems" (PWild) (EListLit))
 (DTypeSig false "axisNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ManifestDefect"))))
-(DFunDef false "axisNames" ((PVar "names")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "seen") (PVar "name")) (ETuple (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "seen")))) (ELit (LString "empty or repeated product axis")))))) (EVar "Tip")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "flatMap") (EVar "identity")) (EVar "defects")))))
+(DFunDef false "axisNames" ((PVar "names")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "seen") (PVar "name")) (ETuple (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "seen")))) (ELit (LString "empty or repeated product axis")))))) (EVar "M.empty")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "flatMap") (EVar "identity")) (EVar "defects")))))
 (DTypeSig false "validateAuthority" (TyFun (TyCon "Param") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyFun (TyCon "FrozenAuthority") (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyCon "List") (TyCon "ManifestDefect")))))))
 (DFunDef false "validateAuthority" ((PVar "top") (PVar "variables") (PCon "FrozenConst" (PVar "p"))) (ETuple (EVar "variables") (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "/=" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EVar "p")))) (ELit (LString "constant domain mismatch"))) (EApp (EVar "paramProblems") (EVar "p")))))
 (DFunDef false "validateAuthority" ((PVar "top") (PVar "variables") (PCon "FrozenVar" (PVar "v"))) (EBlock (DoLet false false (PVar "metadata") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "v") "localId")) (EVar "variables")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "previous")) () (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EVar "domainKey") (EFieldAccess (EVar "previous") "domainTop")) (EApp (EVar "domainKey") (EFieldAccess (EVar "v") "domainTop"))) (EBinOp "/=" (EFieldAccess (EVar "previous") "patternOnly") (EFieldAccess (EVar "v") "patternOnly"))) (EBinOp "/=" (EFieldAccess (EVar "previous") "sourceName") (EFieldAccess (EVar "v") "sourceName")))) (ELit (LString "inconsistent frozen variable metadata")))))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "variables")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "<" (EFieldAccess (EVar "v") "localId") (ELit (LInt 0)))) (ELit (LString "negative frozen variable id"))) (EApp (EApp (EVar "problem") (EBinOp "/=" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EFieldAccess (EVar "v") "domainTop")))) (ELit (LString "variable domain mismatch")))) (EApp (EVar "topProblems") (EFieldAccess (EVar "v") "domainTop"))) (EVar "metadata"))))))
@@ -244,7 +244,7 @@ validateAxes _ variables _ =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "domainKey" false) (mem "isSubTop" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false))))
 (DData Public "EntryKey" () ((variant "EntryKey" (ConNamed (field "moduleId" (TyCon "String")) (field "binding" (TyCon "String"))))) ())
 (DData Public "InvocationProtocol" () ((variant "HostInvocation" (ConPos)) (variant "ExecutedMain" (ConPos))) ())
@@ -271,7 +271,7 @@ validateAxes _ variables _ =
 (DFunDef false "findManifest" ((PVar "request") (PList)) (EApp (EVar "RequestedMissing") (EVar "request")))
 (DFunDef false "findManifest" ((PVar "request") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "requestEqual") (EVar "request")) (EFieldAccess (EVar "m") "request")) (EApp (EVar "Published") (EVar "m")) (EApp (EApp (EVar "findManifest") (EVar "request")) (EVar "rest"))))
 (DTypeSig true "validateManifest" (TyFun (TyCon "CapabilityManifest") (TyApp (TyCon "List") (TyCon "ManifestDefect"))))
-(DFunDef false "validateManifest" ((PVar "manifest")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "validateAtom")) (ETuple (EVar "Tip") (EVar "Tip"))) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding") (ELit (LString "")))) (ELit (LString "empty entry binding"))) (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EVar "defects"))))))
+(DFunDef false "validateManifest" ((PVar "manifest")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "validateAtom")) (ETuple (EVar "M.empty") (EVar "M.empty"))) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding") (ELit (LString "")))) (ELit (LString "empty entry binding"))) (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EVar "defects"))))))
 (DTypeSig false "problem" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ManifestDefect")))))
 (DFunDef false "problem" ((PCon "True") (PVar "message")) (EListLit (EApp (EVar "ManifestDefect") (EVar "message"))))
 (DFunDef false "problem" ((PCon "False") PWild) (EListLit))
@@ -283,7 +283,7 @@ validateAxes _ variables _ =
 (DFunDef false "paramProblems" ((PCon "PProduct" (PVar "axes"))) (EBinOp "++" (EApp (EVar "axisNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "axes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "paramProblems") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes"))))
 (DFunDef false "paramProblems" (PWild) (EListLit))
 (DTypeSig false "axisNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ManifestDefect"))))
-(DFunDef false "axisNames" ((PVar "names")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "seen") (PVar "name")) (ETuple (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "seen")))) (ELit (LString "empty or repeated product axis")))))) (EVar "Tip")) (EVar "names"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EVar "defects")))))
+(DFunDef false "axisNames" ((PVar "names")) (EBlock (DoLet false false (PTuple PWild (PVar "defects")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "seen") (PVar "name")) (ETuple (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (ELit LUnit)) (EVar "seen")) (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "seen")))) (ELit (LString "empty or repeated product axis")))))) (EVar "M.empty")) (EVar "names"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EVar "defects")))))
 (DTypeSig false "validateAuthority" (TyFun (TyCon "Param") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyFun (TyCon "FrozenAuthority") (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyCon "List") (TyCon "ManifestDefect")))))))
 (DFunDef false "validateAuthority" ((PVar "top") (PVar "variables") (PCon "FrozenConst" (PVar "p"))) (ETuple (EVar "variables") (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "/=" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EVar "p")))) (ELit (LString "constant domain mismatch"))) (EApp (EVar "paramProblems") (EVar "p")))))
 (DFunDef false "validateAuthority" ((PVar "top") (PVar "variables") (PCon "FrozenVar" (PVar "v"))) (EBlock (DoLet false false (PVar "metadata") (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "v") "localId")) (EVar "variables")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "previous")) () (EApp (EApp (EVar "problem") (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EVar "domainKey") (EFieldAccess (EVar "previous") "domainTop")) (EApp (EVar "domainKey") (EFieldAccess (EVar "v") "domainTop"))) (EBinOp "/=" (EFieldAccess (EVar "previous") "patternOnly") (EFieldAccess (EVar "v") "patternOnly"))) (EBinOp "/=" (EFieldAccess (EVar "previous") "sourceName") (EFieldAccess (EVar "v") "sourceName")))) (ELit (LString "inconsistent frozen variable metadata")))))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "variables")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "problem") (EBinOp "<" (EFieldAccess (EVar "v") "localId") (ELit (LInt 0)))) (ELit (LString "negative frozen variable id"))) (EApp (EApp (EVar "problem") (EBinOp "/=" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EFieldAccess (EVar "v") "domainTop")))) (ELit (LString "variable domain mismatch")))) (EApp (EVar "topProblems") (EFieldAccess (EVar "v") "domainTop"))) (EVar "metadata"))))))

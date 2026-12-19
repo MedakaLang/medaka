@@ -15,9 +15,6 @@ IMPORT
 IDENT "map"
 DOT_LBRACE
 UPPER "Map"
-LPAREN
-DOTDOT
-RPAREN
 COMMA
 IDENT "get"
 COMMA
@@ -5558,8 +5555,12 @@ IDENT "orElseWith"
 LPAREN
 IDENT "repeatedTable"
 IDENT "headers"
-UPPER "Tip"
-UPPER "Tip"
+UPPER "Map"
+DOT
+IDENT "empty"
+UPPER "Map"
+DOT
+IDENT "empty"
 RPAREN
 LPAREN
 UNDERSCORE
@@ -5567,7 +5568,9 @@ FAT_ARROW
 INDENT
 IDENT "firstRepeat"
 IDENT "entries"
-UPPER "Tip"
+UPPER "Map"
+DOT
+IDENT "empty"
 NEWLINE
 DEDENT
 RPAREN
@@ -5581,7 +5584,9 @@ IDENT "headers"
 LPAREN
 IDENT "keyLines"
 IDENT "entries"
-UPPER "Tip"
+UPPER "Map"
+DOT
+IDENT "empty"
 RPAREN
 NEWLINE
 DEDENT
@@ -7688,7 +7693,9 @@ UNDERSCORE
 LBRACKET
 RBRACKET
 EQUAL
-UPPER "Tip"
+UPPER "Map"
+DOT
+IDENT "empty"
 NEWLINE
 IDENT "groupEntries"
 IDENT "prefix"

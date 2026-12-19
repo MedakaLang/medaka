@@ -74,12 +74,13 @@ from one of them under an alias with `import <mod>.{get as <alias>}`
 `import array as A` gives you a prefix and avoids the question.
 
 > **The alias qualifies the whole module.** `import map as M` lets you write
-> `M.get` in an expression, `M.Map String Int` in a signature, and `M.Tip` or
-> `M.Bin` in a pattern. `M.Map String Int` is the same type as the
-> `Map String Int` you would get from `import map.{Map}`, so a value built one
-> way fits a signature written the other. Constructors are reachable through
-> the alias only when their module exports them, with `public export data`;
-> a type exported abstractly has none to reach either way.
+> `M.get` in an expression and `M.Map String Int` in a signature, and
+> `import json as J` lets you write `J.JNull` or `J.JString` in a pattern.
+> `M.Map String Int` is the same type as the `Map String Int` you would get
+> from `import map.{Map}`, so a value built one way fits a signature written
+> the other. Constructors are reachable through the alias only when their
+> module exports them, with `public export data`; a type exported abstractly,
+> as `Map` is, has none to reach either way.
 
 ## `map`, `filter`, and `fold`
 

@@ -158,7 +158,7 @@ import support.ordmap.{
 }
 import support.util.{lenKey, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
-import map.{Map(..), entries, get, insert, has, delete, size, mapWithKey}
+import map.{Map, entries, get, insert, has, delete, size, mapWithKey}
 
 -- ── identKey ─────────────────────────────────────────────────────────────
 
@@ -380,7 +380,7 @@ public export data Registry v = Registry (Map RegKey (RegKey, v))
 
 export
 regEmpty : Registry v
-regEmpty = Registry Tip
+regEmpty = Registry Map.empty
 
 export
 regLookupK : RegKey -> Registry v -> Option v
@@ -459,7 +459,7 @@ public export data MultiRegistry v = MultiRegistry (Map RegKey (RegKey, List v))
 
 export
 mregEmpty : MultiRegistry v
-mregEmpty = MultiRegistry Tip
+mregEmpty = MultiRegistry Map.empty
 
 export
 mregAddK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
@@ -552,7 +552,7 @@ mregAddAll k (v :: vs) acc = mregAddAll k vs (mregAddK k v acc)
 export data SetRegistry = SetRegistry (Map RegKey RegKey)
 
 sregEmpty : SetRegistry
-sregEmpty = SetRegistry Tip
+sregEmpty = SetRegistry Map.empty
 
 sregAddK : RegKey -> SetRegistry -> SetRegistry
 sregAddK k (SetRegistry m) = SetRegistry (insert k k m)

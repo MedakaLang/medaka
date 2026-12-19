@@ -1,15 +1,34 @@
 -- A reachable Int lookup keeps map.get shared across two dictionary arguments.
--- The String arms compare stdlib lookup with direct String tree descent.
-import map.{Map(..), get, has, insert}
+-- The String arms compare stdlib lookup with direct String descent of a balanced
+-- tree holding the same entries.
+import map.{Map, entries, get, has, insert, size}
 
-manualGet : String -> Map String Int -> Option Int
-manualGet _ Tip = None
-manualGet k (Bin _ k2 v l r) =
+data Tree = Leaf | Node String Int Tree Tree
+
+-- A balanced tree of the first `n` entries of an ascending list, and the rest.
+treeOf : Int -> List (String, Int) -> (Tree, List (String, Int))
+treeOf n rest =
+  if n <= 0 then
+    (Leaf, rest)
+  else
+    let (l, afterLeft) = treeOf (n / 2) rest
+    match afterLeft
+      (k, v) :: afterRoot =>
+        let (r, afterRight) = treeOf (n - n / 2 - 1) afterRoot
+        (Node k v l r, afterRight)
+      [] => (l, [])
+
+treeFromMap : Map String Int -> Tree
+treeFromMap m = fst (treeOf (size m) (entries m))
+
+manualGet : String -> Tree -> Option Int
+manualGet _ Leaf = None
+manualGet k (Node k2 v l r) =
   if k < k2 then manualGet k l else if k > k2 then manualGet k r else Some v
 
-manualHas : String -> Map String Int -> Bool
-manualHas _ Tip = False
-manualHas k (Bin _ k2 _ l r) =
+manualHas : String -> Tree -> Bool
+manualHas _ Leaf = False
+manualHas k (Node k2 _ l r) =
   if k < k2 then manualHas k l else if k > k2 then manualHas k r else True
 
 makeMap : Int -> Map String Int -> Map String Int
@@ -39,13 +58,7 @@ loopGenericGet n m a b c acc =
   else
     loopGenericGet (n - 1) m a b c (acc + valOrZero (get (chooseKey n a b c) m))
 
-loopManualGet : Int ->
-  Map String Int ->
-  String ->
-  String ->
-  String ->
-  Int ->
-  Int
+loopManualGet : Int -> Tree -> String -> String -> String -> Int -> Int
 loopManualGet n m a b c acc =
   if n == 0 then
     acc
@@ -74,13 +87,7 @@ loopGenericHas n m a b c acc =
   else
     loopGenericHas (n - 1) m a b c (acc + boolInt (has (chooseKey n a b c) m))
 
-loopManualHas : Int ->
-  Map String Int ->
-  String ->
-  String ->
-  String ->
-  Int ->
-  Int
+loopManualHas : Int -> Tree -> String -> String -> String -> Int -> Int
 loopManualHas n m a b c acc =
   if n == 0 then
     acc
@@ -105,20 +112,20 @@ loopIntGet n m acc =
 
 runBench : String -> Int -> String -> String -> String -> <IO, Clock> Unit
 runBench mode n a b c =
-  let m = makeMap 2048 Tip
+  let m = makeMap 2048 Map.empty
   let beforeAlloc = allocBytes ()
   let beforeTime = monotonicSec ()
   let result =
     if mode == "int-get" then
-      loopIntGet n (makeIntMap 2048 Tip) 0
+      loopIntGet n (makeIntMap 2048 Map.empty) 0
     else if mode == "generic-get" then
       loopGenericGet n m a b c 0
     else if mode == "manual-get" then
-      loopManualGet n m a b c 0
+      loopManualGet n (treeFromMap m) a b c 0
     else if mode == "generic-has" then
       loopGenericHas n m a b c 0
     else
-      loopManualHas n m a b c 0
+      loopManualHas n (treeFromMap m) a b c 0
   let elapsed = monotonicSec () - beforeTime
   let allocated = allocBytes () - beforeAlloc
   println

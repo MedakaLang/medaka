@@ -12,6 +12,28 @@ import hash_map as HM
 import seq as Q
 import set as S
 
+-- A map with a key type that has no `Ord`: only `M.empty` can make one.
+data Opaque = Opaque Int
+
+emptyOf : List k -> M.Map k Int
+emptyOf _ = M.empty
+
+test "empty has no entries and needs no Ord" =
+  expectEqual
+    (0, True)
+    (M.size (emptyOf [Opaque 1]), M.isEmpty (emptyOf [Opaque 1]))
+
+test "empty is the prelude's empty at an ordered key" =
+  expectEqual (M.empty : M.Map Int String) (empty : M.Map Int String)
+
+test "empty is the identity of union on either side" =
+  let m : M.Map Int String = M.fromList [(1, "a"), (2, "b")]
+  expectEqual (m, m) (M.union M.empty m, M.union m M.empty)
+
+test "inserting into empty gives a well-formed singleton" =
+  let m = M.insert 3 "c" M.empty
+  expectEqual (True, [(3, "c")]) (M.wellFormed m, entries m)
+
 test "countOn of an empty list is empty" =
   expectEqual [] (entries (countOn (x => x) ([] : List Int)))
 

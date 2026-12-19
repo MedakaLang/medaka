@@ -50,8 +50,9 @@ worth knowing: the value form is lowered to a flat `EVar "M.get"` by desugar and
 dotted through inference, while the type form is SHORTENED back to `Map` by resolve in the
 same step that attributes it to `map`, because a type's identity is the pair (name,
 declaring module) and a head left spelled `M.Map` would be a different type from the one
-`import map.{Map}` denotes. Constructors are reachable through the alias too (`M.Tip`,
-#3294) when the module writes `public export data`; see the import forms below.
+`import map.{Map}` denotes. Constructors are reachable through the alias too
+(`LN.LUserGlobal` in the backend, #3294) when the module writes `public export data`;
+`Map` is exported abstractly, so it has none. See the import forms below.
 
 ## Retired origin-agreement entry — F1/F2, two S0s through 12/12 green CI (#1110)
 
@@ -125,7 +126,7 @@ contains, and what stays out (history, issue numbers, implementation notes).
 
 Import forms: `import map.{Map, get}` (selective), `import map.*` (all exported), `import
 map as M` → `M.get`, `M.Map` in *type* position (#2412 — the alias-qualified type is the
-SAME type the by-name import gives), `M.Tip` for a constructor (expression and pattern
+SAME type the by-name import gives), `LN.LUserGlobal` (the backend's `LN` alias) for a constructor (expression and pattern
 position) and an interface the same way (#3294) — an alias qualifies the module's whole
 export namespace. A constructor is reachable, bare or aliased, only when its module writes
 `public export data` ([P-PUBLIC-EXPORT]). `import m.{f} as A` / `import m.* as A` rejected,
