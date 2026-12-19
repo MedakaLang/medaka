@@ -70,26 +70,32 @@ clang_ir() { "$CC" -pthread $GC_CFLAGS "$1" "$RT" $GC_LIBS -lm -o "$2" 2>"$WORK/
 # directory. It is used as emitA only when it was built at this checkout's commit
 # from this committed seed and its bytes are the ones it recorded. Emission does
 # not depend on the opt level emitA was compiled at, so REF is the same bytes
-# either way. Anything else builds emitA from the seed here.
+# either way. With no bundle (unset, or no such directory: CI's download failed)
+# emitA is built from the seed here; a bundle that is there and does not verify
+# fails the gate, so a green run that was offered one has used it.
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
 recorded_sha() { awk -v f="$2" '$2 == f || $2 == "*" f {print $1}' "$1"; }
 bundle_emitter() {
   b="${MEDAKA_SEED_BUNDLE:-}"
-  [ -n "$b" ] || return 1
-  [ -f "$b/medaka_emitter" ] && [ -f "$b/inputs.sha256" ] && [ -f "$b/revision" ] || { echo "seed bundle: $b is incomplete"; return 1; }
-  head_rev="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || { echo "seed bundle: no git HEAD to match"; return 1; }
-  [ "$(cat "$b/revision")" = "$head_rev" ] || { echo "seed bundle: built at $(cat "$b/revision"), this checkout is $head_rev"; return 1; }
+  [ -n "$b" ] && [ -d "$b" ] || return 1
+  [ -f "$b/medaka_emitter" ] && [ -f "$b/inputs.sha256" ] && [ -f "$b/revision" ] || { echo "seed bundle: $b is incomplete"; return 2; }
+  head_rev="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || { echo "seed bundle: no git HEAD to match"; return 2; }
+  [ "$(cat "$b/revision")" = "$head_rev" ] || { echo "seed bundle: built at $(cat "$b/revision"), this checkout is $head_rev"; return 2; }
   want_seed="$(recorded_sha "$b/inputs.sha256" compiler/seed/emitter.ll.gz)"
-  [ -n "$want_seed" ] && [ "$want_seed" = "$(sha256_of "$SEED_GZ")" ] || { echo "seed bundle: built from a different seed"; return 1; }
+  [ -n "$want_seed" ] && [ "$want_seed" = "$(sha256_of "$SEED_GZ")" ] || { echo "seed bundle: built from a different seed"; return 2; }
   want_emitter="$(recorded_sha "$b/inputs.sha256" medaka_emitter)"
-  [ -n "$want_emitter" ] && [ "$want_emitter" = "$(sha256_of "$b/medaka_emitter")" ] || { echo "seed bundle: the emitter is not the one recorded"; return 1; }
-  cp "$b/medaka_emitter" "$EMITA" && chmod +x "$EMITA"
+  [ -n "$want_emitter" ] && [ "$want_emitter" = "$(sha256_of "$b/medaka_emitter")" ] || { echo "seed bundle: the emitter is not the one recorded"; return 2; }
+  cp "$b/medaka_emitter" "$EMITA" && chmod +x "$EMITA" || { echo "seed bundle: could not install the emitter"; return 2; }
 }
 
 EMITA="$WORK/emitA"
-if bundle_emitter; then
+bundle_rc=0
+bundle_emitter || bundle_rc=$?
+if [ "$bundle_rc" = 2 ]; then
+  echo "FAIL (seed bundle): MEDAKA_SEED_BUNDLE=$MEDAKA_SEED_BUNDLE is there but does not verify"; exit 1
+elif [ "$bundle_rc" = 0 ]; then
   echo "step 0: emitA = seed-health's seed-bootstrapped emitter ($MEDAKA_SEED_BUNDLE, verified)"
 else
   SEED="$WORK/seed.ll"
