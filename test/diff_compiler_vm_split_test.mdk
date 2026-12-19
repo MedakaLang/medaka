@@ -1554,7 +1554,7 @@ test "linked package tail callbacks retain the native callback range through com
     let entry = dir ++ "/entry.mdk"
     let source =
       """
-import json_decode.{DecoderE(..), decode}
+import json.decoder.{DecoderE(..), decode}
 import json.{Json(..)}
 main = println (isOk (decode (DecoderE (compose (optionOrPanic "bad") (_ => None))) JNull))
 """
@@ -1568,7 +1568,7 @@ main = println (isOk (decode (DecoderE (compose (optionOrPanic "bad") (_ => None
       Ok (closed, linked) => expectAll [
         expectEqual (1, "") (closed.runCode, closed.runOut),
         expectTextContainsAll
-          [underRoot "stdlib/json_decode.mdk", "runtime error [E-PANIC]: bad"]
+          [underRoot "stdlib/json/decoder.mdk", "runtime error [E-PANIC]: bad"]
           closed.runErr,
         expectEqual
           (closed.runCode, closed.runOut, closed.runErr)

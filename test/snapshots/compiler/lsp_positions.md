@@ -8,7 +8,7 @@ import support.source_index.{
 }
 import frontend.ast.{Loc(..)}
 import json.{Json(..), jObject}
-import json_decode as Decode
+import json.decoder as Decode
 
 position : (Int, Int) -> Json
 position (line, col) = jObject [("line", JInt line), ("character", JInt col)]
@@ -52,7 +52,7 @@ clampedLocToLspRange index (Loc _ sl sc el ec) = match (
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "clampSourcePositionToOffset" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false))))
-(DUse false (UseAlias ("json_decode") "Decode"))
+(DUse false (UseAlias ("json" "decoder") "Decode"))
 (DTypeSig false "position" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Json")))
 (DFunDef false "position" ((PTuple (PVar "line") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col"))))))
 (DTypeSig true "locToLspRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Json")))))
@@ -70,7 +70,7 @@ clampedLocToLspRange index (Loc _ sl sc el ec) = match (
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "clampSourcePositionToOffset" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false))))
-(DUse false (UseAlias ("json_decode") "Decode"))
+(DUse false (UseAlias ("json" "decoder") "Decode"))
 (DTypeSig false "position" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Json")))
 (DFunDef false "position" ((PTuple (PVar "line") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col"))))))
 (DTypeSig true "locToLspRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Json")))))

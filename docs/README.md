@@ -220,8 +220,8 @@ What's in the standard library, what's planned, module-by-module status.
 | [`int.md`](stdlib/int.md) | int | — |
 | [`io.md`](stdlib/io.md) | io | — |
 | [`io_error.md`](stdlib/io_error.md) | io_error | — |
+| [`json.decoder.md`](stdlib/json.decoder.md) | json.decoder | — |
 | [`json.md`](stdlib/json.md) | json | — |
-| [`json_decode.md`](stdlib/json_decode.md) | json_decode | — |
 | [`list.md`](stdlib/list.md) | list | — |
 | [`map.md`](stdlib/map.md) | map | — |
 | [`math.md`](stdlib/math.md) | math | — |

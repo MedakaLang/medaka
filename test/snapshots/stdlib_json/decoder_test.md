@@ -3,8 +3,8 @@ source_lines=169
 stages=DESUGAR,MARK
 # SOURCE
 import json.{Json(..), jArray, jObject, parse}
-import json_decode as D
-import json_decode.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
+import json.decoder as D
+import json.decoder.{DecodeError(..), DecodeProblem(..), PathSegment(..)}
 import list.{drop, head, last, take}
 import test.{expectAll, expectEqual, expectOkThen}
 
@@ -174,8 +174,8 @@ test "array decoding evaluates left to right and stops at the first failure" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
-(DUse false (UseAlias ("json_decode") "D"))
-(DUse false (UseGroup ("json_decode") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
+(DUse false (UseAlias ("json" "decoder") "D"))
+(DUse false (UseGroup ("json" "decoder") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false))))
 (DData Private "User" () ((variant "User" (ConNamed (field "name" (TyCon "String")) (field "age" (TyCon "Int"))))) ())
@@ -204,8 +204,8 @@ test "array decoding evaluates left to right and stops at the first failure" =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
-(DUse false (UseAlias ("json_decode") "D"))
-(DUse false (UseGroup ("json_decode") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
+(DUse false (UseAlias ("json" "decoder") "D"))
+(DUse false (UseGroup ("json" "decoder") ((mem "DecodeError" true) (mem "DecodeProblem" true) (mem "PathSegment" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false))))
 (DData Private "User" () ((variant "User" (ConNamed (field "name" (TyCon "String")) (field "age" (TyCon "Int"))))) ())
