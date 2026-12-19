@@ -545,7 +545,7 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result IoError FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit`
-- [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result IoError Unit`
+- [`editFile`](fs.md#editfile): `(path : String) -> (String -> <e> Result String String) -> <FileRead path, FileWrite path | e> Result IoError Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result IoError Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result IoError Unit`
@@ -554,10 +554,10 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`makeDirAllDurably`](fs.md#makediralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result IoError (List String)`
 - [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result IoError (List String)`
-- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> Bool) -> String -> <FileRead> Result IoError (List String)`
+- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> <e> Bool) -> String -> <FileRead | e> Result IoError (List String)`
 - [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List IoError)`
-- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> Bool) -> String -> <FileRead> (List String, List IoError)`
-- [`walkTree`](fs.md#walktree): `(String -> Bool) -> String -> <FileRead> (List (String, FileKind), List IoError)`
+- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> <e> Bool) -> String -> <FileRead | e> (List String, List IoError)`
+- [`walkTree`](fs.md#walktree): `(String -> <e> Bool) -> String -> <FileRead | e> (List (String, FileKind), List IoError)`
 - [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result IoError a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result IoError (List String)`

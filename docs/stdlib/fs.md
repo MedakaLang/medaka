@@ -450,7 +450,7 @@ Wasm reads the whole source into memory before writing.
 ### `editFile`
 
 ```
-editFile : (path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result IoError Unit
+editFile : (path : String) -> (String -> <e> Result String String) -> <FileRead path, FileWrite path | e> Result IoError Unit
 editFile path f
 ```
 
@@ -461,6 +461,8 @@ error about `path` whose message is `f`'s text. The file is written only
 when the new text differs from what was read, so an unchanged edit leaves
 the modification time alone. The write is a plain `writeFile`, not a durable
 replace.
+
+`f` may perform effects of its own. It runs once, after the file is read.
 
 ### `copyTree`
 
@@ -657,7 +659,7 @@ Err NotFound
 ### `walkFilesSkipping`
 
 ```
-walkFilesSkipping : (String -> Bool) -> String -> <FileRead> Result IoError (List String)
+walkFilesSkipping : (String -> <e> Bool) -> String -> <FileRead | e> Result IoError (List String)
 walkFilesSkipping skip root
 ```
 
@@ -667,6 +669,10 @@ The path the predicate sees is the one `walkFiles` would report for that
 directory, joined onto `root`. `root` itself is never tested, so a
 predicate that holds for it still walks it.
 An `Err` has the shape `walkFiles` gives it.
+
+`skip` may perform effects of its own. It is asked once for each directory
+the walk reaches, in the order the host lists a directory's entries, which
+is not the sorted order of the result.
 
 ```medaka
 > mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
@@ -702,7 +708,7 @@ cannot be read gives no files and one error.
 ### `walkFilesLenientSkipping`
 
 ```
-walkFilesLenientSkipping : (String -> Bool) -> String -> <FileRead> (List String, List IoError)
+walkFilesLenientSkipping : (String -> <e> Bool) -> String -> <FileRead | e> (List String, List IoError)
 walkFilesLenientSkipping skip root
 ```
 
@@ -719,7 +725,7 @@ directory adds no files and no errors.
 ### `walkTree`
 
 ```
-walkTree : (String -> Bool) -> String -> <FileRead> (List (String, FileKind), List IoError)
+walkTree : (String -> <e> Bool) -> String -> <FileRead | e> (List (String, FileKind), List IoError)
 walkTree keep root
 ```
 
@@ -736,7 +742,9 @@ own parent cannot trap the walk.
 
 `keep` sees each entry's joined path before the entry is examined, and
 `root` is never tested. An entry that `keep` refuses is not listed, not
-examined and not entered, and it adds no problem.
+examined and not entered, and it adds no problem. `keep` may perform
+effects of its own, and is asked once for each entry, in the order the host
+lists a directory's entries.
 
 An error is an entry that could not be examined, a directory that could not
 be read, or a `root` that cannot be read, which gives no entries and one
