@@ -72,7 +72,10 @@ const pgObserve = `let observed = match plan.wasmPhysical
         putStr text`;
 patch('playground_main.mdk', '        emitWatMarker warnTriples\n        putStr text', '        emitWatMarker warnTriples\n        ' + pgObserve);
 JS
-MEDAKA_STRICT=1 "$ROOT/medaka" build --allow-internal "$WORK/compiler/entries/wasm_emit_modules_main.mdk" -o "$WORK/observe-modules" >"$WORK/observe-build.out" 2>"$WORK/observe-build.err" || bad "observation entry build failed"
+# The observation binary only emits Wasm for a handful of small inputs and is
+# compared by its output, so it links unoptimised and without LTO: the same
+# emitter text, a quarter of the CPU.
+MEDAKA_STRICT=1 MEDAKA_CLANG_OPT=-O0 MEDAKA_NO_LTO=1 "$ROOT/medaka" build --allow-internal "$WORK/compiler/entries/wasm_emit_modules_main.mdk" -o "$WORK/observe-modules" >"$WORK/observe-build.out" 2>"$WORK/observe-build.err" || bad "observation entry build failed"
 "$MODULES" "$RUNTIME" "$CORE" "$WORK/compiler/entries/playground_main.mdk" "$WORK/compiler" "$ROOT/stdlib" >"$WORK/observe-playground.wat" 2>"$WORK/observe-playground.err" || bad "observation playground emission failed"
 wasm-tools parse "$WORK/observe-playground.wat" -o "$WORK/observe-playground.wasm" || bad "observation playground parse failed"
 wasm-tools validate --features=all "$WORK/observe-playground.wasm" || bad "observation playground validation failed"
@@ -259,8 +262,11 @@ done
 cp "$RUNTIME" "$WORK/runtime-missing-row.mdk"
 printf '\nextern zzPlaygroundMissingRow : Int\n' >> "$WORK/runtime-missing-row.mdk"
 checks=$((checks + 1))
-if "$ROOT/medaka" build --allow-internal "$ROOT/compiler/entries/playground_main.mdk" -o "$WORK/playground-main" >"$WORK/playground-main.build.out" 2>"$WORK/playground-main.build.err"; then
-  "$WORK/playground-main" compile "$WORK/runtime-missing-row.mdk" "$CORE" "$WORK/input.mdk" "$WORK" >"$WORK/playground-missing-row.out" 2>"$WORK/playground-missing-row.err" && bad "playground accepted a runtime extern missing from the catalog"
+# The native playground entry is an oracle (test/bin/playground_main, the same
+# source this tree builds); a tree without it builds one, unoptimised.
+PLAYGROUND_MAIN="$ROOT/test/bin/playground_main"
+if [ -x "$PLAYGROUND_MAIN" ] || { PLAYGROUND_MAIN="$WORK/playground-main"; MEDAKA_CLANG_OPT=-O0 MEDAKA_NO_LTO=1 "$ROOT/medaka" build --allow-internal "$ROOT/compiler/entries/playground_main.mdk" -o "$PLAYGROUND_MAIN" >"$WORK/playground-main.build.out" 2>"$WORK/playground-main.build.err"; }; then
+  "$PLAYGROUND_MAIN" compile "$WORK/runtime-missing-row.mdk" "$CORE" "$WORK/input.mdk" "$WORK" >"$WORK/playground-missing-row.out" 2>"$WORK/playground-missing-row.err" && bad "playground accepted a runtime extern missing from the catalog"
   grep -qF "runtime extern 'zzPlaygroundMissingRow' has no row" "$WORK/playground-missing-row.err" || bad "playground missing-row refusal was not named"
   [ ! -s "$WORK/playground-missing-row.out" ] || bad "playground missing-row refusal wrote a WAT marker"
 else

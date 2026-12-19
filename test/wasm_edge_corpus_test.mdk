@@ -221,16 +221,19 @@ buildSpawns env scratch p = [
         "\{baseOf scratch p}.wasm",
       ],
   ),
+  -- The native build only supplies the expected stdout, so it links without
+  -- ThinLTO: the same program, a fifth less CPU per build.
   (
     "env",
-    env
-      ++ [
-        "build",
-        "--allow-internal",
-        p.src,
-        "-o",
-        "\{baseOf scratch p}.bin",
-      ],
+    "MEDAKA_NO_LTO=1"
+      :: env
+        ++ [
+          "build",
+          "--allow-internal",
+          p.src,
+          "-o",
+          "\{baseOf scratch p}.bin",
+        ],
   ),
 ]
 
