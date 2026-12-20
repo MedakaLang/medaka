@@ -1841,6 +1841,12 @@ A date and time in UTC, to the millisecond.
 - [`formatIso`](time.date_time.md#formatiso): `DateTime -> String`
 - [`parseIso`](time.date_time.md#parseiso): `String -> Option DateTime`
 - [`parseRfc3339`](time.date_time.md#parserfc3339): `String -> Option DateTime`
+- [`parseRfc3339WithOffset`](time.date_time.md#parserfc3339withoffset): `String -> Option (DateTime, Offset)`
+- [`formatRfc3339`](time.date_time.md#formatrfc3339): `Offset -> DateTime -> String`
+- [`toComponentsAt`](time.date_time.md#tocomponentsat): `Offset -> DateTime -> Components`
+- [`fromComponentsAt`](time.date_time.md#fromcomponentsat): `Offset -> Components -> Option DateTime`
+- [`formatHttp`](time.date_time.md#formathttp): `DateTime -> String`
+- [`parseHttp`](time.date_time.md#parsehttp): `String -> Option DateTime`
 - [`now`](time.date_time.md#now): `Unit -> <Clock> DateTime`
 
 ## [`time.duration`](time.duration.md)
@@ -1862,6 +1868,15 @@ Spans of time, in whole milliseconds.
 - [`sub`](time.duration.md#sub): `Duration -> Duration -> Duration`
 - [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
 - [`negate`](time.duration.md#negate): `Duration -> Duration`
+
+## [`time.offset`](time.offset.md)
+
+A fixed offset from UTC.
+
+- [`Offset`](time.offset.md#offset): `data Offset  -- abstract: the constructors are not exported`
+- [`utc`](time.offset.md#utc): `Offset`
+- [`fromMinutes`](time.offset.md#fromminutes): `Int -> Option Offset`
+- [`toMinutes`](time.offset.md#tominutes): `Offset -> Int`
 
 ## [`time.time_of_day`](time.time_of_day.md)
 

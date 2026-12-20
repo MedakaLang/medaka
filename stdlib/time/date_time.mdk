@@ -13,14 +13,21 @@
    `time.duration`, and `weekday` and `dayOfYear` read the calendar. `now`
    reads the host clock.
 
-   There is no time zone support: every `DateTime` is UTC. -}
+   Every `DateTime` is UTC. Where a local clock matters, a function takes an
+   `Offset` of `time.offset`: `formatRfc3339` and `parseRfc3339WithOffset`
+   write and read text with an offset, and `toComponentsAt` and
+   `fromComponentsAt` show and read the fields a clock at the offset shows.
+   `formatHttp` and `parseHttp` write and read the date of an HTTP header.
+   There are no named time zones. -}
 
 import int.{floorDiv}
 import int as Int
-import string.{sliceClamped}
+import list.{elemIndex, get}
+import string.{padLeft, sliceClamped, trimLeft}
 import regex.{Group, Regex, compileOrPanic, find as reFind}
-import time.date.{Date, Weekday}
-import time.duration.{Duration, days, millis, toMillis}
+import time.date.{Date, Weekday(..)}
+import time.duration.{Duration, days, millis, minutes, toMillis}
+import time.offset.{Offset}
 import time.time_of_day.{TimeOfDay}
 
 {- | The calendar fields of a date and time.
@@ -428,7 +435,24 @@ rfc3339Offset _ _ _ = Some 0
    None -}
 export
 parseRfc3339 : String -> Option DateTime
-parseRfc3339 s = do
+parseRfc3339 s = map fst (parseRfc3339WithOffset s)
+
+{- | The instant written in an RFC 3339 timestamp, with the offset the text
+   gave it, or `None`.
+
+   The text is read as `parseRfc3339` reads it, and the date and time is
+   the same instant in UTC. The offset is the one written; `Z`, `+00:00`
+   and `-00:00` are all `Offset.utc`.
+
+   > map (p => (formatIso (fst p), display (snd p))) (parseRfc3339WithOffset "2024-03-05T09:08:09+02:00")
+   Some ("2024-03-05T07:08:09Z", "+02:00")
+   > map (p => display (snd p)) (parseRfc3339WithOffset "2024-03-05T07:08:09Z")
+   Some "Z"
+   > map fst (parseRfc3339WithOffset "2024-03-05T07:08:09")
+   None -}
+export
+parseRfc3339WithOffset : String -> Option (DateTime, Offset)
+parseRfc3339WithOffset s = do
   m <- reFind rfc3339Re s
   match m.groups
     (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gfrac :: gsign :: goh :: gom :: [] =>
@@ -444,9 +468,225 @@ parseRfc3339 s = do
           (Int.parse gmi.text)
           (Int.parse gs.text)
           ms
-        off <- rfc3339Offset gsign goh gom
-        Some (shift (millis (0 - off * 60000)) dt)
+        east <- rfc3339Offset gsign goh gom
+        off <- Offset.fromMinutes east
+        Some (shift (minutes (0 - east)) dt, off)
     _ => None
+
+-- The date and time whose fields are what a clock at `off` shows at `dt`.
+atOffset : Offset -> DateTime -> DateTime
+atOffset off dt = shift (minutes (Offset.toMinutes off)) dt
+
+{- | The date and time in RFC 3339 form, as a clock at an offset from UTC
+   shows it.
+
+   The text is the local date and time followed by the offset: `Z` for
+   `Offset.utc`, and otherwise a sign and `hh:mm`. `parseRfc3339` reads it
+   back to the same `DateTime`. The fraction of a second is as `formatIso`
+   writes it. RFC 3339 has the years 0000 to 9999 only; another year is
+   written as `formatIso` writes it. Panics when the local date is outside
+   the years -999999 to 999999.
+
+   > formatRfc3339 Offset.utc (fromEpochSeconds 1709622489)
+   "2024-03-05T07:08:09Z"
+   > map (o => formatRfc3339 o (fromEpochSeconds 1709622489)) (Offset.fromMinutes 120)
+   Some "2024-03-05T09:08:09+02:00"
+   > map (o => formatRfc3339 o (fromEpochSeconds 0)) (Offset.fromMinutes (0 - 330))
+   Some "1969-12-31T18:30:00-05:30" -}
+export
+formatRfc3339 : Offset -> DateTime -> String
+formatRfc3339 off dt =
+  let local = atOffset off dt
+  "\{Date.formatIso local.date}T\{TimeOfDay.formatIso local.timeOfDay}\{display off}"
+
+{- | The calendar fields a clock at an offset from UTC shows at a date and
+   time.
+
+   Panics when the local date is outside the years -999999 to 999999.
+
+   > map (o => toComponentsAt o (fromEpochSeconds 0)) (Offset.fromMinutes 60)
+   Some (Components { year = 1970, month = 1, day = 1, hour = 1, minute = 0, second = 0, millisecond = 0 }) -}
+export
+toComponentsAt : Offset -> DateTime -> Components
+toComponentsAt off dt = toComponents (atOffset off dt)
+
+-- The first and last instants a `DateTime` can hold.
+firstInstant : Option DateTime
+firstInstant = fromComponents Components {
+  year = 0 - 999999,
+  month = 1,
+  day = 1,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  millisecond = 0,
+}
+
+lastInstant : Option DateTime
+lastInstant = fromComponents Components {
+  year = 999999,
+  month = 12,
+  day = 31,
+  hour = 23,
+  minute = 59,
+  second = 59,
+  millisecond = 999,
+}
+
+{- | The date and time at which a clock at an offset from UTC shows these
+   calendar fields, or `None`.
+
+   The fields are checked as `fromComponents` checks them. The result is
+   also `None` when the instant in UTC is outside the years -999999 to
+   999999. `toComponentsAt` is the inverse.
+
+   > map formatIso (flatMap (o => fromComponentsAt o (Components { year = 2024, month = 3, day = 5, hour = 9, minute = 8, second = 9, millisecond = 0 })) (Offset.fromMinutes 120))
+   Some "2024-03-05T07:08:09Z" -}
+export
+fromComponentsAt : Offset -> Components -> Option DateTime
+fromComponentsAt off c = do
+  local <- fromComponents c
+  first <- firstInstant
+  last <- lastInstant
+  let ms = toEpochMillis local - Offset.toMinutes off * 60000
+  if ms < toEpochMillis first || ms > toEpochMillis last then
+    None
+  else
+    Some (fromEpochMillis ms)
+
+dayAbbreviation : Weekday -> String
+dayAbbreviation Monday = "Mon"
+dayAbbreviation Tuesday = "Tue"
+dayAbbreviation Wednesday = "Wed"
+dayAbbreviation Thursday = "Thu"
+dayAbbreviation Friday = "Fri"
+dayAbbreviation Saturday = "Sat"
+dayAbbreviation Sunday = "Sun"
+
+monthAbbreviations : List String
+monthAbbreviations = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+  "Dec"
+]
+
+-- The number, from 1, of a month written as its three-letter English name.
+monthNumber : String -> Option Int
+monthNumber name = map (+ 1) (elemIndex name monthAbbreviations)
+
+{- | The date and time in the form HTTP headers use,
+   `Sun, 06 Nov 1994 08:49:37 GMT`.
+
+   This is the IMF-fixdate of RFC 9110, the form of the Date, Last-Modified
+   and Expires headers. The millisecond is dropped. The
+   form has the years 0000 to 9999 only; another year is written with more
+   digits or a sign.
+
+   > formatHttp (fromEpochSeconds 784111777)
+   "Sun, 06 Nov 1994 08:49:37 GMT"
+   > formatHttp (fromEpochSeconds 0)
+   "Thu, 01 Jan 1970 00:00:00 GMT" -}
+export
+formatHttp : DateTime -> String
+formatHttp dt =
+  let monthName = optionOr "" (get (month dt - 1) monthAbbreviations)
+  let y = year dt
+  let yearText =
+    if y < 0 then
+      "-" ++ padLeft 4 '0' (intToString (0 - y))
+    else
+      padLeft 4 '0' (intToString y)
+  let dayText = padLeft 2 '0' (intToString (day dt))
+  let clock = sliceClamped 0 8 (TimeOfDay.formatIso dt.timeOfDay)
+  "\{dayAbbreviation (weekday dt)}, \{dayText} \{monthName} \{yearText} \{clock} GMT"
+
+httpImfRe : Regex
+httpImfRe =
+  compileOrPanic
+    "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"
+
+httpRfc850Re : Regex
+httpRfc850Re =
+  compileOrPanic
+    "^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-([A-Z][a-z]{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"
+
+httpAsctimeRe : Regex
+httpAsctimeRe =
+  compileOrPanic
+    "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \\d]\\d) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$"
+
+-- A two-digit year of the obsolete RFC 850 form: 70 to 99 are in the 1900s
+-- and 00 to 69 in the 2000s.
+twoDigitYear : Int -> Int
+twoDigitYear yy = if yy >= 70 then 1900 + yy else 2000 + yy
+
+-- The date and time of the year, month name, day and time-of-day groups of
+-- an HTTP date, whichever order the form wrote them in.
+httpFields : Option Int ->
+  Group ->
+  Group ->
+  Group ->
+  Group ->
+  Group ->
+  Option DateTime
+httpFields y gmo gd gh gmi gs =
+  isoFields
+    y
+    (monthNumber gmo.text)
+    (Int.parse (trimLeft gd.text))
+    (Int.parse gh.text)
+    (Int.parse gmi.text)
+    (Int.parse gs.text)
+    (Some 0)
+
+parseHttpImf : String -> Option DateTime
+parseHttpImf s = do
+  m <- reFind httpImfRe s
+  match m.groups
+    (Some gd) :: (Some gmo) :: (Some gy) :: (Some gh) :: (Some gmi) :: (Some gs) :: [] =>
+      httpFields (Int.parse gy.text) gmo gd gh gmi gs
+    _ => None
+
+parseHttpRfc850 : String -> Option DateTime
+parseHttpRfc850 s = do
+  m <- reFind httpRfc850Re s
+  match m.groups
+    (Some gd) :: (Some gmo) :: (Some gy) :: (Some gh) :: (Some gmi) :: (Some gs) :: [] =>
+      httpFields (map twoDigitYear (Int.parse gy.text)) gmo gd gh gmi gs
+    _ => None
+
+parseHttpAsctime : String -> Option DateTime
+parseHttpAsctime s = do
+  m <- reFind httpAsctimeRe s
+  match m.groups
+    (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: (Some gy) :: [] =>
+      httpFields (Int.parse gy.text) gmo gd gh gmi gs
+    _ => None
+
+{- | The date and time written in an HTTP header, or `None`.
+
+   The three forms RFC 9110 requires a recipient to accept are read:
+   `Sun, 06 Nov 1994 08:49:37 GMT`, the obsolete
+   `Sunday, 06-Nov-94 08:49:37 GMT` and the obsolete
+   `Sun Nov  6 08:49:37 1994`, whose day of the month is padded with a
+   space. All three are UTC.
+
+   Names are read in the case shown. The day name must be one of the seven
+   but is not compared with the date. A two-digit year from 70 to 99 is in
+   the 1900s, and one from 00 to 69 in the 2000s. A date the calendar does
+   not have, a leap second and text around the date are `None`.
+
+   > map formatIso (parseHttp "Sun, 06 Nov 1994 08:49:37 GMT")
+   Some "1994-11-06T08:49:37Z"
+   > map formatIso (parseHttp "Sunday, 06-Nov-94 08:49:37 GMT")
+   Some "1994-11-06T08:49:37Z"
+   > map formatIso (parseHttp "Sun Nov  6 08:49:37 1994")
+   Some "1994-11-06T08:49:37Z"
+   > parseHttp "Sun, 06 Nov 1994 08:49:37 UTC"
+   None -}
+export
+parseHttp : String -> Option DateTime
+parseHttp s =
+  orElse (parseHttpImf s) (orElse (parseHttpRfc850 s) (parseHttpAsctime s))
 
 -- | `display` renders a date and time in ISO 8601 form, like `formatIso`.
 export impl Display DateTime where

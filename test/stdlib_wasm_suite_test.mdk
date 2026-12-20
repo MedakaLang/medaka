@@ -294,6 +294,8 @@ roster = [
   ("time/date_time_test", Runs 55),
   ("time/duration", Runs 13),
   ("time/duration_test", Runs 10),
+  ("time/offset", Runs 5),
+  ("time/offset_test", Runs 6),
   ("time/time_of_day", Runs 16),
   ("time/time_of_day_test", Runs 15),
   ("time_test", Runs 1),

@@ -295,6 +295,8 @@ suites = [
   ("time/date_time_test", (55, VmAndNative)),
   ("time/duration", (13, VmAndNative)),
   ("time/duration_test", (10, VmAndNative)),
+  ("time/offset", (5, VmAndNative)),
+  ("time/offset_test", (6, VmAndNative)),
   ("time/time_of_day", (16, VmAndNative)),
   ("time/time_of_day_test", (15, VmAndNative)),
   ("time_test", (1, VmAndNative)),
@@ -849,6 +851,12 @@ test "stdlib/time/duration.mdk executed >= 13 assertions" =
 
 test "stdlib/time/duration_test.mdk executed >= 10 assertions" =
   floorExpectation "time/duration_test"
+
+test "stdlib/time/offset.mdk executed >= 5 assertions" =
+  floorExpectation "time/offset"
+
+test "stdlib/time/offset_test.mdk executed >= 6 assertions" =
+  floorExpectation "time/offset_test"
 
 test "stdlib/time/time_of_day.mdk executed >= 16 assertions" =
   floorExpectation "time/time_of_day"

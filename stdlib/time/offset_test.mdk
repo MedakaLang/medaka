@@ -1,0 +1,45 @@
+-- Tests for the fixed offset from UTC in `stdlib/time/offset.mdk`.
+
+import time.offset.{fromMinutes, toMinutes, utc}
+import int.{floorMod}
+import test.{expectAll, expectEqual}
+
+-- A generated Int reduced to the minutes an offset can hold.
+someMinutes : Int -> Int
+someMinutes n = floorMod n 2879 - 1439
+
+test "fromMinutes accepts up to 23 hours and 59 minutes on each side" = expectAll
+  [
+    expectEqual (Some 1439) (map toMinutes (fromMinutes 1439)),
+    expectEqual (Some (-1439)) (map toMinutes (fromMinutes (-1439))),
+    expectEqual (Some 0) (map toMinutes (fromMinutes 0)),
+    expectEqual None (fromMinutes 1440),
+    expectEqual None (fromMinutes (-1440)),
+    expectEqual None (fromMinutes 4000000000000000000),
+  ]
+
+test "utc is the offset of 0 minutes" =
+  expectEqual (0, Some utc) (toMinutes utc, fromMinutes 0)
+
+prop "toMinutes inverts fromMinutes" (n : Int) =
+  map toMinutes (fromMinutes (someMinutes n)) == Some (someMinutes n)
+
+prop "fromMinutes answers exactly within 23:59" (n : Int) =
+  let m = n % 3000
+  map toMinutes (fromMinutes m)
+    == (if m >= -1439 && m <= 1439 then Some m else None)
+
+test "display writes Z for utc and a sign with hh:mm otherwise" = expectAll [
+  expectEqual "Z" (display utc),
+  expectEqual (Some "+02:00") (map display (fromMinutes 120)),
+  expectEqual (Some "-05:30") (map display (fromMinutes (-330))),
+  expectEqual (Some "+00:01") (map display (fromMinutes 1)),
+  expectEqual (Some "-00:01") (map display (fromMinutes (-1))),
+  expectEqual (Some "+23:59") (map display (fromMinutes 1439)),
+  expectEqual (Some "-23:59") (map display (fromMinutes (-1439))),
+  expectEqual (Some "+10:00") (map display (fromMinutes 600)),
+]
+
+prop "Ord Offset runs from west to east" (a : Int) (b : Int) =
+  map2 compare (fromMinutes (someMinutes a)) (fromMinutes (someMinutes b))
+    == Some (compare (someMinutes a) (someMinutes b))

@@ -1,5 +1,5 @@
 # META
-source_lines=458
+source_lines=699
 stages=DESUGAR,MARK
 # SOURCE
 {- | A date and time in UTC, to the millisecond.
@@ -17,14 +17,21 @@ stages=DESUGAR,MARK
    `time.duration`, and `weekday` and `dayOfYear` read the calendar. `now`
    reads the host clock.
 
-   There is no time zone support: every `DateTime` is UTC. -}
+   Every `DateTime` is UTC. Where a local clock matters, a function takes an
+   `Offset` of `time.offset`: `formatRfc3339` and `parseRfc3339WithOffset`
+   write and read text with an offset, and `toComponentsAt` and
+   `fromComponentsAt` show and read the fields a clock at the offset shows.
+   `formatHttp` and `parseHttp` write and read the date of an HTTP header.
+   There are no named time zones. -}
 
 import int.{floorDiv}
 import int as Int
-import string.{sliceClamped}
+import list.{elemIndex, get}
+import string.{padLeft, sliceClamped, trimLeft}
 import regex.{Group, Regex, compileOrPanic, find as reFind}
-import time.date.{Date, Weekday}
-import time.duration.{Duration, days, millis, toMillis}
+import time.date.{Date, Weekday(..)}
+import time.duration.{Duration, days, millis, minutes, toMillis}
+import time.offset.{Offset}
 import time.time_of_day.{TimeOfDay}
 
 {- | The calendar fields of a date and time.
@@ -432,7 +439,24 @@ rfc3339Offset _ _ _ = Some 0
    None -}
 export
 parseRfc3339 : String -> Option DateTime
-parseRfc3339 s = do
+parseRfc3339 s = map fst (parseRfc3339WithOffset s)
+
+{- | The instant written in an RFC 3339 timestamp, with the offset the text
+   gave it, or `None`.
+
+   The text is read as `parseRfc3339` reads it, and the date and time is
+   the same instant in UTC. The offset is the one written; `Z`, `+00:00`
+   and `-00:00` are all `Offset.utc`.
+
+   > map (p => (formatIso (fst p), display (snd p))) (parseRfc3339WithOffset "2024-03-05T09:08:09+02:00")
+   Some ("2024-03-05T07:08:09Z", "+02:00")
+   > map (p => display (snd p)) (parseRfc3339WithOffset "2024-03-05T07:08:09Z")
+   Some "Z"
+   > map fst (parseRfc3339WithOffset "2024-03-05T07:08:09")
+   None -}
+export
+parseRfc3339WithOffset : String -> Option (DateTime, Offset)
+parseRfc3339WithOffset s = do
   m <- reFind rfc3339Re s
   match m.groups
     (Some gy) :: (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: gfrac :: gsign :: goh :: gom :: [] =>
@@ -448,9 +472,226 @@ parseRfc3339 s = do
           (Int.parse gmi.text)
           (Int.parse gs.text)
           ms
-        off <- rfc3339Offset gsign goh gom
-        Some (shift (millis (0 - off * 60000)) dt)
+        east <- rfc3339Offset gsign goh gom
+        off <- Offset.fromMinutes east
+        Some (shift (minutes (0 - east)) dt, off)
     _ => None
+
+-- The date and time whose fields are what a clock at `off` shows at `dt`.
+atOffset : Offset -> DateTime -> DateTime
+atOffset off dt = shift (minutes (Offset.toMinutes off)) dt
+
+{- | The date and time in RFC 3339 form, as a clock at an offset from UTC
+   shows it.
+
+   The text is the local date and time followed by the offset: `Z` for
+   `Offset.utc`, and otherwise a sign and `hh:mm`. `parseRfc3339` reads it
+   back to the same `DateTime`. The fraction of a second is as `formatIso`
+   writes it. RFC 3339 has the years 0000 to 9999 only; another year is
+   written as `formatIso` writes it. Panics when the local date is outside
+   the years -999999 to 999999.
+
+   > formatRfc3339 Offset.utc (fromEpochSeconds 1709622489)
+   "2024-03-05T07:08:09Z"
+   > map (o => formatRfc3339 o (fromEpochSeconds 1709622489)) (Offset.fromMinutes 120)
+   Some "2024-03-05T09:08:09+02:00"
+   > map (o => formatRfc3339 o (fromEpochSeconds 0)) (Offset.fromMinutes (0 - 330))
+   Some "1969-12-31T18:30:00-05:30" -}
+export
+formatRfc3339 : Offset -> DateTime -> String
+formatRfc3339 off dt =
+  let local = atOffset off dt
+  "\{Date.formatIso local.date}T\{TimeOfDay.formatIso local.timeOfDay}\{display off}"
+
+{- | The calendar fields a clock at an offset from UTC shows at a date and
+   time.
+
+   Panics when the local date is outside the years -999999 to 999999.
+
+   > map (o => toComponentsAt o (fromEpochSeconds 0)) (Offset.fromMinutes 60)
+   Some (Components { year = 1970, month = 1, day = 1, hour = 1, minute = 0, second = 0, millisecond = 0 }) -}
+export
+toComponentsAt : Offset -> DateTime -> Components
+toComponentsAt off dt = toComponents (atOffset off dt)
+
+-- The first and last instants a `DateTime` can hold.
+firstInstant : Option DateTime
+firstInstant = fromComponents Components {
+  year = 0 - 999999,
+  month = 1,
+  day = 1,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  millisecond = 0,
+}
+
+lastInstant : Option DateTime
+lastInstant = fromComponents Components {
+  year = 999999,
+  month = 12,
+  day = 31,
+  hour = 23,
+  minute = 59,
+  second = 59,
+  millisecond = 999,
+}
+
+{- | The date and time at which a clock at an offset from UTC shows these
+   calendar fields, or `None`.
+
+   The fields are checked as `fromComponents` checks them. The result is
+   also `None` when the instant in UTC is outside the years -999999 to
+   999999. `toComponentsAt` is the inverse.
+
+   > map formatIso (flatMap (o => fromComponentsAt o (Components { year = 2024, month = 3, day = 5, hour = 9, minute = 8, second = 9, millisecond = 0 })) (Offset.fromMinutes 120))
+   Some "2024-03-05T07:08:09Z" -}
+export
+fromComponentsAt : Offset -> Components -> Option DateTime
+fromComponentsAt off c = do
+  local <- fromComponents c
+  first <- firstInstant
+  last <- lastInstant
+  let ms = toEpochMillis local - Offset.toMinutes off * 60000
+  if ms < toEpochMillis first || ms > toEpochMillis last then
+    None
+  else
+    Some (fromEpochMillis ms)
+
+dayAbbreviation : Weekday -> String
+dayAbbreviation Monday = "Mon"
+dayAbbreviation Tuesday = "Tue"
+dayAbbreviation Wednesday = "Wed"
+dayAbbreviation Thursday = "Thu"
+dayAbbreviation Friday = "Fri"
+dayAbbreviation Saturday = "Sat"
+dayAbbreviation Sunday = "Sun"
+
+monthAbbreviations : List String
+monthAbbreviations = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+  "Dec"
+]
+
+-- The number, from 1, of a month written as its three-letter English name.
+monthNumber : String -> Option Int
+monthNumber name = map (+ 1) (elemIndex name monthAbbreviations)
+
+pad2 : Int -> String
+pad2 n = padLeft 2 '0' (intToString n)
+
+{- | The date and time in the form HTTP headers use,
+   `Sun, 06 Nov 1994 08:49:37 GMT`.
+
+   This is the IMF-fixdate of RFC 9110, the form of the `Date`,
+   `Last-Modified` and `Expires` headers. The millisecond is dropped. The
+   form has the years 0000 to 9999 only; another year is written with more
+   digits or a sign.
+
+   > formatHttp (fromEpochSeconds 784111777)
+   "Sun, 06 Nov 1994 08:49:37 GMT"
+   > formatHttp (fromEpochSeconds 0)
+   "Thu, 01 Jan 1970 00:00:00 GMT" -}
+export
+formatHttp : DateTime -> String
+formatHttp dt =
+  let monthName = optionOr "" (get (month dt - 1) monthAbbreviations)
+  let y = year dt
+  let yearText =
+    if y < 0 then
+      "-" ++ padLeft 4 '0' (intToString (0 - y))
+    else
+      padLeft 4 '0' (intToString y)
+  "\{dayAbbreviation (weekday dt)}, \{pad2 (day dt)} \{monthName} \{yearText} \{pad2 (hour dt)}:\{pad2 (minute dt)}:\{pad2 (second dt)} GMT"
+
+httpImfRe : Regex
+httpImfRe =
+  compileOrPanic
+    "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"
+
+httpRfc850Re : Regex
+httpRfc850Re =
+  compileOrPanic
+    "^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-([A-Z][a-z]{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"
+
+httpAsctimeRe : Regex
+httpAsctimeRe =
+  compileOrPanic
+    "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \\d]\\d) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$"
+
+-- A two-digit year of the obsolete RFC 850 form: 70 to 99 are in the 1900s
+-- and 00 to 69 in the 2000s.
+twoDigitYear : Int -> Int
+twoDigitYear yy = if yy >= 70 then 1900 + yy else 2000 + yy
+
+-- The date and time of the year, month name, day and time-of-day groups of
+-- an HTTP date, whichever order the form wrote them in.
+httpFields : Option Int ->
+  Group ->
+  Group ->
+  Group ->
+  Group ->
+  Group ->
+  Option DateTime
+httpFields y gmo gd gh gmi gs =
+  isoFields
+    y
+    (monthNumber gmo.text)
+    (Int.parse (trimLeft gd.text))
+    (Int.parse gh.text)
+    (Int.parse gmi.text)
+    (Int.parse gs.text)
+    (Some 0)
+
+parseHttpImf : String -> Option DateTime
+parseHttpImf s = do
+  m <- reFind httpImfRe s
+  match m.groups
+    (Some gd) :: (Some gmo) :: (Some gy) :: (Some gh) :: (Some gmi) :: (Some gs) :: [] =>
+      httpFields (Int.parse gy.text) gmo gd gh gmi gs
+    _ => None
+
+parseHttpRfc850 : String -> Option DateTime
+parseHttpRfc850 s = do
+  m <- reFind httpRfc850Re s
+  match m.groups
+    (Some gd) :: (Some gmo) :: (Some gy) :: (Some gh) :: (Some gmi) :: (Some gs) :: [] =>
+      httpFields (map twoDigitYear (Int.parse gy.text)) gmo gd gh gmi gs
+    _ => None
+
+parseHttpAsctime : String -> Option DateTime
+parseHttpAsctime s = do
+  m <- reFind httpAsctimeRe s
+  match m.groups
+    (Some gmo) :: (Some gd) :: (Some gh) :: (Some gmi) :: (Some gs) :: (Some gy) :: [] =>
+      httpFields (Int.parse gy.text) gmo gd gh gmi gs
+    _ => None
+
+{- | The date and time written in an HTTP header, or `None`.
+
+   The three forms RFC 9110 requires a recipient to accept are read:
+   `Sun, 06 Nov 1994 08:49:37 GMT`, the obsolete
+   `Sunday, 06-Nov-94 08:49:37 GMT` and the obsolete
+   `Sun Nov  6 08:49:37 1994`, whose day of the month is padded with a
+   space. All three are UTC.
+
+   Names are read in the case shown. The day name must be one of the seven
+   but is not compared with the date. A two-digit year from 70 to 99 is in
+   the 1900s, and one from 00 to 69 in the 2000s. A date the calendar does
+   not have, a leap second and text around the date are `None`.
+
+   > map formatIso (parseHttp "Sun, 06 Nov 1994 08:49:37 GMT")
+   Some "1994-11-06T08:49:37Z"
+   > map formatIso (parseHttp "Sunday, 06-Nov-94 08:49:37 GMT")
+   Some "1994-11-06T08:49:37Z"
+   > map formatIso (parseHttp "Sun Nov  6 08:49:37 1994")
+   Some "1994-11-06T08:49:37Z"
+   > parseHttp "Sun, 06 Nov 1994 08:49:37 UTC"
+   None -}
+export
+parseHttp : String -> Option DateTime
+parseHttp s =
+  orElse (parseHttpImf s) (orElse (parseHttpRfc850 s) (parseHttpAsctime s))
 
 -- | `display` renders a date and time in ISO 8601 form, like `formatIso`.
 export impl Display DateTime where
@@ -464,11 +705,14 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("int") ((mem "floorDiv" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("string") ((mem "sliceClamped" false))))
+(DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "get" false))))
+(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
-(DUse false (UseGroup ("time" "date") ((mem "Date" false) (mem "Weekday" false))))
+(DUse false (UseGroup ("time" "date") ((mem "Date" false) (mem "Weekday" true))))
 (DUse false (UseAlias ("time" "date") "Date"))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "minutes" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "offset") ((mem "Offset" false))))
+(DUse false (UseAlias ("time" "offset") "Offset"))
 (DUse false (UseGroup ("time" "time_of_day") ((mem "TimeOfDay" false))))
 (DUse false (UseAlias ("time" "time_of_day") "TimeOfDay"))
 (DData Public "Components" () ((variant "Components" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
@@ -535,7 +779,55 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "rfc3339Offset" ((PCon "Some" (PVar "gsign")) (PCon "Some" (PVar "goh")) (PCon "Some" (PVar "gom"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EFieldAccess (EVar "goh") "text"))) (ELam ((PVar "oh")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gom") "text"))) (ELam ((PVar "om")) (EIf (EBinOp "&&" (EBinOp "<=" (EVar "oh") (ELit (LInt 23))) (EBinOp "<=" (EVar "om") (ELit (LInt 59)))) (EApp (EVar "Some") (EIf (EBinOp "==" (EFieldAccess (EVar "gsign") "text") (ELit (LString "-"))) (EBinOp "-" (ELit (LInt 0)) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om"))) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om")))) (EVar "None")))))))
 (DFunDef false "rfc3339Offset" (PWild PWild PWild) (EApp (EVar "Some") (ELit (LInt 0))))
 (DTypeSig true "parseRfc3339" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
-(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "off")) (EApp (EVar "Some") (EApp (EApp (EVar "shift") (EApp (EVar "millis") (EBinOp "-" (ELit (LInt 0)) (EBinOp "*" (EVar "off") (ELit (LInt 60000)))))) (EVar "dt")))))))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "parseRfc3339WithOffset") (EVar "s"))))
+(DTypeSig true "parseRfc3339WithOffset" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "DateTime") (TyCon "Offset")))))
+(DFunDef false "parseRfc3339WithOffset" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "east")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Offset.fromMinutes") (EVar "east"))) (ELam ((PVar "off")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "shift") (EApp (EVar "minutes") (EBinOp "-" (ELit (LInt 0)) (EVar "east")))) (EVar "dt")) (EVar "off")))))))))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "atOffset" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "atOffset" ((PVar "off") (PVar "dt")) (EApp (EApp (EVar "shift") (EApp (EVar "minutes") (EApp (EVar "Offset.toMinutes") (EVar "off")))) (EVar "dt")))
+(DTypeSig true "formatRfc3339" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "String"))))
+(DFunDef false "formatRfc3339" ((PVar "off") (PVar "dt")) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "atOffset") (EVar "off")) (EVar "dt"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "Date.formatIso") (EFieldAccess (EVar "local") "date")))) (ELit (LString "T"))) (EApp (EVar "$core.display") (EApp (EVar "TimeOfDay.formatIso") (EFieldAccess (EVar "local") "timeOfDay")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "off")))) (ELit (LString ""))))))
+(DTypeSig true "toComponentsAt" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "Components"))))
+(DFunDef false "toComponentsAt" ((PVar "off") (PVar "dt")) (EApp (EVar "toComponents") (EApp (EApp (EVar "atOffset") (EVar "off")) (EVar "dt"))))
+(DTypeSig false "firstInstant" (TyApp (TyCon "Option") (TyCon "DateTime")))
+(DFunDef false "firstInstant" () (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 999999)))) (fa "month" (ELit (LInt 1))) (fa "day" (ELit (LInt 1))) (fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0))) (fa "millisecond" (ELit (LInt 0)))))))
+(DTypeSig false "lastInstant" (TyApp (TyCon "Option") (TyCon "DateTime")))
+(DFunDef false "lastInstant" () (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (ELit (LInt 999999))) (fa "month" (ELit (LInt 12))) (fa "day" (ELit (LInt 31))) (fa "hour" (ELit (LInt 23))) (fa "minute" (ELit (LInt 59))) (fa "second" (ELit (LInt 59))) (fa "millisecond" (ELit (LInt 999)))))))
+(DTypeSig true "fromComponentsAt" (TyFun (TyCon "Offset") (TyFun (TyCon "Components") (TyApp (TyCon "Option") (TyCon "DateTime")))))
+(DFunDef false "fromComponentsAt" ((PVar "off") (PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromComponents") (EVar "c"))) (ELam ((PVar "local")) (EApp (EApp (EVar "$core.andThen") (EVar "firstInstant")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EVar "lastInstant")) (ELam ((PVar "last")) (ELet false (PVar "ms") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "local")) (EBinOp "*" (EApp (EVar "Offset.toMinutes") (EVar "off")) (ELit (LInt 60000)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "ms") (EApp (EVar "toEpochMillis") (EVar "first"))) (EBinOp ">" (EVar "ms") (EApp (EVar "toEpochMillis") (EVar "last")))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "fromEpochMillis") (EVar "ms"))))))))))))
+(DTypeSig false "dayAbbreviation" (TyFun (TyCon "Weekday") (TyCon "String")))
+(DFunDef false "dayAbbreviation" ((PCon "Monday")) (ELit (LString "Mon")))
+(DFunDef false "dayAbbreviation" ((PCon "Tuesday")) (ELit (LString "Tue")))
+(DFunDef false "dayAbbreviation" ((PCon "Wednesday")) (ELit (LString "Wed")))
+(DFunDef false "dayAbbreviation" ((PCon "Thursday")) (ELit (LString "Thu")))
+(DFunDef false "dayAbbreviation" ((PCon "Friday")) (ELit (LString "Fri")))
+(DFunDef false "dayAbbreviation" ((PCon "Saturday")) (ELit (LString "Sat")))
+(DFunDef false "dayAbbreviation" ((PCon "Sunday")) (ELit (LString "Sun")))
+(DTypeSig false "monthAbbreviations" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "monthAbbreviations" () (EListLit (ELit (LString "Jan")) (ELit (LString "Feb")) (ELit (LString "Mar")) (ELit (LString "Apr")) (ELit (LString "May")) (ELit (LString "Jun")) (ELit (LString "Jul")) (ELit (LString "Aug")) (ELit (LString "Sep")) (ELit (LString "Oct")) (ELit (LString "Nov")) (ELit (LString "Dec"))))
+(DTypeSig false "monthNumber" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "monthNumber" ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EApp (EVar "elemIndex") (EVar "name")) (EVar "monthAbbreviations"))))
+(DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pad2" ((PVar "n")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "n"))))
+(DTypeSig true "formatHttp" (TyFun (TyCon "DateTime") (TyCon "String")))
+(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "day") (EVar "dt"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "hour") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "minute") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "second") (EVar "dt"))))) (ELit (LString " GMT"))))))
+(DTypeSig false "httpImfRe" (TyCon "Regex"))
+(DFunDef false "httpImfRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
+(DTypeSig false "httpRfc850Re" (TyCon "Regex"))
+(DFunDef false "httpRfc850Re" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-([A-Z][a-z]{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
+(DTypeSig false "httpAsctimeRe" (TyCon "Regex"))
+(DFunDef false "httpAsctimeRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \\d]\\d) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$"))))
+(DTypeSig false "twoDigitYear" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "twoDigitYear" ((PVar "yy")) (EIf (EBinOp ">=" (EVar "yy") (ELit (LInt 70))) (EBinOp "+" (ELit (LInt 1900)) (EVar "yy")) (EBinOp "+" (ELit (LInt 2000)) (EVar "yy"))))
+(DTypeSig false "httpFields" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyApp (TyCon "Option") (TyCon "DateTime")))))))))
+(DFunDef false "httpFields" ((PVar "y") (PVar "gmo") (PVar "gd") (PVar "gh") (PVar "gmi") (PVar "gs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EVar "y")) (EApp (EVar "monthNumber") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EApp (EVar "trimLeft") (EFieldAccess (EVar "gd") "text")))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EApp (EVar "Some") (ELit (LInt 0)))))
+(DTypeSig false "parseHttpImf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpImf" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpImfRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "parseHttpRfc850" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpRfc850" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpRfc850Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EApp (EVar "map") (EVar "twoDigitYear")) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text")))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "parseHttpAsctime" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpAsctime" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpAsctimeRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PCon "Some" (PVar "gy")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig true "parseHttp" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttp" ((PVar "s")) (EApp (EApp (EVar "orElse") (EApp (EVar "parseHttpImf") (EVar "s"))) (EApp (EApp (EVar "orElse") (EApp (EVar "parseHttpRfc850") (EVar "s"))) (EApp (EVar "parseHttpAsctime") (EVar "s")))))
 (DImpl true "Display" ((TyCon "DateTime")) () ((im "display" ((PVar "dt")) (EApp (EVar "formatIso") (EVar "dt")))))
 (DTypeSig true "now" (TyFun (TyCon "Unit") (TyEffect ("Clock") None (TyCon "DateTime"))))
 (DFunDef false "now" ((PVar "u")) (EApp (EVar "fromEpochSeconds") (EApp (EVar "floatToInt") (EApp (EVar "wallTimeSec") (EVar "u")))))
@@ -543,11 +835,14 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("int") ((mem "floorDiv" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("string") ((mem "sliceClamped" false))))
+(DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "get" false))))
+(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
-(DUse false (UseGroup ("time" "date") ((mem "Date" false) (mem "Weekday" false))))
+(DUse false (UseGroup ("time" "date") ((mem "Date" false) (mem "Weekday" true))))
 (DUse false (UseAlias ("time" "date") "Date"))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "minutes" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "offset") ((mem "Offset" false))))
+(DUse false (UseAlias ("time" "offset") "Offset"))
 (DUse false (UseGroup ("time" "time_of_day") ((mem "TimeOfDay" false))))
 (DUse false (UseAlias ("time" "time_of_day") "TimeOfDay"))
 (DData Public "Components" () ((variant "Components" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
@@ -614,7 +909,55 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "rfc3339Offset" ((PCon "Some" (PVar "gsign")) (PCon "Some" (PVar "goh")) (PCon "Some" (PVar "gom"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EFieldAccess (EVar "goh") "text"))) (ELam ((PVar "oh")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gom") "text"))) (ELam ((PVar "om")) (EIf (EBinOp "&&" (EBinOp "<=" (EVar "oh") (ELit (LInt 23))) (EBinOp "<=" (EVar "om") (ELit (LInt 59)))) (EApp (EVar "Some") (EIf (EBinOp "==" (EFieldAccess (EVar "gsign") "text") (ELit (LString "-"))) (EBinOp "-" (ELit (LInt 0)) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om"))) (EBinOp "+" (EBinOp "*" (EVar "oh") (ELit (LInt 60))) (EVar "om")))) (EVar "None")))))))
 (DFunDef false "rfc3339Offset" (PWild PWild PWild) (EApp (EVar "Some") (ELit (LInt 0))))
 (DTypeSig true "parseRfc3339" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
-(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "off")) (EApp (EVar "Some") (EApp (EApp (EVar "shift") (EApp (EVar "millis") (EBinOp "-" (ELit (LInt 0)) (EBinOp "*" (EVar "off") (ELit (LInt 60000)))))) (EVar "dt")))))))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "parseRfc3339" ((PVar "s")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "parseRfc3339WithOffset") (EVar "s"))))
+(DTypeSig true "parseRfc3339WithOffset" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "DateTime") (TyCon "Offset")))))
+(DFunDef false "parseRfc3339WithOffset" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "rfc3339Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PVar "gfrac") (PCons (PVar "gsign") (PCons (PVar "goh") (PCons (PVar "gom") (PList))))))))))) () (EBlock (DoLet false false (PVar "ms") (EMatch (EVar "gfrac") (arm (PCon "Some" (PVar "g")) () (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 3))) (EBinOp "++" (EFieldAccess (EVar "g") "text") (ELit (LString "000")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LInt 0)))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gd") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EVar "ms"))) (ELam ((PVar "dt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rfc3339Offset") (EVar "gsign")) (EVar "goh")) (EVar "gom"))) (ELam ((PVar "east")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Offset.fromMinutes") (EVar "east"))) (ELam ((PVar "off")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "shift") (EApp (EVar "minutes") (EBinOp "-" (ELit (LInt 0)) (EVar "east")))) (EVar "dt")) (EVar "off")))))))))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "atOffset" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "atOffset" ((PVar "off") (PVar "dt")) (EApp (EApp (EVar "shift") (EApp (EVar "minutes") (EApp (EVar "Offset.toMinutes") (EVar "off")))) (EVar "dt")))
+(DTypeSig true "formatRfc3339" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "String"))))
+(DFunDef false "formatRfc3339" ((PVar "off") (PVar "dt")) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "atOffset") (EVar "off")) (EVar "dt"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "Date.formatIso") (EFieldAccess (EVar "local") "date")))) (ELit (LString "T"))) (EApp (EVar "$core.display") (EApp (EVar "TimeOfDay.formatIso") (EFieldAccess (EVar "local") "timeOfDay")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "off")))) (ELit (LString ""))))))
+(DTypeSig true "toComponentsAt" (TyFun (TyCon "Offset") (TyFun (TyCon "DateTime") (TyCon "Components"))))
+(DFunDef false "toComponentsAt" ((PVar "off") (PVar "dt")) (EApp (EVar "toComponents") (EApp (EApp (EVar "atOffset") (EVar "off")) (EVar "dt"))))
+(DTypeSig false "firstInstant" (TyApp (TyCon "Option") (TyCon "DateTime")))
+(DFunDef false "firstInstant" () (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 999999)))) (fa "month" (ELit (LInt 1))) (fa "day" (ELit (LInt 1))) (fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0))) (fa "millisecond" (ELit (LInt 0)))))))
+(DTypeSig false "lastInstant" (TyApp (TyCon "Option") (TyCon "DateTime")))
+(DFunDef false "lastInstant" () (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (ELit (LInt 999999))) (fa "month" (ELit (LInt 12))) (fa "day" (ELit (LInt 31))) (fa "hour" (ELit (LInt 23))) (fa "minute" (ELit (LInt 59))) (fa "second" (ELit (LInt 59))) (fa "millisecond" (ELit (LInt 999)))))))
+(DTypeSig true "fromComponentsAt" (TyFun (TyCon "Offset") (TyFun (TyCon "Components") (TyApp (TyCon "Option") (TyCon "DateTime")))))
+(DFunDef false "fromComponentsAt" ((PVar "off") (PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromComponents") (EVar "c"))) (ELam ((PVar "local")) (EApp (EApp (EVar "$core.andThen") (EVar "firstInstant")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EVar "lastInstant")) (ELam ((PVar "last")) (ELet false (PVar "ms") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "local")) (EBinOp "*" (EApp (EVar "Offset.toMinutes") (EVar "off")) (ELit (LInt 60000)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "ms") (EApp (EVar "toEpochMillis") (EVar "first"))) (EBinOp ">" (EVar "ms") (EApp (EVar "toEpochMillis") (EVar "last")))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "fromEpochMillis") (EVar "ms"))))))))))))
+(DTypeSig false "dayAbbreviation" (TyFun (TyCon "Weekday") (TyCon "String")))
+(DFunDef false "dayAbbreviation" ((PCon "Monday")) (ELit (LString "Mon")))
+(DFunDef false "dayAbbreviation" ((PCon "Tuesday")) (ELit (LString "Tue")))
+(DFunDef false "dayAbbreviation" ((PCon "Wednesday")) (ELit (LString "Wed")))
+(DFunDef false "dayAbbreviation" ((PCon "Thursday")) (ELit (LString "Thu")))
+(DFunDef false "dayAbbreviation" ((PCon "Friday")) (ELit (LString "Fri")))
+(DFunDef false "dayAbbreviation" ((PCon "Saturday")) (ELit (LString "Sat")))
+(DFunDef false "dayAbbreviation" ((PCon "Sunday")) (ELit (LString "Sun")))
+(DTypeSig false "monthAbbreviations" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "monthAbbreviations" () (EListLit (ELit (LString "Jan")) (ELit (LString "Feb")) (ELit (LString "Mar")) (ELit (LString "Apr")) (ELit (LString "May")) (ELit (LString "Jun")) (ELit (LString "Jul")) (ELit (LString "Aug")) (ELit (LString "Sep")) (ELit (LString "Oct")) (ELit (LString "Nov")) (ELit (LString "Dec"))))
+(DTypeSig false "monthNumber" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "monthNumber" ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EApp (EVar "elemIndex") (EVar "name")) (EVar "monthAbbreviations"))))
+(DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pad2" ((PVar "n")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "n"))))
+(DTypeSig true "formatHttp" (TyFun (TyCon "DateTime") (TyCon "String")))
+(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "day") (EVar "dt"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "hour") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "minute") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "second") (EVar "dt"))))) (ELit (LString " GMT"))))))
+(DTypeSig false "httpImfRe" (TyCon "Regex"))
+(DFunDef false "httpImfRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
+(DTypeSig false "httpRfc850Re" (TyCon "Regex"))
+(DFunDef false "httpRfc850Re" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-([A-Z][a-z]{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
+(DTypeSig false "httpAsctimeRe" (TyCon "Regex"))
+(DFunDef false "httpAsctimeRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \\d]\\d) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$"))))
+(DTypeSig false "twoDigitYear" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "twoDigitYear" ((PVar "yy")) (EIf (EBinOp ">=" (EVar "yy") (ELit (LInt 70))) (EBinOp "+" (ELit (LInt 1900)) (EVar "yy")) (EBinOp "+" (ELit (LInt 2000)) (EVar "yy"))))
+(DTypeSig false "httpFields" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyFun (TyCon "Group") (TyApp (TyCon "Option") (TyCon "DateTime")))))))))
+(DFunDef false "httpFields" ((PVar "y") (PVar "gmo") (PVar "gd") (PVar "gh") (PVar "gmi") (PVar "gs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "isoFields") (EVar "y")) (EApp (EVar "monthNumber") (EFieldAccess (EVar "gmo") "text"))) (EApp (EVar "Int.parse") (EApp (EVar "trimLeft") (EFieldAccess (EVar "gd") "text")))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gh") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gmi") "text"))) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gs") "text"))) (EApp (EVar "Some") (ELit (LInt 0)))))
+(DTypeSig false "parseHttpImf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpImf" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpImfRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "parseHttpRfc850" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpRfc850" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpRfc850Re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gy")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EApp (EMethodRef "map") (EVar "twoDigitYear")) (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text")))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "parseHttpAsctime" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttpAsctime" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "httpAsctimeRe")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "gmo")) (PCons (PCon "Some" (PVar "gd")) (PCons (PCon "Some" (PVar "gh")) (PCons (PCon "Some" (PVar "gmi")) (PCons (PCon "Some" (PVar "gs")) (PCons (PCon "Some" (PVar "gy")) (PList))))))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "httpFields") (EApp (EVar "Int.parse") (EFieldAccess (EVar "gy") "text"))) (EVar "gmo")) (EVar "gd")) (EVar "gh")) (EVar "gmi")) (EVar "gs"))) (arm PWild () (EVar "None"))))))
+(DTypeSig true "parseHttp" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "parseHttp" ((PVar "s")) (EApp (EApp (EMethodRef "orElse") (EApp (EVar "parseHttpImf") (EVar "s"))) (EApp (EApp (EMethodRef "orElse") (EApp (EVar "parseHttpRfc850") (EVar "s"))) (EApp (EVar "parseHttpAsctime") (EVar "s")))))
 (DImpl true "Display" ((TyCon "DateTime")) () ((im "display" ((PVar "dt")) (EApp (EVar "formatIso") (EVar "dt")))))
 (DTypeSig true "now" (TyFun (TyCon "Unit") (TyEffect ("Clock") None (TyCon "DateTime"))))
 (DFunDef false "now" ((PVar "u")) (EApp (EVar "fromEpochSeconds") (EApp (EVar "floatToInt") (EApp (EVar "wallTimeSec") (EVar "u")))))

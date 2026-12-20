@@ -21,25 +21,32 @@ import time.date_time.{
   day,
   dayOfYear,
   durationBetween,
+  formatHttp,
   formatIso,
+  formatRfc3339,
   fromComponents,
+  fromComponentsAt,
   fromEpochSeconds,
   hour,
   millisecond,
   minute,
   month,
+  parseHttp,
   parseIso,
   parseRfc3339,
+  parseRfc3339WithOffset,
   second,
   shift,
   timeOfDay,
   toComponents,
+  toComponentsAt,
   toEpochSeconds,
   weekday,
   year,
 }
 import time.date.{Weekday(..)}
 import time.duration.{days, millis, toDays, toMillis}
+import time.offset.{Offset}
 import time.time_of_day.{midnight}
 import int.{floorMod}
 import string.{length, padLeft, sliceClamped}
@@ -778,3 +785,289 @@ test "arithmetic is exact from the first supported instant to the last" =
     expectEqual (at 999999 12 31 23 59 59 998) (shift (millis (-1)) last),
     expectEqual (at (-999999) 1 1 0 0 0 1) (shift (millis 1) first),
   ]
+
+-- # Offsets
+
+-- An offset from a generated Int, anywhere from -23:59 to +23:59.
+someOffset : Int -> Option Offset
+someOffset n = Offset.fromMinutes (floorMod n 2879 - 1439)
+
+-- A date and time in a four-digit year well inside 0001 to 9999, so that no
+-- offset carries its local year outside what RFC 3339 writes.
+fourDigit : Int -> Int -> DateTime
+fourDigit n k = withMs (n % 60000000000) k
+
+test "formatRfc3339 writes the local date and time with its offset" =
+  let dt = fromEpochSeconds 1709622489
+  expectAll [
+    expectEqual "2024-03-05T07:08:09Z" (formatRfc3339 Offset.utc dt),
+    expectEqual
+      (Some "2024-03-05T09:08:09+02:00")
+      (map (o => formatRfc3339 o dt) (Offset.fromMinutes 120)),
+    expectEqual
+      (Some "2024-03-05T01:38:09-05:30")
+      (map (o => formatRfc3339 o dt) (Offset.fromMinutes (-330))),
+    expectEqual
+      (Some "2024-03-06T07:07:09+23:59")
+      (map (o => formatRfc3339 o dt) (Offset.fromMinutes 1439)),
+    expectEqual
+      (Some "2024-03-04T07:09:09-23:59")
+      (map (o => formatRfc3339 o dt) (Offset.fromMinutes (-1439))),
+    expectEqual
+      (Some "2024-03-05T09:08:09.050+02:00")
+      (map
+        (o => formatRfc3339 o (shift (millis 50) dt))
+        (Offset.fromMinutes 120)),
+  ]
+
+test "formatRfc3339 carries the local date across a year end" = expectAll [
+  expectEqual
+    (Some "2024-01-01T00:30:00+01:00")
+    (map
+      (o => formatRfc3339 o (at 2023 12 31 23 30 0 0))
+      (Offset.fromMinutes 60)),
+  expectEqual
+    (Some "2023-12-31T23:30:00-01:00")
+    (map
+      (o => formatRfc3339 o (at 2024 1 1 0 30 0 0))
+      (Offset.fromMinutes (-60))),
+]
+
+prop "formatRfc3339 at utc is formatIso" (n : Int) (k : Int) =
+  let dt = fourDigit n k
+  formatRfc3339 Offset.utc dt == formatIso dt
+
+prop "parseRfc3339 inverts formatRfc3339 at any offset" (n : Int) (k : Int) (o : Int) =
+  let dt = fourDigit n k
+  map (off => parseRfc3339 (formatRfc3339 off dt)) (someOffset o)
+    == Some (Some dt)
+
+prop "parseRfc3339WithOffset reads back the date and time and the offset" (n : Int) (k : Int) (o : Int) =
+  let dt = fourDigit n k
+  map (off => parseRfc3339WithOffset (formatRfc3339 off dt)) (someOffset o)
+    == map (off => Some (dt, off)) (someOffset o)
+
+test "parseRfc3339WithOffset keeps the offset the text wrote" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0, Some 120))
+    (map
+      (p => (fst p, Some (Offset.toMinutes (snd p))))
+      (parseRfc3339WithOffset "2024-03-05T09:08:09+02:00")),
+  expectEqual
+    (Some (at 2024 3 5 12 38 9 0, Some (-330)))
+    (map
+      (p => (fst p, Some (Offset.toMinutes (snd p))))
+      (parseRfc3339WithOffset "2024-03-05T07:08:09-05:30")),
+]
+
+test "parseRfc3339WithOffset reads Z, z, +00:00 and -00:00 as utc" =
+  expectEqual
+    [Some Offset.utc, Some Offset.utc, Some Offset.utc, Some Offset.utc]
+    (map
+      (text => map snd (parseRfc3339WithOffset text))
+      [
+        "2024-03-05T07:08:09Z",
+        "2024-03-05T07:08:09z",
+        "2024-03-05T07:08:09+00:00",
+        "2024-03-05T07:08:09-00:00",
+      ])
+
+test "parseRfc3339WithOffset refuses what parseRfc3339 refuses" = expectAll [
+  expectEqual None (map fst (parseRfc3339WithOffset "2024-03-05T07:08:09")),
+  expectEqual
+    None
+    (map fst (parseRfc3339WithOffset "2024-03-05T07:08:09+24:00")),
+  expectEqual None (map fst (parseRfc3339WithOffset "2024-02-30T07:08:09Z")),
+  expectEqual None (map fst (parseRfc3339WithOffset "2016-12-31T23:59:60Z")),
+]
+
+test "toComponentsAt shows the fields of a clock at the offset" = expectAll [
+  expectEqual
+    (Some (parts 1970 1 1 1 0 0 0))
+    (map (o => toComponentsAt o (fromEpochSeconds 0)) (Offset.fromMinutes 60)),
+  expectEqual
+    (Some (parts 1969 12 31 23 0 0 0))
+    (map
+      (o => toComponentsAt o (fromEpochSeconds 0))
+      (Offset.fromMinutes (-60))),
+  expectEqual
+    (Some (parts 2024 2 29 5 30 0 250))
+    (map
+      (o => toComponentsAt o (at 2024 2 29 0 0 0 250))
+      (Offset.fromMinutes 330)),
+]
+
+prop "toComponentsAt utc is toComponents" (n : Int) (k : Int) =
+  let dt = withMs (sane n) k
+  toComponentsAt Offset.utc dt == toComponents dt
+
+test "fromComponentsAt reads the fields of a clock at the offset" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 0))
+    (flatMap
+      (o => fromComponentsAt o (parts 2024 3 5 9 8 9 0))
+      (Offset.fromMinutes 120)),
+  expectEqual
+    (Some (at 2024 1 1 0 30 0 0))
+    (flatMap
+      (o => fromComponentsAt o (parts 2023 12 31 23 30 0 0))
+      (Offset.fromMinutes (-60))),
+  expectEqual
+    (Some (at 2024 3 5 9 8 9 0))
+    (fromComponentsAt Offset.utc (parts 2024 3 5 9 8 9 0)),
+]
+
+test "fromComponentsAt refuses fields that name no date and time" = expectAll [
+  expectEqual None (fromComponentsAt Offset.utc (parts 2023 2 29 0 0 0 0)),
+  expectEqual
+    None
+    (flatMap
+      (o => fromComponentsAt o (parts 2024 3 5 24 0 0 0))
+      (Offset.fromMinutes 120)),
+]
+
+prop "fromComponentsAt inverts toComponentsAt" (n : Int) (k : Int) (o : Int) =
+  let dt = withMs (sane n) k
+  flatMap (off => fromComponentsAt off (toComponentsAt off dt)) (someOffset o)
+    == Some dt
+
+test "fromComponentsAt answers None when the instant in UTC leaves the supported years" = expectAll
+  [
+    expectEqual
+      None
+      (flatMap
+        (o => fromComponentsAt o (parts 999999 12 31 23 59 59 999))
+        (Offset.fromMinutes (-1))),
+    expectEqual
+      None
+      (flatMap
+        (o => fromComponentsAt o (parts (-999999) 1 1 0 0 0 0))
+        (Offset.fromMinutes 1)),
+    expectEqual
+      (Some (at 999999 12 31 23 58 59 999))
+      (flatMap
+        (o => fromComponentsAt o (parts 999999 12 31 23 59 59 999))
+        (Offset.fromMinutes 1)),
+    expectEqual
+      (Some (at (-999999) 1 1 0 1 0 0))
+      (flatMap
+        (o => fromComponentsAt o (parts (-999999) 1 1 0 0 0 0))
+        (Offset.fromMinutes (-1))),
+  ]
+
+-- # HTTP dates
+
+-- The expected texts were produced by Python's `email.utils.formatdate`.
+test "formatHttp writes the form of an HTTP header" = expectAll [
+  expectEqual "Thu, 01 Jan 1970 00:00:00 GMT" (formatHttp (fromEpochSeconds 0)),
+  expectEqual
+    "Sun, 06 Nov 1994 08:49:37 GMT"
+    (formatHttp (fromEpochSeconds 784111777)),
+  expectEqual
+    "Tue, 05 Mar 2024 07:08:09 GMT"
+    (formatHttp (fromEpochSeconds 1709622489)),
+  expectEqual
+    "Tue, 29 Feb 2000 00:00:00 GMT"
+    (formatHttp (fromEpochSeconds 951782400)),
+  expectEqual
+    "Tue, 31 Dec 2024 23:59:59 GMT"
+    (formatHttp (fromEpochSeconds 1735689599)),
+  expectEqual
+    "Wed, 31 Dec 1969 00:00:00 GMT"
+    (formatHttp (fromEpochSeconds (-86400))),
+]
+
+test "formatHttp names each month" =
+  expectEqual
+    [
+      "Sun, 15 Jan 2023 12:00:00 GMT",
+      "Wed, 15 Feb 2023 12:00:00 GMT",
+      "Wed, 15 Mar 2023 12:00:00 GMT",
+      "Sat, 15 Apr 2023 12:00:00 GMT",
+      "Mon, 15 May 2023 12:00:00 GMT",
+      "Thu, 15 Jun 2023 12:00:00 GMT",
+      "Sat, 15 Jul 2023 12:00:00 GMT",
+      "Tue, 15 Aug 2023 12:00:00 GMT",
+      "Fri, 15 Sep 2023 12:00:00 GMT",
+      "Sun, 15 Oct 2023 12:00:00 GMT",
+      "Wed, 15 Nov 2023 12:00:00 GMT",
+      "Fri, 15 Dec 2023 12:00:00 GMT",
+    ]
+    (map (m => formatHttp (at 2023 m 15 12 0 0 0)) [1..=12])
+
+test "formatHttp drops the millisecond and pads a year below 1000" = expectAll [
+  expectEqual
+    "Tue, 05 Mar 2024 07:08:09 GMT"
+    (formatHttp (at 2024 3 5 7 8 9 999)),
+  expectEqual "Mon, 01 Jan 0001 00:00:00 GMT" (formatHttp (at 1 1 1 0 0 0 0)),
+]
+
+test "parseHttp reads the three forms a recipient must accept" = expectAll [
+  expectEqual
+    (Some (at 1994 11 6 8 49 37 0))
+    (parseHttp "Sun, 06 Nov 1994 08:49:37 GMT"),
+  expectEqual
+    (Some (at 1994 11 6 8 49 37 0))
+    (parseHttp "Sunday, 06-Nov-94 08:49:37 GMT"),
+  expectEqual
+    (Some (at 1994 11 6 8 49 37 0))
+    (parseHttp "Sun Nov  6 08:49:37 1994"),
+  expectEqual
+    (Some (at 1994 11 16 8 49 37 0))
+    (parseHttp "Wed Nov 16 08:49:37 1994"),
+]
+
+test "parseHttp reads each month name" =
+  expectEqual
+    (map (m => Some (at 2023 m 15 12 0 0 0)) [1..=12])
+    (map
+      (name => parseHttp "Sun, 15 \{name} 2023 12:00:00 GMT")
+      [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+        "Nov", "Dec"
+      ])
+
+test "parseHttp puts a two-digit year from 70 to 99 in the 1900s and the rest in the 2000s" =
+  expectEqual
+    [Some 1970, Some 1999, Some 2000, Some 2069]
+    (map
+      (yy => map year (parseHttp "Monday, 01-Jan-\{yy} 00:00:00 GMT"))
+      ["70", "99", "00", "69"])
+
+test "parseHttp does not compare the day name with the date" =
+  expectEqual
+    (Some (at 1994 11 6 8 49 37 0))
+    (parseHttp "Mon, 06 Nov 1994 08:49:37 GMT")
+
+test "parseHttp refuses a date or a time that does not exist" = expectAll [
+  expectEqual None (parseHttp "Thu, 30 Feb 2023 00:00:00 GMT"),
+  expectEqual None (parseHttp "Wed, 29 Feb 2023 00:00:00 GMT"),
+  expectEqual None (parseHttp "Sun, 00 Nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 24:00:00 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:60:00 GMT"),
+  expectEqual None (parseHttp "Sat, 31 Dec 2016 23:59:60 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nev 1994 08:49:37 GMT"),
+]
+
+test "parseHttp refuses text that is none of the three forms" = expectAll [
+  expectEqual None (parseHttp "sun, 06 Nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06 nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:49:37 gmt"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:49:37 UTC"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:49:37 +0000"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:49:37"),
+  expectEqual None (parseHttp "Sun, 6 Nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nov 94 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sunday, 06 Nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06-Nov-94 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun Nov 6 08:49:37 1994"),
+  expectEqual None (parseHttp "Sun Nov  6 08:49:37 1994 GMT"),
+  expectEqual None (parseHttp " Sun, 06 Nov 1994 08:49:37 GMT"),
+  expectEqual None (parseHttp "Sun, 06 Nov 1994 08:49:37 GMT\n"),
+  expectEqual None (parseHttp "1994-11-06T08:49:37Z"),
+  expectEqual None (parseHttp ""),
+]
+
+prop "parseHttp inverts formatHttp to the second" (n : Int) =
+  let dt = fromEpochSeconds (n % 60000000000)
+  parseHttp (formatHttp dt) == Some dt

@@ -248,6 +248,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`time.date_time.md`](stdlib/time.date_time.md) | time.date_time | — |
 | [`time.duration.md`](stdlib/time.duration.md) | time.duration | — |
 | [`time.md`](stdlib/time.md) | time | — |
+| [`time.offset.md`](stdlib/time.offset.md) | time.offset | — |
 | [`time.time_of_day.md`](stdlib/time.time_of_day.md) | time.time_of_day | — |
 | [`toml.md`](stdlib/toml.md) | toml | — |
 | [`u16.md`](stdlib/u16.md) | u16 | — |
