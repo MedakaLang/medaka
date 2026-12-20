@@ -1,0 +1,22 @@
+#!/bin/sh
+# cc_multi.sh: instructions (GC_MARKERS=1) and peak RSS of `medaka check` over
+# several compiler targets, base binary vs the tree's.
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+cd "$W" || exit 1
+tb=0; tn=0
+for t in compiler/frontend/parser.mdk compiler/frontend/resolve.mdk compiler/types/typecheck.mdk \
+         compiler/types/tc_infer.mdk compiler/backend/llvm_emit.mdk compiler/tools/lint.mdk \
+         compiler/tools/lsp.mdk compiler/driver/build_cmd.mdk compiler/driver/medaka_cli.mdk; do
+  line="$(basename "$t")"
+  for arm in base new; do
+    if [ "$arm" = base ]; then B=$S/medaka.base; else B=$W/medaka; fi
+    MEDAKA_ROOT=$W GC_MARKERS=1 /usr/bin/time -f '%M' -o "$S/ccm.rss" perf stat -x, -e instructions:u -o "$S/ccm.perf" "$B" check "$t" > /dev/null 2>&1
+    n=$(awk -F, '/instructions/{print $1}' "$S/ccm.perf")
+    eval "n_$arm=$n; r_$arm=$(($(cat "$S/ccm.rss")/1024))"
+  done
+  tb=$((tb + n_base)); tn=$((tn + n_new))
+  awk -v l="$line" -v a="$n_base" -v b="$n_new" -v ra="$r_base" -v rb="$r_new" \
+    'BEGIN{printf "%-18s %15d %15d %+6.2f%%  rss %5dM -> %5dM\n", l, a, b, 100*(b-a)/a, ra, rb}'
+done
+awk -v a="$tb" -v b="$tn" 'BEGIN{printf "%-18s %15d %15d %+6.2f%%\n", "total", a, b, 100*(b-a)/a}'

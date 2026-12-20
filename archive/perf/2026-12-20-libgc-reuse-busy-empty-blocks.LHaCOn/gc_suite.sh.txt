@@ -1,0 +1,46 @@
+#!/bin/sh
+# gc_suite.sh <arm-name>: link each ccsuite program's IR against the tree's libgc
+# (base) and $S/gcarm/<arm>/prefix (arm); compare instructions (GC_MARKERS=1),
+# minimum user+sys CPU over REPS runs, peak RSS, and output.
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+ARM=$1
+REPS=${REPS:-5}
+O=$S/gcsuite/$ARM${TAG:-}; mkdir -p "$O"
+PB=$W/runtime/bdwgc/prefix
+PA=$S/gcarm/$ARM/prefix
+cd "$W" || exit 1
+printf '%-12s %14s %14s %8s %8s %8s %7s %7s %s\n' program base_instr arm_instr d_instr base_cpu arm_cpu rss_b rss_a out
+for src in ${SRC:-$W/test/bench_fixtures}/*.mdk; do
+  p=$(basename "$src" .mdk)
+  if [ ! -f "$O/$p.ll" ]; then
+    MEDAKA_KEEP_IR=1 ./medaka build "$src" -o "$O/$p.tmp" > "$O/$p.build.log" 2>&1 || { echo "$p: build failed"; continue; }
+    cp "$(sed -n 's/^kept IR: //p' "$O/$p.build.log")" "$O/$p.ll"
+  fi
+  for arm in base arm; do
+    if [ "$arm" = base ]; then P=$PB; else P=$PA; fi
+    clang -O2 -pthread -w -I"$P/include" -I"$W/runtime" "$O/$p.ll" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c \
+      "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" "$P/lib/libgc.a" -lm -o "$O/$p.$arm" 2> "$O/$p.$arm.err" \
+      || { echo "$p $arm: link failed"; continue 2; }
+  done
+  for arm in base arm; do
+    GC_MARKERS=1 setarch -R perf stat -x, -e instructions:u "$O/$p.$arm" 2>"$O/$p.$arm.perf" >"$O/$p.$arm.out"
+    awk -F, '/instructions/{print $1}' "$O/$p.$arm.perf" > "$O/$p.$arm.instr"
+    best=""; rss=0
+    i=0
+    while [ $i -lt "$REPS" ]; do
+      /usr/bin/time -f '%U %S %M' -o "$O/$p.$arm.time" "$O/$p.$arm" > /dev/null 2>&1
+      read -r u s m < "$O/$p.$arm.time"
+      c=$(awk -v u="$u" -v s="$s" 'BEGIN{printf "%.3f", u+s}')
+      if [ -z "$best" ] || awk -v c="$c" -v b="$best" 'BEGIN{exit !(c<b)}'; then best=$c; fi
+      [ "$m" -gt "$rss" ] && rss=$m
+      i=$((i+1))
+    done
+    echo "$best" > "$O/$p.$arm.cpu"; echo $((rss/1024)) > "$O/$p.$arm.rss"
+  done
+  cmp -s "$O/$p.base.out" "$O/$p.arm.out" && same=same || same=DIFFERS
+  awk -v p="$p" -v a="$(cat "$O/$p.base.instr")" -v b="$(cat "$O/$p.arm.instr")" \
+      -v ca="$(cat "$O/$p.base.cpu")" -v cb="$(cat "$O/$p.arm.cpu")" \
+      -v ra="$(cat "$O/$p.base.rss")" -v rb="$(cat "$O/$p.arm.rss")" -v s="$same" \
+      'BEGIN{printf "%-12s %14d %14d %+7.2f%% %8.3f %8.3f %6dM %6dM %s\n", p, a, b, 100*(b-a)/a, ca, cb, ra, rb, s}'
+done

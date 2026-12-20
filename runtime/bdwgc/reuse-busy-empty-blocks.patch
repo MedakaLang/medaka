@@ -1,0 +1,45 @@
+Sweep: keep a busy size's empty blocks, and list an unmarked block in one pass.
+
+GC_reclaim_block returns every small-object block with no marked object to the
+block heap, and the next refill of that size takes a block back out
+(GC_allochblk, setup_header, GC_build_fl). A program that allocates short-lived
+cells of one size pays that round trip for nearly every block it uses. Here an
+empty block whose size was allocated from or swept since the previous
+collection (hb_last_reclaimed one collection back) joins its size's lazy-sweep
+list, as a partly full block does; an empty block idle for longer still goes
+back to the heap. GC_reclaim_generic then links the objects of a block with no
+marks (hb_n_marks is zero only when none is set, parallel marking included)
+with GC_build_fl, as a new block's are, instead of testing each mark bit.
+Measurements: archive/perf/2026-12-20-libgc-reuse-busy-empty-blocks.LHaCOn/REPORT.md.
+
+--- a/reclaim.c
++++ b/reclaim.c
+@@ -323,7 +323,13 @@
+         result = GC_disclaim_and_reclaim(hbp, hhdr, sz, list, count);
+       } else
+ #   endif
+-    /* else */ if (init || GC_debugging_started) {
++    /* else */ if (hhdr -> hb_n_marks == 0 && !GC_debugging_started
++                   && !IS_UNCOLLECTABLE(hhdr -> hb_obj_kind)) {
++      /* Nothing in the block is marked, so every object is free: link */
++      /* them as a new block's are instead of testing each mark bit.   */
++      result = GC_build_fl(hbp, BYTES_TO_WORDS(sz), init, list);
++      *count += HBLKSIZE - HBLKSIZE % sz;
++    } else if (init || GC_debugging_started) {
+       result = GC_reclaim_clear(hbp, hhdr, sz, list, count);
+     } else {
+       GC_ASSERT(IS_PTRFREE_SAFE(hhdr));
+@@ -451,7 +457,12 @@
+         if (report_if_found) {
+           GC_reclaim_small_nonempty_block(hbp, sz,
+                                           TRUE /* report_if_found */);
+-        } else if (empty) {
++        } else if (empty
++                   && (unsigned short)(GC_gc_no - hhdr -> hb_last_reclaimed)
++                      > 1) {
++          /* An empty block whose size had no use since the previous    */
++          /* collection goes back to the heap; one in use stays with    */
++          /* its size and is swept lazily below, like a partly full one. */
+ #       ifdef ENABLE_DISCLAIM
+           if ((hhdr -> hb_flags & HAS_DISCLAIM) != 0) {
+             GC_disclaim_and_reclaim_or_free_small_block(hbp);
