@@ -130,6 +130,10 @@ table, `[agent.capabilities.Net]`, with one key for each. A label the file does 
 name is not granted. The file may hold other tables, so the policy can live in a
 project's `medaka.toml`.
 
+The flag goes before the program's file. Everything after the file is the
+program's own arguments, so `medaka run echo.mdk --policy policy.toml` runs
+`echo.mdk` under no policy and hands it the two words.
+
 `medaka run --policy` compares the file with the row of `main` before the program
 starts, the comparison `--target` makes with a profile's grants. A program that
 performs anything the policy leaves out does not run, and the message names the
