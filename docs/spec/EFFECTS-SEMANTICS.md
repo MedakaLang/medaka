@@ -394,15 +394,23 @@ against the directory that holds it, so renaming that directory changes what a
 host-made relative link names. A path through such a link is still checked
 against every bound as it was entered.
 
-The arrow a function is checked against is the arrow its slot ends with, not
-the one it has when the function is first met. A constructor field typed
-`Unit -> <e> a` takes its row from the `Effect` index the value is declared at,
-so a function stored in `Box <FileRead "cfg/*">`, or lifted into
-`Async <FileRead "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run,
-whoever runs it. A row still open when its scope closes is one a declaration
-quantifies, and the bound belongs to whoever instantiates it. The slot's shape
-is read as late as its row: a slot that is a type variable when the function
-is met, as the first parameter of `push : a -> List a -> List a` is in
+The arrow a function is checked against is the arrow its slot ends with, not the
+one it has when the function is first met. A constructor field typed `Unit ->
+<e> a` takes its row from the `Effect` index the value is declared at, so a
+function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
+"cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
+row still open when its scope closes is one a declaration quantifies, and the
+bound belongs to whoever instantiates it. That leaves one function unbound by
+its slot: one the declaration itself stores at the open row. In `half () = Pair
+reader`, with `reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is
+`<FileRead "cfg/link/*" | e>`, and `reader` is stored before any caller chooses
+`e`. A caller that instantiates the row to `<FileRead "cfg/*">` writes
+`"cfg/link/*"` inside the wider element, and has no expression at which to bind
+what `half` already stored. `reader` then runs under its own row and the bounds
+around its run, so it reaches where `cfg/link` leads when those bounds admit it,
+although the index says `"cfg/*"`. It never reaches past `main`'s manifest. The
+slot's shape is read as late as its row: a slot that is a type variable when the
+function is met, as the first parameter of `push : a -> List a -> List a` is in
 `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
 cons, flow into the element type they are joined at. In a composition `g >> h`
