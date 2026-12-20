@@ -17,7 +17,7 @@ import test_process.{makeSymlink, withScratchDir}
 -- `a.txt` and `nested/b.txt`, and links:
 -- `dangling` to nothing, `tofile` to `a.txt`, `loop` to the root itself and
 -- `nested/up` to the root again, as `..`.
-buildLinkTree : String -> <FileRead, FileWrite> Result String Unit
+buildLinkTree : String -> <FileRead, FileWrite, FileLink> Result String Unit
 buildLinkTree root = do
   () <- mapErr display (makeDirAll (join root "nested"))
   () <- writeFile (join root "a.txt") "a"
