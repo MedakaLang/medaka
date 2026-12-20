@@ -18,8 +18,8 @@ import process_async.{
 import bytes.{encodeUtf8, decodeUtf8}
 import bytes as B
 import string.{repeat, trim}
-import time.{monotonic}
-import time.duration.{millis}
+import time.instant.{Instant}
+import time.duration.{millis, toMillis}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
@@ -426,9 +426,9 @@ stopAndDispose : Process p ->
   Deadline <Clock, Exec p | e> ->
   <Clock, Exec p | e> (Result ProcessError StopResult, Int, Result ProcessError Unit)
 stopAndDispose p graceMs deadline =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let stopped = run (terminateUntil p (millis graceMs) deadline)
-  let ms = floatToInt ((monotonic () - t0) * 1000.0)
+  let ms = toMillis (Instant.elapsed t0)
   reapAfterStop p stopped
   (stopped, ms, dispose p)
 

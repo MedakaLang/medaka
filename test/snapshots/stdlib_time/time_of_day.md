@@ -16,7 +16,7 @@ stages=DESUGAR,MARK
 import int as Int
 import regex.{Regex, compileOrPanic, find as reFind}
 import string.{padLeft}
-import time.duration.{Duration, millis}
+import time.duration.{Duration, millis, toMillis}
 
 {- | A time of day, to the millisecond.
 
@@ -105,8 +105,8 @@ millisecond t = t.millisecond
 
 {- | The time elapsed since midnight.
 
-   > map sinceMidnight (fromHmsMilli 0 1 30 500)
-   Some (Duration 90500) -}
+   > map (t => toMillis (sinceMidnight t)) (fromHmsMilli 0 1 30 500)
+   Some 90500 -}
 export
 sinceMidnight : TimeOfDay -> Duration
 sinceMidnight t =
@@ -145,8 +145,8 @@ isoRe = compileOrPanic "^(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?$"
    only as three digits that are not all zero. Hour 24 and second 60 are
    refused.
 
-   > map sinceMidnight (parseIso "00:00:01.500")
-   Some (Duration 1500)
+   > map (t => toMillis (sinceMidnight t)) (parseIso "00:00:01.500")
+   Some 1500
    > parseIso "24:00:00"
    None
    > parseIso "7:08:09"
@@ -177,7 +177,7 @@ export impl Display TimeOfDay where
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
 (DData Abstract "TimeOfDay" () ((variant "TimeOfDay" (ConNamed (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "TimeOfDay")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TimeOfDay" ((rf "hour" (PVar "$der$a0")) (rf "minute" (PVar "$der$a1")) (rf "second" (PVar "$der$a2")) (rf "millisecond" (PVar "$der$a3"))) false) (PRec "TimeOfDay" ((rf "hour" (PVar "$der$b0")) (rf "minute" (PVar "$der$b1")) (rf "second" (PVar "$der$b2")) (rf "millisecond" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Ord" ((TyCon "TimeOfDay")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TimeOfDay" ((rf "hour" (PVar "$der$a0")) (rf "minute" (PVar "$der$a1")) (rf "second" (PVar "$der$a2")) (rf "millisecond" (PVar "$der$a3"))) false) (PRec "TimeOfDay" ((rf "hour" (PVar "$der$b0")) (rf "minute" (PVar "$der$b1")) (rf "second" (PVar "$der$b2")) (rf "millisecond" (PVar "$der$b3"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a3")) (EVar "$der$b3"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
@@ -214,7 +214,7 @@ export impl Display TimeOfDay where
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
 (DUse false (UseGroup ("string") ((mem "padLeft" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
 (DData Abstract "TimeOfDay" () ((variant "TimeOfDay" (ConNamed (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "TimeOfDay")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TimeOfDay" ((rf "hour" (PVar "$der$a0")) (rf "minute" (PVar "$der$a1")) (rf "second" (PVar "$der$a2")) (rf "millisecond" (PVar "$der$a3"))) false) (PRec "TimeOfDay" ((rf "hour" (PVar "$der$b0")) (rf "minute" (PVar "$der$b1")) (rf "second" (PVar "$der$b2")) (rf "millisecond" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Ord" ((TyCon "TimeOfDay")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TimeOfDay" ((rf "hour" (PVar "$der$a0")) (rf "minute" (PVar "$der$a1")) (rf "second" (PVar "$der$a2")) (rf "millisecond" (PVar "$der$a3"))) false) (PRec "TimeOfDay" ((rf "hour" (PVar "$der$b0")) (rf "minute" (PVar "$der$b1")) (rf "second" (PVar "$der$b2")) (rf "millisecond" (PVar "$der$b3"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a3")) (EVar "$der$b3"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))

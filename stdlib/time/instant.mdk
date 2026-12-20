@@ -1,0 +1,54 @@
+{- | Readings of the monotonic clock, for measuring how long something took.
+
+   An `Instant` is a moment on a clock that only moves forward and is not
+   moved when the wall clock is set. `now` reads it, `elapsed` is the
+   `Duration` of `time.duration` since an earlier reading, and
+   `durationBetween` is the one between two readings. `shift` moves an
+   instant by a duration, which makes a deadline from the reading of now.
+
+   An instant says nothing about the date: it compares only with other
+   instants of the same run of the program. The wall clock is
+   `time.date_time.now`. -}
+
+import time.duration.{Duration, add, nanos, seconds, sub}
+
+-- The time since the monotonic clock's origin, which the host chooses.
+{- | A reading of the monotonic clock.
+
+   Instants compare in the order they were read. -}
+export data Instant = Instant Duration deriving (Eq, Ord, Debug)
+
+-- The duration of a fractional count of seconds, cut to the nanosecond.
+fromSecondsFloat : Float -> Duration
+fromSecondsFloat f =
+  let whole = floatToInt (floor f)
+  add
+    (seconds whole)
+    (nanos (floatToInt ((f - intToFloat whole) * 1000000000.0)))
+
+-- | The current reading of the monotonic clock.
+export
+now : Unit -> <Clock> Instant
+now u = Instant (fromSecondsFloat (monotonicSec u))
+
+{- | The time that has passed since an earlier reading.
+
+   Time a computation with `let start = now ()`, the computation, then
+   `elapsed start`. -}
+export
+elapsed : Instant -> <Clock> Duration
+elapsed start = durationBetween start (now ())
+
+{- | The duration from the first reading to the second, negative when the
+   second is the earlier one. -}
+export
+durationBetween : Instant -> Instant -> Duration
+durationBetween (Instant start) (Instant end) = sub end start
+
+{- | The instant a duration later, or earlier when the duration is
+   negative.
+
+   `durationBetween i (shift d i)` is `d`. -}
+export
+shift : Duration -> Instant -> Instant
+shift d (Instant t) = Instant (add d t)

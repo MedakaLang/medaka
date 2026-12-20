@@ -12,7 +12,7 @@
 import int as Int
 import regex.{Regex, compileOrPanic, find as reFind}
 import string.{padLeft}
-import time.duration.{Duration, millis}
+import time.duration.{Duration, millis, toMillis}
 
 {- | A time of day, to the millisecond.
 
@@ -101,8 +101,8 @@ millisecond t = t.millisecond
 
 {- | The time elapsed since midnight.
 
-   > map sinceMidnight (fromHmsMilli 0 1 30 500)
-   Some (Duration 90500) -}
+   > map (t => toMillis (sinceMidnight t)) (fromHmsMilli 0 1 30 500)
+   Some 90500 -}
 export
 sinceMidnight : TimeOfDay -> Duration
 sinceMidnight t =
@@ -141,8 +141,8 @@ isoRe = compileOrPanic "^(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?$"
    only as three digits that are not all zero. Hour 24 and second 60 are
    refused.
 
-   > map sinceMidnight (parseIso "00:00:01.500")
-   Some (Duration 1500)
+   > map (t => toMillis (sinceMidnight t)) (parseIso "00:00:01.500")
+   Some 1500
    > parseIso "24:00:00"
    None
    > parseIso "7:08:09"

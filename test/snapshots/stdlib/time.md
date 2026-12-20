@@ -1,13 +1,14 @@
 # META
-source_lines=56
+source_lines=58
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host clock: the time now, intervals, and waiting.
 
    `now`, `nowEpochSeconds` and `nowEpochMillis` read the wall clock.
-   `monotonic` and `elapsedSince` measure an interval, and `sleep` waits
-   for a `Duration`. Durations are in `time.duration`, and the calendar is
-   in `time.date_time`.
+   `monotonic` and `elapsedSince` measure an interval in seconds, and
+   `sleep` waits for a `Duration`. Durations are in `time.duration`, the
+   calendar is in `time.date_time`, and `time.instant` measures an interval
+   as a `Duration`.
 
    `medaka run`, `medaka repl`, `medaka test` and a built program read the real
    clock and really `sleep`. Only `medaka test --engines eval` and
@@ -54,7 +55,8 @@ elapsedSince start = monotonicSec () - start
 
 {- | Pauses the program for a duration.
 
-   `sleep (seconds 5)` and `sleep (millis 5)` say their unit. -}
+   `sleep (seconds 5)` and `sleep (millis 5)` say their unit. The wait is in
+   whole milliseconds: a finer part of the duration is dropped. -}
 export
 sleep : Duration -> <Clock> Unit
 sleep d = sleepMs (toMillis d)

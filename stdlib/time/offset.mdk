@@ -1,0 +1,58 @@
+{- | A fixed offset from UTC.
+
+   An `Offset` says how far a local clock is ahead of UTC, or behind it, in
+   whole minutes: `+02:00` is 120 and `-05:30` is -330. `fromMinutes` builds
+   one, `toMinutes` reads it back and `utc` is the offset of 0.
+
+   The module `time.date_time` keeps every date and time in UTC and takes an
+   offset where a local clock matters: to write or read RFC 3339 text, and
+   to show or read the fields a clock at the offset shows.
+
+   An offset is not a time zone: it does not change with the season. -}
+
+import string.{padLeft}
+
+{- | A fixed offset from UTC, in whole minutes, from -23:59 to +23:59.
+
+   East of Greenwich is positive. -}
+export data Offset = Offset Int deriving (Eq, Ord, Debug)
+
+{- | The offset of UTC itself, 0 minutes.
+
+   > toMinutes utc
+   0 -}
+export
+utc : Offset
+utc = Offset 0
+
+{- | The offset a number of minutes east of UTC, west when the number is
+   negative, or `None` when it is beyond 23 hours and 59 minutes.
+
+   > map toMinutes (fromMinutes 120)
+   Some 120
+   > map display (fromMinutes (0 - 330))
+   Some "-05:30"
+   > fromMinutes 1440
+   None -}
+export
+fromMinutes : Int -> Option Offset
+fromMinutes n = if n >= 0 - 1439 && n <= 1439 then Some (Offset n) else None
+
+{- | The minutes the offset is east of UTC, negative when it is west.
+
+   > toMinutes utc
+   0 -}
+export
+toMinutes : Offset -> Int
+toMinutes (Offset n) = n
+
+{- | `display` renders an offset as RFC 3339 writes it: `Z` for `utc`, and
+   otherwise a sign, two digits of hours, a colon and two digits of minutes. -}
+export impl Display Offset where
+  display (Offset n) =
+    if n == 0 then
+      "Z"
+    else
+      let sign = if n < 0 then "-" else "+"
+      let m = abs n
+      "\{sign}\{padLeft 2 '0' (intToString (m / 60))}:\{padLeft 2 '0' (intToString (m % 60))}"

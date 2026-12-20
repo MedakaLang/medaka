@@ -5,17 +5,24 @@ import time.duration.{
   add,
   days,
   hours,
+  micros,
   millis,
   minutes,
+  nanos,
   negate,
   scale,
   seconds,
+  sub,
   toDays,
   toHours,
+  toMicros,
   toMillis,
   toMinutes,
+  toNanos,
   toSeconds,
+  toSecondsFloat,
 }
+import test.{expectAll, expectEqual, expectWithin}
 
 -- # Conversions
 
@@ -75,3 +82,99 @@ prop "Semigroup Duration is associative" (a : Int) (b : Int) (c : Int) =
 prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
   let d = millis n
   append d empty == d && append empty d == d
+
+-- # Nanoseconds
+
+-- A generated Int reduced to a count of nanoseconds that spans several
+-- seconds on each side of zero.
+someNanos : Int -> Int
+someNanos n = n % 5000000000
+
+test "each unit is a thousand of the next finer one" = expectAll [
+  expectEqual (nanos 1000) (micros 1),
+  expectEqual (micros 1000) (millis 1),
+  expectEqual (millis 1000) (seconds 1),
+  expectEqual (nanos 1000000000) (seconds 1),
+  expectEqual (nanos (-1000000000)) (seconds (-1)),
+]
+
+prop "toNanos inverts nanos and toMicros inverts micros" (n : Int) =
+  toNanos (nanos (someNanos n)) == someNanos n
+    && toMicros (micros (someNanos n)) == someNanos n
+
+prop "the coarser projections divide the nanosecond count towards zero" (n : Int) =
+  let k = someNanos n
+  let d = nanos k
+  toMicros d == k / 1000
+    && toMillis d == k / 1000000
+    && toSeconds d == k / 1000000000
+
+test "the projections round a negative duration towards zero" = expectAll [
+  expectEqual (-1) (toMicros (nanos (-1500))),
+  expectEqual (-1) (toMillis (micros (-1500))),
+  expectEqual (-1) (toSeconds (millis (-1500))),
+  expectEqual 0 (toSeconds (nanos (-1))),
+  expectEqual 0 (toMillis (nanos (-999999))),
+  expectEqual (-2) (toSeconds (seconds (-2))),
+  expectEqual (-1) (toMinutes (seconds (-119))),
+]
+
+prop "add, sub, negate and scale agree with the nanosecond count" (a : Int) (b : Int) (k : Int) =
+  let x = someNanos a
+  let y = someNanos b
+  let m = k % 1000
+  toNanos (add (nanos x) (nanos y)) == x + y
+    && toNanos (sub (nanos x) (nanos y)) == x - y
+    && toNanos (negate (nanos x)) == 0 - x
+    && toNanos (scale m (nanos x)) == m * x
+
+prop "Ord Duration agrees with the nanosecond count" (a : Int) (b : Int) =
+  compare (nanos (someNanos a)) (nanos (someNanos b))
+      == compare (someNanos a) (someNanos b)
+    && nanos (someNanos a)
+      == nanos (someNanos b)
+      == (someNanos a == someNanos b)
+
+test "a duration holds more than one Int of nanoseconds" = expectAll [
+  expectEqual 4000000000000000000 (toSeconds (seconds 4000000000000000000)),
+  expectEqual
+    (add (seconds 4000000000000000000) (nanos 5))
+    (add (nanos 5) (seconds 4000000000000000000)),
+  expectEqual 3650000000 (toDays (add (days 3650000000) (nanos 1))),
+  expectEqual (seconds 1000000000) (scale 2000000000 (nanos 500000000)),
+  expectEqual (seconds 3000000000) (scale 3000000000 (seconds 1)),
+  expectEqual (-4500000000) (toNanos (scale (-3) (nanos 1500000000))),
+  expectEqual (nanos (-3000000001)) (scale (-3000000001) (nanos 1)),
+]
+
+test "toSecondsFloat reads the fraction" = expectAll [
+  expectWithin 1.5 (toSecondsFloat (millis 1500)) 1e-12,
+  expectWithin (-1.5) (toSecondsFloat (millis (-1500))) 1e-12,
+  expectWithin 1e-09 (toSecondsFloat (nanos 1)) 1e-12,
+  expectWithin (-0.00025) (toSecondsFloat (micros (-250))) 1e-12,
+  expectWithin 0.0 (toSecondsFloat (seconds 0)) 1e-12,
+]
+
+test "display writes whole milliseconds, with a fraction for a finer part" = expectAll
+  [
+    expectEqual "0ms" (display (seconds 0)),
+    expectEqual "1500ms" (display (millis 1500)),
+    expectEqual "-1500ms" (display (millis (-1500))),
+    expectEqual "-500ms" (display (millis (-500))),
+    expectEqual "1000ms" (display (seconds 1)),
+    expectEqual "0.25ms" (display (micros 250)),
+    expectEqual "-0.25ms" (display (micros (-250))),
+    expectEqual "0.000001ms" (display (nanos 1)),
+    expectEqual "-0.000001ms" (display (nanos (-1))),
+    expectEqual "1.000001ms" (display (nanos 1000001)),
+    expectEqual "1000.5ms" (display (micros 1000500)),
+    expectEqual "-1000.5ms" (display (micros (-1000500))),
+    expectEqual
+      "4000000000000000000000ms"
+      (display (seconds 4000000000000000000)),
+  ]
+
+test "debug is Duration and the display text" = expectAll [
+  expectEqual "Duration 1500ms" (debug (millis 1500)),
+  expectEqual "Duration -0.25ms" (debug (micros (-250))),
+]
