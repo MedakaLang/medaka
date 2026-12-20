@@ -1,0 +1,17 @@
+-- `rename` moves no symbolic link: a source that is one is refused, whatever
+-- the bound admits, and the link stays where it was. run.sh builds the tree:
+-- cfg/link is a link to ../outdir/sub and cfg/a.txt is a file.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+moveCfg : String -> String -> <FileWrite "cfg/*"> Result String Unit
+moveCfg a b = rename ("cfg/" ++ a) ("cfg/" ++ b)
+
+stillLink : Unit -> <FileRead "cfg/*"> Result String Bool
+stillLink () = isSymlink "cfg/link"
+
+main =
+  println "rename a link: \{said (moveCfg "link" "moved")}"
+  println "link is a link: \{debug (stillLink ())}"
+  println "rename a file: \{said (moveCfg "a.txt" "b.txt")}"

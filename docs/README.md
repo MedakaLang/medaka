@@ -113,6 +113,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`EFFECTS-CONFORMANCE-ROADMAP.md`](design/EFFECTS-CONFORMANCE-ROADMAP.md) | Effect-and-Capability Conformance Roadmap | PARTIAL |
 | [`EFFECTS-ISSUE-ARCHITECTURE-REVIEW.md`](design/EFFECTS-ISSUE-ARCHITECTURE-REVIEW.md) | Effects issues against the architecture | REVIEWED |
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
+| [`FILE-LINKS-DESIGN.md`](design/FILE-LINKS-DESIGN.md) | File links: a stated permission | decided by Val on 2026-12-19 and built |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
 | [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |

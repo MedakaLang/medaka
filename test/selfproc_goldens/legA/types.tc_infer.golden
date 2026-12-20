@@ -151,6 +151,8 @@ settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
+storedAt : TcEnv -> List Expr -> Mono -> Unit
+storedAtHead : TcEnv -> Expr -> Mono -> Unit
 tupleArgElems : Expr -> Option (List Expr)
 tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String))
 tupleCallSpanLoc : Expr -> Expr -> Option Loc

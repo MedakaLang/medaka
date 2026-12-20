@@ -3815,6 +3815,9 @@ static int mdk_name_has_nul(long long name);
 long long mdk_get_env(long long name) {
   mdk_performed_extern("getEnv", 1, name);
   if (mdk_name_has_nul(name)) return mdk_none();
+  /* getenv(3) compares up to the name's own `=`, so `A=B` would answer with
+   * the tail of `A`'s value.  No variable has such a name. */
+  if (strchr((const char *)name + 24, '=')) return mdk_none();
   const char *v = getenv((const char *)name + 24);
   if (v == 0) return mdk_none();
   return mdk_some(mdk_str_lossy(v, (long long)strlen(v)));
@@ -3949,7 +3952,10 @@ static int mdk_canon_fd_link(const char *p, char *out) {
  * whose target could lie anywhere, unless its links end at an open descriptor's
  * file (`mdk_canon_fd_link`), which has the form that gives.  In entry mode the last component is
  * appended to its directory's canonical form unresolved, since unlink, rmdir,
- * rename and mkdir act on the entry, not on what it points to. */
+ * rename and mkdir act on the entry, not on what it points to.  That holds
+ * only for a path whose text ends in a name: after a trailing `/` or `.` the
+ * system resolves the name before it, links included, so such a path has the
+ * followed form in either mode. */
 static int mdk_canon_path(const char *p, int entry, char *out) {
   char *comps[PATH_MAX / 2 + 1];
   char buf[PATH_MAX], probe[PATH_MAX];
@@ -3957,6 +3963,9 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   int absolute = p[0] == '/';
   int n = mdk_path_components(p, buf, comps);
   if (n < 0) return 0;
+  const char *slash = strrchr(p, '/');
+  const char *leaf = slash ? slash + 1 : p;
+  if (leaf[0] == '\0' || strcmp(leaf, ".") == 0) entry = 0;
   if (entry && n > 0 && strcmp(comps[n - 1], "..") != 0) {
     char last[PATH_MAX];
     strcpy(last, comps[n - 1]);
@@ -5143,17 +5152,42 @@ long long mdk_remove_file(long long path, long long grant) {
   return mdk_err_errno_path(errno, path);
 }
 
-/* rename : String -> String -> Result String Unit — rename(2) old new. */
-long long mdk_rename(long long oldp, long long newp, long long grant_src,
-                     long long grant_dst) {
-  mdk_performed_extern("rename", 2, oldp, newp);
+/* rename(2) old new, for an entry that is a symbolic link (`link` 1) or one
+ * that is not (`link` 0).  Moving a link changes what a name resolves to, so
+ * it is a separate extern with a label of its own (`FileLink`), and each of the
+ * two refuses the other's entries.  A destination that holds a link is
+ * replaced like any other entry: that removes a link and moves none. */
+static long long mdk_rename_entry(long long oldp, long long newp, long long grant_src,
+                                  long long grant_dst, int link) {
   if (mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(oldp, grant_src, 1, 1);
   MDK_CONFINE(newp, grant_dst, 1, 1);
   const char *o = (const char *)oldp + 24;
   const char *n = (const char *)newp + 24;
+  struct stat st;
+  if (lstat(o, &st) != 0) return mdk_err_errno_path(errno, oldp);
+  if (S_ISLNK(st.st_mode) && !link)
+    return mdk_err_token("ENOTCAPABLE",
+        mdk_string_append(oldp, mdk_str_cstr(" is a symbolic link, which rename does not move; renameLink moves one")));
+  if (!S_ISLNK(st.st_mode) && link) return mdk_err_errno_path(EINVAL, oldp);
   if (rename(o, n) == 0) return mdk_ok(1);  /* Ok () */
   return mdk_err_errno_path(errno, oldp);
+}
+
+/* rename : String -> String -> Result String Unit — rename(2) old new, for an
+ * entry that is not a symbolic link. */
+long long mdk_rename(long long oldp, long long newp, long long grant_src,
+                     long long grant_dst) {
+  mdk_performed_extern("rename", 2, oldp, newp);
+  return mdk_rename_entry(oldp, newp, grant_src, grant_dst, 0);
+}
+
+/* renameLink : String -> String -> Result String Unit — rename(2) old new, for
+ * an entry that is a symbolic link.  The link's text is not read or changed. */
+long long mdk_rename_link(long long oldp, long long newp, long long grant_src,
+                          long long grant_dst) {
+  mdk_performed_extern("renameLink", 2, oldp, newp);
+  return mdk_rename_entry(oldp, newp, grant_src, grant_dst, 1);
 }
 
 /* removeDir : String -> Result String Unit — rmdir(2); empty dir only. */

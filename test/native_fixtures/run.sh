@@ -255,7 +255,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -354,6 +354,20 @@ combined: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 open arrow: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 open index: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inside: Ok"
+# A slot can get its shape after the function is met: a type variable a later
+# argument settles, or the element type a literal's members and a cons's head
+# are joined at.  The function is bound by the arrow the slot ends with.
+bounded="Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]"
+confine_case stored_slot . "main reads outside: Ok
+pushed: $bounded
+listed: $bounded
+lambda listed: $bounded
+consed: $bounded
+arrayed: $bounded
+chosen: $bounded
+slotted: $bounded
+placed: $bounded
+inside: Ok" interp
 confine_case declared_bound . "direct: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 dotdot: Err ENOTCAPABLE: cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
 helper: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
@@ -396,11 +410,11 @@ move absent: Err (host)
 move dst out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
 move src out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 move both out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
-move symlink: Ok
+move symlink: Err (host)
 move across: Ok
 move across back: Ok
 move across wrong way: Err ENOTCAPABLE: outdir/../secret.txt $outside [\"outdir/*\"]
-after: Ok [b.txt, out]
+after: Ok [b.txt]
 bound move: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 bound write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 bound list: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
@@ -597,6 +611,27 @@ dangling is present: True
 remove dangling: Ok
 remove link: Ok
 link is present: False"
+# A trailing `/` or `.` makes the system follow the link before it, so the
+# path is judged by where it leads.
+confine_case slash_link . "mode link/: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+mode link/.: Err ENOTCAPABLE: cfg/link/. $outside [\"cfg/*\"]
+is link link/: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+points at link/: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+make dir link/: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+target's mode unchanged: True
+is link link: Ok True
+mode sub/: Ok" interp
+# `rename` moves no link, and `renameLink`, which performs `FileLink`, moves
+# nothing else.  The wasm host has no `renameLink`, so only the first runs there.
+confine_case rename_link . "rename a link: Err ENOTCAPABLE: cfg/link is a symbolic link, which rename does not move; renameLink moves one
+link is a link: Ok True
+rename a file: Ok" interp
+confine_case link_moves . "move a file: Err EINVAL: cfg/a.txt: Invalid argument
+move a link out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+move a link: Ok
+moved is a link: Ok True
+rename onto a link: Ok
+moved is a link: Ok False" interp
 # A link the program plants at a name one of its own bounds is spelled through
 # does not move the bound: the bound names what its elements named when it was
 # entered, and for `main` that is when the program started.

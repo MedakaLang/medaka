@@ -3133,19 +3133,32 @@ cPathText p = match splitOnChar '\0' p
   first :: _ => first
   [] => p
 
+-- Whether the system takes the last component of [p] as an entry.  After a
+-- trailing `/` or `.` it resolves the name before it, links included.
+namesEntry : String -> Bool
+namesEntry p = match reverseL (splitOnChar '/' p)
+  leaf :: _ => leaf /= "" && leaf /= "."
+  [] => False
+
+-- The longest path `mdk_canon_path` (runtime/medaka_rt.c) canonicalizes is one
+-- byte short of PATH_MAX.
+pathMax : Int
+pathMax = 4096
+
 -- The canonical form of a path, or None when it has none.  In entry mode the
--- last component is appended to its directory's canonical form unresolved.
+-- last component is appended to its directory's canonical form unresolved,
+-- when the text ends in a name (`namesEntry`).
 canonPath : Bool -> String -> <FileRead | e> Option String
 canonPath entry whole =
   let p = cPathText whole
-  if p == "" then
+  if p == "" || stringByteLength p >= pathMax then
     None
   else
     let absolute = startsWith "/" p
     let cs = pathComponents p
     match reverseL cs
       final :: revInit =>
-        if entry && final /= ".." then
+        if entry && final /= ".." && namesEntry p then
           mapOption
             (d => appendComponent d final)
             (canonPath False (joinComponents absolute (reverseL revInit)))
@@ -5536,7 +5549,7 @@ pReadLink : Value e -> <FileRead | e> Value e
 pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
 pReadLink _ = panic "readLink: not a String"
 
-pCreateSymlink : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
 pCreateSymlink (VString target) (VString path) =
   unitResultToValue (createSymlink target path)
 pCreateSymlink _ _ = panic "createSymlink: expected String String"
@@ -5623,6 +5636,10 @@ pRemoveDir _ = panic "removeDir: not a String"
 pRename : Value e -> Value e -> <FileWrite | e> Value e
 pRename (VString old) (VString new) = unitResultToValue (rename old new)
 pRename _ _ = panic "rename: expected String String"
+
+pRenameLink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
+pRenameLink (VString old) (VString new) = unitResultToValue (renameLink old new)
+pRenameLink _ _ = panic "renameLink: expected String String"
 
 pFsync : Value e -> <FileWrite | e> Value e
 pFsync (VString path) = unitResultToValue (fsync path)
@@ -5834,6 +5851,7 @@ ioHostExterns _ = [
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),
+  ("renameLink", grantedPair pRenameLink),
   ("fsync", granted1 True Follow pFsync),
   -- Env
   ("args", prim1M pArgs),

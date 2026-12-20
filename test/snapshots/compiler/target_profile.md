@@ -1,5 +1,5 @@
 # META
-source_lines=254
+source_lines=263
 stages=DESUGAR,MARK
 # SOURCE
 -- The one table of target profiles: a profile is a backend, the host ABI that
@@ -79,7 +79,7 @@ backendName BackendEval = "eval"
 wholeDomain : List String -> List (String, EffParamTy)
 wholeDomain labels = map (l => (l, EPTop)) labels
 
--- The eleven host labels: the labels `IO` is the join of, and with `FFI` the
+-- The twelve host labels: the labels `IO` is the join of, and with `FFI` the
 -- only labels a profile gates.  `FFI` is not one of them: an `<IO>` bound must not
 -- subsume an `<FFI>`-performing body, because FFI crosses a trust boundary the alias
 -- is not meant to paper over (#2071).
@@ -95,6 +95,7 @@ hostLabels = [
   "Rand",
   "FileRead",
   "FileWrite",
+  "FileLink",
   "Net",
   "Signal",
 ]
@@ -136,6 +137,7 @@ profileRows = [
       "Rand",
       "FileRead",
       "FileWrite",
+      "FileLink",
       "FFI",
     ]),
   TargetProfile
@@ -143,7 +145,14 @@ profileRows = [
     BackendWasmgc
     "env"
     (wholeDomain [
-      "Stdout", "Stderr", "Clock", "Rand", "FileRead", "FileWrite", "FFI"
+      "Stdout",
+      "Stderr",
+      "Clock",
+      "Rand",
+      "FileRead",
+      "FileWrite",
+      "FileLink",
+      "FFI",
     ]),
   TargetProfile
     "wasmgc/edge"
@@ -290,12 +299,12 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DTypeSig false "wholeDomain" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "wholeDomain" ((PVar "labels")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (ETuple (EVar "l") (EVar "EPTop")))) (EVar "labels")))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Net")) (ELit (LString "Signal"))))
+(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "ioJoinGrants" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))
 (DTypeSig false "profileRows" (TyApp (TyCon "List") (TyCon "TargetProfile")))
-(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
+(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
 (DTypeSig false "evalRunProfile" (TyCon "TargetProfile"))
 (DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
 (DTypeSig false "aliasRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
@@ -363,12 +372,12 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DTypeSig false "wholeDomain" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "wholeDomain" ((PVar "labels")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (ETuple (EVar "l") (EVar "EPTop")))) (EVar "labels")))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Net")) (ELit (LString "Signal"))))
+(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "ioJoinGrants" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))
 (DTypeSig false "profileRows" (TyApp (TyCon "List") (TyCon "TargetProfile")))
-(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
+(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
 (DTypeSig false "evalRunProfile" (TyCon "TargetProfile"))
 (DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
 (DTypeSig false "aliasRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))

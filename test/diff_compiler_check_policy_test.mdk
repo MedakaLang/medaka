@@ -161,7 +161,7 @@ test "diff_compiler_check_policy: golden verdicts" = expectEach [
     policyCase
       "io-join-accept"
       "test/check_policy_fixtures/io_join_plugin.mdk"
-      "Clock,Env,Exec,FileRead,FileWrite,Net,Rand,Signal,Stderr,Stdin,Stdout"
+      "Clock,Env,Exec,FileLink,FileRead,FileWrite,Net,Rand,Signal,Stderr,Stdin,Stdout"
       "transform"
       "io_join_accept",
   ),
@@ -347,7 +347,7 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
     refuseCase
       "io-join-without-net"
       "test/check_policy_fixtures/io_join_plugin.mdk"
-      "Clock,Env,Exec,FileRead,FileWrite,Rand,Signal,Stderr,Stdin,Stdout"
+      "Clock,Env,Exec,FileLink,FileRead,FileWrite,Rand,Signal,Stderr,Stdin,Stdout"
       "transform"
       "rejected. transform requires <IO>"
       "rejected. transform requires <IO>",
@@ -357,7 +357,7 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
     refuseCase
       "io-join-without-signal"
       "test/check_policy_fixtures/io_join_plugin.mdk"
-      "Clock,Env,Exec,FileRead,FileWrite,Net,Rand,Stderr,Stdin,Stdout"
+      "Clock,Env,Exec,FileLink,FileRead,FileWrite,Net,Rand,Stderr,Stdin,Stdout"
       "transform"
       "rejected. transform requires <IO>"
       "rejected. transform requires <IO>",

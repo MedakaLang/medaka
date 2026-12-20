@@ -1,12 +1,12 @@
 # META
-source_lines=1463
+source_lines=1478
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
    them.
 
    `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
-   `listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`,
+   `listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`, `renameLink`,
    `canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
    `setModifiedTime` and `fsync` are the file primitives with a typed error.
    A primitive of the same name is in scope without an import and returns
@@ -184,12 +184,27 @@ removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
 {- | Moves or renames a path, replacing a file that is already at the
    destination.
 
-   A failure is about the source path. -}
+   A source that is a symbolic link is refused, with an `Err` of kind
+   `io_error.NotCapable`: moving a link changes what a name resolves to, and
+   `renameLink` does that. A failure is about the source path. -}
 export
 rename : (src : String) ->
   (dst : String) ->
   <FileWrite src, FileWrite dst> Result IoError Unit
 rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
+
+{- | Moves or renames a symbolic link, replacing a file that is already at
+   the destination.
+
+   The text the link holds is not read or changed, so a relative target is
+   read against the link's new directory. A source that is not a link is an
+   `Err` of kind `io_error.InvalidInput`. A failure is about the source
+   path. -}
+export
+renameLink : (src : String) ->
+  (dst : String) ->
+  <FileWrite src, FileWrite dst, FileLink> Result IoError Unit
+renameLink src dst = mapErr (fromHostTextAt src) (Host.renameLinkRaw src dst)
 
 {- | The absolute path with `.`, `..` and symbolic links resolved.
 
@@ -221,7 +236,7 @@ readLink path = mapErr (fromHostTextAt path) (Host.readLinkRaw path)
 export
 createSymlink : (target : String) ->
   (path : String) ->
-  <FileWrite path> Result IoError Unit
+  <FileWrite path, FileLink> Result IoError Unit
 createSymlink target path =
   mapErr (fromHostTextAt path) (Host.createSymlinkRaw target path)
 
@@ -1500,11 +1515,13 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "removeDir" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))
 (DTypeSig true "rename" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig true "renameLink" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "readLink" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readLinkRaw") (EVar "path"))))
-(DTypeSig true "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DTypeSig true "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "createSymlink" ((PVar "target") (PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "Host.createSymlinkRaw") (EVar "target")) (EVar "path"))))
 (DTypeSig true "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
 (DFunDef false "fileMode" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.fileModeRaw") (EVar "path"))))
@@ -1731,11 +1748,13 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "removeDir" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))
 (DTypeSig true "rename" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig true "renameLink" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "readLink" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readLinkRaw") (EVar "path"))))
-(DTypeSig true "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
+(DTypeSig true "createSymlink" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "createSymlink" ((PVar "target") (PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "Host.createSymlinkRaw") (EVar "target")) (EVar "path"))))
 (DTypeSig true "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
 (DFunDef false "fileMode" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.fileModeRaw") (EVar "path"))))

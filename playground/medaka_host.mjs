@@ -53,7 +53,7 @@ export const SLICES = {
   math: { needs: [], keys: MATH_KEYS },
   strtod: { needs: [], keys: ['mdk_str_to_float', 'mdk_str_to_float_ok', ...PATH_KEYS] },
   fs: {
-    needs: ['FileRead', 'FileWrite'],
+    needs: ['FileRead', 'FileWrite', 'FileLink'],
     keys: [
       'mdk_read_file', 'mdk_file_exists', 'mdk_path_entry_exists', 'mdk_canonicalize_path',
       'mdk_write_file_reset', 'mdk_write_file_push', 'mdk_write_file_commit',
@@ -106,11 +106,11 @@ export const SLICES = {
 // and the compiler's target check refuses a reached extern that has none.
 export const PROFILES = {
   'wasmgc/node': {
-    grants: ['Stdout', 'Stderr', 'Stdin', 'Clock', 'Env', 'Rand', 'FileRead', 'FileWrite', 'FFI'],
+    grants: ['Stdout', 'Stderr', 'Stdin', 'Clock', 'Env', 'Rand', 'FileRead', 'FileWrite', 'FileLink', 'FFI'],
     process: true,
   },
   'wasmgc/browser-worker': {
-    grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'FileRead', 'FileWrite', 'FFI'],
+    grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'FileRead', 'FileWrite', 'FileLink', 'FFI'],
     process: false,
   },
   'wasmgc/edge': { grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'Net', 'FFI'], process: false },
@@ -727,13 +727,16 @@ function tryRealpath(vfs, p) {
 // prefix that resolves, followed by the remaining components, which may not include
 // `..` and whose first must be absent (an entry present that does not resolve is a
 // dangling or looping symlink).  In entry mode the last component is appended to
-// its directory's canonical form unresolved.
+// its directory's canonical form unresolved, when the text ends in a name: after a
+// trailing `/` or `.` the system resolves the name before it, links included.
 export function canonPath(vfs, p, entry) {
   if (p === '' || p.length >= PATH_MAX) return null;
   const absolute = p[0] === '/';
   const comps = pathComponents(p);
   const n = comps.length;
-  if (entry && n > 0 && comps[n - 1] !== '..') {
+  const leaf = p.slice(p.lastIndexOf('/') + 1);
+  const namesEntry = leaf !== '' && leaf !== '.';
+  if (entry && namesEntry && n > 0 && comps[n - 1] !== '..') {
     const probe = pathJoin(absolute, comps, n - 1);
     const dir = probe === null ? null : canonPath(vfs, probe, false);
     return dir === null ? null : pathAppend(dir, comps[n - 1]);
@@ -1115,7 +1118,15 @@ export function createHost(profile, opts = {}) {
       const gs = host.grantFirst, gd = takeGrant();
       const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
       if (refused !== null) return refuseErr(refused);
-      try { host.vfs.rename(src, dst); return 1; } catch (e) { return fail(e); }
+      // A link is not moved: that changes what a name resolves to, which native keeps
+      // to `renameLink` and its `FileLink` label.  This host has no `renameLink`.
+      try {
+        if (host.vfs.isSymlink(src)) {
+          return refuseErr(`${src} is a symbolic link, which rename does not move; renameLink moves one`);
+        }
+        host.vfs.rename(src, dst);
+        return 1;
+      } catch (e) { return fail(e); }
     },
     // listDir: the entry names, sorted by their UTF-8 bytes, each followed by a NUL.
     mdk_list_dir: () => {

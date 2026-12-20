@@ -288,6 +288,7 @@ moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
 namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
+namesEntry : String -> Bool
 narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
 narrowToIface : String -> Value a -> Value a
 narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
@@ -362,7 +363,7 @@ pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
 pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
-pCreateSymlink : Value a -> Value a -> <FileWrite | a> Value a
+pCreateSymlink : Value a -> Value a -> <FileLink, FileWrite | a> Value a
 pCurrentDir : Value a -> <Env | a> Value a
 pDebugCharLit : Value a -> <a> Value a
 pDebugStringLit : Value a -> <a> Value a
@@ -446,6 +447,7 @@ pRef : Value a -> <a> Value a
 pRemoveDir : Value a -> <FileWrite | a> Value a
 pRemoveFile : Value a -> <FileWrite | a> Value a
 pRename : Value a -> Value a -> <FileWrite | a> Value a
+pRenameLink : Value a -> Value a -> <FileLink, FileWrite | a> Value a
 pRestoreRandomState : Ref U64 -> Value a -> <a> Value a
 pRound : Value a -> <a> Value a
 pSetAbortReport : Value a -> Value a -> <a> Value a
@@ -501,6 +503,7 @@ pWriteFile : Value a -> Value a -> <FileWrite | a> Value a
 pWriteFileBytes : Value a -> Value a -> <FileWrite | a> Value a
 pWriteFileMode : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pathComponents : String -> List String
+pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 pickByKey : List (Value a) -> String -> <a> Value a

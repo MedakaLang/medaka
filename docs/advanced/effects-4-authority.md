@@ -340,7 +340,9 @@ The check has limits, each listed under "Open edges" in the
   outside it.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
-  and by the bounds around it, `main`'s included.
+  and by the bounds around it, `main`'s included. Making or moving a link
+  takes the `FileLink` label, so a program without it cannot do this with a
+  link of its own.
 - `rename` needs `FileWrite` on both names and nothing else, so a program that
   may write a directory and read part of it can move the rest under the part it
   reads.

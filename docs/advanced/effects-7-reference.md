@@ -9,7 +9,7 @@ where the system is known not to express something yet.
 | Written | Meaning | Chapter |
 |---|---|---|
 | `f : A -> B` | pure function, the row is `<>` | [I](effects-1-rows.md) |
-| `f : A -> <IO> B` | may perform any of the eleven host labels | [I](effects-1-rows.md) |
+| `f : A -> <IO> B` | may perform any of the twelve host labels | [I](effects-1-rows.md) |
 | `f : A -> <Stdout, Clock> B` | may perform exactly those labels | [I](effects-1-rows.md) |
 | `v : <Stdout> Int` | a value whose computation performs `Stdout` | [I](effects-1-rows.md) |
 | `v : <> Int` | a value computed purely (checked) | [I](effects-1-rows.md) |
@@ -100,7 +100,9 @@ search for.
   bound it is running under by putting a link at a name the bound is spelled
   through. A function called again reads its bound again, so one that planted
   such a link on an earlier call is bounded by what the link then names, and by
-  the bounds around it.
+  the bounds around it. Planting one takes `FileLink`; without it, a program
+  can only change a host-made relative link by renaming the directory that
+  holds it.
 - **Names move within a write bound.** `rename` needs `FileWrite` on both names
   alone, so a read bound that lies inside a write bound does not hold against
   the program's own renames.
