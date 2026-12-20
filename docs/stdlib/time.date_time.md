@@ -1,30 +1,186 @@
 # time.date_time
 
-A civil date and time in UTC, to the millisecond.
+A date and time in UTC, to the millisecond.
 
-`fromEpochSeconds` and `toEpochSeconds` convert a `DateTime` to and from
-Unix time, `formatIso` and `parseIso` to and from ISO 8601 text, and
-`parseRfc3339` reads the RFC 3339 timestamps other tools write (an
-offset, any fraction). `shift` and `durationBetween` do exact arithmetic
-with a `Duration` of `time.duration`, and `weekday` and `dayOfYear` read
-the calendar. `now` reads the host clock.
+A `DateTime` is always a date the calendar has and a time of day that
+exists. `fromComponents` builds one from its calendar fields, a
+`Components` record, and answers `None` for fields that name no date and
+time; `toComponents` reads the fields back, and `year` to `millisecond`
+read one each. `fromEpochSeconds` and `toEpochSeconds` convert a
+`DateTime` to and from Unix time, `formatIso` and `parseIso` to and from
+ISO 8601 text, and `parseRfc3339` reads the RFC 3339 timestamps other
+tools write (an offset, any fraction). `shift` and `durationBetween` do
+exact arithmetic with a `Duration` of `time.duration`, and `weekday` and
+`dayOfYear` read the calendar. `now` reads the host clock.
 
 There is no time zone support: every `DateTime` is UTC.
+
+## `Components`
+
+```
+data Components
+  = Components { year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int, millisecond : Int }
+```
+
+The calendar fields of a date and time.
+
+This is the plain record a `DateTime` is built from and read back into.
+Any seven `Int`s make a `Components`; `fromComponents` decides whether
+they name a date and time.
+
+Instances: `Eq`, `Debug`
 
 ## `DateTime`
 
 ```
-data DateTime
-  = DateTime { year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int, millisecond : Int }
+data DateTime  -- abstract: the constructors are not exported
 ```
 
-A civil date and time in UTC.
+A date and time in UTC, to the millisecond.
 
-`month` runs from 1 to 12, `day` from 1 to 31 and `millisecond` from 0
-to 999. Values compare in field order, which is chronological order for
-valid dates.
+Every value is a date of the proleptic Gregorian calendar and a time of
+day from 00:00:00.000 to 23:59:59.999. Values compare in chronological
+order.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-datetime)
+
+## `fromComponents`
+
+```
+fromComponents : Components -> Option DateTime
+fromComponents c
+```
+
+The date and time with these calendar fields, or `None` when they name
+none.
+
+`month` must be from 1 to 12, `day` a day that month has in that year,
+`hour` from 0 to 23, `minute` and `second` from 0 to 59 and `millisecond`
+from 0 to 999. Leap years follow the proleptic Gregorian calendar, and
+year 0 is the year before year 1.
+
+```medaka
+> map formatIso (fromComponents (Components { year = 2024, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 }))
+Some "2024-02-29T07:08:09Z"
+> fromComponents (Components { year = 2023, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 })
+None
+> fromComponents (Components { year = 2024, month = 3, day = 5, hour = 24, minute = 0, second = 0, millisecond = 0 })
+None
+```
+
+## `toComponents`
+
+```
+toComponents : DateTime -> Components
+toComponents dt
+```
+
+The calendar fields of a date and time.
+
+`fromComponents (toComponents dt)` is `Some dt`.
+
+```medaka
+> toComponents (fromEpochSeconds 1000000000)
+Components { year = 2001, month = 9, day = 9, hour = 1, minute = 46, second = 40, millisecond = 0 }
+```
+
+## `year`
+
+```
+year : DateTime -> Int
+year dt
+```
+
+The year of the date. Year 0 is the year before year 1.
+
+```medaka
+> year (fromEpochSeconds 1000000000)
+2001
+```
+
+## `month`
+
+```
+month : DateTime -> Int
+month dt
+```
+
+The month of the date, from 1 for January to 12.
+
+```medaka
+> month (fromEpochSeconds 1000000000)
+9
+```
+
+## `day`
+
+```
+day : DateTime -> Int
+day dt
+```
+
+The day of the month, from 1.
+
+```medaka
+> day (fromEpochSeconds 1000000000)
+9
+```
+
+## `hour`
+
+```
+hour : DateTime -> Int
+hour dt
+```
+
+The hour of the day, from 0 to 23.
+
+```medaka
+> hour (fromEpochSeconds 1000000000)
+1
+```
+
+## `minute`
+
+```
+minute : DateTime -> Int
+minute dt
+```
+
+The minute of the hour, from 0 to 59.
+
+```medaka
+> minute (fromEpochSeconds 1000000000)
+46
+```
+
+## `second`
+
+```
+second : DateTime -> Int
+second dt
+```
+
+The second of the minute, from 0 to 59.
+
+```medaka
+> second (fromEpochSeconds 1000000000)
+40
+```
+
+## `millisecond`
+
+```
+millisecond : DateTime -> Int
+millisecond dt
+```
+
+The millisecond of the second, from 0 to 999.
+
+```medaka
+> millisecond (shift (millis 1500) (fromEpochSeconds 0))
+500
+```
 
 ## `fromEpochSeconds`
 
@@ -55,7 +211,7 @@ toEpochSeconds dt
 The number of whole seconds since the Unix epoch at a UTC date and time.
 The inverse of `fromEpochSeconds`.
 
-`millisecond` is ignored, so the count is rounded down to the second.
+The millisecond is ignored, so the count is rounded down to the second.
 
 ```medaka
 > toEpochSeconds (fromEpochSeconds 1000000000)
@@ -129,8 +285,8 @@ The time of day does not matter.
 ```medaka
 > weekday (fromEpochSeconds 0)
 Thursday
-> weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
-Tuesday
+> map weekday (parseIso "2000-02-29T12:00:00Z")
+Some Tuesday
 ```
 
 ## `dayOfYear`
@@ -146,8 +302,8 @@ on December 31st of a leap year.
 ```medaka
 > dayOfYear (fromEpochSeconds 0)
 1
-> dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
-366
+> map dayOfYear (parseIso "2024-12-31T00:00:00Z")
+Some 366
 ```
 
 ## `formatIso`
@@ -158,16 +314,16 @@ formatIso dt
 ```
 
 The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
-`YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
+`YYYY-MM-DDThh:mm:ss.mmmZ` when the millisecond is not 0.
 
 The fraction, when present, is always three digits. A year from 0 to 9999
 is four digits; any other year is written with its sign and at least four
 digits. Year 0 is the year before year 1.
 
 ```medaka
-> formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+> formatIso (fromEpochSeconds 1709622489)
 "2024-03-05T07:08:09Z"
-> formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
+> formatIso (shift (millis 50) (fromEpochSeconds 1709622489))
 "2024-03-05T07:08:09.050Z"
 > formatIso (fromEpochSeconds (0 - 63555753600))
 "-0044-01-01T00:00:00Z"
@@ -201,8 +357,8 @@ None
 None
 > parseIso "2024-03-05T07:08:09Z1"
 None
-> parseIso "2024-03-05T07:08:09.123Z"
-Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+> map toComponents (parseIso "2024-03-05T07:08:09.123Z")
+Some (Components { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
 > parseIso "2024-03-05T07:08:09.000Z"
 None
 > parseIso "2023-02-29T00:00:00Z"
@@ -243,12 +399,12 @@ does not have, an offset hour above 23 or minute above 59, and an offset
 written without its colon or its leading zero are `None` too.
 
 ```medaka
-> parseRfc3339 "2024-03-05T09:08:09+02:00"
-Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
-> parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
-Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
-> parseRfc3339 "2024-03-05t07:08:09.5z"
-Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+> map formatIso (parseRfc3339 "2024-03-05T09:08:09+02:00")
+Some "2024-03-05T07:08:09Z"
+> map formatIso (parseRfc3339 "2024-01-01 00:30:00.123456-01:00")
+Some "2024-01-01T01:30:00.123Z"
+> map formatIso (parseRfc3339 "2024-03-05t07:08:09.5z")
+Some "2024-03-05T07:08:09.500Z"
 > parseRfc3339 "2024-03-05T07:08:09"
 None
 > parseRfc3339 "2016-12-31T23:59:60Z"

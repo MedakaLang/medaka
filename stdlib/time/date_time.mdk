@@ -1,11 +1,15 @@
-{- | A civil date and time in UTC, to the millisecond.
+{- | A date and time in UTC, to the millisecond.
 
-   `fromEpochSeconds` and `toEpochSeconds` convert a `DateTime` to and from
-   Unix time, `formatIso` and `parseIso` to and from ISO 8601 text, and
-   `parseRfc3339` reads the RFC 3339 timestamps other tools write (an
-   offset, any fraction). `shift` and `durationBetween` do exact arithmetic
-   with a `Duration` of `time.duration`, and `weekday` and `dayOfYear` read
-   the calendar. `now` reads the host clock.
+   A `DateTime` is always a date the calendar has and a time of day that
+   exists. `fromComponents` builds one from its calendar fields, a
+   `Components` record, and answers `None` for fields that name no date and
+   time; `toComponents` reads the fields back, and `year` to `millisecond`
+   read one each. `fromEpochSeconds` and `toEpochSeconds` convert a
+   `DateTime` to and from Unix time, `formatIso` and `parseIso` to and from
+   ISO 8601 text, and `parseRfc3339` reads the RFC 3339 timestamps other
+   tools write (an offset, any fraction). `shift` and `durationBetween` do
+   exact arithmetic with a `Duration` of `time.duration`, and `weekday` and
+   `dayOfYear` read the calendar. `now` reads the host clock.
 
    There is no time zone support: every `DateTime` is UTC. -}
 
@@ -22,12 +26,27 @@ import string.{padLeft, sliceClamped}
 import regex.{Group, Regex, compileOrPanic, find as reFind}
 import time.duration.{Duration, days, millis, toMillis}
 
-{- | A civil date and time in UTC.
+{- | The calendar fields of a date and time.
 
-   `month` runs from 1 to 12, `day` from 1 to 31 and `millisecond` from 0
-   to 999. Values compare in field order, which is chronological order for
-   valid dates. -}
-public export data DateTime = DateTime {
+   This is the plain record a `DateTime` is built from and read back into.
+   Any seven `Int`s make a `Components`; `fromComponents` decides whether
+   they name a date and time. -}
+public export data Components = Components {
+  year : Int,
+  month : Int,
+  day : Int,
+  hour : Int,
+  minute : Int,
+  second : Int,
+  millisecond : Int,
+} deriving (Eq, Debug)
+
+{- | A date and time in UTC, to the millisecond.
+
+   Every value is a date of the proleptic Gregorian calendar and a time of
+   day from 00:00:00.000 to 23:59:59.999. Values compare in chronological
+   order. -}
+export data DateTime = DateTime {
   year : Int,
   month : Int,
   day : Int,
@@ -62,6 +81,122 @@ civilFromDays z0 =
   let d = doy - (153 * mp + 2) / 5 + 1
   let m = if mp < 10 then mp + 3 else mp - 9
   (if m <= 2 then y + 1 else y, m, d)
+
+{- | The date and time with these calendar fields, or `None` when they name
+   none.
+
+   `month` must be from 1 to 12, `day` a day that month has in that year,
+   `hour` from 0 to 23, `minute` and `second` from 0 to 59 and `millisecond`
+   from 0 to 999. Leap years follow the proleptic Gregorian calendar, and
+   year 0 is the year before year 1.
+
+   > map formatIso (fromComponents (Components { year = 2024, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 }))
+   Some "2024-02-29T07:08:09Z"
+   > fromComponents (Components { year = 2023, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   None
+   > fromComponents (Components { year = 2024, month = 3, day = 5, hour = 24, minute = 0, second = 0, millisecond = 0 })
+   None -}
+export
+fromComponents : Components -> Option DateTime
+fromComponents c =
+  if c.month >= 1
+    && c.month <= 12
+    && c.day >= 1
+    && c.day <= 31
+    && civilFromDays (daysFromCivil c.year c.month c.day)
+      == (c.year, c.month, c.day)
+    && between 0 23 c.hour
+    && between 0 59 c.minute
+    && between 0 59 c.second
+    && between 0 999 c.millisecond then
+    Some DateTime {
+      year = c.year,
+      month = c.month,
+      day = c.day,
+      hour = c.hour,
+      minute = c.minute,
+      second = c.second,
+      millisecond = c.millisecond,
+    }
+  else
+    None
+
+between : Int -> Int -> Int -> Bool
+between lo hi n = n >= lo && n <= hi
+
+{- | The calendar fields of a date and time.
+
+   `fromComponents (toComponents dt)` is `Some dt`.
+
+   > toComponents (fromEpochSeconds 1000000000)
+   Components { year = 2001, month = 9, day = 9, hour = 1, minute = 46, second = 40, millisecond = 0 } -}
+export
+toComponents : DateTime -> Components
+toComponents dt = Components {
+  year = dt.year,
+  month = dt.month,
+  day = dt.day,
+  hour = dt.hour,
+  minute = dt.minute,
+  second = dt.second,
+  millisecond = dt.millisecond,
+}
+
+{- | The year of the date. Year 0 is the year before year 1.
+
+   > year (fromEpochSeconds 1000000000)
+   2001 -}
+export
+year : DateTime -> Int
+year dt = dt.year
+
+{- | The month of the date, from 1 for January to 12.
+
+   > month (fromEpochSeconds 1000000000)
+   9 -}
+export
+month : DateTime -> Int
+month dt = dt.month
+
+{- | The day of the month, from 1.
+
+   > day (fromEpochSeconds 1000000000)
+   9 -}
+export
+day : DateTime -> Int
+day dt = dt.day
+
+{- | The hour of the day, from 0 to 23.
+
+   > hour (fromEpochSeconds 1000000000)
+   1 -}
+export
+hour : DateTime -> Int
+hour dt = dt.hour
+
+{- | The minute of the hour, from 0 to 59.
+
+   > minute (fromEpochSeconds 1000000000)
+   46 -}
+export
+minute : DateTime -> Int
+minute dt = dt.minute
+
+{- | The second of the minute, from 0 to 59.
+
+   > second (fromEpochSeconds 1000000000)
+   40 -}
+export
+second : DateTime -> Int
+second dt = dt.second
+
+{- | The millisecond of the second, from 0 to 999.
+
+   > millisecond (shift (millis 1500) (fromEpochSeconds 0))
+   500 -}
+export
+millisecond : DateTime -> Int
+millisecond dt = dt.millisecond
 
 {- | The UTC date and time at a number of seconds since the Unix epoch, with
    `millisecond` 0.
@@ -98,7 +233,7 @@ fromEpochSeconds secs =
 {- | The number of whole seconds since the Unix epoch at a UTC date and time.
    The inverse of `fromEpochSeconds`.
 
-   `millisecond` is ignored, so the count is rounded down to the second.
+   The millisecond is ignored, so the count is rounded down to the second.
 
    > toEpochSeconds (fromEpochSeconds 1000000000)
    1000000000 -}
@@ -161,8 +296,8 @@ public export data Weekday =
 
    > weekday (fromEpochSeconds 0)
    Thursday
-   > weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
-   Tuesday -}
+   > map weekday (parseIso "2000-02-29T12:00:00Z")
+   Some Tuesday -}
 export
 weekday : DateTime -> Weekday
 weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
@@ -179,8 +314,8 @@ weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
 
    > dayOfYear (fromEpochSeconds 0)
    1
-   > dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
-   366 -}
+   > map dayOfYear (parseIso "2024-12-31T00:00:00Z")
+   Some 366 -}
 export
 dayOfYear : DateTime -> Int
 dayOfYear dt =
@@ -214,15 +349,15 @@ isoYear y =
     pad4 y
 
 {- | The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
-   `YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
+   `YYYY-MM-DDThh:mm:ss.mmmZ` when the millisecond is not 0.
 
    The fraction, when present, is always three digits. A year from 0 to 9999
    is four digits; any other year is written with its sign and at least four
    digits. Year 0 is the year before year 1.
 
-   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   > formatIso (fromEpochSeconds 1709622489)
    "2024-03-05T07:08:09Z"
-   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
+   > formatIso (shift (millis 50) (fromEpochSeconds 1709622489))
    "2024-03-05T07:08:09.050Z"
    > formatIso (fromEpochSeconds (0 - 63555753600))
    "-0044-01-01T00:00:00Z"
@@ -239,7 +374,7 @@ formatIso dt =
   "\{isoYear dt.year}-\{pad2 dt.month}-\{pad2 dt.day}T\{pad2 dt.hour}:\{pad2 dt.minute}:\{pad2 dt.second}\{frac}Z"
 
 {- Assemble a `DateTime` from seven already-parsed fields, rejecting any that
-   is out of civil range.  Split out of `parseIso` so the seven `Option`s are
+   is out of range.  Split out of `parseIso` so the seven `Option`s are
    destructured by ONE pattern match rather than nested `match`es. -}
 isoFields : Option Int ->
   Option Int ->
@@ -249,27 +384,16 @@ isoFields : Option Int ->
   Option Int ->
   Option Int ->
   Option DateTime
-isoFields (Some y) (Some mo) (Some d) (Some h) (Some mi) (Some sec) (Some ms) =
-  if mo >= 1
-    && mo <= 12
-    && d >= 1
-    && d <= 31
-    && civilFromDays (daysFromCivil y mo d) == (y, mo, d)
-    && h <= 23
-    && mi <= 59
-    && sec <= 59
-    && ms <= 999 then
-    Some DateTime {
-      year = y,
-      month = mo,
-      day = d,
-      hour = h,
-      minute = mi,
-      second = sec,
-      millisecond = ms,
-    }
-  else
-    None
+isoFields (Some y) (Some mo) (Some d) (Some h) (Some mi) (Some sec) (Some ms) = fromComponents
+  Components {
+    year = y,
+    month = mo,
+    day = d,
+    hour = h,
+    minute = mi,
+    second = sec,
+    millisecond = ms,
+  }
 isoFields _ _ _ _ _ _ _ = None
 
 isoRe : Regex
@@ -295,8 +419,8 @@ isoRe =
    None
    > parseIso "2024-03-05T07:08:09Z1"
    None
-   > parseIso "2024-03-05T07:08:09.123Z"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+   > map toComponents (parseIso "2024-03-05T07:08:09.123Z")
+   Some (Components { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
    > parseIso "2024-03-05T07:08:09.000Z"
    None
    > parseIso "2023-02-29T00:00:00Z"
@@ -325,8 +449,8 @@ parseIso s = do
         if formatIso dt == s then Some dt else None
     _ => None
 
--- > parseIso "2024-03-05T07:08:09Z"
--- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+-- > map toComponents (parseIso "2024-03-05T07:08:09Z")
+-- Some (Components { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
 -- > parseIso "2024-03-05 07:08:09Z"
 -- None
 -- > parseIso "not a date"
@@ -371,12 +495,12 @@ rfc3339Offset _ _ _ = Some 0
    does not have, an offset hour above 23 or minute above 59, and an offset
    written without its colon or its leading zero are `None` too.
 
-   > parseRfc3339 "2024-03-05T09:08:09+02:00"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
-   > parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
-   Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
-   > parseRfc3339 "2024-03-05t07:08:09.5z"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+   > map formatIso (parseRfc3339 "2024-03-05T09:08:09+02:00")
+   Some "2024-03-05T07:08:09Z"
+   > map formatIso (parseRfc3339 "2024-01-01 00:30:00.123456-01:00")
+   Some "2024-01-01T01:30:00.123Z"
+   > map formatIso (parseRfc3339 "2024-03-05t07:08:09.5z")
+   Some "2024-03-05T07:08:09.500Z"
    > parseRfc3339 "2024-03-05T07:08:09"
    None
    > parseRfc3339 "2016-12-31T23:59:60Z"
@@ -405,8 +529,7 @@ parseRfc3339 s = do
 
 -- Derived `Ord DateTime` is lexicographic in field order (year, month, day,
 -- hour, minute, second, millisecond), so `millisecond` must stay the last
--- field: for civil-range values the order then agrees with epoch
--- milliseconds.
+-- field: the order then agrees with epoch milliseconds.
 
 -- | `display` renders a date and time in ISO 8601 form, like `formatIso`.
 export impl Display DateTime where

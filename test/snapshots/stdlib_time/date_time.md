@@ -1,15 +1,19 @@
 # META
-source_lines=418
+source_lines=541
 stages=DESUGAR,MARK
 # SOURCE
-{- | A civil date and time in UTC, to the millisecond.
+{- | A date and time in UTC, to the millisecond.
 
-   `fromEpochSeconds` and `toEpochSeconds` convert a `DateTime` to and from
-   Unix time, `formatIso` and `parseIso` to and from ISO 8601 text, and
-   `parseRfc3339` reads the RFC 3339 timestamps other tools write (an
-   offset, any fraction). `shift` and `durationBetween` do exact arithmetic
-   with a `Duration` of `time.duration`, and `weekday` and `dayOfYear` read
-   the calendar. `now` reads the host clock.
+   A `DateTime` is always a date the calendar has and a time of day that
+   exists. `fromComponents` builds one from its calendar fields, a
+   `Components` record, and answers `None` for fields that name no date and
+   time; `toComponents` reads the fields back, and `year` to `millisecond`
+   read one each. `fromEpochSeconds` and `toEpochSeconds` convert a
+   `DateTime` to and from Unix time, `formatIso` and `parseIso` to and from
+   ISO 8601 text, and `parseRfc3339` reads the RFC 3339 timestamps other
+   tools write (an offset, any fraction). `shift` and `durationBetween` do
+   exact arithmetic with a `Duration` of `time.duration`, and `weekday` and
+   `dayOfYear` read the calendar. `now` reads the host clock.
 
    There is no time zone support: every `DateTime` is UTC. -}
 
@@ -26,12 +30,27 @@ import string.{padLeft, sliceClamped}
 import regex.{Group, Regex, compileOrPanic, find as reFind}
 import time.duration.{Duration, days, millis, toMillis}
 
-{- | A civil date and time in UTC.
+{- | The calendar fields of a date and time.
 
-   `month` runs from 1 to 12, `day` from 1 to 31 and `millisecond` from 0
-   to 999. Values compare in field order, which is chronological order for
-   valid dates. -}
-public export data DateTime = DateTime {
+   This is the plain record a `DateTime` is built from and read back into.
+   Any seven `Int`s make a `Components`; `fromComponents` decides whether
+   they name a date and time. -}
+public export data Components = Components {
+  year : Int,
+  month : Int,
+  day : Int,
+  hour : Int,
+  minute : Int,
+  second : Int,
+  millisecond : Int,
+} deriving (Eq, Debug)
+
+{- | A date and time in UTC, to the millisecond.
+
+   Every value is a date of the proleptic Gregorian calendar and a time of
+   day from 00:00:00.000 to 23:59:59.999. Values compare in chronological
+   order. -}
+export data DateTime = DateTime {
   year : Int,
   month : Int,
   day : Int,
@@ -66,6 +85,122 @@ civilFromDays z0 =
   let d = doy - (153 * mp + 2) / 5 + 1
   let m = if mp < 10 then mp + 3 else mp - 9
   (if m <= 2 then y + 1 else y, m, d)
+
+{- | The date and time with these calendar fields, or `None` when they name
+   none.
+
+   `month` must be from 1 to 12, `day` a day that month has in that year,
+   `hour` from 0 to 23, `minute` and `second` from 0 to 59 and `millisecond`
+   from 0 to 999. Leap years follow the proleptic Gregorian calendar, and
+   year 0 is the year before year 1.
+
+   > map formatIso (fromComponents (Components { year = 2024, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 }))
+   Some "2024-02-29T07:08:09Z"
+   > fromComponents (Components { year = 2023, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   None
+   > fromComponents (Components { year = 2024, month = 3, day = 5, hour = 24, minute = 0, second = 0, millisecond = 0 })
+   None -}
+export
+fromComponents : Components -> Option DateTime
+fromComponents c =
+  if c.month >= 1
+    && c.month <= 12
+    && c.day >= 1
+    && c.day <= 31
+    && civilFromDays (daysFromCivil c.year c.month c.day)
+      == (c.year, c.month, c.day)
+    && between 0 23 c.hour
+    && between 0 59 c.minute
+    && between 0 59 c.second
+    && between 0 999 c.millisecond then
+    Some DateTime {
+      year = c.year,
+      month = c.month,
+      day = c.day,
+      hour = c.hour,
+      minute = c.minute,
+      second = c.second,
+      millisecond = c.millisecond,
+    }
+  else
+    None
+
+between : Int -> Int -> Int -> Bool
+between lo hi n = n >= lo && n <= hi
+
+{- | The calendar fields of a date and time.
+
+   `fromComponents (toComponents dt)` is `Some dt`.
+
+   > toComponents (fromEpochSeconds 1000000000)
+   Components { year = 2001, month = 9, day = 9, hour = 1, minute = 46, second = 40, millisecond = 0 } -}
+export
+toComponents : DateTime -> Components
+toComponents dt = Components {
+  year = dt.year,
+  month = dt.month,
+  day = dt.day,
+  hour = dt.hour,
+  minute = dt.minute,
+  second = dt.second,
+  millisecond = dt.millisecond,
+}
+
+{- | The year of the date. Year 0 is the year before year 1.
+
+   > year (fromEpochSeconds 1000000000)
+   2001 -}
+export
+year : DateTime -> Int
+year dt = dt.year
+
+{- | The month of the date, from 1 for January to 12.
+
+   > month (fromEpochSeconds 1000000000)
+   9 -}
+export
+month : DateTime -> Int
+month dt = dt.month
+
+{- | The day of the month, from 1.
+
+   > day (fromEpochSeconds 1000000000)
+   9 -}
+export
+day : DateTime -> Int
+day dt = dt.day
+
+{- | The hour of the day, from 0 to 23.
+
+   > hour (fromEpochSeconds 1000000000)
+   1 -}
+export
+hour : DateTime -> Int
+hour dt = dt.hour
+
+{- | The minute of the hour, from 0 to 59.
+
+   > minute (fromEpochSeconds 1000000000)
+   46 -}
+export
+minute : DateTime -> Int
+minute dt = dt.minute
+
+{- | The second of the minute, from 0 to 59.
+
+   > second (fromEpochSeconds 1000000000)
+   40 -}
+export
+second : DateTime -> Int
+second dt = dt.second
+
+{- | The millisecond of the second, from 0 to 999.
+
+   > millisecond (shift (millis 1500) (fromEpochSeconds 0))
+   500 -}
+export
+millisecond : DateTime -> Int
+millisecond dt = dt.millisecond
 
 {- | The UTC date and time at a number of seconds since the Unix epoch, with
    `millisecond` 0.
@@ -102,7 +237,7 @@ fromEpochSeconds secs =
 {- | The number of whole seconds since the Unix epoch at a UTC date and time.
    The inverse of `fromEpochSeconds`.
 
-   `millisecond` is ignored, so the count is rounded down to the second.
+   The millisecond is ignored, so the count is rounded down to the second.
 
    > toEpochSeconds (fromEpochSeconds 1000000000)
    1000000000 -}
@@ -165,8 +300,8 @@ public export data Weekday =
 
    > weekday (fromEpochSeconds 0)
    Thursday
-   > weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
-   Tuesday -}
+   > map weekday (parseIso "2000-02-29T12:00:00Z")
+   Some Tuesday -}
 export
 weekday : DateTime -> Weekday
 weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
@@ -183,8 +318,8 @@ weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
 
    > dayOfYear (fromEpochSeconds 0)
    1
-   > dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
-   366 -}
+   > map dayOfYear (parseIso "2024-12-31T00:00:00Z")
+   Some 366 -}
 export
 dayOfYear : DateTime -> Int
 dayOfYear dt =
@@ -218,15 +353,15 @@ isoYear y =
     pad4 y
 
 {- | The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
-   `YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
+   `YYYY-MM-DDThh:mm:ss.mmmZ` when the millisecond is not 0.
 
    The fraction, when present, is always three digits. A year from 0 to 9999
    is four digits; any other year is written with its sign and at least four
    digits. Year 0 is the year before year 1.
 
-   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+   > formatIso (fromEpochSeconds 1709622489)
    "2024-03-05T07:08:09Z"
-   > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
+   > formatIso (shift (millis 50) (fromEpochSeconds 1709622489))
    "2024-03-05T07:08:09.050Z"
    > formatIso (fromEpochSeconds (0 - 63555753600))
    "-0044-01-01T00:00:00Z"
@@ -243,7 +378,7 @@ formatIso dt =
   "\{isoYear dt.year}-\{pad2 dt.month}-\{pad2 dt.day}T\{pad2 dt.hour}:\{pad2 dt.minute}:\{pad2 dt.second}\{frac}Z"
 
 {- Assemble a `DateTime` from seven already-parsed fields, rejecting any that
-   is out of civil range.  Split out of `parseIso` so the seven `Option`s are
+   is out of range.  Split out of `parseIso` so the seven `Option`s are
    destructured by ONE pattern match rather than nested `match`es. -}
 isoFields : Option Int ->
   Option Int ->
@@ -253,27 +388,16 @@ isoFields : Option Int ->
   Option Int ->
   Option Int ->
   Option DateTime
-isoFields (Some y) (Some mo) (Some d) (Some h) (Some mi) (Some sec) (Some ms) =
-  if mo >= 1
-    && mo <= 12
-    && d >= 1
-    && d <= 31
-    && civilFromDays (daysFromCivil y mo d) == (y, mo, d)
-    && h <= 23
-    && mi <= 59
-    && sec <= 59
-    && ms <= 999 then
-    Some DateTime {
-      year = y,
-      month = mo,
-      day = d,
-      hour = h,
-      minute = mi,
-      second = sec,
-      millisecond = ms,
-    }
-  else
-    None
+isoFields (Some y) (Some mo) (Some d) (Some h) (Some mi) (Some sec) (Some ms) = fromComponents
+  Components {
+    year = y,
+    month = mo,
+    day = d,
+    hour = h,
+    minute = mi,
+    second = sec,
+    millisecond = ms,
+  }
 isoFields _ _ _ _ _ _ _ = None
 
 isoRe : Regex
@@ -299,8 +423,8 @@ isoRe =
    None
    > parseIso "2024-03-05T07:08:09Z1"
    None
-   > parseIso "2024-03-05T07:08:09.123Z"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
+   > map toComponents (parseIso "2024-03-05T07:08:09.123Z")
+   Some (Components { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
    > parseIso "2024-03-05T07:08:09.000Z"
    None
    > parseIso "2023-02-29T00:00:00Z"
@@ -329,8 +453,8 @@ parseIso s = do
         if formatIso dt == s then Some dt else None
     _ => None
 
--- > parseIso "2024-03-05T07:08:09Z"
--- Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
+-- > map toComponents (parseIso "2024-03-05T07:08:09Z")
+-- Some (Components { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
 -- > parseIso "2024-03-05 07:08:09Z"
 -- None
 -- > parseIso "not a date"
@@ -375,12 +499,12 @@ rfc3339Offset _ _ _ = Some 0
    does not have, an offset hour above 23 or minute above 59, and an offset
    written without its colon or its leading zero are `None` too.
 
-   > parseRfc3339 "2024-03-05T09:08:09+02:00"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
-   > parseRfc3339 "2024-01-01 00:30:00.123456-01:00"
-   Some (DateTime { year = 2024, month = 1, day = 1, hour = 1, minute = 30, second = 0, millisecond = 123 })
-   > parseRfc3339 "2024-03-05t07:08:09.5z"
-   Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 500 })
+   > map formatIso (parseRfc3339 "2024-03-05T09:08:09+02:00")
+   Some "2024-03-05T07:08:09Z"
+   > map formatIso (parseRfc3339 "2024-01-01 00:30:00.123456-01:00")
+   Some "2024-01-01T01:30:00.123Z"
+   > map formatIso (parseRfc3339 "2024-03-05t07:08:09.5z")
+   Some "2024-03-05T07:08:09.500Z"
    > parseRfc3339 "2024-03-05T07:08:09"
    None
    > parseRfc3339 "2016-12-31T23:59:60Z"
@@ -409,8 +533,7 @@ parseRfc3339 s = do
 
 -- Derived `Ord DateTime` is lexicographic in field order (year, month, day,
 -- hour, minute, second, millisecond), so `millisecond` must stay the last
--- field: for civil-range values the order then agrees with epoch
--- milliseconds.
+-- field: the order then agrees with epoch milliseconds.
 
 -- | `display` renders a date and time in ISO 8601 form, like `formatIso`.
 export impl Display DateTime where
@@ -427,7 +550,10 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "toMillis" false))))
-(DData Public "DateTime" () ((variant "DateTime" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
+(DData Public "Components" () ((variant "Components" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
+(DImpl true "Eq" ((TyCon "Components")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Components" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "Components" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
+(DImpl true "Debug" ((TyCon "Components")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Components" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Components {")) (ELit (LString " year = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", month = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", day = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", hour = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", minute = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", second = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", millisecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
+(DData Abstract "DateTime" () ((variant "DateTime" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "DateTime")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "DateTime" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DImpl true "Ord" ((TyCon "DateTime")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "DateTime" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a3")) (EVar "$der$b3")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a4")) (EVar "$der$b4")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a5")) (EVar "$der$b5")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a6")) (EVar "$der$b6"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
 (DImpl true "Debug" ((TyCon "DateTime")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DateTime {")) (ELit (LString " year = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", month = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", day = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", hour = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", minute = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", second = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", millisecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
@@ -435,6 +561,26 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "daysFromCivil" ((PVar "y0") (PVar "m") (PVar "d")) (EBlock (DoLet false false (PVar "y") (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "y0") (ELit (LInt 1))) (EVar "y0"))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "y") (ELit (LInt 0))) (EVar "y") (EBinOp "-" (EVar "y") (ELit (LInt 399)))) (ELit (LInt 400)))) (DoLet false false (PVar "yoe") (EBinOp "-" (EVar "y") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "mp") (EIf (EBinOp ">" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "m") (ELit (LInt 3))) (EBinOp "+" (EVar "m") (ELit (LInt 9))))) (DoLet false false (PVar "doy") (EBinOp "-" (EBinOp "+" (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5))) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "doe") (EBinOp "+" (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "yoe") (ELit (LInt 365))) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))) (EVar "doy"))) (DoExpr (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "era") (ELit (LInt 146097))) (EVar "doe")) (ELit (LInt 719468))))))
 (DTypeSig false "civilFromDays" (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "civilFromDays" ((PVar "z0")) (EBlock (DoLet false false (PVar "z") (EBinOp "+" (EVar "z0") (ELit (LInt 719468)))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "z") (ELit (LInt 0))) (EVar "z") (EBinOp "-" (EVar "z") (ELit (LInt 146096)))) (ELit (LInt 146097)))) (DoLet false false (PVar "doe") (EBinOp "-" (EVar "z") (EBinOp "*" (EVar "era") (ELit (LInt 146097))))) (DoLet false false (PVar "yoe") (EBinOp "/" (EBinOp "-" (EBinOp "+" (EBinOp "-" (EVar "doe") (EBinOp "/" (EVar "doe") (ELit (LInt 1460)))) (EBinOp "/" (EVar "doe") (ELit (LInt 36524)))) (EBinOp "/" (EVar "doe") (ELit (LInt 146096)))) (ELit (LInt 365)))) (DoLet false false (PVar "y") (EBinOp "+" (EVar "yoe") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "doy") (EBinOp "-" (EVar "doe") (EBinOp "-" (EBinOp "+" (EBinOp "*" (ELit (LInt 365)) (EVar "yoe")) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))))) (DoLet false false (PVar "mp") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 5)) (EVar "doy")) (ELit (LInt 2))) (ELit (LInt 153)))) (DoLet false false (PVar "d") (EBinOp "+" (EBinOp "-" (EVar "doy") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5)))) (ELit (LInt 1)))) (DoLet false false (PVar "m") (EIf (EBinOp "<" (EVar "mp") (ELit (LInt 10))) (EBinOp "+" (EVar "mp") (ELit (LInt 3))) (EBinOp "-" (EVar "mp") (ELit (LInt 9))))) (DoExpr (ETuple (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "+" (EVar "y") (ELit (LInt 1))) (EVar "y")) (EVar "m") (EVar "d")))))
+(DTypeSig true "fromComponents" (TyFun (TyCon "Components") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "fromComponents" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "c") "month") (ELit (LInt 1))) (EBinOp "<=" (EFieldAccess (EVar "c") "month") (ELit (LInt 12)))) (EBinOp ">=" (EFieldAccess (EVar "c") "day") (ELit (LInt 1)))) (EBinOp "<=" (EFieldAccess (EVar "c") "day") (ELit (LInt 31)))) (EBinOp "==" (EApp (EVar "civilFromDays") (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "c") "year")) (EFieldAccess (EVar "c") "month")) (EFieldAccess (EVar "c") "day"))) (ETuple (EFieldAccess (EVar "c") "year") (EFieldAccess (EVar "c") "month") (EFieldAccess (EVar "c") "day")))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 23))) (EFieldAccess (EVar "c") "hour"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 59))) (EFieldAccess (EVar "c") "minute"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 59))) (EFieldAccess (EVar "c") "second"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 999))) (EFieldAccess (EVar "c") "millisecond"))) (EApp (EVar "Some") (ERecordCreate "DateTime" ((fa "year" (EFieldAccess (EVar "c") "year")) (fa "month" (EFieldAccess (EVar "c") "month")) (fa "day" (EFieldAccess (EVar "c") "day")) (fa "hour" (EFieldAccess (EVar "c") "hour")) (fa "minute" (EFieldAccess (EVar "c") "minute")) (fa "second" (EFieldAccess (EVar "c") "second")) (fa "millisecond" (EFieldAccess (EVar "c") "millisecond"))))) (EVar "None")))
+(DTypeSig false "between" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "between" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
+(DTypeSig true "toComponents" (TyFun (TyCon "DateTime") (TyCon "Components")))
+(DFunDef false "toComponents" ((PVar "dt")) (ERecordCreate "Components" ((fa "year" (EFieldAccess (EVar "dt") "year")) (fa "month" (EFieldAccess (EVar "dt") "month")) (fa "day" (EFieldAccess (EVar "dt") "day")) (fa "hour" (EFieldAccess (EVar "dt") "hour")) (fa "minute" (EFieldAccess (EVar "dt") "minute")) (fa "second" (EFieldAccess (EVar "dt") "second")) (fa "millisecond" (EFieldAccess (EVar "dt") "millisecond")))))
+(DTypeSig true "year" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "year" ((PVar "dt")) (EFieldAccess (EVar "dt") "year"))
+(DTypeSig true "month" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "month" ((PVar "dt")) (EFieldAccess (EVar "dt") "month"))
+(DTypeSig true "day" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "day" ((PVar "dt")) (EFieldAccess (EVar "dt") "day"))
+(DTypeSig true "hour" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "hour" ((PVar "dt")) (EFieldAccess (EVar "dt") "hour"))
+(DTypeSig true "minute" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "minute" ((PVar "dt")) (EFieldAccess (EVar "dt") "minute"))
+(DTypeSig true "second" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "second" ((PVar "dt")) (EFieldAccess (EVar "dt") "second"))
+(DTypeSig true "millisecond" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "millisecond" ((PVar "dt")) (EFieldAccess (EVar "dt") "millisecond"))
 (DTypeSig true "fromEpochSeconds" (TyFun (TyCon "Int") (TyCon "DateTime")))
 (DFunDef false "fromEpochSeconds" ((PVar "secs")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "floorDiv") (EVar "secs")) (ELit (LInt 86400)))) (DoLet false false (PVar "sod") (EBinOp "-" (EVar "secs") (EBinOp "*" (EVar "ds") (ELit (LInt 86400))))) (DoExpr (EMatch (EApp (EVar "civilFromDays") (EVar "ds")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d")) (fa "hour" (EBinOp "/" (EVar "sod") (ELit (LInt 3600)))) (fa "minute" (EBinOp "%" (EBinOp "/" (EVar "sod") (ELit (LInt 60))) (ELit (LInt 60)))) (fa "second" (EBinOp "%" (EVar "sod") (ELit (LInt 60)))) (fa "millisecond" (ELit (LInt 0))))))))))
 (DTypeSig true "toEpochSeconds" (TyFun (TyCon "DateTime") (TyCon "Int")))
@@ -464,7 +610,7 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DTypeSig true "formatIso" (TyFun (TyCon "DateTime") (TyCon "String")))
 (DFunDef false "formatIso" ((PVar "dt")) (EBlock (DoLet false false (PVar "frac") (EIf (EBinOp "==" (EFieldAccess (EVar "dt") "millisecond") (ELit (LInt 0))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ".")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 3))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EFieldAccess (EVar "dt") "millisecond"))))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "isoYear") (EFieldAccess (EVar "dt") "year")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "month")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "day")))) (ELit (LString "T"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "hour")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "minute")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "second")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "frac"))) (ELit (LString "Z"))))))
 (DTypeSig false "isoFields" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "DateTime"))))))))))
-(DFunDef false "isoFields" ((PCon "Some" (PVar "y")) (PCon "Some" (PVar "mo")) (PCon "Some" (PVar "d")) (PCon "Some" (PVar "h")) (PCon "Some" (PVar "mi")) (PCon "Some" (PVar "sec")) (PCon "Some" (PVar "ms"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "mo") (ELit (LInt 1))) (EBinOp "<=" (EVar "mo") (ELit (LInt 12)))) (EBinOp ">=" (EVar "d") (ELit (LInt 1)))) (EBinOp "<=" (EVar "d") (ELit (LInt 31)))) (EBinOp "==" (EApp (EVar "civilFromDays") (EApp (EApp (EApp (EVar "daysFromCivil") (EVar "y")) (EVar "mo")) (EVar "d"))) (ETuple (EVar "y") (EVar "mo") (EVar "d")))) (EBinOp "<=" (EVar "h") (ELit (LInt 23)))) (EBinOp "<=" (EVar "mi") (ELit (LInt 59)))) (EBinOp "<=" (EVar "sec") (ELit (LInt 59)))) (EBinOp "<=" (EVar "ms") (ELit (LInt 999)))) (EApp (EVar "Some") (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "sec")) (fa "millisecond" (EVar "ms"))))) (EVar "None")))
+(DFunDef false "isoFields" ((PCon "Some" (PVar "y")) (PCon "Some" (PVar "mo")) (PCon "Some" (PVar "d")) (PCon "Some" (PVar "h")) (PCon "Some" (PVar "mi")) (PCon "Some" (PVar "sec")) (PCon "Some" (PVar "ms"))) (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "sec")) (fa "millisecond" (EVar "ms"))))))
 (DFunDef false "isoFields" (PWild PWild PWild PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "isoRe" (TyCon "Regex"))
 (DFunDef false "isoRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"))))
@@ -487,7 +633,10 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "sliceClamped" false))))
 (DUse false (UseGroup ("regex") ((mem "Group" false) (mem "Regex" false) (mem "compileOrPanic" false) (mem "find" false "reFind"))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "days" false) (mem "millis" false) (mem "toMillis" false))))
-(DData Public "DateTime" () ((variant "DateTime" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
+(DData Public "Components" () ((variant "Components" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
+(DImpl true "Eq" ((TyCon "Components")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Components" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "Components" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
+(DImpl true "Debug" ((TyCon "Components")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Components" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Components {")) (ELit (LString " year = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", month = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", day = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", hour = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", minute = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", second = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", millisecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
+(DData Abstract "DateTime" () ((variant "DateTime" (ConNamed (field "year" (TyCon "Int")) (field "month" (TyCon "Int")) (field "day" (TyCon "Int")) (field "hour" (TyCon "Int")) (field "minute" (TyCon "Int")) (field "second" (TyCon "Int")) (field "millisecond" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "DateTime")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "DateTime" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DImpl true "Ord" ((TyCon "DateTime")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) (PRec "DateTime" ((rf "year" (PVar "$der$b0")) (rf "month" (PVar "$der$b1")) (rf "day" (PVar "$der$b2")) (rf "hour" (PVar "$der$b3")) (rf "minute" (PVar "$der$b4")) (rf "second" (PVar "$der$b5")) (rf "millisecond" (PVar "$der$b6"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a3")) (EVar "$der$b3")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a4")) (EVar "$der$b4")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a5")) (EVar "$der$b5")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a6")) (EVar "$der$b6"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
 (DImpl true "Debug" ((TyCon "DateTime")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "DateTime" ((rf "year" (PVar "$der$a0")) (rf "month" (PVar "$der$a1")) (rf "day" (PVar "$der$a2")) (rf "hour" (PVar "$der$a3")) (rf "minute" (PVar "$der$a4")) (rf "second" (PVar "$der$a5")) (rf "millisecond" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DateTime {")) (ELit (LString " year = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", month = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", day = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", hour = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", minute = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", second = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", millisecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
@@ -495,6 +644,26 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "daysFromCivil" ((PVar "y0") (PVar "m") (PVar "d")) (EBlock (DoLet false false (PVar "y") (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "y0") (ELit (LInt 1))) (EVar "y0"))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "y") (ELit (LInt 0))) (EVar "y") (EBinOp "-" (EVar "y") (ELit (LInt 399)))) (ELit (LInt 400)))) (DoLet false false (PVar "yoe") (EBinOp "-" (EVar "y") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "mp") (EIf (EBinOp ">" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "m") (ELit (LInt 3))) (EBinOp "+" (EVar "m") (ELit (LInt 9))))) (DoLet false false (PVar "doy") (EBinOp "-" (EBinOp "+" (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5))) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "doe") (EBinOp "+" (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "yoe") (ELit (LInt 365))) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))) (EVar "doy"))) (DoExpr (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "era") (ELit (LInt 146097))) (EVar "doe")) (ELit (LInt 719468))))))
 (DTypeSig false "civilFromDays" (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "civilFromDays" ((PVar "z0")) (EBlock (DoLet false false (PVar "z") (EBinOp "+" (EVar "z0") (ELit (LInt 719468)))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "z") (ELit (LInt 0))) (EVar "z") (EBinOp "-" (EVar "z") (ELit (LInt 146096)))) (ELit (LInt 146097)))) (DoLet false false (PVar "doe") (EBinOp "-" (EVar "z") (EBinOp "*" (EVar "era") (ELit (LInt 146097))))) (DoLet false false (PVar "yoe") (EBinOp "/" (EBinOp "-" (EBinOp "+" (EBinOp "-" (EVar "doe") (EBinOp "/" (EVar "doe") (ELit (LInt 1460)))) (EBinOp "/" (EVar "doe") (ELit (LInt 36524)))) (EBinOp "/" (EVar "doe") (ELit (LInt 146096)))) (ELit (LInt 365)))) (DoLet false false (PVar "y") (EBinOp "+" (EVar "yoe") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "doy") (EBinOp "-" (EVar "doe") (EBinOp "-" (EBinOp "+" (EBinOp "*" (ELit (LInt 365)) (EVar "yoe")) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))))) (DoLet false false (PVar "mp") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 5)) (EVar "doy")) (ELit (LInt 2))) (ELit (LInt 153)))) (DoLet false false (PVar "d") (EBinOp "+" (EBinOp "-" (EVar "doy") (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5)))) (ELit (LInt 1)))) (DoLet false false (PVar "m") (EIf (EBinOp "<" (EVar "mp") (ELit (LInt 10))) (EBinOp "+" (EVar "mp") (ELit (LInt 3))) (EBinOp "-" (EVar "mp") (ELit (LInt 9))))) (DoExpr (ETuple (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "+" (EVar "y") (ELit (LInt 1))) (EVar "y")) (EVar "m") (EVar "d")))))
+(DTypeSig true "fromComponents" (TyFun (TyCon "Components") (TyApp (TyCon "Option") (TyCon "DateTime"))))
+(DFunDef false "fromComponents" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "c") "month") (ELit (LInt 1))) (EBinOp "<=" (EFieldAccess (EVar "c") "month") (ELit (LInt 12)))) (EBinOp ">=" (EFieldAccess (EVar "c") "day") (ELit (LInt 1)))) (EBinOp "<=" (EFieldAccess (EVar "c") "day") (ELit (LInt 31)))) (EBinOp "==" (EApp (EVar "civilFromDays") (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "c") "year")) (EFieldAccess (EVar "c") "month")) (EFieldAccess (EVar "c") "day"))) (ETuple (EFieldAccess (EVar "c") "year") (EFieldAccess (EVar "c") "month") (EFieldAccess (EVar "c") "day")))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 23))) (EFieldAccess (EVar "c") "hour"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 59))) (EFieldAccess (EVar "c") "minute"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 59))) (EFieldAccess (EVar "c") "second"))) (EApp (EApp (EApp (EVar "between") (ELit (LInt 0))) (ELit (LInt 999))) (EFieldAccess (EVar "c") "millisecond"))) (EApp (EVar "Some") (ERecordCreate "DateTime" ((fa "year" (EFieldAccess (EVar "c") "year")) (fa "month" (EFieldAccess (EVar "c") "month")) (fa "day" (EFieldAccess (EVar "c") "day")) (fa "hour" (EFieldAccess (EVar "c") "hour")) (fa "minute" (EFieldAccess (EVar "c") "minute")) (fa "second" (EFieldAccess (EVar "c") "second")) (fa "millisecond" (EFieldAccess (EVar "c") "millisecond"))))) (EVar "None")))
+(DTypeSig false "between" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "between" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
+(DTypeSig true "toComponents" (TyFun (TyCon "DateTime") (TyCon "Components")))
+(DFunDef false "toComponents" ((PVar "dt")) (ERecordCreate "Components" ((fa "year" (EFieldAccess (EVar "dt") "year")) (fa "month" (EFieldAccess (EVar "dt") "month")) (fa "day" (EFieldAccess (EVar "dt") "day")) (fa "hour" (EFieldAccess (EVar "dt") "hour")) (fa "minute" (EFieldAccess (EVar "dt") "minute")) (fa "second" (EFieldAccess (EVar "dt") "second")) (fa "millisecond" (EFieldAccess (EVar "dt") "millisecond")))))
+(DTypeSig true "year" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "year" ((PVar "dt")) (EFieldAccess (EVar "dt") "year"))
+(DTypeSig true "month" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "month" ((PVar "dt")) (EFieldAccess (EVar "dt") "month"))
+(DTypeSig true "day" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "day" ((PVar "dt")) (EFieldAccess (EVar "dt") "day"))
+(DTypeSig true "hour" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "hour" ((PVar "dt")) (EFieldAccess (EVar "dt") "hour"))
+(DTypeSig true "minute" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "minute" ((PVar "dt")) (EFieldAccess (EVar "dt") "minute"))
+(DTypeSig true "second" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "second" ((PVar "dt")) (EFieldAccess (EVar "dt") "second"))
+(DTypeSig true "millisecond" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "millisecond" ((PVar "dt")) (EFieldAccess (EVar "dt") "millisecond"))
 (DTypeSig true "fromEpochSeconds" (TyFun (TyCon "Int") (TyCon "DateTime")))
 (DFunDef false "fromEpochSeconds" ((PVar "secs")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "floorDiv") (EVar "secs")) (ELit (LInt 86400)))) (DoLet false false (PVar "sod") (EBinOp "-" (EVar "secs") (EBinOp "*" (EVar "ds") (ELit (LInt 86400))))) (DoExpr (EMatch (EApp (EVar "civilFromDays") (EVar "ds")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d")) (fa "hour" (EBinOp "/" (EVar "sod") (ELit (LInt 3600)))) (fa "minute" (EBinOp "%" (EBinOp "/" (EVar "sod") (ELit (LInt 60))) (ELit (LInt 60)))) (fa "second" (EBinOp "%" (EVar "sod") (ELit (LInt 60)))) (fa "millisecond" (ELit (LInt 0))))))))))
 (DTypeSig true "toEpochSeconds" (TyFun (TyCon "DateTime") (TyCon "Int")))
@@ -524,7 +693,7 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DTypeSig true "formatIso" (TyFun (TyCon "DateTime") (TyCon "String")))
 (DFunDef false "formatIso" ((PVar "dt")) (EBlock (DoLet false false (PVar "frac") (EIf (EBinOp "==" (EFieldAccess (EVar "dt") "millisecond") (ELit (LInt 0))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ".")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 3))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EFieldAccess (EVar "dt") "millisecond"))))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "isoYear") (EFieldAccess (EVar "dt") "year")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "month")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "day")))) (ELit (LString "T"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "hour")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "minute")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EFieldAccess (EVar "dt") "second")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "frac"))) (ELit (LString "Z"))))))
 (DTypeSig false "isoFields" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "DateTime"))))))))))
-(DFunDef false "isoFields" ((PCon "Some" (PVar "y")) (PCon "Some" (PVar "mo")) (PCon "Some" (PVar "d")) (PCon "Some" (PVar "h")) (PCon "Some" (PVar "mi")) (PCon "Some" (PVar "sec")) (PCon "Some" (PVar "ms"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "mo") (ELit (LInt 1))) (EBinOp "<=" (EVar "mo") (ELit (LInt 12)))) (EBinOp ">=" (EVar "d") (ELit (LInt 1)))) (EBinOp "<=" (EVar "d") (ELit (LInt 31)))) (EBinOp "==" (EApp (EVar "civilFromDays") (EApp (EApp (EApp (EVar "daysFromCivil") (EVar "y")) (EVar "mo")) (EVar "d"))) (ETuple (EVar "y") (EVar "mo") (EVar "d")))) (EBinOp "<=" (EVar "h") (ELit (LInt 23)))) (EBinOp "<=" (EVar "mi") (ELit (LInt 59)))) (EBinOp "<=" (EVar "sec") (ELit (LInt 59)))) (EBinOp "<=" (EVar "ms") (ELit (LInt 999)))) (EApp (EVar "Some") (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "sec")) (fa "millisecond" (EVar "ms"))))) (EVar "None")))
+(DFunDef false "isoFields" ((PCon "Some" (PVar "y")) (PCon "Some" (PVar "mo")) (PCon "Some" (PVar "d")) (PCon "Some" (PVar "h")) (PCon "Some" (PVar "mi")) (PCon "Some" (PVar "sec")) (PCon "Some" (PVar "ms"))) (EApp (EVar "fromComponents") (ERecordCreate "Components" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "sec")) (fa "millisecond" (EVar "ms"))))))
 (DFunDef false "isoFields" (PWild PWild PWild PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "isoRe" (TyCon "Regex"))
 (DFunDef false "isoRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"))))
