@@ -90,6 +90,7 @@ Operations on `Array a`.
 - [`partitionPoint`](array.md#partitionpoint): `(a -> <e> Bool) -> Array a -> <e> Int`
 - [`binarySearch`](array.md#binarysearch): `Ord a => a -> Array a -> Option Int`
 - [`binarySearchOn`](array.md#binarysearchon): `Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int`
+- [`binarySearchBy`](array.md#binarysearchby): `(a -> a -> <e> Ordering) -> a -> Array a -> <e> Option Int`
 - [`foldWithIndex`](array.md#foldwithindex): `(b -> Int -> a -> <e> b) -> b -> Array a -> <e> b`
 - [`eachWithIndex`](array.md#eachwithindex): `(Int -> a -> <e> Unit) -> Array a -> <e> Unit`
 - [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
@@ -703,6 +704,7 @@ A mutable hash table from keys to values.
 - [`entries`](hash_map.md#entries): `HashMap k v -> List (k, v)`
 - [`keys`](hash_map.md#keys): `HashMap k v -> List k`
 - [`values`](hash_map.md#values): `HashMap k v -> List v`
+- [`foldWithKey`](hash_map.md#foldwithkey): `(b -> k -> v -> <e> b) -> b -> HashMap k v -> <e> b`
 
 ## [`hash_set`](hash_set.md)
 

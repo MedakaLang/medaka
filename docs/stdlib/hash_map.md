@@ -395,6 +395,24 @@ The values, in unspecified order.
 [50]
 ```
 
+### `foldWithKey`
+
+```
+foldWithKey : (b -> k -> v -> <e> b) -> b -> HashMap k v -> <e> b
+foldWithKey f z _
+```
+
+A left fold over the entries, in the order of `entries`.
+
+`f` runs once per entry and may have effects. It sees the table as it was
+when the call began: an entry `f` inserts or removes on the way does not
+change which entries it is given.
+
+```medaka
+> foldWithKey (acc k v => acc + k * v) 0 (fromList [(1, 10), (2, 20)])
+50
+```
+
 ## Instances
 
 ### `Foldable (HashMap k)`

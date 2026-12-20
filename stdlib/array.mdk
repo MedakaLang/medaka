@@ -940,6 +940,26 @@ binarySearchOn key k arr =
 -- > binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
 -- None
 
+{- | The index of an element that `cmp` calls equal to `x`, in an array sorted
+   in ascending order of `cmp`, or `None` when there is none.
+
+   `cmp` is given an element of the array first and `x` second. With several
+   equal elements, the first of them is found.
+
+   > binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
+   Some 1
+   > binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
+   None -}
+export
+binarySearchBy : (a -> a -> <e> Ordering) -> a -> Array a -> <e> Option Int
+binarySearchBy cmp x arr =
+  let i = partitionPoint (a => cmp a x == Lt) arr
+  if i >= arrayLength arr then
+    None
+  else match cmp (arrayGetUnsafe i arr) x
+    Eq => Some i
+    _ => None
+
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
    `sum`/`product : (Foldable t, Num a) => …`) dispatch over `impl Foldable

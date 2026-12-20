@@ -64,19 +64,21 @@ running doctests in stdlib/array.mdk
   ok   stdlib/array.mdk:920: binarySearch 2 (fromList [1, 2, 2, 2, 3])
   ok   stdlib/array.mdk:928: binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
   ok   stdlib/array.mdk:940: binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
-  ok   stdlib/array.mdk:949: elem 2 (fromList [1, 2, 3])
-  ok   stdlib/array.mdk:951: sum (fromList [1, 2, 3, 4])
-  ok   stdlib/array.mdk:953: product (fromList [1, 2, 3, 4])
-  ok   stdlib/array.mdk:960: maximum (fromList [3, 1, 2])
-  ok   stdlib/array.mdk:962: minimum (fromList [3, 1, 2])
-  ok   stdlib/array.mdk:977: foldWithIndex (acc i x => acc + i * x) 0 (fromList [10, 20, 30])
-  ok   stdlib/array.mdk:983: foldWithIndex (acc i x => (i, x) :: acc) [] (fromList ([] : List Int))
-  ok   stdlib/array.mdk:999: let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
-  ok   stdlib/array.mdk:1017: toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
-  ok   stdlib/array.mdk:1024: toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
-  ok   stdlib/array.mdk:1029: toList (indexed (fromList ["a", "b", "c"]))
+  ok   stdlib/array.mdk:949: binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
+  ok   stdlib/array.mdk:951: binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
+  ok   stdlib/array.mdk:969: elem 2 (fromList [1, 2, 3])
+  ok   stdlib/array.mdk:971: sum (fromList [1, 2, 3, 4])
+  ok   stdlib/array.mdk:973: product (fromList [1, 2, 3, 4])
+  ok   stdlib/array.mdk:980: maximum (fromList [3, 1, 2])
+  ok   stdlib/array.mdk:982: minimum (fromList [3, 1, 2])
+  ok   stdlib/array.mdk:997: foldWithIndex (acc i x => acc + i * x) 0 (fromList [10, 20, 30])
+  ok   stdlib/array.mdk:1003: foldWithIndex (acc i x => (i, x) :: acc) [] (fromList ([] : List Int))
+  ok   stdlib/array.mdk:1019: let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+  ok   stdlib/array.mdk:1037: toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
+  ok   stdlib/array.mdk:1044: toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
+  ok   stdlib/array.mdk:1049: toList (indexed (fromList ["a", "b", "c"]))
 
-stdlib/array.mdk: 76/76 passed
+stdlib/array.mdk: 78/78 passed
 Testing "sortBy ascending and length-preserving" [eval] ... OK (100 tests passed)
 Testing "sortBy idempotent" [eval] ... OK (100 tests passed)
 Testing "sortBy stable: equal keys preserve original order" [eval] ... OK (100 tests passed)
@@ -102,4 +104,4 @@ Testing "partitionPoint over 100000 elements finds the bound in at most 18 calls
 
 stdlib/array.mdk: properties 22/22 passed
 
-stdlib/array.mdk: total 98/98 passed
+stdlib/array.mdk: total 100/100 passed

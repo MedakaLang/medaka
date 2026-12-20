@@ -1,0 +1,18 @@
+#!/bin/sh
+# gc_check.sh: unpack libgc 8.2.8, apply the tree's patches in build.sh's order,
+# and run libgc's own test suite (make check) with parallel marking.
+set -eu
+W=/root/medaka/.claude/worktrees/polished-frolicking-finch
+S=/var/tmp/medaka-scratch/claude-0/s/994869098313/scratchpad
+D=$S/gccheck
+rm -rf "$D"; mkdir -p "$D"
+tar -xzf "$W/runtime/bdwgc/gc-8.2.8.tar.gz" -C "$D"
+cd "$D/gc-8.2.8"
+for p in $(sed -n 's/^PATCHES="\(.*\)"/\1/p' "$W/runtime/bdwgc/build.sh"); do
+  patch -s -p1 < "$W/runtime/bdwgc/$p"
+  echo "applied $p"
+done
+./configure --enable-threads=posix --enable-parallel-mark --disable-docs ${EXTRA_CONF:-} > configure.log 2>&1
+nice make -j4 > make.log 2>&1
+nice make -j4 check > check.log 2>&1 || { tail -40 check.log; exit 1; }
+grep -E "^(PASS|FAIL|XFAIL|ERROR|# )" check.log

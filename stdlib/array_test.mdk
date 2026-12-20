@@ -1,7 +1,7 @@
 -- Tests for the array primitives under `stdlib/array.mdk`: the literal and
 -- range forms, `arrayMake`, `arrayFromList`, `arrayCopy`, and the
 -- internal-only `arrayGetUnsafe` and `arraySetUnsafe`; and for `binarySearch`,
--- `binarySearchOn`, `elemIndex`, `chunks`, `partition`, `splitAt`,
+-- `binarySearchOn`, `binarySearchBy`, `elemIndex`, `chunks`, `partition`, `splitAt`,
 -- `takeWhile`, `dropWhile`, `indexed`, `reverseInPlace`, `mapInPlace` and
 -- `adjustInPlace`.
 --
@@ -107,6 +107,47 @@ test "binarySearchOn calls the key a handful of times, not once per element" =
     calls := !calls + 1
     x
   let found = A.binarySearchOn key 500 (A.range 0 1000)
+  expectEqual (Some 500, True) (found, !calls <= 12)
+
+-- # binarySearchBy
+
+descending : Int -> Int -> Ordering
+descending a b = compare b a
+
+test "binarySearchBy searches an array sorted by the comparison" =
+  let arr = A.fromList [9, 7, 5, 3, 1]
+  expectEqual
+    [Some 0, Some 2, Some 4, None, None, None]
+    (map (x => A.binarySearchBy descending x arr) [9, 5, 1, 4, 10, 0])
+
+test "binarySearchBy returns the first of several equal elements" =
+  expectEqual
+    (Some 1, Some 0, None)
+    (
+      A.binarySearchBy descending 2 (A.fromList [3, 2, 2, 2, 1]),
+      A.binarySearchBy descending 4 (A.fromList [4, 4, 4]),
+      A.binarySearchBy descending 1 (A.fromList []),
+    )
+
+test "binarySearchBy compares what the comparison compares, not the whole element" =
+  let byLength a b = compare (stringLength a) (stringLength b)
+  expectEqual
+    (Some 1, None)
+    (
+      A.binarySearchBy byLength "zz" (A.fromList ["a", "bb", "ccc"]),
+      A.binarySearchBy byLength "zzzz" (A.fromList ["a", "bb", "ccc"]),
+    )
+
+prop "binarySearchBy compare agrees with binarySearch" (xs : List Int) (x : Int) =
+  let arr = A.sort (A.fromList xs)
+  eq (A.binarySearchBy compare x arr) (A.binarySearch x arr)
+
+test "binarySearchBy calls the comparison a handful of times, not once per element" =
+  let calls : Ref Int = Ref 0
+  let counting a b =
+    calls := !calls + 1
+    compare a b
+  let found = A.binarySearchBy counting 500 (A.range 0 1000)
   expectEqual (Some 500, True) (found, !calls <= 12)
 
 -- # elemIndex
