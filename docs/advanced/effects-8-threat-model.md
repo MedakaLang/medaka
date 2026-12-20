@@ -234,6 +234,14 @@ These are open, and each is the thing to search the tracker for.
   parent's environment, working directory, standard input and open sockets. It
 also writes the child's output to temporary files.
   [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+- **A path that climbs out with `..` shows whether a directory exists.** A path
+  is judged by where the file system says it leads, so the system walks it
+  before the check. A program bounded to `granted/*` opens nothing outside it.
+  But a path it puts together at run time that climbs out through a directory
+  and back in is admitted when that directory exists and refused when it does
+  not, and one that stays out is refused in different words for the two cases.
+  The program learns that the directory exists, and nothing of what it holds.
+  [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 Three more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
