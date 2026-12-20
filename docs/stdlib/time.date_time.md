@@ -279,7 +279,8 @@ shift d dt
 The date and time a duration later, or earlier when the duration is
 negative.
 
-Exact to the millisecond, across month, year and leap-day boundaries.
+Exact to the millisecond, across month, year and leap-day boundaries: a
+part of the duration finer than a millisecond is dropped.
 Panics when the result is outside the years -999999 to 999999.
 
 ```medaka
@@ -301,8 +302,8 @@ The duration from `start` to `end`, negative when `end` is earlier.
 `shift (durationBetween start end) start` is `end`.
 
 ```medaka
-> durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
-Duration 90000
+> toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
+90000
 ```
 
 ## `weekday`
@@ -540,8 +541,8 @@ formatHttp dt
 The date and time in the form HTTP headers use,
 `Sun, 06 Nov 1994 08:49:37 GMT`.
 
-This is the IMF-fixdate of RFC 9110, the form of the `Date`,
-`Last-Modified` and `Expires` headers. The millisecond is dropped. The
+This is the IMF-fixdate of RFC 9110, the form of the Date, Last-Modified
+and Expires headers. The millisecond is dropped. The
 form has the years 0000 to 9999 only; another year is written with more
 digits or a sign.
 

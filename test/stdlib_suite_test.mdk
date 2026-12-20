@@ -291,10 +291,11 @@ suites = [
   ("test_process", (31, NativeCapability)),
   ("time/date", (29, VmAndNative)),
   ("time/date_test", (30, VmAndNative)),
-  ("time/date_time", (34, VmAndNative)),
-  ("time/date_time_test", (55, VmAndNative)),
-  ("time/duration", (13, VmAndNative)),
-  ("time/duration_test", (10, VmAndNative)),
+  ("time/date_time", (62, VmAndNative)),
+  ("time/date_time_test", (96, VmAndNative)),
+  ("time/duration", (21, VmAndNative)),
+  ("time/duration_test", (20, VmAndNative)),
+  ("time/instant_test", (6, VmAndNative)),
   ("time/offset", (5, VmAndNative)),
   ("time/offset_test", (6, VmAndNative)),
   ("time/time_of_day", (16, VmAndNative)),
@@ -340,6 +341,7 @@ zeroAssertionModules = [
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
   ("time", Vm),
+  ("time/instant", Vm),
 ]
 
 zeroAssertionNames : List String
@@ -840,17 +842,20 @@ test "stdlib/time/date.mdk executed >= 29 assertions" =
 test "stdlib/time/date_test.mdk executed >= 30 assertions" =
   floorExpectation "time/date_test"
 
-test "stdlib/time/date_time.mdk executed >= 34 assertions" =
+test "stdlib/time/date_time.mdk executed >= 62 assertions" =
   floorExpectation "time/date_time"
 
-test "stdlib/time/date_time_test.mdk executed >= 55 assertions" =
+test "stdlib/time/date_time_test.mdk executed >= 96 assertions" =
   floorExpectation "time/date_time_test"
 
-test "stdlib/time/duration.mdk executed >= 13 assertions" =
+test "stdlib/time/duration.mdk executed >= 21 assertions" =
   floorExpectation "time/duration"
 
-test "stdlib/time/duration_test.mdk executed >= 10 assertions" =
+test "stdlib/time/duration_test.mdk executed >= 20 assertions" =
   floorExpectation "time/duration_test"
+
+test "stdlib/time/instant_test.mdk executed >= 6 assertions" =
+  floorExpectation "time/instant_test"
 
 test "stdlib/time/offset.mdk executed >= 5 assertions" =
   floorExpectation "time/offset"
@@ -939,6 +944,8 @@ test "stdlib/process_async.mdk runs 0 assertions" =
 test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
 
 test "stdlib/time.mdk runs 0 assertions" = zeroExpectation "time"
+
+test "stdlib/time/instant.mdk runs 0 assertions" = zeroExpectation "time/instant"
 
 -- # Non-vacuity
 

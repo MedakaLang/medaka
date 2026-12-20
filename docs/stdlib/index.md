@@ -1854,23 +1854,38 @@ A date and time in UTC, to the millisecond.
 
 ## [`time.duration`](time.duration.md)
 
-Spans of time, in whole milliseconds.
+Spans of time, to the nanosecond.
 
 - [`Duration`](time.duration.md#duration): `data Duration  -- abstract: the constructors are not exported`
+- [`nanos`](time.duration.md#nanos): `Int -> Duration`
+- [`micros`](time.duration.md#micros): `Int -> Duration`
 - [`millis`](time.duration.md#millis): `Int -> Duration`
 - [`seconds`](time.duration.md#seconds): `Int -> Duration`
 - [`minutes`](time.duration.md#minutes): `Int -> Duration`
 - [`hours`](time.duration.md#hours): `Int -> Duration`
 - [`days`](time.duration.md#days): `Int -> Duration`
+- [`toNanos`](time.duration.md#tonanos): `Duration -> Int`
+- [`toMicros`](time.duration.md#tomicros): `Duration -> Int`
 - [`toMillis`](time.duration.md#tomillis): `Duration -> Int`
 - [`toSeconds`](time.duration.md#toseconds): `Duration -> Int`
 - [`toMinutes`](time.duration.md#tominutes): `Duration -> Int`
 - [`toHours`](time.duration.md#tohours): `Duration -> Int`
 - [`toDays`](time.duration.md#todays): `Duration -> Int`
+- [`toSecondsFloat`](time.duration.md#tosecondsfloat): `Duration -> Float`
 - [`add`](time.duration.md#add): `Duration -> Duration -> Duration`
 - [`sub`](time.duration.md#sub): `Duration -> Duration -> Duration`
 - [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
 - [`negate`](time.duration.md#negate): `Duration -> Duration`
+
+## [`time.instant`](time.instant.md)
+
+Readings of the monotonic clock, for measuring how long something took.
+
+- [`Instant`](time.instant.md#instant): `data Instant  -- abstract: the constructors are not exported`
+- [`now`](time.instant.md#now): `Unit -> <Clock> Instant`
+- [`elapsed`](time.instant.md#elapsed): `Instant -> <Clock> Duration`
+- [`durationBetween`](time.instant.md#durationbetween): `Instant -> Instant -> Duration`
+- [`shift`](time.instant.md#shift): `Duration -> Instant -> Instant`
 
 ## [`time.offset`](time.offset.md)
 

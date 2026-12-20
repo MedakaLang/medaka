@@ -1,0 +1,57 @@
+-- Tests for the monotonic clock readings in `stdlib/time/instant.mdk`.
+
+import time.instant.{durationBetween, elapsed, fromSecondsFloat, now, shift}
+import time.duration.{add, micros, millis, nanos, negate, seconds}
+import test.{expectAll, expectAtLeast, expectAtMost, expectEqual}
+
+test "a later reading is not before an earlier one" =
+  let first = now ()
+  let second = now ()
+  expectAll [
+    expectAtMost second first,
+    expectAtLeast (seconds 0) (durationBetween first second),
+  ]
+
+test "elapsed is not negative and does not shrink" =
+  let start = now ()
+  let sooner = elapsed start
+  let later = elapsed start
+  expectAll [expectAtLeast (seconds 0) sooner, expectAtLeast sooner later]
+
+test "durationBetween in the other order is the negation" =
+  let first = now ()
+  let second = shift (micros 1500) first
+  expectAll [
+    expectEqual (micros 1500) (durationBetween first second),
+    expectEqual (negate (micros 1500)) (durationBetween second first),
+    expectEqual (seconds 0) (durationBetween first first),
+  ]
+
+test "shift moves an instant by exactly the duration" =
+  let start = now ()
+  expectEqual
+    [nanos 1, nanos (-1), millis 250, seconds (-3), seconds 86400, seconds 0]
+    (map
+      (d => durationBetween start (shift d start))
+      [nanos 1, nanos (-1), millis 250, seconds (-3), seconds 86400, seconds 0])
+
+test "shift orders instants and composes" =
+  let start = now ()
+  expectAll [
+    expectEqual start (shift (seconds 0) start),
+    expectEqual Lt (compare start (shift (nanos 1) start)),
+    expectEqual Gt (compare start (shift (nanos (-1)) start)),
+    expectEqual
+      (shift (add (millis 5) (nanos 7)) start)
+      (shift (millis 5) (shift (nanos 7) start)),
+  ]
+
+test "a reading in fractional seconds becomes a duration cut to the nanosecond" = expectAll
+  [
+    expectEqual (millis 1500) (fromSecondsFloat 1.5),
+    expectEqual (seconds 0) (fromSecondsFloat 0.0),
+    expectEqual (millis (-500)) (fromSecondsFloat (-0.5)),
+    expectEqual
+      (add (seconds 5529600) (millis 250))
+      (fromSecondsFloat 5529600.25),
+  ]

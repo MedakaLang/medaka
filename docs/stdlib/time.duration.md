@@ -1,15 +1,16 @@
 # time.duration
 
-Spans of time, in whole milliseconds.
+Spans of time, to the nanosecond.
 
-A `Duration` is built from a count of a unit with `millis`, `seconds`,
-`minutes`, `hours` or `days`, and read back in a unit with `toMillis`,
-`toSeconds`, `toMinutes`, `toHours` or `toDays`, which round towards
-zero. `add`, `sub`, `scale` and `negate` are exact, and `++` is `add`.
-A duration may be negative.
+A `Duration` is built from a count of a unit with `nanos`, `micros`,
+`millis`, `seconds`, `minutes`, `hours` or `days`, and read back in a
+unit with `toNanos`, `toMicros`, `toMillis`, `toSeconds`, `toMinutes`,
+`toHours` or `toDays`, which round towards zero. `toSecondsFloat` reads
+it as a fractional number of seconds. `add`, `sub`, `scale` and `negate`
+are exact, and `++` is `add`. A duration may be negative.
 
-`time.sleep` waits for a duration, and `time.date_time` moves a date
-and time by one.
+`time.sleep` waits for a duration, `time.date_time` moves a date and time
+by one, and `time.instant` measures one on the monotonic clock.
 
 ## `Duration`
 
@@ -17,9 +18,39 @@ and time by one.
 data Duration  -- abstract: the constructors are not exported
 ```
 
-A span of time, in whole milliseconds.
+A span of time, to the nanosecond.
 
-Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-duration), [`Semigroup`](#semigroup-duration), [`Monoid`](#monoid-duration)
+Durations compare by length, a negative one below zero.
+
+Instances: `Eq`, `Ord`, [`Display`](#display-duration), [`Debug`](#debug-duration), [`Semigroup`](#semigroup-duration), [`Monoid`](#monoid-duration)
+
+## `nanos`
+
+```
+nanos : Int -> Duration
+nanos n
+```
+
+A duration of `n` nanoseconds.
+
+```medaka
+> toNanos (nanos 1500)
+1500
+```
+
+## `micros`
+
+```
+micros : Int -> Duration
+micros n
+```
+
+A duration of `n` microseconds.
+
+```medaka
+> toNanos (micros 250)
+250000
+```
 
 ## `millis`
 
@@ -91,18 +122,56 @@ A duration of `n` days.
 86400
 ```
 
+## `toNanos`
+
+```
+toNanos : Duration -> Int
+toNanos d
+```
+
+The duration in whole nanoseconds.
+
+Panics when the count does not fit an `Int`, which is beyond about 146
+years.
+
+```medaka
+> toNanos (micros 3)
+3000
+```
+
+## `toMicros`
+
+```
+toMicros : Duration -> Int
+toMicros d
+```
+
+The duration in whole microseconds, rounded towards zero.
+
+```medaka
+> toMicros (nanos 2500)
+2
+```
+
 ## `toMillis`
 
 ```
 toMillis : Duration -> Int
+toMillis d
 ```
 
-The duration in whole milliseconds.
+The duration in whole milliseconds, rounded towards zero.
+
+```medaka
+> toMillis (micros 2500)
+2
+```
 
 ## `toSeconds`
 
 ```
 toSeconds : Duration -> Int
+toSeconds d
 ```
 
 The duration in whole seconds, rounded towards zero.
@@ -110,12 +179,15 @@ The duration in whole seconds, rounded towards zero.
 ```medaka
 > toSeconds (millis 2500)
 2
+> toSeconds (millis (0 - 2500))
+-2
 ```
 
 ## `toMinutes`
 
 ```
 toMinutes : Duration -> Int
+toMinutes d
 ```
 
 The duration in whole minutes, rounded towards zero.
@@ -129,6 +201,7 @@ The duration in whole minutes, rounded towards zero.
 
 ```
 toHours : Duration -> Int
+toHours d
 ```
 
 The duration in whole hours, rounded towards zero.
@@ -142,6 +215,7 @@ The duration in whole hours, rounded towards zero.
 
 ```
 toDays : Duration -> Int
+toDays d
 ```
 
 The duration in whole days, rounded towards zero.
@@ -151,10 +225,30 @@ The duration in whole days, rounded towards zero.
 2
 ```
 
+## `toSecondsFloat`
+
+```
+toSecondsFloat : Duration -> Float
+toSecondsFloat d
+```
+
+The duration in seconds, with its fraction.
+
+A `Float` holds about 15 significant digits, so a long duration loses its
+last nanoseconds.
+
+```medaka
+> toSecondsFloat (millis 1500)
+1.5
+> toSecondsFloat (micros (0 - 250))
+-0.00025
+```
+
 ## `add`
 
 ```
 add : Duration -> Duration -> Duration
+add a b
 ```
 
 The sum of two durations.
@@ -170,6 +264,7 @@ The sum of two durations.
 
 ```
 sub : Duration -> Duration -> Duration
+sub a b
 ```
 
 The first duration less the second.
@@ -183,7 +278,7 @@ The first duration less the second.
 
 ```
 scale : Int -> Duration -> Duration
-scale k _
+scale k d
 ```
 
 The duration multiplied by `k`.
@@ -197,6 +292,7 @@ The duration multiplied by `k`.
 
 ```
 negate : Duration -> Duration
+negate d
 ```
 
 The duration with its sign flipped.
@@ -215,7 +311,16 @@ impl Display Duration
 ```
 
 `display` renders a duration as its millisecond count with an `"ms"`
-suffix.
+suffix: `1500ms`. A duration that is not whole milliseconds has a
+fraction with no trailing zeros: `0.25ms`.
+
+### `Debug Duration`
+
+```
+impl Debug Duration
+```
+
+`debug` renders a duration as `Duration` and its `display` text.
 
 ### `Semigroup Duration`
 

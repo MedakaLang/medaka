@@ -238,7 +238,8 @@ fromEpochMillis ms =
 {- | The date and time a duration later, or earlier when the duration is
    negative.
 
-   Exact to the millisecond, across month, year and leap-day boundaries.
+   Exact to the millisecond, across month, year and leap-day boundaries: a
+   part of the duration finer than a millisecond is dropped.
    Panics when the result is outside the years -999999 to 999999.
 
    > formatIso (shift (millis 1500) (fromEpochSeconds 0))
@@ -253,8 +254,8 @@ shift d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
 
    `shift (durationBetween start end) start` is `end`.
 
-   > durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
-   Duration 90000 -}
+   > toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
+   90000 -}
 export
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end = millis (toEpochMillis end - toEpochMillis start)

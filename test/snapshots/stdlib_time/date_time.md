@@ -242,7 +242,8 @@ fromEpochMillis ms =
 {- | The date and time a duration later, or earlier when the duration is
    negative.
 
-   Exact to the millisecond, across month, year and leap-day boundaries.
+   Exact to the millisecond, across month, year and leap-day boundaries: a
+   part of the duration finer than a millisecond is dropped.
    Panics when the result is outside the years -999999 to 999999.
 
    > formatIso (shift (millis 1500) (fromEpochSeconds 0))
@@ -257,8 +258,8 @@ shift d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
 
    `shift (durationBetween start end) start` is `end`.
 
-   > durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
-   Duration 90000 -}
+   > toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
+   90000 -}
 export
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end = millis (toEpochMillis end - toEpochMillis start)
@@ -577,14 +578,11 @@ monthAbbreviations = [
 monthNumber : String -> Option Int
 monthNumber name = map (+ 1) (elemIndex name monthAbbreviations)
 
-pad2 : Int -> String
-pad2 n = padLeft 2 '0' (intToString n)
-
 {- | The date and time in the form HTTP headers use,
    `Sun, 06 Nov 1994 08:49:37 GMT`.
 
-   This is the IMF-fixdate of RFC 9110, the form of the `Date`,
-   `Last-Modified` and `Expires` headers. The millisecond is dropped. The
+   This is the IMF-fixdate of RFC 9110, the form of the Date, Last-Modified
+   and Expires headers. The millisecond is dropped. The
    form has the years 0000 to 9999 only; another year is written with more
    digits or a sign.
 
@@ -602,7 +600,9 @@ formatHttp dt =
       "-" ++ padLeft 4 '0' (intToString (0 - y))
     else
       padLeft 4 '0' (intToString y)
-  "\{dayAbbreviation (weekday dt)}, \{pad2 (day dt)} \{monthName} \{yearText} \{pad2 (hour dt)}:\{pad2 (minute dt)}:\{pad2 (second dt)} GMT"
+  let dayText = padLeft 2 '0' (intToString (day dt))
+  let clock = sliceClamped 0 8 (TimeOfDay.formatIso dt.timeOfDay)
+  "\{dayAbbreviation (weekday dt)}, \{dayText} \{monthName} \{yearText} \{clock} GMT"
 
 httpImfRe : Regex
 httpImfRe =
@@ -806,10 +806,8 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "monthAbbreviations" () (EListLit (ELit (LString "Jan")) (ELit (LString "Feb")) (ELit (LString "Mar")) (ELit (LString "Apr")) (ELit (LString "May")) (ELit (LString "Jun")) (ELit (LString "Jul")) (ELit (LString "Aug")) (ELit (LString "Sep")) (ELit (LString "Oct")) (ELit (LString "Nov")) (ELit (LString "Dec"))))
 (DTypeSig false "monthNumber" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "monthNumber" ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EApp (EVar "elemIndex") (EVar "name")) (EVar "monthAbbreviations"))))
-(DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "pad2" ((PVar "n")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig true "formatHttp" (TyFun (TyCon "DateTime") (TyCon "String")))
-(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "day") (EVar "dt"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "hour") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "minute") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "second") (EVar "dt"))))) (ELit (LString " GMT"))))))
+(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoLet false false (PVar "dayText") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EApp (EVar "day") (EVar "dt"))))) (DoLet false false (PVar "clock") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 8))) (EApp (EVar "TimeOfDay.formatIso") (EFieldAccess (EVar "dt") "timeOfDay")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "dayText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "clock"))) (ELit (LString " GMT"))))))
 (DTypeSig false "httpImfRe" (TyCon "Regex"))
 (DFunDef false "httpImfRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
 (DTypeSig false "httpRfc850Re" (TyCon "Regex"))
@@ -936,10 +934,8 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "monthAbbreviations" () (EListLit (ELit (LString "Jan")) (ELit (LString "Feb")) (ELit (LString "Mar")) (ELit (LString "Apr")) (ELit (LString "May")) (ELit (LString "Jun")) (ELit (LString "Jul")) (ELit (LString "Aug")) (ELit (LString "Sep")) (ELit (LString "Oct")) (ELit (LString "Nov")) (ELit (LString "Dec"))))
 (DTypeSig false "monthNumber" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "monthNumber" ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EApp (EVar "elemIndex") (EVar "name")) (EVar "monthAbbreviations"))))
-(DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "pad2" ((PVar "n")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig true "formatHttp" (TyFun (TyCon "DateTime") (TyCon "String")))
-(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "day") (EVar "dt"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "hour") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "minute") (EVar "dt"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "pad2") (EApp (EVar "second") (EVar "dt"))))) (ELit (LString " GMT"))))))
+(DFunDef false "formatHttp" ((PVar "dt")) (EBlock (DoLet false false (PVar "monthName") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "get") (EBinOp "-" (EApp (EVar "month") (EVar "dt")) (ELit (LInt 1)))) (EVar "monthAbbreviations")))) (DoLet false false (PVar "y") (EApp (EVar "year") (EVar "dt"))) (DoLet false false (PVar "yearText") (EIf (EBinOp "<" (EVar "y") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EBinOp "-" (ELit (LInt 0)) (EVar "y"))))) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EVar "y"))))) (DoLet false false (PVar "dayText") (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 2))) (ELit (LChar "0"))) (EApp (EVar "intToString") (EApp (EVar "day") (EVar "dt"))))) (DoLet false false (PVar "clock") (EApp (EApp (EApp (EVar "sliceClamped") (ELit (LInt 0))) (ELit (LInt 8))) (EApp (EVar "TimeOfDay.formatIso") (EFieldAccess (EVar "dt") "timeOfDay")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "dayAbbreviation") (EApp (EVar "weekday") (EVar "dt"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "dayText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "monthName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "yearText"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "clock"))) (ELit (LString " GMT"))))))
 (DTypeSig false "httpImfRe" (TyCon "Regex"))
 (DFunDef false "httpImfRe" () (EApp (EVar "compileOrPanic") (ELit (LString "^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) ([A-Z][a-z]{2}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"))))
 (DTypeSig false "httpRfc850Re" (TyCon "Regex"))

@@ -142,8 +142,8 @@ sinceMidnight t
 The time elapsed since midnight.
 
 ```medaka
-> map sinceMidnight (fromHmsMilli 0 1 30 500)
-Some (Duration 90500)
+> map (t => toMillis (sinceMidnight t)) (fromHmsMilli 0 1 30 500)
+Some 90500
 ```
 
 ## `formatIso`
@@ -181,8 +181,8 @@ only as three digits that are not all zero. Hour 24 and second 60 are
 refused.
 
 ```medaka
-> map sinceMidnight (parseIso "00:00:01.500")
-Some (Duration 1500)
+> map (t => toMillis (sinceMidnight t)) (parseIso "00:00:01.500")
+Some 1500
 > parseIso "24:00:00"
 None
 > parseIso "7:08:09"
