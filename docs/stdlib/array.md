@@ -656,6 +656,26 @@ With several such elements, the first of them is found.
 Some 1
 ```
 
+### `binarySearchBy`
+
+```
+binarySearchBy : (a -> a -> <e> Ordering) -> a -> Array a -> <e> Option Int
+binarySearchBy cmp x arr
+```
+
+The index of an element that `cmp` calls equal to `x`, in an array sorted
+in ascending order of `cmp`, or `None` when there is none.
+
+`cmp` is given an element of the array first and `x` second. With several
+equal elements, the first of them is found.
+
+```medaka
+> binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
+Some 1
+> binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
+None
+```
+
 ## Indexed iteration
 
 ### `foldWithIndex`

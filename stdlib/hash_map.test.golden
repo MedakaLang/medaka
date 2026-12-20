@@ -20,21 +20,22 @@ running doctests in stdlib/hash_map.mdk
   ok   stdlib/hash_map.mdk:478: entries (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:487: keys (fromList [(5, 50)])
   ok   stdlib/hash_map.mdk:495: values (fromList [(5, 50)])
-  ok   stdlib/hash_map.mdk:538: toList (fromList [(5, 50)])
-  ok   stdlib/hash_map.mdk:540: length (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:542: isEmpty (fromList [(1, 10)] : HashMap Int Int)
-  ok   stdlib/hash_map.mdk:544: elem 20 (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:546: sum (fromList [(1, 10), (2, 20)])
-  ok   stdlib/hash_map.mdk:565: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
-  ok   stdlib/hash_map.mdk:591: display (fromList [(2, 20), (1, 10)])
-  ok   stdlib/hash_map.mdk:593: display (new () : HashMap Int Int)
-  ok   stdlib/hash_map.mdk:605: (fromList [(1, 10), (2, 20)])[2]
+  ok   stdlib/hash_map.mdk:507: foldWithKey (acc k v => acc + k * v) 0 (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:563: toList (fromList [(5, 50)])
+  ok   stdlib/hash_map.mdk:565: length (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:567: isEmpty (fromList [(1, 10)] : HashMap Int Int)
+  ok   stdlib/hash_map.mdk:569: elem 20 (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:571: sum (fromList [(1, 10), (2, 20)])
+  ok   stdlib/hash_map.mdk:590: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
+  ok   stdlib/hash_map.mdk:616: display (fromList [(2, 20), (1, 10)])
+  ok   stdlib/hash_map.mdk:618: display (new () : HashMap Int Int)
+  ok   stdlib/hash_map.mdk:630: (fromList [(1, 10), (2, 20)])[2]
 
-stdlib/hash_map.mdk: 30/30 passed
+stdlib/hash_map.mdk: 31/31 passed
 Testing "Display HashMap is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashMap agrees with Eq and lists keys ascending" [eval] ... OK (100 tests passed)
 Testing "Index HashMap agrees with get on present keys" [eval] ... OK (100 tests passed)
 
 stdlib/hash_map.mdk: properties 3/3 passed
 
-stdlib/hash_map.mdk: total 33/33 passed
+stdlib/hash_map.mdk: total 34/34 passed

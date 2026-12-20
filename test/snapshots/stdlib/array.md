@@ -1,5 +1,5 @@
 # META
-source_lines=1221
+source_lines=1241
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -944,6 +944,26 @@ binarySearchOn key k arr =
 -- > binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
 -- None
 
+{- | The index of an element that `cmp` calls equal to `x`, in an array sorted
+   in ascending order of `cmp`, or `None` when there is none.
+
+   `cmp` is given an element of the array first and `x` second. With several
+   equal elements, the first of them is found.
+
+   > binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
+   Some 1
+   > binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
+   None -}
+export
+binarySearchBy : (a -> a -> <e> Ordering) -> a -> Array a -> <e> Option Int
+binarySearchBy cmp x arr =
+  let i = partitionPoint (a => cmp a x == Lt) arr
+  if i >= arrayLength arr then
+    None
+  else match cmp (arrayGetUnsafe i arr) x
+    Eq => Some i
+    _ => None
+
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
    `sum`/`product : (Foldable t, Num a) => …`) dispatch over `impl Foldable
@@ -1348,6 +1368,8 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "binarySearch" ((PVar "x") (PVar "arr")) (EApp (EApp (EApp (EVar "binarySearchOn") (EVar "identity")) (EVar "x")) (EVar "arr")))
 (DTypeSig true "binarySearchOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "binarySearchOn" ((PVar "key") (PVar "k") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "key") (EVar "a")) (EVar "k")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EVar "compare") (EApp (EVar "key") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "k")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
+(DTypeSig true "binarySearchBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "binarySearchBy" ((PVar "cmp") (PVar "x") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "==" (EApp (EApp (EVar "cmp") (EVar "a")) (EVar "x")) (EVar "Lt")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EVar "cmp") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "x")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))
@@ -1517,6 +1539,8 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DFunDef false "binarySearch" ((PVar "x") (PVar "arr")) (EApp (EApp (EApp (EDictApp "binarySearchOn") (EVar "identity")) (EVar "x")) (EVar "arr")))
 (DTypeSig true "binarySearchOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "binarySearchOn" ((PVar "key") (PVar "k") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "key") (EVar "a")) (EVar "k")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EMethodRef "compare") (EApp (EVar "key") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EVar "k")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
+(DTypeSig true "binarySearchBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Ordering")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "binarySearchBy" ((PVar "cmp") (PVar "x") (PVar "arr")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "a")) (EBinOp "==" (EApp (EApp (EVar "cmp") (EVar "a")) (EVar "x")) (EVar "Lt")))) (EVar "arr"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "None") (EMatch (EApp (EApp (EVar "cmp") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "x")) (arm (PCon "Eq") () (EApp (EVar "Some") (EVar "i"))) (arm PWild () (EVar "None")))))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))

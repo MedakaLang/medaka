@@ -8,7 +8,7 @@
 -- promises to handle under `medaka run`.
 
 import hash_map as HM
-import list.{sort, sortOn}
+import list.{reverse, sort, sortOn}
 import map as M
 import test.{Expectation, expectAll, expectEqual, expectFalse, fail}
 
@@ -472,6 +472,47 @@ test "unionWith and intersectionWith run an effectful function once per shared k
       sort (HM.entries either),
       sort !seen,
     )
+
+-- # foldWithKey
+
+test "foldWithKey of an empty table is the starting value" =
+  expectEqual 7 (HM.foldWithKey (acc k v => acc + k + v) 7 (HM.fromList []))
+
+test "foldWithKey gives each key with its own value" =
+  let m = HM.fromList [(1, 10), (2, 20), (3, 30)]
+  expectEqual
+    [(1, 10), (2, 20), (3, 30)]
+    (sort (HM.foldWithKey (acc k v => (k, v) :: acc) [] m))
+
+test "foldWithKey visits the entries in the order of entries" =
+  let m = HM.fromList (map (i => (i * 7919, i)) [0..200])
+  expectEqual
+    (HM.entries m)
+    (reverse (HM.foldWithKey (acc k v => (k, v) :: acc) [] m))
+
+prop "foldWithKey sums what a fold over entries sums" (xs : List Int) =
+  let m = HM.fromList (map (x => (x, x * 3)) xs)
+  HM.foldWithKey (acc k v => acc + k - v) 0 m
+    == fold (acc (k, v) => acc + k - v) 0 (HM.entries m)
+
+test "foldWithKey runs an effectful function once per entry" =
+  let seen : Ref (List Int) = Ref []
+  let noting acc k v =
+    sleepMs 0
+    seen := k :: !seen
+    acc + v
+  let total = HM.foldWithKey noting 0 (HM.fromList [(1, 10), (2, 20), (3, 30)])
+  expectEqual (60, [1, 2, 3]) (total, sort !seen)
+
+test "foldWithKey is given the entries the table had when the call began" =
+  let m = HM.fromList [(1, 10), (2, 20)]
+  let adding acc k v =
+    HM.insertInPlace (k + 100) v m
+    HM.deleteInPlace 2 m
+    k :: acc
+  expectEqual
+    ([1, 2], [(1, 10), (101, 10), (102, 20)])
+    (sort (HM.foldWithKey adding [] m), sort (HM.entries m))
 
 -- # alterInPlace, clearInPlace and fromListWith
 
