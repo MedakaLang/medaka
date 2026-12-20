@@ -27,7 +27,7 @@ import fs.{isFile}
 import io.{runVerb}
 import list.{chunks, unique, somes}
 import regex.{Regex, compile, isMatch}
-import string.{lines, split, trim}
+import string.{lines, replaceAll, split, trim}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEach, fail, pass
 }
@@ -634,10 +634,15 @@ gradeOne entry ir label kind pat = match compile pat
 gradeRow : String -> String -> (String, String, String, String) -> Expectation
 gradeRow entry ir (_, label, kind, pat) = gradeOne entry ir label kind pat
 
+-- The rows judge dictionary routing, not calling conventions: a function only
+-- this module calls directly is emitted fastcc (`fastDefines`,
+-- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
 readIr : String -> String -> <FileRead> Expectation
 readIr entry dir = match readFile "\{dir}/ir.ll"
   Err e => fail "\{entry}: no IR emitted (build failed?): \{e}"
-  Ok ir => expectAll (map (r => gradeRow entry ir r) (rowsFor entry))
+  Ok ir =>
+    let blind = replaceAll "fastcc " "tailcc " ir
+    expectAll (map (r => gradeRow entry blind r) (rowsFor entry))
 
 -- The entry's own state before its build, or the Expectation that settles it.
 prepEntry : String ->

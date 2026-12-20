@@ -276,7 +276,7 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal tailcc void @mdk.init.5f5f757365725f5f() {
+define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = notail call double @llvm.arithmetic.fence.f64(double 2.0)
   %t1 = fmul double %t0, 1.0
@@ -295,7 +295,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  call tailcc void @mdk.init.5f5f757365725f5f()
+  call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t1
   %t2 = getelementptr i8, ptr %t1, i64 8
@@ -313,7 +313,7 @@ entry:
   %t9 = getelementptr i8, ptr %t7, i64 16
   store i64 %t6, ptr %t9
   %t10 = ptrtoint ptr %t7 to i64
-  %t11 = notail call tailcc double @mdk.worker.float.6d356635663735373336353732356635665f5f61646450(i64 %t10)
+  %t11 = notail call fastcc double @mdk.worker.float.6d356635663735373336353732356635665f5f61646450(i64 %t10)
   %t12 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6c6574446573
   %t13 = inttoptr i64 %t12 to ptr
   %t14 = getelementptr i8, ptr %t13, i64 8
@@ -332,7 +332,7 @@ entry:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = and i64 %arg0, 1
@@ -379,7 +379,7 @@ decend1:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc double @mdk.worker.float.6d356635663735373336353732356635665f5f61646450(i64 %arg0) {
+define internal fastcc double @mdk.worker.float.6d356635663735373336353732356635665f5f61646450(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = and i64 %arg0, 1

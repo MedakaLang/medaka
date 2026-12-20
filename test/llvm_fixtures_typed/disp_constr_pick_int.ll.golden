@@ -280,13 +280,13 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7069636b(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 7, i64 11)
+  %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7069636b(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 7, i64 11)
   %t2 = ashr i64 %t1, 1
   notail call void @mdk_print_int(i64 %t2)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f7069636b(i64 %arg0, i64 %arg1, i64 %arg2) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7069636b(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
   %t0 = notail call tailcc i64 @mdk.impl.496e74.636f6d70617265(i64 %arg1, i64 %arg2)
   %t1 = alloca i64

@@ -43,12 +43,13 @@ public export data LlvmParam = LlvmParam String String deriving (Eq, Debug)
 -- What a declaration or definition says the symbol is: a function with its
 -- return type, parameters and the attributes written after its parameter list
 -- (` noinline`, ` noreturn`, or ""), or a global variable of a value type.
-public export data CallConvention = CCall | TailCC deriving (Eq, Debug)
+public export data CallConvention = CCall | TailCC | FastCC deriving (Eq, Debug)
 
 export
 callConventionText : CallConvention -> String
 callConventionText CCall = ""
 callConventionText TailCC = "tailcc "
+callConventionText FastCC = "fastcc "
 
 public export data Prototype =
   | FuncProto CallConvention String (List LlvmParam) String
@@ -89,6 +90,8 @@ export data SymbolRegistry = SymbolRegistry {
   entries : OrdMap Entry,
   waiting : OrdMap (List Waiting),
   excused : OrdMap Unit,
+  -- every name whose address some instruction uses (`checkRef`)
+  referenced : OrdMap Unit,
 }
 
 export
@@ -98,6 +101,7 @@ emptyRegistry scope = SymbolRegistry {
   entries = omEmpty,
   waiting = omEmpty,
   excused = omEmpty,
+  referenced = omEmpty,
 }
 
 -- the global name, without its `@`
@@ -249,12 +253,36 @@ checkRef : LlvmSymbol ->
   SymbolOrigin ->
   SymbolRegistry ->
   Result SymbolDefect SymbolRegistry
-checkRef sym origin reg =
+checkRef sym origin reg0 =
   let name = symbolName sym
+  let reg = { reg0 | referenced = omInsert name () reg0.referenced }
   if omHasKey name reg.entries then
     Ok reg
   else
     Ok (wait name (Waiting None origin) reg)
+
+-- Whether some instruction uses [name]'s address rather than calling it.
+export
+isReferenced : String -> SymbolRegistry -> Bool
+isReferenced name reg = omHasKey name reg.referenced
+
+-- The registry with each tailcc function in [names] registered as fastcc, the
+-- convention the module's text gives the functions `fastDefines` in
+-- backend/llvm_text_coverage.mdk chooses.
+export
+retuneRegistry : List String -> SymbolRegistry -> SymbolRegistry
+retuneRegistry [] reg = reg
+retuneRegistry (name :: rest) reg = match omLookup name reg.entries
+  Some (Entry binding sym (FuncProto TailCC ret ps attrs) at) => retuneRegistry
+    rest
+    { reg |
+      entries =
+        omInsert
+          name
+          (Entry binding sym (FuncProto FastCC ret ps attrs) at)
+          reg.entries,
+    }
+  _ => retuneRegistry rest reg
 
 wait : String -> Waiting -> SymbolRegistry -> SymbolRegistry
 wait name w reg =

@@ -276,7 +276,7 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal tailcc void @mdk.init.5f5f757365725f5f() {
+define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t0
@@ -287,19 +287,19 @@ entry:
   %t3 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t4 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t5 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..1 to i64), i64 %t3, i64 %t4)
-  %t6 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t5)
+  %t6 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t5)
   %t7 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t8 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t9 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..3 to i64), i64 %t7, i64 %t8)
-  %t10 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t9)
+  %t10 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t9)
   %t11 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t12 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t13 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..5 to i64), i64 %t11, i64 %t12)
-  %t14 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t13)
+  %t14 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t13)
   %t15 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t16 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t17 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..7 to i64), i64 %t15, i64 %t16)
-  %t18 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t17)
+  %t18 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t17)
   %t19 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t20 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t20
@@ -307,7 +307,7 @@ entry:
   store double 1.0, ptr %t21
   %t22 = ptrtoint ptr %t20 to i64
   %t23 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..9 to i64), i64 %t19, i64 %t22)
-  %t24 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t23)
+  %t24 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t23)
   %t25 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t26 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t26
@@ -315,7 +315,7 @@ entry:
   store double 1.0, ptr %t27
   %t28 = ptrtoint ptr %t26 to i64
   %t29 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..11 to i64), i64 %t25, i64 %t28)
-  %t30 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t29)
+  %t30 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t29)
   %t31 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t32 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t32
@@ -323,7 +323,7 @@ entry:
   store double 1.0, ptr %t33
   %t34 = ptrtoint ptr %t32 to i64
   %t35 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..13 to i64), i64 %t31, i64 %t34)
-  %t36 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t35)
+  %t36 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t35)
   %t37 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t38 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t38
@@ -331,7 +331,7 @@ entry:
   store double 1.0, ptr %t39
   %t40 = ptrtoint ptr %t38 to i64
   %t41 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..15 to i64), i64 %t37, i64 %t40)
-  %t42 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t41)
+  %t42 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t41)
   %t43 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t43
   %t44 = getelementptr i8, ptr %t43, i64 8
@@ -339,7 +339,7 @@ entry:
   %t45 = ptrtoint ptr %t43 to i64
   %t46 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t47 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..17 to i64), i64 %t45, i64 %t46)
-  %t48 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t47)
+  %t48 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t47)
   %t49 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t49
   %t50 = getelementptr i8, ptr %t49, i64 8
@@ -347,7 +347,7 @@ entry:
   %t51 = ptrtoint ptr %t49 to i64
   %t52 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t53 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..19 to i64), i64 %t51, i64 %t52)
-  %t54 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t53)
+  %t54 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t53)
   %t55 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t55
   %t56 = getelementptr i8, ptr %t55, i64 8
@@ -355,7 +355,7 @@ entry:
   %t57 = ptrtoint ptr %t55 to i64
   %t58 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t59 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..21 to i64), i64 %t57, i64 %t58)
-  %t60 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t59)
+  %t60 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t59)
   %t61 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t61
   %t62 = getelementptr i8, ptr %t61, i64 8
@@ -363,7 +363,7 @@ entry:
   %t63 = ptrtoint ptr %t61 to i64
   %t64 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e
   %t65 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..23 to i64), i64 %t63, i64 %t64)
-  %t66 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t65)
+  %t66 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t65)
   %t67 = sub i64 %t10, 1
   %t68 = ashr i64 5, 1
   %t69 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t68, i64 %t67)
@@ -640,7 +640,7 @@ intok240:
   store double 2.0, ptr %t247
   %t248 = ptrtoint ptr %t246 to i64
   %t249 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..25 to i64), i64 %t245, i64 %t248)
-  %t250 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t249)
+  %t250 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t249)
   %t251 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t251
   %t252 = getelementptr i8, ptr %t251, i64 8
@@ -652,7 +652,7 @@ intok240:
   store double 2.0, ptr %t255
   %t256 = ptrtoint ptr %t254 to i64
   %t257 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..27 to i64), i64 %t253, i64 %t256)
-  %t258 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t257)
+  %t258 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t257)
   %t259 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t259
   %t260 = getelementptr i8, ptr %t259, i64 8
@@ -664,7 +664,7 @@ intok240:
   store double 1.0, ptr %t263
   %t264 = ptrtoint ptr %t262 to i64
   %t265 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..29 to i64), i64 %t261, i64 %t264)
-  %t266 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t265)
+  %t266 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t265)
   %t267 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t267
   %t268 = getelementptr i8, ptr %t267, i64 8
@@ -676,7 +676,7 @@ intok240:
   store double 1.0, ptr %t271
   %t272 = ptrtoint ptr %t270 to i64
   %t273 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..31 to i64), i64 %t269, i64 %t272)
-  %t274 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t273)
+  %t274 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t273)
   %t275 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t275
   %t276 = getelementptr i8, ptr %t275, i64 8
@@ -688,7 +688,7 @@ intok240:
   store double 1.0, ptr %t279
   %t280 = ptrtoint ptr %t278 to i64
   %t281 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..33 to i64), i64 %t277, i64 %t280)
-  %t282 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t281)
+  %t282 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t281)
   %t283 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t283
   %t284 = getelementptr i8, ptr %t283, i64 8
@@ -700,13 +700,13 @@ intok240:
   store double 1.0, ptr %t287
   %t288 = ptrtoint ptr %t286 to i64
   %t289 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..35 to i64), i64 %t285, i64 %t288)
-  %t290 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t289)
+  %t290 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t289)
   %t291 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..37 to i64), i64 3, i64 5)
-  %t292 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t291)
+  %t292 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t291)
   %t293 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..39 to i64), i64 5, i64 3)
-  %t294 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t293)
+  %t294 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t293)
   %t295 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6170706c79436d70(i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..41 to i64), i64 5, i64 5)
-  %t296 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t295)
+  %t296 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %t295)
   %t297 = sub i64 %t258, 1
   %t298 = ashr i64 5, 1
   %t299 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t298, i64 %t297)
@@ -907,7 +907,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  call tailcc void @mdk.init.5f5f757365725f5f()
+  call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f6e616e42697473
   %t2 = sub i64 2001, 1
   %t3 = ashr i64 %t1, 1
@@ -991,7 +991,7 @@ entry:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f626974(i64 %arg0) {
 entry:
   %t0 = ashr i64 %arg0, 1
   %t1 = icmp ne i64 %t0, 0

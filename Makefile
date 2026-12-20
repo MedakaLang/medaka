@@ -372,6 +372,12 @@ inlang-backend-wasm-emit-orarm-test:
 inlang-backend-llvm-emit-orarm-test:
 	./medaka test compiler/backend/llvm_emit_orarm_test.mdk
 
+## Calling conventions of llvm_emit.mdk: a function only its module calls
+## directly is fastcc; musttail partners of another prototype, and a function
+## that tail calls through a closure, stay tailcc.
+inlang-backend-llvm-emit-fastcc-test:
+	./medaka test compiler/backend/llvm_emit_fastcc_test.mdk
+
 ## Byte literals of wasm_emit.mdk: a byte literal emits as the WAT of the same
 ## `U8` integer word, in expressions, patterns and `impl` clauses.
 inlang-backend-wasm-emit-bytelit-test:

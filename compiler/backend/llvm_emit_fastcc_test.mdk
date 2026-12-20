@@ -1,0 +1,49 @@
+-- Which emitted functions take fastcc in place of tailcc: those only this
+-- module calls, directly, whose musttail transfers keep one convention and one
+-- prototype on both sides (`fastDefines`, backend/llvm_text_coverage.mdk).
+
+import backend.llvm_emit_test_support_test.{llOf, funcBlock}
+import backend.llvm_symbol_names as LN
+import string.{contains, startsWith}
+import test.{expectAll, expectTrue}
+
+header : String -> String -> String
+header name ll = match funcBlock name ll
+  first :: _ => first
+  [] => ""
+
+callLines : String -> String -> List String
+callLines name ll = filter (l => contains " call " l) (funcBlock name ll)
+
+fibSrc : String
+fibSrc =
+  "fib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\nmain = fib 20\n"
+
+test "a recursive function only called directly is fastcc, and so are its calls" =
+  let ll = llOf fibSrc
+  let callee = "@" ++ LN.llvmName (LN.LUserFunction "fib") ++ "("
+  let self = filter (l => contains callee l) (callLines "fib" ll)
+  expectAll [
+    expectTrue (startsWith "define internal fastcc " (header "fib" ll)),
+    expectTrue (not (isEmpty self)),
+    expectTrue (all (l => contains "call fastcc " l) self),
+  ]
+
+pingSrc : String
+pingSrc =
+  "ping : Int -> Int\nping n = if n <= 0 then 0 else pong n 1\n\npong : Int -> Int -> Int\npong n k = if n <= 0 then k else ping (n - k)\n\nmain = ping 10\n"
+
+test "musttail partners with different prototypes stay tailcc" =
+  let ll = llOf pingSrc
+  expectAll [
+    expectTrue (startsWith "define internal tailcc " (header "ping" ll)),
+    expectTrue (startsWith "define internal tailcc " (header "pong" ll)),
+  ]
+
+twiceSrc : String
+twiceSrc =
+  "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)\n\nmain = twice (n => n + 1) 40\n"
+
+test "a function that tail calls through a closure stays tailcc" =
+  let ll = llOf twiceSrc
+  expectTrue (startsWith "define internal tailcc " (header "twice" ll))

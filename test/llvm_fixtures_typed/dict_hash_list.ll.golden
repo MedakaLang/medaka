@@ -339,7 +339,7 @@ intovf38:
   unreachable
 intok38:
   %t41 = or i64 %t36, 1
-  %t42 = notail call tailcc i64 @mdk.slotcall.2(i64 %arg0, i64 0, i64 %t29) ; slot __user__::Hashable.hash
+  %t42 = notail call fastcc i64 @mdk.slotcall.2(i64 %arg0, i64 0, i64 %t29) ; slot __user__::Hashable.hash
   %t43 = sub i64 %t42, 1
   %t44 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t41, i64 %t43)
   %t45 = extractvalue { i64, i1 } %t44, 0
@@ -428,7 +428,7 @@ entry:
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 -3372419640350782897, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4861736861626c657c496e747c.68617368 to i64)]
 ; mdk-module program
-define internal tailcc i64 @mdk.slotcall.2(i64 %dict, i64 %field, i64 %arg0) alwaysinline {
+define internal fastcc i64 @mdk.slotcall.2(i64 %dict, i64 %field, i64 %arg0) alwaysinline {
 entry:
   %t14 = alloca i64
   %t20 = alloca i64, i64 2

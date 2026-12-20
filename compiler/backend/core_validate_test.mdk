@@ -41,6 +41,7 @@ import test.{
   expectNotEqual,
   expectFalse,
   expectTextContainsAll,
+  expectTrue,
   labelFail,
   pass,
 }
@@ -3798,36 +3799,42 @@ test "impl groups survive the LLVM prelude and program halves" =
   let whole = render 0
   let prelude = render 1
   let program = render 2
-  expectEach [
-    (
-      "whole first",
-      expectTextContainsAll
-        ["define internal tailcc i64 @mdk.impl.6669727374.6d"]
-        whole,
-    ),
-    (
-      "prelude first",
-      expectTextContainsAll
-        ["define tailcc i64 @mdk.impl.6669727374.6d"]
-        prelude,
-    ),
-    (
-      "program first declared",
-      expectTextContainsAll
-        ["declare tailcc i64 @mdk.impl.6669727374.6d"]
-        program,
-    ),
-    (
-      "program second defined",
-      expectTextContainsAll
-        ["define tailcc i64 @mdk.impl.7365636f6e64.6d"]
-        program,
-    ),
-    (
-      "no first body in program",
-      expectFalse (contains "define tailcc i64 @mdk.impl.6669727374.6d" program),
-    ),
-  ]
+  expectEach
+    [
+      -- In a whole module the impl is internal, and fastcc when only direct
+      -- calls reach it (`fastDefines`); the halves keep tailcc.
+      (
+        "whole first",
+        expectTrue
+          (contains "define internal tailcc i64 @mdk.impl.6669727374.6d" whole
+            || contains
+              "define internal fastcc i64 @mdk.impl.6669727374.6d"
+              whole),
+      ),
+      (
+        "prelude first",
+        expectTextContainsAll
+          ["define tailcc i64 @mdk.impl.6669727374.6d"]
+          prelude,
+      ),
+      (
+        "program first declared",
+        expectTextContainsAll
+          ["declare tailcc i64 @mdk.impl.6669727374.6d"]
+          program,
+      ),
+      (
+        "program second defined",
+        expectTextContainsAll
+          ["define tailcc i64 @mdk.impl.7365636f6e64.6d"]
+          program,
+      ),
+      (
+        "no first body in program",
+        expectFalse
+          (contains "define tailcc i64 @mdk.impl.6669727374.6d" program),
+      ),
+    ]
 
 isSourceTagged : CImplEntry -> Bool
 isSourceTagged (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ _)) = True

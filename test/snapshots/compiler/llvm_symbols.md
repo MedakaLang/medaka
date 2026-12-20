@@ -1,5 +1,5 @@
 # META
-source_lines=382
+source_lines=410
 stages=DESUGAR,MARK
 # SOURCE
 -- The physical symbols of one LLVM module under emission: each function and
@@ -47,12 +47,13 @@ public export data LlvmParam = LlvmParam String String deriving (Eq, Debug)
 -- What a declaration or definition says the symbol is: a function with its
 -- return type, parameters and the attributes written after its parameter list
 -- (` noinline`, ` noreturn`, or ""), or a global variable of a value type.
-public export data CallConvention = CCall | TailCC deriving (Eq, Debug)
+public export data CallConvention = CCall | TailCC | FastCC deriving (Eq, Debug)
 
 export
 callConventionText : CallConvention -> String
 callConventionText CCall = ""
 callConventionText TailCC = "tailcc "
+callConventionText FastCC = "fastcc "
 
 public export data Prototype =
   | FuncProto CallConvention String (List LlvmParam) String
@@ -93,6 +94,8 @@ export data SymbolRegistry = SymbolRegistry {
   entries : OrdMap Entry,
   waiting : OrdMap (List Waiting),
   excused : OrdMap Unit,
+  -- every name whose address some instruction uses (`checkRef`)
+  referenced : OrdMap Unit,
 }
 
 export
@@ -102,6 +105,7 @@ emptyRegistry scope = SymbolRegistry {
   entries = omEmpty,
   waiting = omEmpty,
   excused = omEmpty,
+  referenced = omEmpty,
 }
 
 -- the global name, without its `@`
@@ -253,12 +257,36 @@ checkRef : LlvmSymbol ->
   SymbolOrigin ->
   SymbolRegistry ->
   Result SymbolDefect SymbolRegistry
-checkRef sym origin reg =
+checkRef sym origin reg0 =
   let name = symbolName sym
+  let reg = { reg0 | referenced = omInsert name () reg0.referenced }
   if omHasKey name reg.entries then
     Ok reg
   else
     Ok (wait name (Waiting None origin) reg)
+
+-- Whether some instruction uses [name]'s address rather than calling it.
+export
+isReferenced : String -> SymbolRegistry -> Bool
+isReferenced name reg = omHasKey name reg.referenced
+
+-- The registry with each tailcc function in [names] registered as fastcc, the
+-- convention the module's text gives the functions `fastDefines` in
+-- backend/llvm_text_coverage.mdk chooses.
+export
+retuneRegistry : List String -> SymbolRegistry -> SymbolRegistry
+retuneRegistry [] reg = reg
+retuneRegistry (name :: rest) reg = match omLookup name reg.entries
+  Some (Entry binding sym (FuncProto TailCC ret ps attrs) at) => retuneRegistry
+    rest
+    { reg |
+      entries =
+        omInsert
+          name
+          (Entry binding sym (FuncProto FastCC ret ps attrs) at)
+          reg.entries,
+    }
+  _ => retuneRegistry rest reg
 
 wait : String -> Waiting -> SymbolRegistry -> SymbolRegistry
 wait name w reg =
@@ -396,12 +424,13 @@ registryScope reg = reg.scope
 (DData Public "LlvmParam" () ((variant "LlvmParam" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "LlvmParam")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LlvmParam" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LlvmParam" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "LlvmParam")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LlvmParam" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LlvmParam ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
-(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC")))))))
+(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos)) (variant "FastCC" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple (PCon "FastCC") (PCon "FastCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC"))) (arm (PCon "FastCC") () (ELit (LString "FastCC")))))))
 (DTypeSig true "callConventionText" (TyFun (TyCon "CallConvention") (TyCon "String")))
 (DFunDef false "callConventionText" ((PCon "CCall")) (ELit (LString "")))
 (DFunDef false "callConventionText" ((PCon "TailCC")) (ELit (LString "tailcc ")))
+(DFunDef false "callConventionText" ((PCon "FastCC")) (ELit (LString "fastcc ")))
 (DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FuncProto" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) (PCon "FuncProto" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3")))) (arm (PTuple (PCon "DataProto" (PVar "$der$a0")) (PCon "DataProto" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "FuncProto" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3"))))) (arm (PCon "DataProto" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -418,9 +447,9 @@ registryScope reg = reg.scope
 (DImpl true "Eq" ((TyCon "Binding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Declared") (PCon "Declared")) () (EVar "True")) (arm (PTuple (PCon "Defined") (PCon "Defined")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Private "Entry" () ((variant "Entry" (ConPos (TyCon "Binding") (TyCon "LlvmSymbol") (TyCon "Prototype") (TyCon "SymbolOrigin")))) ())
 (DData Private "Waiting" () ((variant "Waiting" (ConPos (TyApp (TyCon "Option") (TyCon "CallShape")) (TyCon "SymbolOrigin")))) ())
-(DData Abstract "SymbolRegistry" () ((variant "SymbolRegistry" (ConNamed (field "scope" (TyCon "ModuleScope")) (field "entries" (TyApp (TyCon "OrdMap") (TyCon "Entry"))) (field "waiting" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Waiting")))) (field "excused" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Abstract "SymbolRegistry" () ((variant "SymbolRegistry" (ConNamed (field "scope" (TyCon "ModuleScope")) (field "entries" (TyApp (TyCon "OrdMap") (TyCon "Entry"))) (field "waiting" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Waiting")))) (field "excused" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "referenced" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "emptyRegistry" (TyFun (TyCon "ModuleScope") (TyCon "SymbolRegistry")))
-(DFunDef false "emptyRegistry" ((PVar "scope")) (ERecordCreate "SymbolRegistry" ((fa "scope" (EVar "scope")) (fa "entries" (EVar "omEmpty")) (fa "waiting" (EVar "omEmpty")) (fa "excused" (EVar "omEmpty")))))
+(DFunDef false "emptyRegistry" ((PVar "scope")) (ERecordCreate "SymbolRegistry" ((fa "scope" (EVar "scope")) (fa "entries" (EVar "omEmpty")) (fa "waiting" (EVar "omEmpty")) (fa "excused" (EVar "omEmpty")) (fa "referenced" (EVar "omEmpty")))))
 (DTypeSig true "symbolName" (TyFun (TyCon "LlvmSymbol") (TyCon "String")))
 (DFunDef false "symbolName" ((PCon "Generated" (PVar "n"))) (EVar "n"))
 (DFunDef false "symbolName" ((PCon "Foreign" (PVar "n"))) (EVar "n"))
@@ -453,7 +482,12 @@ registryScope reg = reg.scope
 (DTypeSig true "checkCall" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "checkCall" ((PVar "sym") (PVar "shape") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PVar "entry")) () (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "origin")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "reg"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EApp (EVar "Some") (EVar "shape"))) (EVar "origin"))) (EVar "reg"))))))))
 (DTypeSig true "checkRef" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
-(DFunDef false "checkRef" ((PVar "sym") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (EApp (EVar "Ok") (EVar "reg")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EVar "None")) (EVar "origin"))) (EVar "reg")))))))
+(DFunDef false "checkRef" ((PVar "sym") (PVar "origin") (PVar "reg0")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoLet false false (PVar "reg") (ERecordUpdate (EVar "reg0") ((fa "referenced" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EFieldAccess (EVar "reg0") "referenced")))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (EApp (EVar "Ok") (EVar "reg")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EVar "None")) (EVar "origin"))) (EVar "reg")))))))
+(DTypeSig true "isReferenced" (TyFun (TyCon "String") (TyFun (TyCon "SymbolRegistry") (TyCon "Bool"))))
+(DFunDef false "isReferenced" ((PVar "name") (PVar "reg")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "referenced")))
+(DTypeSig true "retuneRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
+(DFunDef false "retuneRegistry" ((PList) (PVar "reg")) (EVar "reg"))
+(DFunDef false "retuneRegistry" ((PCons (PVar "name") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "FastCC")) (EVar "ret")) (EVar "ps")) (EVar "attrs"))) (EVar "at"))) (EFieldAccess (EVar "reg") "entries"))))))) (arm PWild () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (EVar "reg")))))
 (DTypeSig false "wait" (TyFun (TyCon "String") (TyFun (TyCon "Waiting") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry")))))
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
@@ -516,12 +550,13 @@ registryScope reg = reg.scope
 (DData Public "LlvmParam" () ((variant "LlvmParam" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "LlvmParam")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LlvmParam" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LlvmParam" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "LlvmParam")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LlvmParam" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LlvmParam ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
-(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC")))))))
+(DData Public "CallConvention" () ((variant "CCall" (ConPos)) (variant "TailCC" (ConPos)) (variant "FastCC" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "CallConvention")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CCall") (PCon "CCall")) () (EVar "True")) (arm (PTuple (PCon "TailCC") (PCon "TailCC")) () (EVar "True")) (arm (PTuple (PCon "FastCC") (PCon "FastCC")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "CallConvention")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CCall") () (ELit (LString "CCall"))) (arm (PCon "TailCC") () (ELit (LString "TailCC"))) (arm (PCon "FastCC") () (ELit (LString "FastCC")))))))
 (DTypeSig true "callConventionText" (TyFun (TyCon "CallConvention") (TyCon "String")))
 (DFunDef false "callConventionText" ((PCon "CCall")) (ELit (LString "")))
 (DFunDef false "callConventionText" ((PCon "TailCC")) (ELit (LString "tailcc ")))
+(DFunDef false "callConventionText" ((PCon "FastCC")) (ELit (LString "fastcc ")))
 (DData Public "Prototype" () ((variant "FuncProto" (ConPos (TyCon "CallConvention") (TyCon "String") (TyApp (TyCon "List") (TyCon "LlvmParam")) (TyCon "String"))) (variant "DataProto" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Prototype")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FuncProto" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) (PCon "FuncProto" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3")))) (arm (PTuple (PCon "DataProto" (PVar "$der$a0")) (PCon "DataProto" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Prototype")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "FuncProto" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FuncProto ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3"))))) (arm (PCon "DataProto" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DataProto ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -538,9 +573,9 @@ registryScope reg = reg.scope
 (DImpl true "Eq" ((TyCon "Binding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Declared") (PCon "Declared")) () (EVar "True")) (arm (PTuple (PCon "Defined") (PCon "Defined")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Private "Entry" () ((variant "Entry" (ConPos (TyCon "Binding") (TyCon "LlvmSymbol") (TyCon "Prototype") (TyCon "SymbolOrigin")))) ())
 (DData Private "Waiting" () ((variant "Waiting" (ConPos (TyApp (TyCon "Option") (TyCon "CallShape")) (TyCon "SymbolOrigin")))) ())
-(DData Abstract "SymbolRegistry" () ((variant "SymbolRegistry" (ConNamed (field "scope" (TyCon "ModuleScope")) (field "entries" (TyApp (TyCon "OrdMap") (TyCon "Entry"))) (field "waiting" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Waiting")))) (field "excused" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Abstract "SymbolRegistry" () ((variant "SymbolRegistry" (ConNamed (field "scope" (TyCon "ModuleScope")) (field "entries" (TyApp (TyCon "OrdMap") (TyCon "Entry"))) (field "waiting" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Waiting")))) (field "excused" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "referenced" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "emptyRegistry" (TyFun (TyCon "ModuleScope") (TyCon "SymbolRegistry")))
-(DFunDef false "emptyRegistry" ((PVar "scope")) (ERecordCreate "SymbolRegistry" ((fa "scope" (EVar "scope")) (fa "entries" (EVar "omEmpty")) (fa "waiting" (EVar "omEmpty")) (fa "excused" (EVar "omEmpty")))))
+(DFunDef false "emptyRegistry" ((PVar "scope")) (ERecordCreate "SymbolRegistry" ((fa "scope" (EVar "scope")) (fa "entries" (EVar "omEmpty")) (fa "waiting" (EVar "omEmpty")) (fa "excused" (EVar "omEmpty")) (fa "referenced" (EVar "omEmpty")))))
 (DTypeSig true "symbolName" (TyFun (TyCon "LlvmSymbol") (TyCon "String")))
 (DFunDef false "symbolName" ((PCon "Generated" (PVar "n"))) (EVar "n"))
 (DFunDef false "symbolName" ((PCon "Foreign" (PVar "n"))) (EVar "n"))
@@ -573,7 +608,12 @@ registryScope reg = reg.scope
 (DTypeSig true "checkCall" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "CallShape") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry")))))))
 (DFunDef false "checkCall" ((PVar "sym") (PVar "shape") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PVar "entry")) () (EMatch (EApp (EApp (EApp (EApp (EVar "callDefect") (EVar "name")) (EVar "shape")) (EVar "origin")) (EVar "entry")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Err") (EVar "d"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "reg"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EApp (EVar "Some") (EVar "shape"))) (EVar "origin"))) (EVar "reg"))))))))
 (DTypeSig true "checkRef" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
-(DFunDef false "checkRef" ((PVar "sym") (PVar "origin") (PVar "reg")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (EApp (EVar "Ok") (EVar "reg")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EVar "None")) (EVar "origin"))) (EVar "reg")))))))
+(DFunDef false "checkRef" ((PVar "sym") (PVar "origin") (PVar "reg0")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "symbolName") (EVar "sym"))) (DoLet false false (PVar "reg") (ERecordUpdate (EVar "reg0") ((fa "referenced" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EFieldAccess (EVar "reg0") "referenced")))))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (EApp (EVar "Ok") (EVar "reg")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "wait") (EVar "name")) (EApp (EApp (EVar "Waiting") (EVar "None")) (EVar "origin"))) (EVar "reg")))))))
+(DTypeSig true "isReferenced" (TyFun (TyCon "String") (TyFun (TyCon "SymbolRegistry") (TyCon "Bool"))))
+(DFunDef false "isReferenced" ((PVar "name") (PVar "reg")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "reg") "referenced")))
+(DTypeSig true "retuneRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
+(DFunDef false "retuneRegistry" ((PList) (PVar "reg")) (EVar "reg"))
+(DFunDef false "retuneRegistry" ((PCons (PVar "name") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "FastCC")) (EVar "ret")) (EVar "ps")) (EVar "attrs"))) (EVar "at"))) (EFieldAccess (EVar "reg") "entries"))))))) (arm PWild () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (EVar "reg")))))
 (DTypeSig false "wait" (TyFun (TyCon "String") (TyFun (TyCon "Waiting") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry")))))
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))

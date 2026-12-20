@@ -276,10 +276,10 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal tailcc void @mdk.init.5f5f757365725f5f() {
+define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   store i64 85, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
-  %t0 = notail call tailcc i64 @mdk.impl.426f6f6c.6d6b(i64 3)
+  %t0 = notail call fastcc i64 @mdk.impl.426f6f6c.6d6b(i64 3)
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   ret void
 }
@@ -288,14 +288,14 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  call tailcc void @mdk.init.5f5f757365725f5f()
+  call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   %t2 = ashr i64 %t1, 1
   notail call void @mdk_print_int(i64 %t2)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a4d6b7c426f6f6c7c.6d6b
-define internal tailcc i64 @mdk.impl.426f6f6c.6d6b(i64 %arg0) {
+define internal fastcc i64 @mdk.impl.426f6f6c.6d6b(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
