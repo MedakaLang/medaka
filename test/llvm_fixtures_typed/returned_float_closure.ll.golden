@@ -289,7 +289,7 @@ entry:
   %t2 = getelementptr i8, ptr %t1, i64 8
   store double 100.0, ptr %t2
   %t3 = ptrtoint ptr %t1 to i64
-  %t4 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d6b416464(i64 %t3)
+  %t4 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d6b416464(i64 %t3)
   %t5 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t5
   %t6 = getelementptr i8, ptr %t5, i64 8
@@ -370,7 +370,7 @@ apend41:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d6b416464(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d6b416464(i64 %arg0) {
 entry:
   %t0 = notail call ptr @mdk_alloc_fields(i64 32)
   store i64 1, ptr %t0

@@ -301,14 +301,14 @@ entry:
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a446973706c61797c537472696e677c.646973706c6179
-define internal tailcc i64 @mdk.impl.537472696e67.646973706c6179(i64 %arg0) {
+define internal fastcc i64 @mdk.impl.537472696e67.646973706c6179(i64 %arg0) {
 entry:
   %t0 = notail call i64 @mdk_string_append(i64 %arg0, i64 ptrtoint (ptr @mdk.gen.string.696d706c2e35663566373537333635373235663566336133613434363937333730366336313739376335333734373236393665363737632e3634363937333730366336313739..0 to i64))
   ret i64 %t0
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a446973706c61797c5f5f757365725f5f2e426f787c.646973706c6179
-define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f426f78.646973706c6179(i64 %arg0) {
+define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f426f78.646973706c6179(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = and i64 %arg0, 1
@@ -325,7 +325,7 @@ conyes8:
   %t12 = inttoptr i64 %arg0 to ptr
   %t13 = getelementptr i8, ptr %t12, i64 8
   %t14 = load i64, ptr %t13
-  %t15 = musttail call tailcc i64 @mdk.impl.537472696e67.646973706c6179(i64 %t14)
+  %t15 = musttail call fastcc i64 @mdk.impl.537472696e67.646973706c6179(i64 %t14)
   ret i64 %t15
 connext8:
   notail call void @mdk_nonexhaustive_match()

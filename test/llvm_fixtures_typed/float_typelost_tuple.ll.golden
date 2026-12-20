@@ -297,7 +297,7 @@ entry:
   %t9 = getelementptr i8, ptr %t7, i64 16
   store i64 %t6, ptr %t9
   %t10 = ptrtoint ptr %t7 to i64
-  %t11 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450616972(i64 %t10)
+  %t11 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450616972(i64 %t10)
   %t12 = inttoptr i64 %t11 to ptr
   %t13 = getelementptr i8, ptr %t12, i64 8
   %t14 = load double, ptr %t13
@@ -305,19 +305,19 @@ entry:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f666964(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f666964(i64 %arg0) {
 entry:
   ret i64 %arg0
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc double @mdk.worker.float.6d356635663735373336353732356635665f5f666964(double %arg0) {
+define internal fastcc double @mdk.worker.float.6d356635663735373336353732356635665f5f666964(double %arg0) {
 entry:
   ret double %arg0
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450616972(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f61646450616972(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = and i64 %arg0, 1

@@ -280,7 +280,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64))
+  %t1 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64))
   %t2 = ashr i64 %t1, 1
   %t3 = icmp ne i64 %t2, 0
   %t5 = alloca i64
@@ -308,7 +308,7 @@ entry:
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a45717c285f5f757365725f5f2e4d794c6973742061297c.6571
-define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 %arg0, i64 %arg1, i64 %arg2) {
+define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg1, 562949953421315
@@ -382,12 +382,12 @@ conyes45:
   %t61 = inttoptr i64 %arg2 to ptr
   %t62 = getelementptr i8, ptr %t61, i64 16
   %t63 = load i64, ptr %t62
-  %t64 = notail call tailcc i64 @mdk.slotcall.3(i64 %arg0, i64 0, i64 %t54, i64 %t60) ; slot __user__::Eq.eq
+  %t64 = notail call fastcc i64 @mdk.slotcall.3(i64 %arg0, i64 0, i64 %t54, i64 %t60) ; slot __user__::Eq.eq
   %t65 = ashr i64 %t64, 1
   %t66 = icmp ne i64 %t65, 0
   br i1 %t66, label %then67, label %else67
 then67:
-  %t68 = musttail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 %arg0, i64 %t57, i64 %t63)
+  %t68 = musttail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.6571(i64 %arg0, i64 %t57, i64 %t63)
   ret i64 %t68
 else67:
   store i64 1, ptr %t0
@@ -462,7 +462,7 @@ entry:
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 4190803891842103885, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
 ; mdk-module program
-define internal tailcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
+define internal fastcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
 entry:
   %t14 = alloca i64
   %t20 = alloca i64, i64 3

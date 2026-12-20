@@ -276,9 +276,9 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal tailcc void @mdk.init.5f5f757365725f5f() {
+define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call tailcc i64 @mdk.impl.496e74.646566()
+  %t0 = call fastcc i64 @mdk.impl.496e74.646566()
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
   ret void
 }
@@ -287,14 +287,14 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  call tailcc void @mdk.init.5f5f757365725f5f()
+  call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
   %t2 = ashr i64 %t1, 1
   notail call void @mdk_print_int(i64 %t2)
   ret i32 0
 }
 ; mdk-module impl.5f5f757365725f5f3a3a44656661756c747c496e747c.646566
-define internal tailcc i64 @mdk.impl.496e74.646566() {
+define internal fastcc i64 @mdk.impl.496e74.646566() {
 entry:
   ret i64 15
 }

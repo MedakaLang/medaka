@@ -280,14 +280,14 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f62696e64416c6c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..3 to i64))
-  %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t1)
+  %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f62696e64416c6c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.ctorcell.70726f6772616d..3 to i64))
+  %t2 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t1)
   %t3 = ashr i64 %t2, 1
   notail call void @mdk_print_int(i64 %t3)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t3 = icmp eq i64 %arg0, 562949953421315
@@ -327,7 +327,7 @@ conyes20:
   %t30 = inttoptr i64 %arg0 to ptr
   %t31 = getelementptr i8, ptr %t30, i64 16
   %t32 = load i64, ptr %t31
-  %t33 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t32)
+  %t33 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c697374(i64 %t32)
   %t34 = sub i64 %t33, 1
   %t35 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t34)
   %t36 = extractvalue { i64, i1 } %t35, 0
@@ -350,14 +350,14 @@ decend1:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f62696e64416c6c(i64 %arg0, i64 %arg1) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f62696e64416c6c(i64 %arg0, i64 %arg1) {
 entry:
-  %t0 = musttail call tailcc i64 @mdk.impl.4c697374.616e645468656e(i64 %arg0, i64 %arg1)
+  %t0 = musttail call fastcc i64 @mdk.impl.4c697374.616e645468656e(i64 %arg0, i64 %arg1)
   ret i64 %t0
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a42696e647c4c6973747c.616e645468656e
-define internal tailcc i64 @mdk.impl.4c697374.616e645468656e(i64 %arg0, i64 %arg1) {
+define internal fastcc i64 @mdk.impl.4c697374.616e645468656e(i64 %arg0, i64 %arg1) {
 entry:
   %t42 = alloca i64
   %t48 = alloca i64, i64 1
@@ -424,7 +424,7 @@ apslow41:
   br label %apend41
 apend41:
   %t51 = load i64, ptr %t42
-  %t52 = notail call tailcc i64 @mdk.impl.4c697374.616e645468656e(i64 %t32, i64 %arg1)
+  %t52 = notail call fastcc i64 @mdk.impl.4c697374.616e645468656e(i64 %t32, i64 %arg1)
   %t53 = notail call i64 @mdk_list_append(i64 %t51, i64 %t52)
   store i64 %t53, ptr %t0
   br label %decend1

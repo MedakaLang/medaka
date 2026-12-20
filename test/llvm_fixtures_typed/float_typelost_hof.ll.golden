@@ -276,14 +276,14 @@ declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
 ; mdk-module program
-define internal tailcc void @mdk.init.5f5f757365725f5f() {
+define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
   store i64 2, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store double 2.5, ptr %t1
   %t2 = ptrtoint ptr %t0 to i64
-  %t3 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6964656e74697479(i64 %t2)
+  %t3 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6964656e74697479(i64 %t2)
   %t4 = inttoptr i64 %t3 to ptr
   %t5 = getelementptr i8, ptr %t4, i64 8
   %t6 = load double, ptr %t5
@@ -305,7 +305,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  call tailcc void @mdk.init.5f5f757365725f5f()
+  call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f636f6d70757465
   %t2 = inttoptr i64 %t1 to ptr
   %t3 = getelementptr i8, ptr %t2, i64 8
@@ -314,19 +314,19 @@ entry:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6964656e74697479(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6964656e74697479(i64 %arg0) {
 entry:
   ret i64 %arg0
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f666964(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f666964(i64 %arg0) {
 entry:
   ret i64 %arg0
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc double @mdk.worker.float.6d356635663735373336353732356635665f5f666964(double %arg0) {
+define internal fastcc double @mdk.worker.float.6d356635663735373336353732356635665f5f666964(double %arg0) {
 entry:
   ret double %arg0
 }

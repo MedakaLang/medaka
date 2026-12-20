@@ -301,7 +301,7 @@ decend3:
   %t13 = load i64, ptr %t2
   %t14 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 %t13)
   %t15 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
-  %t16 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %t15)
+  %t16 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %t15)
   %t17 = sub i64 %t16, 1
   %t18 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t14, i64 %t17)
   %t19 = extractvalue { i64, i1 } %t18, 0
@@ -318,7 +318,7 @@ intok21:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t2 = and i64 %arg0, 1
@@ -535,7 +535,7 @@ entry:
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 1413684506697204561, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74 to i64)]
 ; mdk-module program
-define internal tailcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
+define internal fastcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
 entry:
   %t14 = alloca i64
   %t20 = alloca i64, i64 3
@@ -594,14 +594,14 @@ entry:
   %t6 = inttoptr i64 %clos to ptr
   %t7 = getelementptr i8, ptr %t6, i64 40
   %t8 = load i64, ptr %t7
-  %t9 = notail call tailcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %arg0, i64 %t2) ; slot __user__::Ord.lt
+  %t9 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %arg0, i64 %t2) ; slot __user__::Ord.lt
   %t10 = ashr i64 %t9, 1
   %t11 = icmp ne i64 %t10, 0
   br i1 %t11, label %then12, label %else12
 then12:
   ret i64 %t2
 else12:
-  %t13 = notail call tailcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %t8, i64 %arg0) ; slot __user__::Ord.lt
+  %t13 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %t8, i64 %arg0) ; slot __user__::Ord.lt
   %t14 = ashr i64 %t13, 1
   %t15 = icmp ne i64 %t14, 0
   br i1 %t15, label %then16, label %else16

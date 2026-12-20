@@ -280,8 +280,8 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 562949953421315)
-  %t2 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 8589934595)
+  %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 562949953421315)
+  %t2 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 8589934595)
   %t3 = sub i64 21, 1
   %t4 = ashr i64 %t2, 1
   %t5 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t4, i64 %t3)
@@ -306,7 +306,7 @@ intovf16:
   notail call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
   %t20 = sub i64 201, 1
   %t21 = ashr i64 %t19, 1
   %t22 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t21, i64 %t20)
@@ -331,7 +331,7 @@ intovf33:
   notail call void @mdk_int_overflow(i64 0, i64 %t34, i64 %t35)
   unreachable
 intok33:
-  %t36 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 562949953421315)
+  %t36 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 562949953421315)
   %t37 = sub i64 2001, 1
   %t38 = ashr i64 %t36, 1
   %t39 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t38, i64 %t37)
@@ -356,7 +356,7 @@ intovf50:
   notail call void @mdk_int_overflow(i64 0, i64 %t51, i64 %t52)
   unreachable
 intok50:
-  %t53 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934595)
+  %t53 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934595)
   %t54 = sub i64 20001, 1
   %t55 = ashr i64 %t53, 1
   %t56 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t55, i64 %t54)
@@ -381,7 +381,7 @@ intovf67:
   notail call void @mdk_int_overflow(i64 0, i64 %t68, i64 %t69)
   unreachable
 intok67:
-  %t70 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934597)
+  %t70 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934597)
   %t71 = sub i64 200001, 1
   %t72 = ashr i64 %t70, 1
   %t73 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t72, i64 %t71)
@@ -406,7 +406,7 @@ intovf84:
   notail call void @mdk_int_overflow(i64 0, i64 %t85, i64 %t86)
   unreachable
 intok84:
-  %t87 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
+  %t87 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
   %t88 = sub i64 2000001, 1
   %t89 = ashr i64 %t87, 1
   %t90 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t89, i64 %t88)
@@ -431,7 +431,7 @@ intovf101:
   notail call void @mdk_int_overflow(i64 0, i64 %t102, i64 %t103)
   unreachable
 intok101:
-  %t104 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64))
+  %t104 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64))
   %t105 = sub i64 20000001, 1
   %t106 = ashr i64 %t104, 1
   %t107 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t106, i64 %t105)
@@ -456,7 +456,7 @@ intovf118:
   notail call void @mdk_int_overflow(i64 0, i64 %t119, i64 %t120)
   unreachable
 intok118:
-  %t121 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..7 to i64))
+  %t121 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..7 to i64))
   %t122 = sub i64 200000001, 1
   %t123 = ashr i64 %t121, 1
   %t124 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t123, i64 %t122)
@@ -486,7 +486,7 @@ intok135:
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t4 = and i64 %arg0, 1
@@ -517,7 +517,7 @@ decend1:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t4 = and i64 %arg0, 1
@@ -644,7 +644,7 @@ decend1:
 }
 
 ; mdk-module module.5f5f757365725f5f
-define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 %arg0) {
+define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 %arg0) {
 entry:
   %t0 = alloca i64
   %t4 = and i64 %arg0, 1
@@ -689,7 +689,7 @@ conyes20:
   %t30 = inttoptr i64 %arg0 to ptr
   %t31 = getelementptr i8, ptr %t30, i64 16
   %t32 = load i64, ptr %t31
-  %t33 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 %t32)
+  %t33 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 %t32)
   %t34 = sub i64 %t33, 1
   %t35 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t29, i64 %t34)
   %t36 = extractvalue { i64, i1 } %t35, 0
