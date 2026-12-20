@@ -1,0 +1,86 @@
+-- A function is bound by the arrow its slot ends with, and a slot can get its
+-- shape after the function is met: a type variable a later argument settles,
+-- or the element type a literal's members are joined at.
+-- run.sh installs cfg/link -> ../outdir/sub.
+import array as A
+
+type Hook = Unit -> <FileRead "cfg/*"> Result String String
+
+through : String -> Unit -> <FileRead "cfg/link/*"> Result String String
+through leaf () = readFile ("cfg/link/" ++ leaf)
+
+inside : Unit -> <FileRead "cfg/*"> Result String String
+inside () = readFile "cfg/a.txt"
+
+push : a -> List a -> List a
+push x xs = x :: xs
+
+data Slot a = Slot a
+
+-- the slot is a type variable when the function is met
+pushed : String -> List Hook -> List Hook
+pushed leaf rest = push (through leaf) rest
+
+-- the members of a literal are joined at its element type
+listed : String -> List Hook
+listed leaf = [inside, through leaf]
+
+lambdaListed : Unit -> List Hook
+lambdaListed () = [inside, () => readFile "cfg/link/a.txt"]
+
+consed : String -> List Hook
+consed leaf = through leaf :: [inside]
+
+arrayed : String -> Array Hook
+arrayed leaf = [|inside, through leaf|]
+
+-- a join of two functions, packed by a constructor
+chosen : Bool -> String -> Option Hook
+chosen first leaf = Some (if first then inside else through leaf)
+
+slotted : Bool -> String -> Slot Hook
+slotted first leaf = Slot (if first then inside else through leaf)
+
+-- the array is the later argument
+placed : String -> Array Hook -> Array Hook
+placed leaf hooks =
+  A.setInPlace 0 (through leaf) hooks
+  hooks
+
+report : String -> Result String a -> <Stdout> Unit
+report tag result = match result
+  Ok _ => println (tag ++ ": Ok")
+  Err message => println "\{tag}: Err \{message}"
+
+-- The selectors run nothing, so no bound of theirs is around the hook when
+-- `main` runs it.
+second : List a -> Option a
+second items = match items
+  _ :: item :: _ => Some item
+  _ => None
+
+first : List a -> Option a
+first items = match items
+  item :: _ => Some item
+  [] => None
+
+ran : String ->
+  Option Hook ->
+  <FileRead "cfg/*", FileRead "outdir/*", Stdout> Unit
+ran tag (Some hook) = report tag (hook ())
+ran tag None = println "\{tag}: no hook"
+
+-- `main` reads below outdir/ itself, so its own bound admits the file the
+-- link leads to and only a hook's bound can refuse it.
+main =
+  report "main reads outside" (readFile "outdir/sub/a.txt")
+  ran "pushed" (first (pushed "a.txt" []))
+  ran "listed" (second (listed "a.txt"))
+  ran "lambda listed" (second (lambdaListed ()))
+  ran "consed" (first (consed "a.txt"))
+  ran "arrayed" (A.get 1 (arrayed "a.txt"))
+  ran "chosen" (chosen False "a.txt")
+  ran "slotted" (match slotted False "a.txt"
+    Slot hook => Some hook)
+  ran "placed" (A.get 0 (placed "a.txt" [|inside|]))
+  ran "inside" (first [inside])

@@ -92,7 +92,8 @@ listDir	EXACT	<FileRead path>	Confines the path as a read, then lists the direct
 createPrivateEntryRaw	EXACT	<FileWrite path>	(internal) Confines the path as an entry write, then creates the file or directory exclusively with owner-only permissions.
 makeDir	EXACT	<FileWrite path>	Confines the path as an entry write, then creates the directory.
 removeFile	EXACT	<FileWrite path>	Confines the path as an entry write, then unlinks it.
-rename	EXACT	<FileWrite src, FileWrite dst>	Confines each path as an entry write against its own grant, then renames.
+rename	EXACT	<FileWrite src, FileWrite dst>	Confines each path as an entry write against its own grant, then renames. A source that is a symbolic link is refused, so the call moves no link.
+renameLink	EXACT	<FileWrite src, FileWrite dst, FileLink>	Confines each path as an entry write against its own grant, then renames a source that is a symbolic link and refuses any other. The link's text is not read.
 fsync	EXACT	<FileWrite path>	Confines the path as a write, then flushes the file or directory to its device.
 removeDir	EXACT	<FileWrite path>	Confines the path as an entry write, then removes the empty directory.
 statFile	EXACT	<FileRead path>	Confines the path as a read, then reads its size, kind and modification time.
@@ -100,7 +101,7 @@ isSymlink	EXACT	<FileRead path>	Confines the path as an entry read, then tests w
 setFileMode	EXACT	<FileWrite path>	Confines the path as an entry write, then sets its permission bits; bits outside 0..4095 are EINVAL.
 makeTempDir	LISTED	<FileWrite>	The row is the whole FileWrite domain, since the caller does not choose the directory's parent. It reads TMPDIR, and the working directory when TMPDIR is relative, with no Env label, and the program sees both inside the path returned.
 readLink	EXACT	<FileRead path>	Confines the path as an entry read, then reads the link's text. The text is data and is not confined.
-createSymlink	EXACT	<FileWrite path>	Confines the link's path as an entry write, then creates it. The target is stored unresolved and charged nowhere: reaching a file through the link is confined when it is opened.
+createSymlink	EXACT	<FileWrite path, FileLink>	Confines the link's path as an entry write, then creates it. The target is stored unresolved and charged nowhere: reaching a file through the link is confined when it is opened.
 setModifiedTime	EXACT	<FileWrite path>	Confines the path as a write, then sets its modification time.
 hashFile	EXACT	<FileRead path>	Confines the path as a read, then digests the file's bytes.
 

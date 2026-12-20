@@ -97,6 +97,15 @@ renameRaw src dst
 
 The primitive `rename`.
 
+## `renameLinkRaw`
+
+```
+renameLinkRaw : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit
+renameLinkRaw src dst
+```
+
+The primitive `renameLink`.
+
 ## `canonicalizePathRaw`
 
 ```
@@ -118,7 +127,7 @@ The primitive `readLink`.
 ## `createSymlinkRaw`
 
 ```
-createSymlinkRaw : (target : String) -> (path : String) -> <FileWrite path> Result String Unit
+createSymlinkRaw : (target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit
 createSymlinkRaw target path
 ```
 

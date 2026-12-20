@@ -2697,6 +2697,12 @@ emitFileExtern e env "rename" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_rename" (i64Ops [old, new, gs, gd]))
     (r, LTCon)
   _ => panic "llvm: rename takes two arguments and its two grants"
+emitFileExtern e env "renameLink" args = match emitArgs e env args
+  [old, new, gs, gd] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_rename_link" (i64Ops [old, new, gs, gd]))
+    (r, LTCon)
+  _ => panic "llvm: renameLink takes two arguments and its two grants"
 emitFileExtern e env "removeDir" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e

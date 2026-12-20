@@ -591,9 +591,10 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`removeFile`](fs.md#removefile): `(path : String) -> <FileWrite path> Result IoError Unit`
 - [`removeDir`](fs.md#removedir): `(path : String) -> <FileWrite path> Result IoError Unit`
 - [`rename`](fs.md#rename): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result IoError Unit`
+- [`renameLink`](fs.md#renamelink): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result IoError Unit`
 - [`canonicalizePath`](fs.md#canonicalizepath): `(path : String) -> <FileRead path> Result IoError String`
 - [`readLink`](fs.md#readlink): `(path : String) -> <FileRead path> Result IoError String`
-- [`createSymlink`](fs.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result IoError Unit`
+- [`createSymlink`](fs.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path, FileLink> Result IoError Unit`
 - [`fileMode`](fs.md#filemode): `(path : String) -> <FileRead path> Result IoError Int`
 - [`setFileMode`](fs.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result IoError Unit`
 - [`setModifiedTime`](fs.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result IoError Unit`
@@ -642,9 +643,10 @@ The file primitives under a second name, for `fs` to call.
 - [`removeFileRaw`](fs_host.md#removefileraw): `(path : String) -> <FileWrite path> Result String Unit`
 - [`removeDirRaw`](fs_host.md#removedirraw): `(path : String) -> <FileWrite path> Result String Unit`
 - [`renameRaw`](fs_host.md#renameraw): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit`
+- [`renameLinkRaw`](fs_host.md#renamelinkraw): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit`
 - [`canonicalizePathRaw`](fs_host.md#canonicalizepathraw): `(path : String) -> <FileRead path> Result String String`
 - [`readLinkRaw`](fs_host.md#readlinkraw): `(path : String) -> <FileRead path> Result String String`
-- [`createSymlinkRaw`](fs_host.md#createsymlinkraw): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`createSymlinkRaw`](fs_host.md#createsymlinkraw): `(target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit`
 - [`fileModeRaw`](fs_host.md#filemoderaw): `(path : String) -> <FileRead path> Result String Int`
 - [`setFileModeRaw`](fs_host.md#setfilemoderaw): `(path : String) -> Int -> <FileWrite path> Result String Unit`
 - [`setModifiedTimeRaw`](fs_host.md#setmodifiedtimeraw): `(path : String) -> Float -> <FileWrite path> Result String Unit`
@@ -1385,6 +1387,7 @@ The host primitives.
 - [`makeDir`](runtime.md#makedir): `(path : String) -> <FileWrite path> Result String Unit`
 - [`removeFile`](runtime.md#removefile): `(path : String) -> <FileWrite path> Result String Unit`
 - [`rename`](runtime.md#rename): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit`
+- [`renameLink`](runtime.md#renamelink): `(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit`
 - [`fsync`](runtime.md#fsync): `(path : String) -> <FileWrite path> Result String Unit`
 - [`removeDir`](runtime.md#removedir): `(path : String) -> <FileWrite path> Result String Unit`
 - [`statFile`](runtime.md#statfile): `(path : String) -> <FileRead path> Result String (Int, Bool, Bool, Float)`
@@ -1392,7 +1395,7 @@ The host primitives.
 - [`setFileMode`](runtime.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result String Unit`
 - [`makeTempDir`](runtime.md#maketempdir): `(prefix : String) -> <FileWrite> Result String String`
 - [`readLink`](runtime.md#readlink): `(path : String) -> <FileRead path> Result String String`
-- [`createSymlink`](runtime.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path> Result String Unit`
+- [`createSymlink`](runtime.md#createsymlink): `(target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit`
 - [`setModifiedTime`](runtime.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`args`](runtime.md#args): `Unit -> List String`
 - [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
@@ -1763,7 +1766,7 @@ Assertions for a test that runs a program.
 - [`buildWithGc`](test_process.md#buildwithgc): `Int -> String -> List String -> <Exec> Result String (Int, String, String)`
 - [`scratchDir`](test_process.md#scratchdir): `Unit -> <FileWrite> Result String String`
 - [`withScratchDir`](test_process.md#withscratchdir): `(String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation`
-- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <FileWrite> Result String Unit`
+- [`makeSymlink`](test_process.md#makesymlink): `String -> String -> <FileWrite, FileLink> Result String Unit`
 - [`expectSpawnOk`](test_process.md#expectspawnok): `(cmd : String) -> List String -> <Exec cmd> Expectation`
 - [`expectSpawnFails`](test_process.md#expectspawnfails): `(cmd : String) -> List String -> String -> <Exec cmd> Expectation`
 - [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall): `(cmd : String) -> List String -> List String -> <Exec cmd> Expectation`

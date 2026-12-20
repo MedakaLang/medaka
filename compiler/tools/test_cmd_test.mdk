@@ -2222,7 +2222,7 @@ import test.{expectEqual}
 test "t" = expectEqual "SUB" who
 """
 
-stageLinkedTest : String -> <Exec, FileWrite> Result String Unit
+stageLinkedTest : String -> <Exec, FileWrite, FileLink> Result String Unit
 stageLinkedTest dir = do
   _ <- runVerb "mkdir" ["-p", "\{dir}/app/sub"]
   _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"

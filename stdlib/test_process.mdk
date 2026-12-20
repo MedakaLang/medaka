@@ -217,7 +217,7 @@ withScratchDir body = match makeTempDir "medaka-scratch-"
    > withScratchDir (dir => expectTrue (isErr (makeSymlink "t" "\{dir}/no/such/l")))
    Pass "" "" -}
 export
-makeSymlink : String -> String -> <FileWrite> Result String Unit
+makeSymlink : String -> String -> <FileWrite, FileLink> Result String Unit
 makeSymlink target at = createSymlink target at
 
 -- # Grading a spawn

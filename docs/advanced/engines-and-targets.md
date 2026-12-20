@@ -180,8 +180,8 @@ program is for, and which effect labels that host grants. The profiles are:
 |---|---|---|
 | `llvm/native-posix` | a native executable | every label, and `FFI` |
 | `eval/run` | `medaka run` | every label except `FFI` |
-| `wasmgc/node` | WebAssembly under Node.js | `Stdout`, `Stderr`, `Stdin`, `Clock`, `Env`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
-| `wasmgc/browser-worker` | WebAssembly in a browser worker | `Stdout`, `Stderr`, `Clock`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
+| `wasmgc/node` | WebAssembly under Node.js | `Stdout`, `Stderr`, `Stdin`, `Clock`, `Env`, `Rand`, `FileRead`, `FileWrite`, `FileLink`, `FFI` |
+| `wasmgc/browser-worker` | WebAssembly in a browser worker | `Stdout`, `Stderr`, `Clock`, `Rand`, `FileRead`, `FileWrite`, `FileLink`, `FFI` |
 | `wasmgc/edge` | WebAssembly on an edge runtime | `Stdout`, `Stderr`, `Clock`, `Rand`, `Net`, `FFI` |
 
 `native` is accepted as a short name for `llvm/native-posix`, and `wasm` for
@@ -250,7 +250,7 @@ profile = "wasmgc/edge"
 ```
 
 Selecting a profile also narrows the `IO` label. With no profile, `<IO>` stands
-for all eleven host labels. Under a profile it stands for the labels that profile
+for all twelve host labels. Under a profile it stands for the labels that profile
 grants, so an `<IO>` function that runs a command is refused under `wasmgc/node`
 at the call to `runCommand`.
 [What the Row Says](effects-1-rows.md#the-built-in-labels) has the details.

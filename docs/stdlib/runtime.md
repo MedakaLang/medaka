@@ -276,7 +276,19 @@ Deletes a file.
 rename : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit
 ```
 
-Moves or renames a path.
+Moves or renames a path. A `src` that is a symbolic link is refused
+(`ENOTCAPABLE`): `renameLink` moves one.
+
+### `renameLink`
+
+```
+renameLink : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit
+```
+
+Moves or renames a symbolic link, as `rename` does any other entry. The
+text the link holds is not read or changed, so a relative target is read
+against the link's new directory. A `src` that is not a link is an `Err`
+(`EINVAL`).
 
 ### `fsync`
 
@@ -353,7 +365,7 @@ cannot be examined (a missing path is `ENOENT`).
 ### `createSymlink`
 
 ```
-createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result String Unit
+createSymlink : (target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit
 ```
 
 Makes `path` a symbolic link that holds `target`, which is stored as

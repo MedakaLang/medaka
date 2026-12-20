@@ -1,5 +1,5 @@
 # META
-source_lines=54
+source_lines=55
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -9,6 +9,7 @@ import types.runtime_abi_types.{CallableShape(..)}
 export
 runtimePathCount : String -> Int
 runtimePathCount "rename" = 2
+runtimePathCount "renameLink" = 2
 runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
 runtimePathCount "fileOpenReadRaw" = 1
@@ -62,6 +63,7 @@ fileGrantExterns =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DTypeSig true "runtimePathCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "runtimePathCount" ((PLit (LString "rename"))) (ELit (LInt 2)))
+(DFunDef false "runtimePathCount" ((PLit (LString "renameLink"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
@@ -106,6 +108,7 @@ fileGrantExterns =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DTypeSig true "runtimePathCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "runtimePathCount" ((PLit (LString "rename"))) (ELit (LInt 2)))
+(DFunDef false "runtimePathCount" ((PLit (LString "renameLink"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))

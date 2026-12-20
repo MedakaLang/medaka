@@ -7,7 +7,7 @@
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
 import frontend.ast.{EvId(..), Expr(..), Loc(..), Pat(..), TyConOrigin(..)}
 import map.{get}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
@@ -29,6 +29,8 @@ import types.tc_types.{
   MethodSchemeRow(..),
   ModuleCtx(..),
 }
+import types.tc_effects.{beginEffectSummaryScope}
+import types.tc_unify.{freshVar, unify}
 import types.tc_grants.{
   appSpineArgCount,
   clausesAt,
@@ -37,6 +39,7 @@ import types.tc_grants.{
   fileBodyLoc,
   fileBoundSite,
   fileValueKey,
+  finishFileValueScope,
   grantOccOf,
   grantOrder,
   hasFileBoundValue,
@@ -273,11 +276,38 @@ test "a clause's bound is recorded at the arrow its arity reaches" =
 test "a file-bound value's type is recorded under its key" =
   let m = scoped ()
   let e = ELoc here (EVar "f")
-  recordValueFileBound m e (arrowOver (EffRow [narrowRead] None))
-  recordValueFileBound m (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g")) intM
-  expectEqual
-    [fileValueKey "probe" e]
-    (map Some (omKeys m.mcGraph.graphRun.grants.gsValueBounds.value))
+  let arrow = arrowOver (EffRow [narrowRead] None)
+  recordValueFileBound m e arrow arrow
+  recordValueFileBound m (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g")) intM intM
+  expectEqual [fileValueKey "probe" e] (valueBoundKeys m)
+
+valueBoundKeys : ModuleCtx -> List (Option String)
+valueBoundKeys m =
+  map Some (omKeys m.mcGraph.graphRun.grants.gsValueBounds.value)
+
+-- `push (f x) rest`: `push`'s parameter is a variable when `f x` is met, and
+-- `rest` makes it an arrow afterwards.
+test "a value met at a slot that is still a variable is bound by the arrow the slot becomes" =
+  let m = scoped ()
+  let e = ELoc here (EVar "f")
+  let slot = freshVar m ()
+  beginEffectSummaryScope m ()
+  recordValueFileBound m e slot (freshVar m ())
+  let unshaped = valueBoundKeys m
+  unify m slot (arrowOver (EffRow [narrowRead] None))
+  finishFileValueScope m ()
+  expectAll [
+    expectEqual [] unshaped,
+    expectEqual [fileValueKey "probe" e] (valueBoundKeys m),
+  ]
+
+test "a value whose own type is not a function is not held for a variable slot" =
+  let m = scoped ()
+  beginEffectSummaryScope m ()
+  recordValueFileBound m (ELoc here (EVar "n")) (freshVar m ()) intM
+  match m.mcCells.fileBoundCandidates.value
+    [] => pass
+    _ => fail "a candidate was held"
 
 -- ── method grants ─────────────────────────────────────────────────────────
 

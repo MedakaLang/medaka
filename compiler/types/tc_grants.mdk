@@ -561,27 +561,34 @@ hasFileBoundValue t = match normalize t
   TQual inner _ => hasFileBoundValue inner
   _ => False
 
--- The expression [e] flows into a slot of type [ty].  A function is bound by
--- the row its slot ends with, so inside an effect scope a function-typed slot
--- is held as a candidate and its row is read once, when the outermost scope
--- closes (`settleFileBoundCandidates`); outside any scope nothing is left to
--- solve and the slot is read now.
+-- The expression [e], of type [actual], flows into a slot of type [ty].  A
+-- function is bound by the arrow its slot ends with, so inside an effect scope
+-- a slot that is a function's, or can still become one, is held as a candidate
+-- and read once, when the outermost scope closes
+-- (`settleFileBoundCandidates`); outside any scope nothing is left to solve
+-- and the slot is read now.
 export
-recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
-recordValueFileBound mctx e ty = match mctx.mcCells.openEffectScopes.value
-  [] =>
-    if hasFileBoundValue ty then
-      recordValueBoundAt mctx (captureScope mctx ()) e ty
-  _ =>
-    if isFunctionSlot ty then
-      mctx.mcCells.fileBoundCandidates :=
-        FunctionInSlot e ty (captureScope mctx ())
-          :: mctx.mcCells.fileBoundCandidates.value
+recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
+recordValueFileBound mctx e ty actual =
+  match mctx.mcCells.openEffectScopes.value
+    [] =>
+      if hasFileBoundValue ty then
+        recordValueBoundAt mctx (captureScope mctx ()) e ty
+    _ =>
+      if mayBeFunction ty && mayBeFunction actual then
+        mctx.mcCells.fileBoundCandidates :=
+          FunctionInSlot e ty (captureScope mctx ())
+            :: mctx.mcCells.fileBoundCandidates.value
 
-isFunctionSlot : Mono -> Bool
-isFunctionSlot t = match normalize t
+-- A type that is still a variable has no shape yet.  A slot that is one takes
+-- its shape from the value met at it, as `push`'s `a` does in
+-- `push (f x) rest`, so it is an arrow only when that value's type is one or
+-- is itself still a variable.
+mayBeFunction : Mono -> Bool
+mayBeFunction t = match normalize t
   TFun _ _ _ => True
-  TQual inner _ => isFunctionSlot inner
+  TVar _ => True
+  TQual inner _ => mayBeFunction inner
   _ => False
 
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit

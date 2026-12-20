@@ -23,8 +23,8 @@ grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOrder : Scheme -> List Int
 grantsEnabled : GraphCtx -> Unit -> Bool
 hasFileBoundValue : Mono -> Bool
-isFunctionSlot : Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
+mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 narrowFileAtom : Atom -> Bool
@@ -39,7 +39,7 @@ recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
-recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
+recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
