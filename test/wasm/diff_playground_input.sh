@@ -130,10 +130,10 @@ else
 fi
 check_playground_sibling() {
   suite="$1"
-  for arm in eval native; do
+  for arm in vm native; do
     checks=$((checks + 1))
-    if [ "$arm" = eval ]; then
-      MEDAKA_STRICT=1 "$ROOT/medaka" test --engines eval "$ROOT/playground/$suite.mdk" >"$WORK/$suite.$arm.out" 2>"$WORK/$suite.$arm.err" || bad "$suite $arm tests failed"
+    if [ "$arm" = vm ]; then
+      MEDAKA_STRICT=1 "$ROOT/medaka" test --engines vm "$ROOT/playground/$suite.mdk" >"$WORK/$suite.$arm.out" 2>"$WORK/$suite.$arm.err" || bad "$suite $arm tests failed"
     else
       MEDAKA_STRICT=1 "$ROOT/medaka" test --native "$ROOT/playground/$suite.mdk" >"$WORK/$suite.$arm.out" 2>"$WORK/$suite.$arm.err" || bad "$suite $arm tests failed"
     fi
