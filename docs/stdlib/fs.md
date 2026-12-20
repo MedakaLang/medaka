@@ -554,19 +554,18 @@ Err NotFound
 ### `replaceDurablyBytes`
 
 ```
-replaceDurablyBytes : String -> String -> Array Int -> <FileRead, FileWrite> Result IoError Unit
+replaceDurablyBytes : String -> String -> Bytes -> <FileRead, FileWrite> Result IoError Unit
 replaceDurablyBytes staged target content
 ```
 
-Replaces `target` with the bytes `content`, `0` to `255` each, as
-`replaceDurably` replaces it with a string: a crash leaves either the old
-file or the new one, the new file has the permission bits `target` already
-has or `0600` when it is new, `staged` must be on the same filesystem as
-`target`, and a `target` that is a symbolic link is replaced, not written
-through.
+Replaces `target` with the bytes `content`, as `replaceDurably` replaces
+it with a string: a crash leaves either the old file or the new one, the
+new file has the permission bits `target` already has or `0600` when it is
+new, `staged` must be on the same filesystem as `target`, and a `target`
+that is a symbolic link is replaced, not written through.
 
 ```medaka
-> mapErr (e => e.kind) (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" [|118, 49|])
+> mapErr (e => e.kind) (replaceDurablyBytes "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" (Bytes.encodeUtf8 "v1"))
 Err NotFound
 ```
 

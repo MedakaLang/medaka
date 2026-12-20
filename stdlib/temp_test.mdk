@@ -1,6 +1,6 @@
 import fs as FS
 import io.{ownerOnlyMode}
-import io_error.{IoError, Kind(..), fromHostTextAt, new}
+import io_error.{IoError, Kind(..), new}
 import path.{dirname, join}
 import temp as T
 import test.{
@@ -96,8 +96,8 @@ scopedSuccessChecks dir =
   let result = T.withFileIn dir (path =>
     captured := path
     do
-      () <- mapErr (fromHostTextAt path) (writeFile path "hello")
-      mapErr (fromHostTextAt path) (readFile path))
+      () <- FS.writeFile path "hello"
+      FS.readFile path)
   expectAll [
     expectEqual (Ok "hello") result,
     expectEqual dir (dirname !captured),
@@ -118,10 +118,10 @@ scopedFailureChecks dir =
 cleanupFailureChecks : String -> <IO> Expectation
 cleanupFailureChecks dir =
   let success = T.withFileIn dir (path => do
-    () <- mapErr (fromHostTextAt path) (removeFile path)
+    () <- FS.removeFile path
     Ok "callback success")
   let failure = T.withFileIn dir (path => do
-    () <- mapErr (fromHostTextAt path) (removeFile path)
+    () <- FS.removeFile path
     Err callbackFailure : Result IoError Unit)
   expectAll [
     expectEqual (Err NotFound) (kindOfErr success),

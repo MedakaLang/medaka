@@ -1,5 +1,5 @@
 # META
-source_lines=2738
+source_lines=2730
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -709,14 +709,6 @@ derivedDisplayWrap : String -> String
 -- for `Display` (strings print raw); `Debug` uses `derivedDebugWrap` below.
 derivedDisplayWrap s =
   if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
-
-{- | `derivedDisplayWrap`, under the name older generated code calls. -}
-export
-derivedShowWrap : String -> String
--- The compiler built from `compiler/seed/` writes this name in the code it
--- generates for `deriving (Display)`, so it stays until the seed is minted from
--- a compiler that writes `derivedDisplayWrap`.
-derivedShowWrap s = derivedDisplayWrap s
 
 {- | Parenthesizes a rendered `Debug` field unless it is a single token, skipping
    string and char literals when it looks for the first top-level space.
@@ -2862,8 +2854,6 @@ export extern data VmValue
 (DImpl true "Display" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d") (TyVar "e"))) ((req "Display" ((TyVar "a"))) (req "Display" ((TyVar "b"))) (req "Display" ((TyVar "c"))) (req "Display" ((TyVar "d"))) (req "Display" ((TyVar "e")))) ((im "display" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "display") (EVar "a"))) (ELit (LString ", "))) (EApp (EVar "display") (EVar "b"))) (ELit (LString ", "))) (EApp (EVar "display") (EVar "c"))) (ELit (LString ", "))) (EApp (EVar "display") (EVar "d"))) (ELit (LString ", "))) (EApp (EVar "display") (EVar "e"))) (ELit (LString ")"))))))
 (DTypeSig true "derivedDisplayWrap" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "derivedDisplayWrap" ((PVar "s")) (EIf (EApp (EApp (EVar "derivedArgNeedsParens") (EUnOp "-" (ELit (LInt 1)))) (EVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))) (EVar "s")))
-(DTypeSig true "derivedShowWrap" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "derivedShowWrap" ((PVar "s")) (EApp (EVar "derivedDisplayWrap") (EVar "s")))
 (DTypeSig true "derivedDebugWrap" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "derivedDebugWrap" ((PVar "s")) (EIf (EApp (EApp (EVar "derivedArgNeedsParens") (ELit (LInt 0))) (EVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))) (EVar "s")))
 (DTypeSig false "derivedArgNeedsParens" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -3351,8 +3341,6 @@ export extern data VmValue
 (DImpl true "Display" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d") (TyVar "e"))) ((req "Display" ((TyVar "a"))) (req "Display" ((TyVar "b"))) (req "Display" ((TyVar "c"))) (req "Display" ((TyVar "d"))) (req "Display" ((TyVar "e")))) ((im "display" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EMethodRef "display") (EVar "a"))) (ELit (LString ", "))) (EApp (EMethodRef "display") (EVar "b"))) (ELit (LString ", "))) (EApp (EMethodRef "display") (EVar "c"))) (ELit (LString ", "))) (EApp (EMethodRef "display") (EVar "d"))) (ELit (LString ", "))) (EApp (EMethodRef "display") (EVar "e"))) (ELit (LString ")"))))))
 (DTypeSig true "derivedDisplayWrap" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "derivedDisplayWrap" ((PVar "s")) (EIf (EApp (EApp (EVar "derivedArgNeedsParens") (EUnOp "-" (ELit (LInt 1)))) (EVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))) (EVar "s")))
-(DTypeSig true "derivedShowWrap" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "derivedShowWrap" ((PVar "s")) (EApp (EVar "derivedDisplayWrap") (EVar "s")))
 (DTypeSig true "derivedDebugWrap" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "derivedDebugWrap" ((PVar "s")) (EIf (EApp (EApp (EVar "derivedArgNeedsParens") (ELit (LInt 0))) (EVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))) (EVar "s")))
 (DTypeSig false "derivedArgNeedsParens" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool"))))

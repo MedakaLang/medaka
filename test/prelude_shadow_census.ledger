@@ -93,7 +93,6 @@ deferWhen|PASS
 derivedDebugWrap|PASS
 derivedDisplayWrap|PASS
 derivedHashStep|PASS
-derivedShowWrap|PASS
 discard|PASS
 each|PASS
 elem|PASS

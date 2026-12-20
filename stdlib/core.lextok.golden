@@ -3794,20 +3794,6 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "derivedShowWrap"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "derivedShowWrap"
-IDENT "s"
-EQUAL
-IDENT "derivedDisplayWrap"
-IDENT "s"
-NEWLINE
-EXPORT
-NEWLINE
 IDENT "derivedDebugWrap"
 COLON
 UPPER "String"

@@ -2117,8 +2117,7 @@ INDENT
 UPPER "String"
 ARROW
 NEWLINE
-UPPER "Array"
-UPPER "Int"
+UPPER "Bytes"
 ARROW
 LT
 UPPER "FileRead"
@@ -2169,7 +2168,10 @@ UPPER "Host"
 DOT
 IDENT "writeFileBytesRaw"
 IDENT "staged"
+LPAREN
+IDENT "toArray"
 IDENT "content"
+RPAREN
 RPAREN
 NEWLINE
 IDENT "commitStaged"

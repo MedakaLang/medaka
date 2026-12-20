@@ -300,7 +300,6 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Display`](core.md#display): `interface Display a`
   - [`display`](core.md#display): `Display a => a -> String`
 - [`derivedDisplayWrap`](core.md#deriveddisplaywrap): `String -> String`
-- [`derivedShowWrap`](core.md#derivedshowwrap): `String -> String`
 - [`derivedDebugWrap`](core.md#deriveddebugwrap): `String -> String`
 - [`Hashable`](core.md#hashable): `interface Hashable a`
   - [`hash`](core.md#hashable): `Hashable a => a -> Int`
@@ -611,7 +610,7 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result IoError Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result IoError Unit`
-- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Array Int -> <FileRead, FileWrite> Result IoError Unit`
+- [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Bytes -> <FileRead, FileWrite> Result IoError Unit`
 - [`makeDirAll`](fs.md#makedirall): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`makeDirAllDurably`](fs.md#makediralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result IoError (List String)`

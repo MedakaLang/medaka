@@ -1,5 +1,5 @@
 # META
-source_lines=2738
+source_lines=2730
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -710,14 +710,6 @@ derivedDisplayWrap : String -> String
 -- for `Display` (strings print raw); `Debug` uses `derivedDebugWrap` below.
 derivedDisplayWrap s =
   if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
-
-{- | `derivedDisplayWrap`, under the name older generated code calls. -}
-export
-derivedShowWrap : String -> String
--- The compiler built from `compiler/seed/` writes this name in the code it
--- generates for `deriving (Display)`, so it stays until the seed is minted from
--- a compiler that writes `derivedDisplayWrap`.
-derivedShowWrap s = derivedDisplayWrap s
 
 {- | Parenthesizes a rendered `Debug` field unless it is a single token, skipping
    string and char literals when it looks for the first top-level space.
@@ -2827,7 +2819,6 @@ derivedSpaceSplit : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Int -> Bool
 derivedArgNeedsParens : Int -> String -> Bool
 derivedDisplayWrap : String -> String
-derivedShowWrap : String -> String
 derivedDebugWrap : String -> String
 derivedHashStep : Int -> Int -> Int
 hashListItems : Hashable a => Int -> List a -> Int
