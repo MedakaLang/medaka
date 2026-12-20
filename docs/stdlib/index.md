@@ -1792,12 +1792,37 @@ The host clock: the time now, intervals, and waiting.
 - [`elapsedSince`](time.md#elapsedsince): `Float -> <Clock> Float`
 - [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
 
+## [`time.date`](time.date.md)
+
+A calendar date, with no time of day.
+
+- [`Date`](time.date.md#date): `data Date  -- abstract: the constructors are not exported`
+- [`Weekday`](time.date.md#weekday): `data Weekday`
+- [`isLeapYear`](time.date.md#isleapyear): `Int -> Bool`
+- [`fromYmd`](time.date.md#fromymd): `Int -> Int -> Int -> Option Date`
+- [`year`](time.date.md#year): `Date -> Int`
+- [`month`](time.date.md#month): `Date -> Int`
+- [`day`](time.date.md#day): `Date -> Int`
+- [`fromEpochDays`](time.date.md#fromepochdays): `Int -> Date`
+- [`toEpochDays`](time.date.md#toepochdays): `Date -> Int`
+- [`addDays`](time.date.md#adddays): `Int -> Date -> Date`
+- [`daysBetween`](time.date.md#daysbetween): `Date -> Date -> Int`
+- [`weekday`](time.date.md#weekday-1): `Date -> Weekday`
+- [`dayOfYear`](time.date.md#dayofyear): `Date -> Int`
+- [`daysInMonth`](time.date.md#daysinmonth): `Date -> Int`
+- [`formatIso`](time.date.md#formatiso): `Date -> String`
+- [`parseIso`](time.date.md#parseiso): `String -> Option Date`
+- [`today`](time.date.md#today): `Unit -> <Clock> Date`
+
 ## [`time.date_time`](time.date_time.md)
 
 A date and time in UTC, to the millisecond.
 
 - [`Components`](time.date_time.md#components): `data Components`
 - [`DateTime`](time.date_time.md#datetime): `data DateTime  -- abstract: the constructors are not exported`
+- [`combine`](time.date_time.md#combine): `Date -> TimeOfDay -> DateTime`
+- [`date`](time.date_time.md#date): `DateTime -> Date`
+- [`timeOfDay`](time.date_time.md#timeofday): `DateTime -> TimeOfDay`
 - [`fromComponents`](time.date_time.md#fromcomponents): `Components -> Option DateTime`
 - [`toComponents`](time.date_time.md#tocomponents): `DateTime -> Components`
 - [`year`](time.date_time.md#year): `DateTime -> Int`
@@ -1811,8 +1836,7 @@ A date and time in UTC, to the millisecond.
 - [`toEpochSeconds`](time.date_time.md#toepochseconds): `DateTime -> Int`
 - [`shift`](time.date_time.md#shift): `Duration -> DateTime -> DateTime`
 - [`durationBetween`](time.date_time.md#durationbetween): `DateTime -> DateTime -> Duration`
-- [`Weekday`](time.date_time.md#weekday): `data Weekday`
-- [`weekday`](time.date_time.md#weekday-1): `DateTime -> Weekday`
+- [`weekday`](time.date_time.md#weekday): `DateTime -> Weekday`
 - [`dayOfYear`](time.date_time.md#dayofyear): `DateTime -> Int`
 - [`formatIso`](time.date_time.md#formatiso): `DateTime -> String`
 - [`parseIso`](time.date_time.md#parseiso): `String -> Option DateTime`
@@ -1838,6 +1862,22 @@ Spans of time, in whole milliseconds.
 - [`sub`](time.duration.md#sub): `Duration -> Duration -> Duration`
 - [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
 - [`negate`](time.duration.md#negate): `Duration -> Duration`
+
+## [`time.time_of_day`](time.time_of_day.md)
+
+A time of day, to the millisecond, with no date.
+
+- [`TimeOfDay`](time.time_of_day.md#timeofday): `data TimeOfDay  -- abstract: the constructors are not exported`
+- [`fromHms`](time.time_of_day.md#fromhms): `Int -> Int -> Int -> Option TimeOfDay`
+- [`fromHmsMilli`](time.time_of_day.md#fromhmsmilli): `Int -> Int -> Int -> Int -> Option TimeOfDay`
+- [`midnight`](time.time_of_day.md#midnight): `TimeOfDay`
+- [`hour`](time.time_of_day.md#hour): `TimeOfDay -> Int`
+- [`minute`](time.time_of_day.md#minute): `TimeOfDay -> Int`
+- [`second`](time.time_of_day.md#second): `TimeOfDay -> Int`
+- [`millisecond`](time.time_of_day.md#millisecond): `TimeOfDay -> Int`
+- [`sinceMidnight`](time.time_of_day.md#sincemidnight): `TimeOfDay -> Duration`
+- [`formatIso`](time.time_of_day.md#formatiso): `TimeOfDay -> String`
+- [`parseIso`](time.time_of_day.md#parseiso): `String -> Option TimeOfDay`
 
 ## [`toml`](toml.md)
 

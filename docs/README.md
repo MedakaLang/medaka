@@ -244,9 +244,11 @@ What's in the standard library, what's planned, module-by-module status.
 | [`temp.md`](stdlib/temp.md) | temp | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
+| [`time.date.md`](stdlib/time.date.md) | time.date | — |
 | [`time.date_time.md`](stdlib/time.date_time.md) | time.date_time | — |
 | [`time.duration.md`](stdlib/time.duration.md) | time.duration | — |
 | [`time.md`](stdlib/time.md) | time | — |
+| [`time.time_of_day.md`](stdlib/time.time_of_day.md) | time.time_of_day | — |
 | [`toml.md`](stdlib/toml.md) | toml | — |
 | [`u16.md`](stdlib/u16.md) | u16 | — |
 | [`u32.md`](stdlib/u32.md) | u32 | — |
