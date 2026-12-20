@@ -55,6 +55,8 @@ import driver.loader.{
   judgeGraphFrom,
   judgeGraphOfTyped,
   projectRootFrom,
+  heldTrust,
+  heldEntryTrust,
   projectTrust,
   stdlibOwnership,
   targetSearchRoots,
@@ -1993,6 +1995,7 @@ classText : TrustClass -> String
 classText TrustOwnProject = "own"
 classText TrustDependency = "dependency"
 classText TrustNoProject = "none"
+classText TrustHeld = "held"
 
 entryOfJudged : GraphJudged -> Option String
 entryOfJudged judged = match judged.gjResult
@@ -2095,6 +2098,27 @@ test "an internal primitive in a text with no directory is refused as no project
   expectEqual
     (Ok (False, "none", False))
     (textTrust "main = println (arrayGetUnsafe 0 (arrayFromList [1]))\n")
+
+-- `textTrust` as a run held to a policy judges it, with the judgement of a
+-- stdlib file read the same way.
+heldTextTrust : String -> <IO> Result String (Bool, String, String)
+heldTextTrust text = do
+  let stdlib = canonicalOrSelf "stdlib"
+  mods <- textLoad stdlib text
+  let pairs = map ((key, _, decls) => (key, decls)) mods
+  let (trusted, classes) = heldTrust textEntry [stdlib] stdlib pairs
+  let ofStdlib = heldEntryTrust "\{stdlib}/list.mdk" stdlib
+  Ok (
+    contains textEntry trusted,
+    classText (moduleClass classes textEntry),
+    "\{contains "list" trusted} \{ofStdlib.etTrusted} \{classText ofStdlib.etClass}",
+  )
+
+test "a held program's own module is never trusted, and the stdlib's modules are" =
+  expectEqual
+    (Ok (False, "held", "True True held"))
+    (heldTextTrust
+      "import list.{sum}\n\nmain = println (arrayGetUnsafe 0 (arrayFromList [sum [1]]))\n")
 
 -- The output of `module_closure_probe` loading [text] as the entry with no
 -- directory over the stdlib root, run from the directory [dir] that holds a

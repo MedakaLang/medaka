@@ -27,7 +27,7 @@
 --   * Non-parse errors lack source locations (compiler AST is location-stripped).
 --   * No :load / :reload commands.
 
-import frontend.ast.{Decl(..), DataVis(..)}
+import frontend.ast.{Decl(..), DataVis(..), Ns(..)}
 import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
@@ -60,8 +60,14 @@ import eval.eval.{
 import support.path.{canonicalOrSelf, joinPath}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
-  split as splitString, trimAscii, replaceAll, contains as hasSubstring
+  split as splitString,
+  trimAscii,
+  replaceAll,
+  contains as hasSubstring,
+  countOccurrences,
+  repeat,
 }
+import frontend.name_scope.{declaredNames}
 
 -- ── Session state ─────────────────────────────────────────────────────────
 -- The declaration inputs accepted so far, each as its source text and its parse.
@@ -305,10 +311,29 @@ mayFailAtInit _ = False
 scratchRoot : Unit -> <IO> String
 scratchRoot _ = optionOr "/var/tmp/medaka-scratch" (getEnv "MEDAKA_SCRATCH")
 
+-- A program runs its `main`, and a session's `main` is the user's to run.
+definesMain : List Decl -> Bool
+definesMain decls = contains "main" (declaredNames NsValue decls)
+
+-- The session's text as the probe runs it: an input that declares `main` is
+-- left out, as the blank lines that keep every later line's number.
+probeSession : List (String, List Decl) -> String
+probeSession inputs =
+  joinWith
+    ""
+    (map
+      ((text, decls) =>
+        if definesMain decls then
+          repeat (countOccurrences "\n" text) "\n"
+        else
+          text)
+      inputs)
+
 -- The runtime error the session plus [src] raises at startup, found by running
 -- the combined source in a child [medaka] `run`; None when it starts cleanly or
 -- the child cannot be set up.  The message names the line within the session
--- source, which is the only place a location survives the child's abort.
+-- source, which is the only place a location survives the child's abort.  The
+-- child's `main` is the probe's own, which does nothing.
 export
 initFailure : String -> String -> <IO> Option String
 initFailure medaka src =
@@ -320,20 +345,16 @@ initFailure medaka src =
     Ok (0, out, _) =>
       let dir = trimAscii out
       let file = "\{dir}/session.mdk"
-      let hasMain = contains "main" (map fst !userBindingsRef)
-      let mainDef = if hasMain then "" else "main = ()\n"
-      let failure =
-        match (writeFile
-          file
-          (joinWith "" (map fst !accumulatedRef) ++ src ++ mainDef))
-          Ok _ => match runCommand medaka ["run", "--engine=eval", file]
-            Ok (rc, _, err) =>
-              if rc /= 0 && hasSubstring "runtime error" err then
-                Some (trimAscii (replaceAll "\{dir}/" "" err))
-              else
-                None
-            Err _ => None
+      let session = probeSession !accumulatedRef
+      let failure = match writeFile file "\{session}\{src}main = ()\n"
+        Ok _ => match runCommand medaka ["run", "--engine=eval", file]
+          Ok (rc, _, err) =>
+            if rc /= 0 && hasSubstring "runtime error" err then
+              Some (trimAscii (replaceAll "\{dir}/" "" err))
+            else
+              None
           Err _ => None
+        Err _ => None
       bestEffort
         "removing the probe's temp dir; a leftover dir is harmless"
         (runCommand "rm" ["-rf", dir])
@@ -342,7 +363,7 @@ initFailure medaka src =
 
 processDeclParsed : String -> List Decl -> <IO> Unit
 processDeclParsed src newDecls =
-  match (if any mayFailAtInit newDecls then
+  match (if any mayFailAtInit newDecls && not (definesMain newDecls) then
     initFailure (executablePath ()) src
   else
     None)

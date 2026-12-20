@@ -150,7 +150,7 @@ import types.tc_effects.{
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
-  clausesOf, recordFileBound, recordForcedFileBound, recordMethodGrants,
+  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
   recordTopGrants
 }
 import types.tc_state.{
@@ -1998,7 +1998,7 @@ inferMembers outer sigs grouped xs0 = go xs0
       match member.smForceBound.value
         Some bound =>
           fold
-            (_ cl => recordFileBound env.teDyn.dcModule (snd cl) bound)
+            (_ cl => recordForcedBound env.teDyn.dcModule (snd cl) bound)
             ()
             (clausesOf m grouped)
           rowInto

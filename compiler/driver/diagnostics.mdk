@@ -2239,6 +2239,7 @@ classKey : TrustClass -> String
 classKey TrustOwnProject = "own"
 classKey TrustDependency = "dep"
 classKey TrustNoProject = "none"
+classKey TrustHeld = "held"
 
 -- ── typecheck pass (per module, ISOLATED) ───────────────────────────────────
 -- Run the shared multi-module typecheck (`checkModulesDiagsChain`): core + runtime are

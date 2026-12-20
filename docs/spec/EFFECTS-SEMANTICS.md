@@ -364,12 +364,20 @@ within what its manifest named when the program started. An implementation may
 take the forms at the first file operation made under the bound, before that
 operation acts: only a file operation changes what a name resolves to, so no
 program can tell that from taking them at entry. An element that has no
-canonical form when it is taken admits nothing. Two things follow:
+canonical form when it is taken admits nothing. Entering a bound that is
+already in force, one of the same kind with the same elements, changes
+nothing: the body runs under the forms that bound was taken with. Three things
+follow:
 
-- A bound entered again is taken again. A function that put a link under its
-  own bound during one call is bounded on its next call by what the link then
-  names, and by every bound that encloses it, `main`'s included. Only a
-  function whose row carries `FileLink` can do that (below).
+- A bound that is not in force when it is entered is taken again. A function
+  that put a link under its own bound during one call is bounded on its next
+  call by what the link then names, and by every bound that encloses it,
+  `main`'s included. Only a function whose row carries `FileLink` can do that
+  (below).
+- A function that calls itself, or a function with the same bound, stays under
+  the bound it entered. A recursive bounded function takes its forms once, and
+  a link it re-points inside the bound does not move the bound for the calls
+  it makes.
 - A link that something other than the program re-points during a run is not
   followed by a bound already entered: a path through it is refused.
 
@@ -402,7 +410,16 @@ cons, flow into the element type they are joined at.
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
 reports (§7), so every file a run reaches lies within its manifest's file
-elements, including through a callee whose own row has an open tail.
+elements, including through a callee whose own row has an open tail. Two shapes
+of `main` need saying:
+
+- A top-level value has no caller, so a tail its row is written with
+  (`main : <FileRead "cfg/*" | e> Unit`) is instantiated by nothing. The bound
+  is the row's file elements, as for the same row without the tail.
+- An `Async` main performs nothing when it is forced: its driver runs it
+  afterwards. The driver's call runs inside the bound that `main`'s index
+  names, so a function stored at an open index by a helper
+  (`Async <FileRead "cfg/*" | e> a`) is held by it.
 
 A function already stored inside a container cannot acquire a different narrowed
 file bound through covariance. For example, changing

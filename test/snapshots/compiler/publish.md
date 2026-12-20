@@ -1,5 +1,5 @@
 # META
-source_lines=788
+source_lines=791
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -362,6 +362,8 @@ public export data EntryOutcome = EntryOutcome {
   eoMainIsAsync : Bool,
   eoMainAsyncPayloadIsUnit : Bool,
   eoAutoPrint : Option EvId,
+  -- The file bounds an `Async` main's index names, as (label, elements).
+  eoMainRunBounds : List (String, List String),
 }
 
 export
@@ -372,6 +374,7 @@ noEntryOutcome = EntryOutcome {
   eoMainIsAsync = False,
   eoMainAsyncPayloadIsUnit = False,
   eoAutoPrint = None,
+  eoMainRunBounds = [],
 }
 
 public export data TcReport = TcReport {
@@ -854,9 +857,9 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DFunDef false "completedMain" ((PVar "owner") (PCon "CompletedMains" (PVar "values"))) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "values")))
 (DTypeSig true "saveMainType" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyFun (TyCon "CompletedMains") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PubScheme") (TyCon "CompletedMains"))))))))
 (DFunDef false "saveMainType" ((PVar "owner") (PVar "name") (PVar "checked") (PCon "CompletedMains" (PVar "values"))) (ELet false (PVar "published") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "owner")) (EFieldAccess (EVar "checked") "cpSchemes"))) (ELam ((PVar "row")) (EApp (EApp (EVar "lookup") (ELit (LString "main"))) (EVar "row")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "published") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "missing checked expression type")))))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "ty")) (EFieldAccess (EVar "scheme") "psScheme") (ELet false (PVar "stored") (ERecordUpdate (EVar "scheme") ((fa "psScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (EVar "ty"))))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "liveCells") (ELit (LString "it"))) (EVar "stored")))) (EApp (EVar "Err") (ELit (LString "add a type annotation before saving this expression"))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "stored") "psContext"))) (EApp (EVar "Err") (ELit (LString "add a concrete type for this expression's constraints"))) (EApp (EVar "Ok") (ETuple (EVar "stored") (EApp (EVar "CompletedMains") (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ETuple (EVar "name") (EVar "stored"))) (EVar "values")))))))))))))
-(DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId")))))) ())
+(DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId"))) (field "eoMainRunBounds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "noEntryOutcome" (TyCon "EntryOutcome"))
-(DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")))))
+(DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")) (fa "eoMainRunBounds" (EListLit)))))
 (DData Public "TcReport" () ((variant "TcReport" (ConNamed (field "trPartial" (TyCon "PartialAnalysis")) (field "trDiagnostics" (TyApp (TyCon "List") (TyCon "ModDiags"))) (field "trResidual" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "trChecked" (TyApp (TyCon "Option") (TyCon "CheckedProgram"))) (field "trEvidenceFaults" (TyApp (TyCon "List") (TyCon "EvidenceFault")))))) ())
 (DData Public "ZState" () ((variant "ZState" (ConNamed (field "zTys" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (field "zEffs" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))) (field "zAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))) (field "zLinks" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "EffRow")))))) ())
 (DTypeSig true "emptyZonk" (TyCon "ZState"))
@@ -1008,9 +1011,9 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DFunDef false "completedMain" ((PVar "owner") (PCon "CompletedMains" (PVar "values"))) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "values")))
 (DTypeSig true "saveMainType" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyFun (TyCon "CompletedMains") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PubScheme") (TyCon "CompletedMains"))))))))
 (DFunDef false "saveMainType" ((PVar "owner") (PVar "name") (PVar "checked") (PCon "CompletedMains" (PVar "values"))) (ELet false (PVar "published") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "owner")) (EFieldAccess (EVar "checked") "cpSchemes"))) (ELam ((PVar "row")) (EApp (EApp (EVar "lookup") (ELit (LString "main"))) (EVar "row")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "published") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "missing checked expression type")))))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "ty")) (EFieldAccess (EVar "scheme") "psScheme") (ELet false (PVar "stored") (ERecordUpdate (EVar "scheme") ((fa "psScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (EVar "ty"))))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "liveCells") (ELit (LString "it"))) (EVar "stored")))) (EApp (EVar "Err") (ELit (LString "add a type annotation before saving this expression"))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "stored") "psContext"))) (EApp (EVar "Err") (ELit (LString "add a concrete type for this expression's constraints"))) (EApp (EVar "Ok") (ETuple (EVar "stored") (EApp (EVar "CompletedMains") (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ETuple (EVar "name") (EVar "stored"))) (EVar "values")))))))))))))
-(DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId")))))) ())
+(DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId"))) (field "eoMainRunBounds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "noEntryOutcome" (TyCon "EntryOutcome"))
-(DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")))))
+(DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")) (fa "eoMainRunBounds" (EListLit)))))
 (DData Public "TcReport" () ((variant "TcReport" (ConNamed (field "trPartial" (TyCon "PartialAnalysis")) (field "trDiagnostics" (TyApp (TyCon "List") (TyCon "ModDiags"))) (field "trResidual" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "trChecked" (TyApp (TyCon "Option") (TyCon "CheckedProgram"))) (field "trEvidenceFaults" (TyApp (TyCon "List") (TyCon "EvidenceFault")))))) ())
 (DData Public "ZState" () ((variant "ZState" (ConNamed (field "zTys" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (field "zEffs" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))) (field "zAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))) (field "zLinks" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "EffRow")))))) ())
 (DTypeSig true "emptyZonk" (TyCon "ZState"))

@@ -1,0 +1,13 @@
+-- A `main` whose row is written with an open tail is still the program's
+-- entry.  Nothing instantiates the tail, so the row's file elements bound the
+-- run, as the manifest reports them.
+-- run.sh installs cfg/link -> ../outdir/sub.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main : <Stdout, FileRead "cfg/*", FileWrite "cfg/*" | e> Unit
+main =
+  println "inside: \{said (readFile "cfg/a.txt")}"
+  println "read through the link: \{said (readFile "cfg/link/a.txt")}"
+  println "write through the link: \{said (writeFile "cfg/link/new.txt" "x")}"

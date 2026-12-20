@@ -1,5 +1,5 @@
 # META
-source_lines=7091
+source_lines=7096
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -715,11 +715,14 @@ moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
 -- Where a module stands when it may not reference an internal-only extern:
 -- a module of the entry's own project, a dependency's module, or a module of
--- no project.  The class picks the remedy `ppResError` prints.
+-- no project.  The class picks the remedy `ppResError` prints.  `TrustHeld`
+-- is a module of a program read for the claim its rows make (a run held to a
+-- policy, `manifest`, `check-policy`), whose own manifest is not asked.
 public export data TrustClass =
   | TrustOwnProject
   | TrustDependency
   | TrustNoProject
+  | TrustHeld
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
 -- of its own roots, and `TrustDependency` for each of the module ids keyed.
@@ -4009,6 +4012,8 @@ internalRemedy TrustDependency =
   "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustHeld =
+  "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
 
 -- The remedy every error about a `newtype`'s constructor ends on.
 newtypeCtorRemedy : String
@@ -7215,7 +7220,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
-(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos))) ())
+(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustHeld" (ConPos))) ())
 (DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
 (DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
 (DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
@@ -8026,6 +8031,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DFunDef false "internalRemedy" ((PCon "TrustHeld")) (ELit (LString "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`")))
 (DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
 (DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))
 (DTypeSig false "withheldCtorRemedy" (TyFun (TyCon "TypeDeclKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -8907,7 +8913,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
-(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos))) ())
+(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustHeld" (ConPos))) ())
 (DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
 (DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
 (DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
@@ -9718,6 +9724,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DFunDef false "internalRemedy" ((PCon "TrustHeld")) (ELit (LString "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`")))
 (DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
 (DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))
 (DTypeSig false "withheldCtorRemedy" (TyFun (TyCon "TypeDeclKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

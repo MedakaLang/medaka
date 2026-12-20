@@ -278,6 +278,7 @@ test "lowering projects the selected entry outcome without inspecting the progra
     eoMainIsAsync = True,
     eoMainAsyncPayloadIsUnit = False,
     eoAutoPrint = None,
+    eoMainRunBounds = [],
   }
   let lowered =
     lowerProgramEmitWith { emptyFacts | pfEntryOutcome = Some selected } []
