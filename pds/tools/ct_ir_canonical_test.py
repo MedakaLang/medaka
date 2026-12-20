@@ -80,6 +80,26 @@ class BridgeCanonicalization(unittest.TestCase):
         wrong_return = CALL_FOO.replace("call i64 @", "call double @")
         self.rejected(program(wrong_return))
 
+    def test_fastcc_definitions_and_calls_read_as_plain_ones(self):
+        helper = "define internal fastcc i64 @mdk.user.626172(i64 %a) {\nentry:\n  ret i64 %a\n}\n"
+        calls = (
+            "  %p = call fastcc i64 @mdk.user.626172(i64 1)\n"
+            "  %q = notail call fastcc i64 @mdk.user.626172(i64 2)\n"
+            "  %r = tail call fastcc i64 @mdk.user.626172(i64 3)\n"
+            "  %s = musttail call fastcc i64 @mdk.user.626172(i64 4)\n"
+        )
+        source = helper + "define i64 @caller() {\nentry:\n" + calls + "  ret i64 0\n}\n"
+        result = canonicalize(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("define i64 @mdk_bar(i64 %a) {", result.stdout)
+        for register, operand in (("%p", 1), ("%q", 2), ("%r", 3), ("%s", 4)):
+            self.assertIn(f"  {register} = call i64 @mdk_bar(i64 {operand})\n", result.stdout)
+        self.assertNotIn("fastcc", result.stdout)
+
+    def test_fastcc_function_is_not_a_bridge_target(self):
+        fastcc_target = NATIVE_FOO.replace("define internal tailcc", "define internal fastcc")
+        self.rejected(program(CALL_FOO).replace(NATIVE_FOO, fastcc_target))
+
 
 if __name__ == "__main__":
     unittest.main()
