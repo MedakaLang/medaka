@@ -2193,6 +2193,22 @@ projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
         (map fst mods))
   None => trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
 
+-- `projectTrust` for a program read for the claim its rows make: a run held
+-- to a policy, `manifest`, `check-policy`.  An internal primitive performs
+-- what no row records, and `allow-internal` is the program's own word, so the
+-- key is not read: the stdlib's modules alone are trusted.
+export
+heldTrust : String ->
+  List String ->
+  String ->
+  List (String, List Decl) ->
+  <IO> (List String, TrustClasses)
+heldTrust entry roots stdlibRoot mods =
+  let deps = match entryProjectRoot roots entry
+    Some projectRoot => readDeps projectRoot
+    None => []
+  trustAndClasses TrustHeld (stdlibJudged deps roots stdlibRoot mods)
+
 -- The project root of the entry [entry] of a load over [roots], found from its
 -- file (`entryFileOf`); none for an entry with no directory.
 entryProjectRoot : List String -> String -> <IO> Option String
@@ -2263,6 +2279,14 @@ entryTrustFrom findRoot file stdlibRoot =
           (internalTrustedRoots granted [dir] stdlibRoot),
     etClass = cls,
   }
+
+-- `entryTrust` for a file read as `heldTrust` reads a graph.
+export
+heldEntryTrust : String -> String -> <IO> EntryTrust
+heldEntryTrust file stdlibRoot = EntryTrust {
+  etTrusted = underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file),
+  etClass = TrustHeld,
+}
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --

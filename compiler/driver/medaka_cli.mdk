@@ -131,7 +131,8 @@ import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrust, stdlibOwnership, EntryTrust
+  modIdToPath, findProjectRoot, projectTrust, heldTrust, stdlibOwnership,
+  EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -2830,8 +2831,9 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
         putStr header
         putStr (sample ())
 
--- `manifest` and `check-policy` load and analyze their target exactly as
--- `medaka check` does: the multi-file loader (project root, sibling and stdlib
+-- `manifest` and `check-policy` load and analyze their target as `medaka check`
+-- does, but for internal primitives, which the project's `allow-internal` does
+-- not lift here (`heldTrust`): the multi-file loader (project root, sibling and stdlib
 -- imports), `check`'s resolve diagnostics, then one elaboration of the graph
 -- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
 -- two verbs therefore read the entry's row from the same analysis, and a
@@ -2879,7 +2881,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let csrc = prelude.pnCoreSrc
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
-  let (trusted, classes) = projectTrust target roots stdlibDir mods
+  let (trusted, classes) = heldTrust target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
   let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc

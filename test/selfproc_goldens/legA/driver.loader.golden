@@ -52,6 +52,8 @@ firstNamePerRoot : List (String, String) -> List (String, String)
 firstNaming : String -> List String -> <IO> String
 formFaultText : DepLine -> FormFault -> String
 hasNote : LineNote -> PackageNotes -> DepLine -> Bool
+heldEntryTrust : String -> String -> <IO> EntryTrust
+heldTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 holdsModules : String -> List String -> <IO> Bool
 holdsOtherFile : String -> String -> String -> <IO> Bool
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool

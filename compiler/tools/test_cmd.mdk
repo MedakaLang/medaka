@@ -93,8 +93,10 @@ import driver.loader.{
   findProjectRootOrSelf,
   readSource,
   projectTrust,
+  heldTrust,
   EntryTrust(..),
   entryTrust,
+  heldEntryTrust,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.package_graph.{entryDirOfRoots}
@@ -750,15 +752,32 @@ renderTestReportError (TestSetupError text) = text
 renderTestReportError (TestDiagnosticError triples) =
   joinNl (flatMap renderFileErrors triples)
 
+-- The trust judgement of a test target: `check`'s, and the held one when the
+-- run is held to a policy.
+targetTrust : String -> String -> <IO> EntryTrust
+targetTrust target stdlibDir = match !testPolicyRef
+  Some _ => heldEntryTrust target stdlibDir
+  None => entryTrust target stdlibDir
+
+-- `targetTrust` for a loaded graph.
+graphTrust : String ->
+  List String ->
+  String ->
+  List (String, List Decl) ->
+  <IO> (List String, TrustClasses)
+graphTrust target roots stdlibDir mods = match !testPolicyRef
+  Some _ => heldTrust target roots stdlibDir mods
+  None => projectTrust target roots stdlibDir mods
+
 -- Type-check the module the way `medaka check` does.  A prelude-only (no
 -- non-core imports) module goes through `frontEnd`, the single-file front end
 -- `medaka check` uses, whose one drive is the prop/`test "…"` pair's
 -- elaboration: the gate's verdict and the trees the phases read come off the
 -- same drive.  It handles the target==prelude case (`medaka test
 -- stdlib/core.mdk`, the neq-hang canary) via the shared shadow-scoping.  Both
--- arms lift the internal-extern guard only for a target `entryTrust` trusts, a
--- file under the stdlib or in a project that grants `allow-internal`, as
--- `medaka check` judges it.
+-- arms lift the internal-extern guard only for a target `targetTrust` trusts:
+-- a file under the stdlib or, in a run held to no policy, in a project that
+-- grants `allow-internal`, as `medaka check` judges it.
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
 -- ONE elaboration the phases already need.
 -- Returns two components: the structured diagnostics, non-empty iff the module has an error,
@@ -777,7 +796,7 @@ singleFileGateParts : Bool ->
   List Decl ->
   <IO> (Option TestReportError, Option TestPair)
 singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
-  let trust = entryTrust target stdlibDir
+  let trust = targetTrust target stdlibDir
   let guard = internalGuardFor trust.etTrusted trust.etClass
   match resolveProgramG2 guard runtimeDecls coreDecls (targetDesugared tsrc)
     [] => (None, None)
@@ -796,7 +815,7 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
     )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
   let rootId = singleRootId roots target
-  let trust = entryTrust target stdlibDir
+  let trust = targetTrust target stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       (stdlibExportsReader stdlibDir)
@@ -1118,7 +1137,7 @@ singleExamplesResolved : List Decl ->
 singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
   let livePrelude = livePreludeOf coreDecls userDecls
   let synthResults = buildSynthResults userDecls examples
-  let trust = entryTrust target stdlibDir
+  let trust = targetTrust target stdlibDir
   let walk = { openWalk runtimeDecls livePrelude |
     rwAllowInternal = trust.etTrusted,
     rwClasses = ownClasses trust.etClass,
@@ -1402,7 +1421,7 @@ prepareMultiParts request =
       -- the exempt gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
       let (trusted, classes) =
-        projectTrust target roots stdlibDir (map dropPathTriple mods)
+        graphTrust target roots stdlibDir (map dropPathTriple mods)
       let walk = guardedFrontWalk False trusted classes sibling rsrc csrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =

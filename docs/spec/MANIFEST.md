@@ -1620,6 +1620,14 @@ as on every verb (`docs/spec/SHADOW-SEMANTICS.md` L2): a test file that defines
 `arrayGetUnsafe () = 99` and calls it passes, and `check` accepts it. An own `extern` of that
 spelling binds the primitive itself and stays guarded.
 
+A program read for the claim its rows make is not asked for its own grant. `medaka run --policy`,
+`medaka test --policy`, `medaka manifest` and `medaka check-policy` trust the stdlib's modules
+alone (`heldTrust`, `compiler/driver/loader.mdk`): the project's `allow-internal = true` is not
+read, since an internal primitive performs what no row records. The refusal is `check`'s, with
+the remedy ``…; a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml` ``.
+`--allow-internal` on `medaka run` still lifts the guard under a policy: that is the host's word,
+not the program's.
+
 **D2. `lint` and `doc` word a package fault as `check` does.** When the package graph of
 the project of a linted or documented file has a fault, each fault is printed as `check`
 prints it and the verb exits 1: a manifest line that is refused, a dependency directory

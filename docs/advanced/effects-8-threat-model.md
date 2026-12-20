@@ -151,9 +151,14 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 - **`Exec`.** The label says which program is started. It says nothing about
   what that program does, and a started program is not confined at all. Granting
   `Exec "git"` grants whatever `git` can do.
-- **`--allow-internal`.** It lets a program name the primitives the standard
-  library is built from, some of which skip bounds checks. A program that needs
-  it is outside the claim.
+- **Internal primitives.** `--allow-internal`, or `allow-internal = true` in a
+  project's own `medaka.toml`, lets a program name the primitives the standard
+  library is built from. Some skip bounds checks, and no row describes what one
+  does. A program that needs either is outside the claim. A program cannot
+  grant this to itself where its rows are relied on: `medaka run --policy`,
+  `medaka manifest` and `medaka check-policy` do not read the key, and refuse
+  the program. Under a policy only `--allow-internal` on the host's own command
+  line lifts the refusal.
 - **Running with no policy.** `medaka run` with no `--policy` performs whatever
   `main`'s row says, except that it starts no subprocess. The row is still
   accurate; nobody has compared it with anything.

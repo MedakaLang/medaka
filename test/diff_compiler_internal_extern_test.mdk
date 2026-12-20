@@ -13,7 +13,8 @@
 import fs.{makeDirAll}
 import test_process.{medakaBin, medakaRoot, withScratchDir, boundedVerb}
 import test.{
-  Expectation, expectEach, expectEqual, expectTextContainsAll, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, fail, pass
 }
 import string.{contains, startsWith}
 
@@ -959,6 +960,82 @@ test "internal-extern 40-41: applying the remedy lifts the refusal" = withScratc
         ("41 loose file given a manifest", cleanCheck "\{tmp}/loose"),
       ]
       _ => fail "could not write the granting manifests")
+
+-- 42-49. A program read for the claim its rows make is not asked for its own
+-- grant.  Under a policy, and for a manifest, the project's `allow-internal`
+-- lifts nothing: an internal primitive performs what no row records.  The
+-- number printed is a sum, so the diagnostic's source excerpt cannot supply it.
+heldMain : String
+heldMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1234000]) + 567)\n"
+
+setupHeld : String -> <FileRead, FileWrite> Result String Unit
+setupHeld tmp = do
+  writeFile "\{tmp}/medaka.toml" grant
+  writeFile "\{tmp}/main.mdk" heldMain
+  writeFile "\{tmp}/policy.toml" "[agent.capabilities]\nStdout = true\n"
+  writeFile "\{tmp}/lib.mdk" doctestExampleSource
+
+heldRefused : List String -> <Exec, IO, FileRead> Expectation
+heldRefused args = match spawn args
+  Err e => fail e
+  Ok (code, out) => expectAll [
+    expectEqual 1 code,
+    expectTextContainsAll
+      [
+        "is an internal-only primitive",
+        "never allowed one by its own `medaka.toml`",
+      ]
+      out,
+    expectFalse (contains "1234567" out),
+  ]
+
+heldRan : List String -> <Exec, IO, FileRead> Expectation
+heldRan args = match spawn args
+  Err e => fail e
+  Ok (code, out) =>
+    expectAll [expectEqual 0 code, expectTextContainsAll ["1234567"] out]
+
+test "internal-extern 42-49: a policy or a manifest does not read the project's grant" = withScratchDir
+  (tmp => match setupHeld tmp
+    Err e => fail "could not write the held project: \{e}"
+    Ok _ =>
+      let entry = "\{tmp}/main.mdk"
+      let policy = "\{tmp}/policy.toml"
+      expectEach [
+        ("42 run --policy, VM", heldRefused ["run", "--policy", policy, entry]),
+        (
+          "43 run --policy, tree evaluator",
+          heldRefused ["run", "--engine=eval", "--policy", policy, entry],
+        ),
+        ("44 manifest", heldRefused ["manifest", entry]),
+        (
+          "45 check-policy",
+          heldRefused ["check-policy", "--allow", "Stdout", entry],
+        ),
+        (
+          "46 test --policy",
+          heldRefused [
+            "test",
+            "--engines",
+            "vm",
+            "--policy",
+            policy,
+            "\{tmp}/lib.mdk",
+          ],
+        ),
+        (
+          "47 no policy: the grant is read",
+          heldRan ["run", "--engine=eval", entry],
+        ),
+        (
+          "48 the host's flag lifts it under a policy",
+          heldRan [
+            "run", "--engine=eval", "--allow-internal", "--policy", policy,
+            entry
+          ],
+        ),
+        ("49 check reads the grant", cleanCheck tmp),
+      ])
 
 test "internal-extern 25-26: a nested stdlib module is trusted by its file, not its root" = withNested
   (tmp => expectEach [
