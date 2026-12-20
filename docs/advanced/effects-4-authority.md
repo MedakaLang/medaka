@@ -322,13 +322,15 @@ error: authority.mdk:5:27: performs <FileRead "cfg/../*"> where only <FileRead "
 
 A path that climbs above the working directory, such as `"../x"`, is within
 no bound inside it, and a manifest grants it as the bare label. The runtime
-checks a call only against the grant made at that call, which comes from the
-path the program spells, never against the declared bound. So it confines the
-part of the path that arrives at run time, `name` here, and a symlink under a
-directory the program spells, such as a `cfg/link` pointing elsewhere in
-`"cfg/link/" ++ name`, is followed wherever it leads. Every other label compares
-text, `Net` and your own `effect Store Prefix` included, and there `..` is two
-characters.
+checks each call twice: against the grant made at that call, which comes from
+the path the program spells, and against every declared bound the call runs
+under. So it confines the part of the path that arrives at run time, `name`
+here. A link that is in place when the program starts is followed: a bound
+written `"cfg/link/*"` names the directory `cfg/link` points at. A link the
+program makes later does not move a bound, because a bound names the files its
+elements named when its function was entered, and `main` is entered when the
+program starts. Every other label compares text, `Net` and your own
+`effect Store Prefix` included, and there `..` is two characters.
 
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
@@ -336,6 +338,12 @@ The check has limits, each listed under "Open edges" in the
 - The runtime checks the path, and the operating system then opens it. A
   symlink swapped inside `cfg/` between those two steps can reach a file
   outside it.
+- A function called again reads its bound again. If it put a link under its
+  own bound on one call, its next call is bounded by what the link then names,
+  and by the bounds around it, `main`'s included.
+- `rename` needs `FileWrite` on both names and nothing else, so a program that
+  may write a directory and read part of it can move the rest under the part it
+  reads.
 - A wasm build makes the same check in its host, with two small
   differences from a native build: there are no symbolic links in the
   browser's file system, and the path length limit is Linux's on every

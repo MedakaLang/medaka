@@ -1,0 +1,24 @@
+-- The directory of a pattern is a name the pattern is spelled through. A
+-- function that replaces it with a link does not move its bound: the bound
+-- names the directory that was there when the function was entered. run.sh
+-- builds the tree: data/ is empty, fresh does not exist, and outdir/ lies
+-- outside both bounds.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+-- A pattern admits its own directory as an entry, so one bound is enough.
+ownDirectory : Unit -> <FileWrite "fresh/*", Stdout> Unit
+ownDirectory () =
+  println "own link: \{said (createSymlink "outdir" "fresh")}"
+  println "own write: \{said (writeFile "fresh/stolen.txt" "x")}"
+
+-- A read bound whose directory lies inside a write bound.
+innerDirectory : Unit -> <FileWrite "data/*", FileRead "data/in/*", Stdout> Unit
+innerDirectory () =
+  println "inner link: \{said (createSymlink "../outdir/sub" "data/in")}"
+  println "inner read: \{said (readFile "data/in/a.txt")}"
+
+main =
+  ownDirectory ()
+  innerDirectory ()

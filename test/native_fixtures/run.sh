@@ -247,13 +247,15 @@ confine_untouched() {
     [ -e "$1/$f" ] && { echo "$f was created"; return; }
   done
   [ -f "$1/secret.txt" ] && [ -L "$1/inlink" ] || echo "an entry outside cfg/ was removed"
+  [ "$(cat "$1/secret.txt")" = 'top secret' ] || echo "secret.txt was rewritten"
+  [ "$(cat "$1/outdir/sub/a.txt")" = outside ] || echo "outdir/sub/a.txt was removed or rewritten"
 }
 # The wasmgc/node engine: the host confines a wasm build's file operations
 # (playground/medaka_host.mjs), so every fixture whose file externs wasm lowers
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -267,8 +269,9 @@ fi
 wasm_build() {
   (cd "$FIX" && MEDAKA_WASM_EMITTER="$WASM_EMIT" perl -e 'alarm 180; exec @ARGV or die qq(exec: $!)' -- "$M" build --target wasmgc/node "$1" -o "$2" >/dev/null 2>&1)
 }
-# confine_case <fixture> <dir to run from, relative to the tree> <stdout> [panic]
+# confine_case <fixture> <dir to run from, relative to the tree> <stdout> [panic|native|interp]
 # A multi-module fixture is named by its entry, `<dir>/main`.
+# With `interp`, the tree evaluator runs the fixture too.
 # With `panic`, the run must exit nonzero with stderr naming the refusal of
 # cfg/../secret.txt.
 confine_case() {
@@ -279,6 +282,7 @@ confine_case() {
   detail=""
   engines='run build'
   [ "${4:-}" = native ] && engines=build
+  [ "${4:-}" = interp ] && engines='run interp build'
   case "$CONFINE_WASM" in
     *" $1 "*) [ "$wasm_ok" -eq 1 ] && engines="$engines wasm" ;;
   esac
@@ -287,6 +291,8 @@ confine_case() {
     confine_tree "$tree"
     if [ "$engine" = run ]; then
       out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
+    elif [ "$engine" = interp ]; then
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = wasm ]; then
       out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- node "$ROOT/test/wasm/run.js" "$bin.wasm" 2>"$tree.err")"
     else
@@ -591,6 +597,18 @@ dangling is present: True
 remove dangling: Ok
 remove link: Ok
 link is present: False"
+# A link the program plants at a name one of its own bounds is spelled through
+# does not move the bound: the bound names what its elements named when it was
+# entered, and for `main` that is when the program started.
+confine_case planted_exact . "link: Ok
+write: Err ENOTCAPABLE: data/out.txt $outside [\"data/d\", \"data/d/a.txt\", \"data/out.txt\"]
+read: Err ENOTCAPABLE: data/out.txt $outside [\"data/out.txt\"]
+dir link: Ok
+entry beneath: Err ENOTCAPABLE: data/d/a.txt $outside [\"data/d\", \"data/d/a.txt\", \"data/out.txt\"]" interp
+confine_case planted_dirs . "own link: Ok
+own write: Err ENOTCAPABLE: fresh/stolen.txt $outside [\"fresh/*\"]
+inner link: Ok
+inner read: Err ENOTCAPABLE: data/in/a.txt $outside [\"data/in/*\"]" interp
 # canon_case <fixture> <stdout>: canonicalizePath answers the same on every engine,
 # the tree's physical path standing for @PHYS@ in <stdout>.
 canon_case() {

@@ -260,7 +260,9 @@ refuses a path unless some granted element admits the path's canonical form:
   `pathEntryExists`) takes the canonical form of the entry's directory
   followed by the entry's own name.
 - Each element is canonicalized the same way, a relative one against the
-  working directory at the call. An exact element admits the path whose
+  working directory: the elements of the call's own grant at the call, and the
+  elements of a declared bound once, when the bound is entered (below). An
+  exact element admits the path whose
   canonical form equals its own. To an extern that acts on an entry it also
   admits the entry it names, the element's own canonical form taken as an
   entry's: `removeFile "latest"` under the grant `"latest"` removes a link
@@ -345,6 +347,26 @@ though the call's own grant is `"data/link/*"`. A bound remains active through
 helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
+
+**A declared bound names the files its elements named when it was entered.**
+The runtime takes the canonical form of each element of a bound once, and
+compares every path against those forms until the bounded body returns. A
+program that may write a name one of its own bounds is spelled through (a
+pattern's directory, which the pattern admits as an entry, or an exact
+element) could otherwise put a link there and move the bound with it. The body
+of `main` is bounded by its row, declared or inferred (§7), and is entered
+before the program's first file operation, so every file a run reaches lies
+within what its manifest named when the program started. An implementation may
+take the forms at the first file operation made under the bound, before that
+operation acts: only a file operation changes what a name resolves to, so no
+program can tell that from taking them at entry. An element that has no
+canonical form when it is taken admits nothing. Two things follow:
+
+- A bound entered again is taken again. A function that put a link under its
+  own bound during one call is bounded on its next call by what the link then
+  names, and by every bound that encloses it, `main`'s included.
+- A link that something other than the program re-points during a run is not
+  followed by a bound already entered: a path through it is refused.
 
 The arrow a function is checked against is the arrow its slot ends with, not
 the one it has when the function is first met. A constructor field typed
@@ -1538,7 +1560,8 @@ runtime and `medaka run` extend it from strings to files: each refuses a path
 whose canonical form its call grant or an enclosing declared bound does not
 admit (§2.3), so a named component or a runtime-chosen suffix cannot walk out
 of `"cfg/*"` through `..` or a symlink
-that is in place when the path is checked. Four edges bound that claim:
+that is in place when the path is checked, and a link the program makes
+cannot move a bound it runs under (§2.3). Five edges bound that claim:
 
 - **Check, then use.** The runtime resolves the path string once to check it
   and the operating system resolves it again to perform the operation. A
@@ -1562,6 +1585,11 @@ that is in place when the path is checked. Four edges bound that claim:
   by the value's index.
 - **`Net`.** The claim holds of the strings a program passes, and host
   normalization is open (§2.3).
+- **Names move within a write bound.** `rename` asks for `FileWrite` on both
+  names and for nothing else. A program that may write `logs/*` and read
+  `logs/mine/*` can move any file of `logs/` under `logs/mine/` and read it, so
+  a read bound that lies inside a write bound does not hold against the
+  program's own renames.
 
 **A name holding a NUL.** The checker judges a whole string; a system call
 reads it up to its first NUL. So every extern that hands the host a name

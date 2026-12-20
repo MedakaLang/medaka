@@ -2903,7 +2903,9 @@ refusedCopy _ _ = panic "copyFileRaw: expected String String"
 -- component or at the entry itself, as an `Err` or as a panic.
 data Confine = Follow | Entry | Presence Bool
 
-fileBounds : Ref (List (Bool, List String))
+-- The bounds in force, innermost first: whether each bounds writes, its
+-- elements as written, and their forms once fixed (`fixFileBounds`).
+fileBounds : Ref (List (Bool, List String, Ref (Option (List ElementForm))))
 fileBounds = Ref []
 
 scopedFileBound : Bool -> Value e
@@ -2912,7 +2914,7 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   let grant = match g
     VList elems => map unString elems
     _ => panic "file bound: the authority is not a List"
-  fileBounds := (write, grant) :: saved
+  fileBounds := (write, grant, Ref None) :: saved
   let result = apply thunk VUnit
   fileBounds := saved
   result))
@@ -2970,6 +2972,7 @@ confineFileBounds : Bool ->
   String ->
   <FileRead | e> Option String
 confineFileBounds write entry grant path =
+  fixFileBounds ()
   let own = if isEmptyL grant then None else confinePath entry grant path
   match own
     Some msg => Some msg
@@ -2978,20 +2981,46 @@ confineFileBounds write entry grant path =
 confineEnclosing : Bool ->
   Bool ->
   String ->
-  List (Bool, List String) ->
+  List (Bool, List String, Ref (Option (List ElementForm))) ->
   <FileRead | e> Option String
 confineEnclosing write entry path modes0 = go modes0
   where
     go [] = None
-    go ((mode, grant) :: rest) =
+    go ((mode, grant, fixed) :: rest) =
       let refused =
         if mode == write && isNonEmptyL grant then
-          confinePath entry grant path
+          confineForms entry grant (fixedForms grant fixed) path
         else
           None
       match refused
         Some msg => Some msg
         None => go rest
+
+-- A bound names the files its elements name when it is entered, and keeps
+-- naming them: a program that may write a name one of its bounds is spelled
+-- through could otherwise put a link there and move the bound.  The forms are
+-- taken at the first file operation made under the bound, before it acts, as
+-- `mdk_file_bounds_fix` (runtime/medaka_rt.c) takes them.
+fixFileBounds : Unit -> <FileRead | e> Unit
+fixFileBounds _ = go fileBounds.value
+  where
+    go [] = ()
+    go ((_, grant, fixed) :: rest) = match fixed.value
+      Some _ => ()
+      None =>
+        let _ = fixedForms grant fixed
+        go rest
+
+-- The forms of a bound's elements, taken now when they were not yet taken.
+fixedForms : List String ->
+  Ref (Option (List ElementForm)) ->
+  <FileRead | e> List ElementForm
+fixedForms grant fixed = match fixed.value
+  Some forms => forms
+  None =>
+    let forms = map (resolveElement True) grant
+    fixed := Some forms
+    forms
 
 -- ── Confinement ───────────────────────────────────────────────────────────
 -- `mdk_confine` in runtime/medaka_rt.c states the rules and the reason for
@@ -2999,13 +3028,22 @@ confineEnclosing write entry path modes0 = go modes0
 -- calls, and the two must stay in step.  Some message when the path is refused.
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confinePath entry elems path =
+  confineForms entry elems (map (resolveElement entry) elems) path
+
+-- `confinePath` over elements already resolved.
+confineForms : Bool ->
+  List String ->
+  List ElementForm ->
+  String ->
+  <FileRead | e> Option String
+confineForms entry elems forms path =
   let quoted = map (s => "\"\{s}\"") elems
   let grant = joinWith ", " quoted
   match canonPath entry path
     Some canon if inexactText canon =>
       Some
         "\{path} resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority [\{grant}] cannot admit it"
-    Some canon if anyAdmits entry canon elems => None
+    Some canon if anyList (formAdmits entry canon) forms => None
     Some _ => Some "\{path} is outside the granted authority [\{grant}]"
     None =>
       Some
@@ -3019,20 +3057,22 @@ confinePath entry elems path =
 inexactText : String -> Bool
 inexactText canon = isSome (stringIndexOf "\u{FFFD}" canon)
 
-anyAdmits : Bool -> String -> List String -> <FileRead | e> Bool
-anyAdmits entry canon elems = go elems
-  where
-    go [] = False
-    go (el :: rest) = elementAdmits entry canon el || go rest
+-- One grant element as the file system reads it, its links followed.  A
+-- pattern holds the text an admitted path begins with and, when its stem is
+-- empty, its directory, which it also admits.  An exact element holds its
+-- canonical form and that form taken as an entry's, which `resolveElement`
+-- takes only when asked.  A part that does not resolve is absent.
+data ElementForm =
+  | AdmitsAll
+  | PatternForm (Option String) (Option String)
+  | ExactForm (Option String) (Option String)
 
--- With `entry`, `canon` was taken as an entry's, and an exact element also
--- admits the entry it names.
-elementAdmits : Bool -> String -> String -> <FileRead | e> Bool
-elementAdmits entry canon el =
+resolveElement : Bool -> String -> <FileRead | e> ElementForm
+resolveElement entry el =
   if endsWith "*" el then
     let concrete = stringSlice 0 (stringLength el - 1) el
     match reverseL (splitOnChar '/' concrete)
-      [""] => True
+      [""] => AdmitsAll
       stem :: revDir =>
         let dirParts = reverseL revDir
         let d = match dirParts
@@ -3041,13 +3081,28 @@ elementAdmits entry canon el =
             let j = joinWith "/" dirParts
             if j == "" then "/" else j
         match canonPath False d
-          Some dir =>
-            stem == "" && canon == dir
-              || startsWith (appendComponent dir stem) canon
-          None => False
-      [] => True
+          Some dir => PatternForm (Some (appendComponent dir stem)) (if stem
+            == "" then
+            Some dir
+          else
+            None)
+          None => PatternForm None None
+      [] => AdmitsAll
   else
-    canonPath False el == Some canon || entry && canonPath True el == Some canon
+    ExactForm (canonPath False el) (if entry then canonPath True el else None)
+
+-- With `entry`, `canon` was taken as an entry's, and an exact element also
+-- admits the entry it names.
+formAdmits : Bool -> String -> ElementForm -> Bool
+formAdmits _ _ AdmitsAll = True
+formAdmits _ canon (PatternForm prefix dir) =
+  dir == Some canon || begins prefix canon
+formAdmits entry canon (ExactForm followed named) =
+  followed == Some canon || entry && named == Some canon
+
+begins : Option String -> String -> Bool
+begins (Some prefix) text = startsWith prefix text
+begins None _ = False
 
 -- Components of a path split on `/`, with the empty and `.` ones dropped.
 pathComponents : String -> List String
