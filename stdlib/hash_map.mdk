@@ -498,6 +498,31 @@ export
 values : HashMap k v -> List v
 values m = map snd (entries m)
 
+{- | A left fold over the entries, in the order of `entries`.
+
+   `f` runs once per entry and may have effects. It sees the table as it was
+   when the call began: an entry `f` inserts or removes on the way does not
+   change which entries it is given.
+
+   > foldWithKey (acc k v => acc + k * v) 0 (fromList [(1, 10), (2, 20)])
+   50 -}
+export
+foldWithKey : (b -> k -> v -> <e> b) -> b -> HashMap k v -> <e> b
+foldWithKey f z (HashMap buckets _) =
+  foldBucketsWithKey f (arrayCopy !buckets) z
+
+-- Buckets from the last index down to 0, each front to back: the order
+-- `collectBuckets` gives `entries`.
+foldBucketsWithKey : (b -> k -> v -> <e> b) -> Array (List (k, v)) -> b -> <e> b
+foldBucketsWithKey f arr z0 = go z0 (arrayLength arr - 1)
+  where
+    go z next
+      | next < 0 = z
+      | otherwise =
+        go
+          (fold (acc (k, v) => f acc k v) z (arrayGetUnsafe next arr))
+          (next - 1)
+
 -- ── Instances ───────────────────────────────────────────────────────────
 
 -- Walks one bucket and returns the step's own `ControlFlow` for its last
