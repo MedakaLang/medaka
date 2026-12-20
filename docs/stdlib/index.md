@@ -691,6 +691,7 @@ A mutable hash table from keys to values.
 - [`insertWithInPlace`](hash_map.md#insertwithinplace): `(Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit`
 - [`adjustInPlace`](hash_map.md#adjustinplace): `(Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Unit`
 - [`alterInPlace`](hash_map.md#alterinplace): `(Eq k, Hashable k) => (Option v -> <e> Option v) -> k -> HashMap k v -> <e> Unit`
+- [`getOrInsertWithInPlace`](hash_map.md#getorinsertwithinplace): `(Eq k, Hashable k) => (k -> <e> v) -> k -> HashMap k v -> <e> v`
 - [`deleteInPlace`](hash_map.md#deleteinplace): `(Eq k, Hashable k) => k -> HashMap k v -> Unit`
 - [`clearInPlace`](hash_map.md#clearinplace): `HashMap k v -> Unit`
 - [`union`](hash_map.md#union): `(Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v`

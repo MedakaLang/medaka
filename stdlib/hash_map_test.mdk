@@ -603,3 +603,81 @@ test "fromListWith gives the function the later value first, as insertWithInPlac
 prop "fromListWith agrees with map.fromListWith" (xs : List (Int, Int)) =
   sortedEntries (HM.fromListWith (n o => n * 3 - o) xs)
     == M.entries (M.fromListWith (n o => n * 3 - o) xs)
+
+-- # getOrInsertWithInPlace
+
+test "getOrInsertWithInPlace on a present key answers the stored value and does not call the function" =
+  let m = HM.fromList [(1, 10)]
+  let calls : Ref Int = Ref 0
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        calls := !calls + 1
+        k * 100)
+      1
+      m
+  expectEqual (10, 0, [(1, 10)]) (v, !calls, sortedEntries m)
+
+test "getOrInsertWithInPlace on an absent key stores the function's result and answers it" =
+  let m = HM.fromList [(1, 10)]
+  let v = HM.getOrInsertWithInPlace (* 100) 2 m
+  expectEqual (200, 2, [(1, 10), (2, 200)]) (v, HM.size m, sortedEntries m)
+
+test "getOrInsertWithInPlace computes a key once across calls" =
+  let m : HM.HashMap Int Int = HM.new ()
+  let calls : Ref (List Int) = Ref []
+  let noting k =
+    sleepMs 0
+    calls := k :: !calls
+    k + 1
+  let first = HM.getOrInsertWithInPlace noting 5 m
+  let second = HM.getOrInsertWithInPlace noting 5 m
+  let other = HM.getOrInsertWithInPlace noting 6 m
+  expectEqual ([6, 6, 7], [6, 5]) ([first, second, other], !calls)
+
+test "getOrInsertWithInPlace keeps its result when the function resizes the table" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        addHundred m
+        k * 10)
+      4
+      m
+  expectEqual
+    (40, Some 40, 104, True)
+    (v, HM.get 4 m, HM.size m, m == HM.fromList (HM.entries m))
+
+test "getOrInsertWithInPlace replaces a value the function stored at the same key" =
+  let m : HM.HashMap Int Int = HM.new ()
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        HM.insertInPlace k 1 m
+        2)
+      7
+      m
+  expectEqual (2, [(7, 2)]) (v, sortedEntries m)
+
+-- Fibonacci with the table as its memo: the function given for `n` calls
+-- back into the same table for `n - 1` and `n - 2`.
+memoFib : HM.HashMap Int Int -> Int -> Int
+memoFib memo n =
+  if n < 2 then
+    n
+  else
+    HM.getOrInsertWithInPlace
+      (k => memoFib memo (k - 1) + memoFib memo (k - 2))
+      n
+      memo
+
+test "getOrInsertWithInPlace memoizes a function that recurs into the same table" =
+  let memo : HM.HashMap Int Int = HM.new ()
+  expectEqual (12586269025, 49) (memoFib memo 50, HM.size memo)
+
+prop "getOrInsertWithInPlace agrees with a map that inserts when the key is absent" (xs : List (Int, Int)) (k : Int) =
+  let m = HM.fromList xs
+  let model = M.fromList xs
+  let v = HM.getOrInsertWithInPlace (+ 1) k m
+  let expected = M.getOr (k + 1) k model
+  v == expected && sortedEntries m == M.entries (M.insert k expected model)

@@ -303,6 +303,25 @@ alterInPlace f key m = match f (get key m)
   Some v => insertInPlace key v m
   None => deleteInPlace key m
 
+{- | The value at `key`, storing `f key` there first when the key is absent.
+
+   `f` runs only when the key is absent, and then once. The table is changed
+   in place. `f` may itself write to the table; a value it stores at `key` is
+   replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
+   answers `40`, and afterwards `get 4 m` answers `Some 40`. -}
+export
+getOrInsertWithInPlace : (Eq k, Hashable k) =>
+  (k -> <e> v) ->
+  k ->
+  HashMap k v ->
+  <e> v
+getOrInsertWithInPlace f key m = match get key m
+  Some v => v
+  None =>
+    let v = f key
+    insertInPlace key v m
+    v
+
 -- # Deletion
 
 {- | Removes the entry at `key` from the table, in place.

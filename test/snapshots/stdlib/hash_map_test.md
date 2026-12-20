@@ -1,5 +1,5 @@
 # META
-source_lines=605
+source_lines=683
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/hash_map.mdk`: the `Foldable` `foldUntil`, and the
@@ -607,6 +607,84 @@ test "fromListWith gives the function the later value first, as insertWithInPlac
 prop "fromListWith agrees with map.fromListWith" (xs : List (Int, Int)) =
   sortedEntries (HM.fromListWith (n o => n * 3 - o) xs)
     == M.entries (M.fromListWith (n o => n * 3 - o) xs)
+
+-- # getOrInsertWithInPlace
+
+test "getOrInsertWithInPlace on a present key answers the stored value and does not call the function" =
+  let m = HM.fromList [(1, 10)]
+  let calls : Ref Int = Ref 0
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        calls := !calls + 1
+        k * 100)
+      1
+      m
+  expectEqual (10, 0, [(1, 10)]) (v, !calls, sortedEntries m)
+
+test "getOrInsertWithInPlace on an absent key stores the function's result and answers it" =
+  let m = HM.fromList [(1, 10)]
+  let v = HM.getOrInsertWithInPlace (* 100) 2 m
+  expectEqual (200, 2, [(1, 10), (2, 200)]) (v, HM.size m, sortedEntries m)
+
+test "getOrInsertWithInPlace computes a key once across calls" =
+  let m : HM.HashMap Int Int = HM.new ()
+  let calls : Ref (List Int) = Ref []
+  let noting k =
+    sleepMs 0
+    calls := k :: !calls
+    k + 1
+  let first = HM.getOrInsertWithInPlace noting 5 m
+  let second = HM.getOrInsertWithInPlace noting 5 m
+  let other = HM.getOrInsertWithInPlace noting 6 m
+  expectEqual ([6, 6, 7], [6, 5]) ([first, second, other], !calls)
+
+test "getOrInsertWithInPlace keeps its result when the function resizes the table" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        addHundred m
+        k * 10)
+      4
+      m
+  expectEqual
+    (40, Some 40, 104, True)
+    (v, HM.get 4 m, HM.size m, m == HM.fromList (HM.entries m))
+
+test "getOrInsertWithInPlace replaces a value the function stored at the same key" =
+  let m : HM.HashMap Int Int = HM.new ()
+  let v =
+    HM.getOrInsertWithInPlace
+      (k =>
+        HM.insertInPlace k 1 m
+        2)
+      7
+      m
+  expectEqual (2, [(7, 2)]) (v, sortedEntries m)
+
+-- Fibonacci with the table as its memo: the function given for `n` calls
+-- back into the same table for `n - 1` and `n - 2`.
+memoFib : HM.HashMap Int Int -> Int -> Int
+memoFib memo n =
+  if n < 2 then
+    n
+  else
+    HM.getOrInsertWithInPlace
+      (k => memoFib memo (k - 1) + memoFib memo (k - 2))
+      n
+      memo
+
+test "getOrInsertWithInPlace memoizes a function that recurs into the same table" =
+  let memo : HM.HashMap Int Int = HM.new ()
+  expectEqual (12586269025, 49) (memoFib memo 50, HM.size memo)
+
+prop "getOrInsertWithInPlace agrees with a map that inserts when the key is absent" (xs : List (Int, Int)) (k : Int) =
+  let m = HM.fromList xs
+  let model = M.fromList xs
+  let v = HM.getOrInsertWithInPlace (+ 1) k m
+  let expected = M.getOr (k + 1) k model
+  v == expected && sortedEntries m == M.entries (M.insert k expected model)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -713,6 +791,15 @@ prop "fromListWith agrees with map.fromListWith" (xs : List (Int, Int)) =
 (DTest false "fromListWith of one pair is that pair" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))) (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))))))
 (DTest false "fromListWith gives the function the later value first, as insertWithInPlace does" (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 100))) (EVar "old")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))) (ETuple (ELit (LInt 1)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 501))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))))) (EApp (EVar "sortedEntries") (EVar "m"))))))
 (DProp false "fromListWith agrees with map.fromListWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs"))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs")))))
+(DTest false "getOrInsertWithInPlace on a present key answers the stored value and does not call the function" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "*" (EVar "k") (ELit (LInt 100))))))) (ELit (LInt 1))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 10)) (ELit (LInt 0)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EVar "v") (EUnOp "!" (EVar "calls")) (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTest false "getOrInsertWithInPlace on an absent key stores the function's result and answers it" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 100))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200)) (ELit (LInt 2)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (ETuple (EVar "v") (EApp (EVar "HM.size") (EVar "m")) (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTest false "getOrInsertWithInPlace computes a key once across calls" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 5))) (EVar "m"))) (DoLet false false (PVar "second") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 5))) (EVar "m"))) (DoLet false false (PVar "other") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 6))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 6)) (ELit (LInt 6)) (ELit (LInt 7))) (EListLit (ELit (LInt 6)) (ELit (LInt 5))))) (ETuple (EListLit (EVar "first") (EVar "second") (EVar "other")) (EUnOp "!" (EVar "calls")))))))
+(DTest false "getOrInsertWithInPlace keeps its result when the function resizes the table" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EBinOp "*" (EVar "k") (ELit (LInt 10))))))) (ELit (LInt 4))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 40)) (EApp (EVar "Some") (ELit (LInt 40))) (ELit (LInt 104)) (EVar "True"))) (ETuple (EVar "v") (EApp (EApp (EVar "HM.get") (ELit (LInt 4))) (EVar "m")) (EApp (EVar "HM.size") (EVar "m")) (EBinOp "==" (EVar "m") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "m")))))))))
+(DTest false "getOrInsertWithInPlace replaces a value the function stored at the same key" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "k")) (ELit (LInt 1))) (EVar "m"))) (DoExpr (ELit (LInt 2)))))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ETuple (ELit (LInt 7)) (ELit (LInt 2)))))) (ETuple (EVar "v") (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTypeSig false "memoFib" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "memoFib" ((PVar "memo") (PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "n") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBinOp "+" (EApp (EApp (EVar "memoFib") (EVar "memo")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "memoFib") (EVar "memo")) (EBinOp "-" (EVar "k") (ELit (LInt 2))))))) (EVar "n")) (EVar "memo"))))
+(DTest false "getOrInsertWithInPlace memoizes a function that recurs into the same table" (EBlock (DoLet false false (PVar "memo") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 12586269025)) (ELit (LInt 49)))) (ETuple (EApp (EApp (EVar "memoFib") (EVar "memo")) (ELit (LInt 50))) (EApp (EVar "HM.size") (EVar "memo")))))))
+(DProp false "getOrInsertWithInPlace agrees with a map that inserts when the key is absent" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoLet false false (PVar "model") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "k")) (EVar "m"))) (DoLet false false (PVar "expected") (EApp (EApp (EApp (EVar "M.getOr") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "k")) (EVar "model"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "v") (EVar "expected")) (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "expected")) (EVar "model"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -819,3 +906,12 @@ prop "fromListWith agrees with map.fromListWith" (xs : List (Int, Int)) =
 (DTest false "fromListWith of one pair is that pair" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))) (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 7))))))))
 (DTest false "fromListWith gives the function the later value first, as insertWithInPlace does" (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 100))) (EVar "old")))) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))) (ETuple (ELit (LInt 1)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 501))) (ETuple (ELit (LInt 2)) (ELit (LInt 5))))) (EApp (EVar "sortedEntries") (EVar "m"))))))
 (DProp false "fromListWith agrees with map.fromListWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs"))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.fromListWith") (ELam ((PVar "n") (PVar "o")) (EBinOp "-" (EBinOp "*" (EVar "n") (ELit (LInt 3))) (EVar "o")))) (EVar "xs")))))
+(DTest false "getOrInsertWithInPlace on a present key answers the stored value and does not call the function" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "*" (EVar "k") (ELit (LInt 100))))))) (ELit (LInt 1))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 10)) (ELit (LInt 0)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (ETuple (EVar "v") (EUnOp "!" (EVar "calls")) (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTest false "getOrInsertWithInPlace on an absent key stores the function's result and answers it" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10)))))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 100))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 200)) (ELit (LInt 2)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (ETuple (EVar "v") (EApp (EVar "HM.size") (EVar "m")) (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTest false "getOrInsertWithInPlace computes a key once across calls" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false true (PVar "noting") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "sleepMs") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "calls"))))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 5))) (EVar "m"))) (DoLet false false (PVar "second") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 5))) (EVar "m"))) (DoLet false false (PVar "other") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (EVar "noting")) (ELit (LInt 6))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LInt 6)) (ELit (LInt 6)) (ELit (LInt 7))) (EListLit (ELit (LInt 6)) (ELit (LInt 5))))) (ETuple (EListLit (EVar "first") (EVar "second") (EVar "other")) (EUnOp "!" (EVar "calls")))))))
+(DTest false "getOrInsertWithInPlace keeps its result when the function resizes the table" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EBinOp "*" (EVar "k") (ELit (LInt 10))))))) (ELit (LInt 4))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 40)) (EApp (EVar "Some") (ELit (LInt 40))) (ELit (LInt 104)) (EVar "True"))) (ETuple (EVar "v") (EApp (EApp (EVar "HM.get") (ELit (LInt 4))) (EVar "m")) (EApp (EVar "HM.size") (EVar "m")) (EBinOp "==" (EVar "m") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "m")))))))))
+(DTest false "getOrInsertWithInPlace replaces a value the function stored at the same key" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "k")) (ELit (LInt 1))) (EVar "m"))) (DoExpr (ELit (LInt 2)))))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ETuple (ELit (LInt 7)) (ELit (LInt 2)))))) (ETuple (EVar "v") (EApp (EVar "sortedEntries") (EVar "m")))))))
+(DTypeSig false "memoFib" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "memoFib" ((PVar "memo") (PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "n") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "k")) (EBinOp "+" (EApp (EApp (EVar "memoFib") (EVar "memo")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "memoFib") (EVar "memo")) (EBinOp "-" (EVar "k") (ELit (LInt 2))))))) (EVar "n")) (EVar "memo"))))
+(DTest false "getOrInsertWithInPlace memoizes a function that recurs into the same table" (EBlock (DoLet false false (PVar "memo") (EAnnot (EApp (EVar "HM.new") (ELit LUnit)) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 12586269025)) (ELit (LInt 49)))) (ETuple (EApp (EApp (EVar "memoFib") (EVar "memo")) (ELit (LInt 50))) (EApp (EVar "HM.size") (EVar "memo")))))))
+(DProp false "getOrInsertWithInPlace agrees with a map that inserts when the key is absent" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoLet false false (PVar "model") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "HM.getOrInsertWithInPlace") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "k")) (EVar "m"))) (DoLet false false (PVar "expected") (EApp (EApp (EApp (EVar "M.getOr") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "k")) (EVar "model"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "v") (EVar "expected")) (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "expected")) (EVar "model"))))))))
