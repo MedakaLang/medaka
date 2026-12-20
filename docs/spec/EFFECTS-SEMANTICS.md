@@ -1583,6 +1583,16 @@ its invocation summary joined with the summary of that wrapper applied to it:
 `run --policy` and a target profile's check all read this one manifest, so what
 a host is told about a program is what running it performs.
 
+**A run held to a policy.** The comparison of a manifest with a policy is one of
+text: the row `<FileRead "cfg/link/*">` lies within the grant `"cfg/*"` whatever
+`cfg/link` is on disk. A bound is a set of real paths (§2.3), and a link the
+host made at `cfg/link` gives the row's bound real paths outside `cfg/`. So
+`run --policy` also places the policy's `FileRead` and `FileWrite` elements
+around the run as bounds, outside every bound the program declares: each file
+the run reaches lies within the real paths the policy's elements name. A label
+the policy grants whole has no such bound. `check-policy` has no run to bound,
+and a binary built after it is held by its own rows alone.
+
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or
 rendered as empty authority. A forcing effect cannot disappear merely because

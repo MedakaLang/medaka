@@ -577,6 +577,7 @@ prepareInvocation invocation sourcesMatch argv =
             rtD
             inputs.diSibling
             executionDriver
+            terms.policy
             (coreD, modsD)
           let options = RunOptions {
             engine = engine,

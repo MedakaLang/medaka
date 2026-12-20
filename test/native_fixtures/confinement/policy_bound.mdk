@@ -1,0 +1,13 @@
+-- Run under a policy that grants "cfg/*".  The row names a link the host
+-- made, so it fits the policy as text, and its own bound is where the link
+-- leads.  The policy's elements bound the run as real paths.
+-- run.sh installs cfg/link -> ../outdir/sub.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main : <Stdout, FileRead "cfg/a.txt", FileRead "cfg/link/*", FileWrite "cfg/link/*"> Unit
+main =
+  println "inside: \{said (readFile "cfg/a.txt")}"
+  println "read through the link: \{said (readFile "cfg/link/a.txt")}"
+  println "write through the link: \{said (writeFile "cfg/link/new.txt" "x")}"

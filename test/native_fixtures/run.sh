@@ -673,6 +673,30 @@ chained: $slot_refusal
 lambda: $slot_refusal
 piped: $slot_refusal" interp
 confine_case async_main . "$entry_bound" interp
+# A run held to a policy is bounded by the policy's file elements as real
+# paths. policy_bound's row names the link, so it fits the policy as text; run
+# with no policy, its own bound is where the link leads.
+detail=""
+for engine in vm eval; do
+  for held in policy none; do
+    tree="${TMPDIR:-/tmp}/medaka_confine_policy_$$"
+    confine_tree "$tree"
+    printf '[agent.capabilities]\nStdout = true\nFileRead = "cfg/*"\nFileWrite = "cfg/*"\n' > "$tree/policy.toml"
+    if [ "$held" = policy ]; then
+      out="$(cd "$tree" && "$M" run --engine="$engine" --policy policy.toml "$CONFINE/policy_bound.mdk" 2>/dev/null)"
+      want="$entry_bound"
+      [ -z "$(find "$tree/outdir" -type f ! -name a.txt -print)" ] || detail="$detail $engine wrote outside cfg/ under the policy;"
+    else
+      out="$(cd "$tree" && "$M" run --engine="$engine" "$CONFINE/policy_bound.mdk" 2>/dev/null)"
+      want="inside: Ok
+read through the link: Ok
+write through the link: Ok"
+    fi
+    [ "$out" = "$want" ] || detail="$detail $engine $held printed [$out];"
+    rm -rf "$tree"
+  done
+done
+if [ -z "$detail" ]; then ok "confine_policy_bound"; else bad "confine_policy_bound" "$detail"; fi
 # canon_case <fixture> <stdout>: canonicalizePath answers the same on every engine,
 # the tree's physical path standing for @PHYS@ in <stdout>.
 canon_case() {

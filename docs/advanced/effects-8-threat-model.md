@@ -54,10 +54,16 @@ $ medaka run --policy policy.toml wide.mdk
 error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*"
 ```
 
+The file paths a policy grants also bound the run itself, as real paths. A
+program whose row names `notes/link/*` fits a policy that grants `notes/*`, and
+if `notes/link` is a link you made that leads out of `notes/`, its reads through
+the link are refused with `ENOTCAPABLE` while it runs.
+
 A built binary takes no policy. Check its source before you build it:
 [`medaka check-policy`](effects-3-labels.md#checking-a-policy) compares a
 program's row with the effects you allow, and `medaka build --target` compares
-it with what a target profile grants.
+it with what a target profile grants. That comparison reads the row's text and
+nothing on disk: see "A link you made inside a granted directory" below.
 
 ## What is checked while the program runs
 
@@ -197,6 +203,12 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   `FileWrite` on both names and nothing more. A program that may write `logs/*`
   and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and
   read it. Read a write bound as readable wherever a read bound lies inside it.
+- **A link you made inside a granted directory, for a built binary.**
+  `check-policy` compares text, so a row that names `notes/link/*` is accepted
+  against `notes/*`. A binary built from that program is bounded by its own
+  row, and its row's bound is where `notes/link` leads. `medaka run --policy`
+  refuses the same reads, because there the policy's paths bound the run.
+  Before you build, read the manifest for paths that go through a link.
 - **A link the host re-points while the program runs.** A bound that was
   already entered keeps naming the old target, so a path through the new one
   is refused until the function is entered again.
