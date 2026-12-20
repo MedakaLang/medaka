@@ -53,8 +53,9 @@ import string.{
   trim,
 }
 import int
-import time.{elapsedSince, monotonic, sleep}
-import time.duration.{Duration, seconds}
+import time.{sleep}
+import time.duration.{Duration, seconds, toSecondsFloat}
+import time.instant.{Instant}
 import test.response_support.{closeAll, findHeaderEnd, report}
 
 -- # The handshake
@@ -710,9 +711,9 @@ runCeiling : Int -> Int -> String -> <IO, Net, Clock> Unit
 runCeiling port ceiling did =
   let held = holdSubscriptions port ceiling []
   let refusal = attemptOverCeiling port
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let answered = describeRepoStatus port did
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () =
     report
       "SUBCEILING"
@@ -784,7 +785,7 @@ runHold port hold token did collection rkey =
   let conn = mustConnect port
   let () = armRead conn readBudget
   let rest = mustUpgrade conn ""
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let () = sleep (seconds hold)
   let () = writeRecord port token did collection rkey
   let () = match commitSeq conn rest
@@ -794,7 +795,7 @@ runHold port hold token did collection rkey =
       report
         "SUBHOLD"
         True
-        "silent for \{floatToString (elapsedSince t0)}s, then received seq \{intToString seq}"
+        "silent for \{floatToString (toSecondsFloat (Instant.elapsed t0))}s, then received seq \{intToString seq}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
@@ -1126,7 +1127,7 @@ soakCommitPath body = match mapField body "ops"
 
 soakLoop : Connection * ->
   Bytes ->
-  Float ->
+  Instant ->
   Float ->
   Int ->
   Int ->
@@ -1134,7 +1135,7 @@ soakLoop : Connection * ->
 soakLoop conn buf0 t0 budget events0 commits0 = go buf0 events0 commits0
   where
     go buffered events commits =
-      if elapsedSince t0 >= budget then
+      if toSecondsFloat (Instant.elapsed t0) >= budget then
         Ok (events, commits)
       else match nextEvent conn buffered
         Err message =>
@@ -1163,7 +1164,7 @@ runSoak port durationMs =
   let () = armRead conn readBudget
   let buffered = mustUpgrade conn ""
   let () = armRead conn (seconds 1)
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let budget = intToFloat durationMs / 1000.0
   let () = println "subscriber ready"
   let () = flushStdout ()
@@ -1174,9 +1175,9 @@ runSoak port durationMs =
         report
           "SUBSOAK"
           (events > 0 && commits > 0)
-          "received events=\{intToString events} commits=\{intToString commits} errors=0 over \{floatToString (elapsedSince t0)}s"
+          "received events=\{intToString events} commits=\{intToString commits} errors=0 over \{floatToString (toSecondsFloat (Instant.elapsed t0))}s"
       println
-        "subscriber events=\{intToString events} commits=\{intToString commits} errors=0 seconds=\{floatToString (elapsedSince t0)}"
+        "subscriber events=\{intToString events} commits=\{intToString commits} errors=0 seconds=\{floatToString (toSecondsFloat (Instant.elapsed t0))}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 

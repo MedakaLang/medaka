@@ -58,7 +58,8 @@ import int
 import test.{expectNoFindings}
 import test.mst_vectors_support.{mstCorpora, routeNeeds}
 import test_process.{medakaRoot}
-import time.{elapsedSince, monotonic}
+import time.duration.{toSecondsFloat}
+import time.instant.{Instant}
 
 gate : String
 gate = "pds/test/mst_vectors"
@@ -219,9 +220,9 @@ routeRun : String ->
   <Clock, Exec> Result (List String) (Int, Float)
 routeRun bin route n =
   let label = "\{gate} (native \{route.mode} \{intToString n})"
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let (out, fs) = ranWith label bin [route.mode, intToString n] (route.needs n)
-  let seconds = elapsedSince t0
+  let seconds = toSecondsFloat (Instant.elapsed t0)
   match (fs, wordFigure "allocBytes=" out)
     ([], Some bytes) => Ok (bytes, seconds)
     ([], None) => Err ["\{label}: the probe printed no allocBytes figure"]

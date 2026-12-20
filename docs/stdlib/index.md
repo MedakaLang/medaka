@@ -1791,8 +1791,6 @@ The host clock: the time now, intervals, and waiting.
 - [`now`](time.md#now): `Unit -> <Clock> Float`
 - [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
-- [`monotonic`](time.md#monotonic): `Unit -> <Clock> Float`
-- [`elapsedSince`](time.md#elapsedsince): `Float -> <Clock> Float`
 - [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
 
 ## [`time.date`](time.date.md)

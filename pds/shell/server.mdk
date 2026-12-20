@@ -193,9 +193,10 @@ import shell.persist.{
 }
 import shell.subscribe.{runSubscription}
 import lib.websocket.{handshakeResponseBytes}
-import time.{monotonic, nowEpochSeconds}
+import time.{nowEpochSeconds}
 import time.date_time.{formatIso, fromEpochSeconds}
-import time.duration.{Duration, millis, seconds}
+import time.duration.{Duration, millis, seconds, toMillis}
+import time.instant.{Instant}
 import byte_builder.{Builder, emitBytes, partsUnsafe, new}
 import bytes as B
 import bytes.{Bytes}
@@ -2550,7 +2551,7 @@ refuseOverBudget conn scan =
   if scanInHeaders scan then
     deferPure (Err "in-flight request buffer budget exceeded")
   else defer
-    startedAt <- liftIO (u => monotonic ())
+    startedAt <- liftIO (u => Instant.now ())
     let bytes = serializeResponse (withAllowOrigin bufferCeilingResponse)
     let trace = RequestTrace "" "" (identityLabel directIdentity) startedAt
     _ <- A.sendAllWithin writeTimeout conn bytes
@@ -2643,7 +2644,7 @@ preflightAnswer (Ok request) =
    pure formatter must not be able to. The three strings are the request's
    own and are NOT sanitized here — `accessLogLine` is what makes them safe
    to print, so one place decides that rather than one place per field. -}
-data RequestTrace = RequestTrace String String String Float
+data RequestTrace = RequestTrace String String String Instant
 
 {- | The trace for a request that reached the framer.
 
@@ -2651,7 +2652,7 @@ data RequestTrace = RequestTrace String String String Float
    method and target it never supplied (the access log renders those as `-`): a
    buffer this server answers 400 is a request, and leaving it out of the log
    is the silence this instrumentation exists to remove. -}
-traceFor : Result ParseFailure Request -> String -> Float -> RequestTrace
+traceFor : Result ParseFailure Request -> String -> Instant -> RequestTrace
 traceFor (Err _) client startedAt = RequestTrace "" "" client startedAt
 traceFor (Ok request) client startedAt =
   RequestTrace (requestMethod request) (requestTarget request) client startedAt
@@ -2674,7 +2675,7 @@ logAccess (RequestTrace method target client startedAt) status responseBytes =
         path = target,
         status = status,
         responseBytes = responseBytes,
-        durationMillis = floatToInt ((monotonic () - startedAt) * 1000.0),
+        durationMillis = toMillis (Instant.elapsed startedAt),
         client = client,
       })
   flushStdout ()
@@ -2710,7 +2711,7 @@ respond server dir storeRef limiterRef census serving conn slot buf boundary fir
     nowSeconds <- liftIO nowEpochSeconds
     -- The monotonic reading and not the wall-clock one above: a duration
     -- measured across a wall-clock adjustment is not a duration.
-    startedAt <- liftIO (u => monotonic ())
+    startedAt <- liftIO (u => Instant.now ())
     respondAt
       server
       dir
@@ -2738,7 +2739,7 @@ respondAt : Server e ->
   Int ->
   Bool ->
   Int ->
-  Float ->
+  Instant ->
   Serve h d e (Result String Unit)
 respondAt server dir storeRef limiterRef census serving conn slot buf boundary firstRequest nowSeconds startedAt =
   let parsed = parseRequestAt (readBufferBacking buf) 0 boundary
@@ -3614,7 +3615,7 @@ rejectBuffer : Server e ->
   Serve h d e (Result String Unit)
 rejectBuffer server dir storeRef limiterRef conn buf firstRequest = defer
   nowSeconds <- liftIO nowEpochSeconds
-  startedAt <- liftIO (u => monotonic ())
+  startedAt <- liftIO (u => Instant.now ())
   rejectBufferAt
     server
     dir
@@ -3634,7 +3635,7 @@ rejectBufferAt : Server e ->
   ReadBuffer ->
   Bool ->
   Int ->
-  Float ->
+  Instant ->
   Serve h d e (Result String Unit)
 rejectBufferAt server dir storeRef limiterRef conn buf firstRequest nowSeconds startedAt =
   let charged =

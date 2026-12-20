@@ -70,43 +70,6 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "monotonic"
-COLON
-UPPER "Unit"
-ARROW
-LT
-UPPER "Clock"
-GT
-UPPER "Float"
-NEWLINE
-IDENT "monotonic"
-IDENT "u"
-EQUAL
-IDENT "monotonicSec"
-IDENT "u"
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "elapsedSince"
-COLON
-UPPER "Float"
-ARROW
-LT
-UPPER "Clock"
-GT
-UPPER "Float"
-NEWLINE
-IDENT "elapsedSince"
-IDENT "start"
-EQUAL
-IDENT "monotonicSec"
-LPAREN
-RPAREN
-MINUS
-IDENT "start"
-NEWLINE
-EXPORT
-NEWLINE
 IDENT "sleep"
 COLON
 UPPER "Duration"
