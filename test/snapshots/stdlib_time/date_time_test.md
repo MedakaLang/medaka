@@ -1,9 +1,13 @@
 # META
-source_lines=554
+source_lines=688
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for the calendar, the ISO 8601 and RFC 3339 text, the millisecond
--- field and the date-time arithmetic in `stdlib/time/date_time.mdk`.
+-- Tests for the calendar, the checked construction from `Components`, the
+-- ISO 8601 and RFC 3339 text, the millisecond field and the date-time
+-- arithmetic in `stdlib/time/date_time.mdk`.
+--
+-- `at` builds a `DateTime` with the private constructor, so the expected
+-- values here do not pass through `fromComponents`.
 --
 -- The reference for the epoch-millisecond count is computed here from the
 -- public `toEpochSeconds` and the `millisecond` field, not through
@@ -13,17 +17,27 @@ stages=DESUGAR,MARK
 -- never all zero), so every other fraction is pinned as `None`.
 
 import time.date_time.{
+  Components(..),
   DateTime(..),
   Weekday(..),
+  day,
   dayOfYear,
   durationBetween,
   formatIso,
+  fromComponents,
   fromEpochSeconds,
+  hour,
+  millisecond,
+  minute,
+  month,
   parseIso,
   parseRfc3339,
+  second,
   shift,
+  toComponents,
   toEpochSeconds,
   weekday,
+  year,
 }
 import time.duration.{days, millis, toDays}
 import int.{floorMod}
@@ -556,9 +570,129 @@ prop "parseRfc3339 agrees with parseIso where parseIso answers" (n : Int) (k : I
 
 prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n : Int) (k : Int) (i : Int) (j : Int) =
   agreesWithIso (mutate i j (formatIso (anyInstant n k)))
+
+-- # Components
+
+parts : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Components
+parts y mo d h mi s ms = Components {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+  millisecond = ms,
+}
+
+test "fromComponents builds the date and time its fields name" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 123))
+    (fromComponents (parts 2024 3 5 7 8 9 123)),
+  expectEqual
+    (Some (at (-44) 3 15 12 0 0 0))
+    (fromComponents (parts (-44) 3 15 12 0 0 0)),
+  expectEqual
+    (Some (at 12345 6 7 8 9 10 11))
+    (fromComponents (parts 12345 6 7 8 9 10 11)),
+]
+
+test "fromComponents accepts each field at both ends of its range" = expectAll [
+  expectEqual
+    (Some (at 2023 1 1 0 0 0 0))
+    (fromComponents (parts 2023 1 1 0 0 0 0)),
+  expectEqual
+    (Some (at 2023 12 31 23 59 59 999))
+    (fromComponents (parts 2023 12 31 23 59 59 999)),
+  expectEqual
+    (Some (at 2024 2 29 0 0 0 0))
+    (fromComponents (parts 2024 2 29 0 0 0 0)),
+  expectEqual
+    (Some (at 2000 2 29 0 0 0 0))
+    (fromComponents (parts 2000 2 29 0 0 0 0)),
+  expectEqual
+    (Some (at 2023 4 30 0 0 0 0))
+    (fromComponents (parts 2023 4 30 0 0 0 0)),
+]
+
+test "fromComponents refuses a month outside 1 to 12" = expectAll [
+  expectEqual None (fromComponents (parts 2024 0 5 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 13 5 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 (-1) 5 7 8 9 0)),
+]
+
+test "fromComponents refuses a day the month does not have" = expectAll [
+  expectEqual None (fromComponents (parts 2024 3 0 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 3 32 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2023 4 31 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2023 2 29 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 2 30 7 8 9 0)),
+  expectEqual None (fromComponents (parts 1900 2 29 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 3 (-1) 7 8 9 0)),
+]
+
+test "fromComponents refuses a time of day outside its range" = expectAll [
+  expectEqual None (fromComponents (parts 2024 3 5 24 0 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 (-1) 0 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 60 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 (-1) 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 60 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 (-1) 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 9 1000)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 9 (-1))),
+]
+
+-- Fields a little wider than their ranges, with millisecond 0. An
+-- out-of-range field does not survive the trip through epoch seconds, which
+-- carries it into the next field, so the round trip is a reference for
+-- validity that does not share `fromComponents`' range checks.
+wide : Int -> Int -> Int -> Int -> Int -> Int -> Components
+wide y mo d h mi s =
+  parts
+    (1900 + floorMod y 300)
+    (floorMod mo 16 - 1)
+    (floorMod d 35 - 1)
+    (floorMod h 28 - 2)
+    (floorMod mi 64 - 2)
+    (floorMod s 64 - 2)
+    0
+
+raw : Components -> DateTime
+raw c = at c.year c.month c.day c.hour c.minute c.second c.millisecond
+
+survivesEpoch : Components -> Bool
+survivesEpoch c = toComponents (fromEpochSeconds (toEpochSeconds (raw c))) == c
+
+prop "fromComponents accepts exactly the fields that survive the epoch round trip" (y : Int) (mo : Int) (d : Int) (h : Int) (mi : Int) (s : Int) =
+  let c = wide y mo d h mi s
+  fromComponents c == (if survivesEpoch c then Some (raw c) else None)
+
+prop "fromComponents inverts toComponents" (n : Int) (k : Int) =
+  let dt = withMs (sane n) k
+  fromComponents (toComponents dt) == Some dt
+
+test "toComponents reads all seven fields" =
+  expectEqual (parts 2024 3 5 7 8 9 123) (toComponents (at 2024 3 5 7 8 9 123))
+
+test "each accessor reads its own field" =
+  let dt = at 2024 3 5 7 8 9 123
+  expectEqual
+    [2024, 3, 5, 7, 8, 9, 123]
+    [year dt, month dt, day dt, hour dt, minute dt, second dt, millisecond dt]
+
+prop "the accessors agree with toComponents" (n : Int) (k : Int) =
+  let dt = withMs (sane n) k
+  parts
+      (year dt)
+      (month dt)
+      (day dt)
+      (hour dt)
+      (minute dt)
+      (second dt)
+      (millisecond dt)
+    == toComponents dt
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("time" "date_time") ((mem "DateTime" true) (mem "Weekday" true) (mem "dayOfYear" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "shift" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
+(DUse false (UseGroup ("time" "date_time") ((mem "Components" true) (mem "DateTime" true) (mem "Weekday" true) (mem "day" false) (mem "dayOfYear" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromComponents" false) (mem "fromEpochSeconds" false) (mem "hour" false) (mem "millisecond" false) (mem "minute" false) (mem "month" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "second" false) (mem "shift" false) (mem "toComponents" false) (mem "toEpochSeconds" false) (mem "weekday" false) (mem "year" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "days" false) (mem "millis" false) (mem "toDays" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
@@ -650,9 +784,27 @@ prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n
 (DProp false "parseRfc3339 undoes the offset a timestamp is written with" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "o" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "innerInstant") (EVar "n")) (EVar "k"))) (DoLet false false (PVar "off") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "o")) (ELit (LInt 2879))) (ELit (LInt 1439)))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EApp (EVar "localText") (EVar "off")) (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
 (DProp false "parseRfc3339 agrees with parseIso where parseIso answers" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "parseIso") (EVar "s"))) (EApp (EVar "agreesWithIso") (EVar "s"))))))
 (DProp false "parseRfc3339 agrees with parseIso on a text with one character changed" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "i" (TyCon "Int")) (pp "j" (TyCon "Int"))) (EApp (EVar "agreesWithIso") (EApp (EApp (EApp (EVar "mutate") (EVar "i")) (EVar "j")) (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))))))
+(DTypeSig false "parts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Components")))))))))
+(DFunDef false "parts" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "Components" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
+(DTest false "fromComponents builds the date and time its fields name" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EUnOp "-" (ELit (LInt 44)))) (ELit (LInt 3))) (ELit (LInt 15))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EUnOp "-" (ELit (LInt 44)))) (ELit (LInt 3))) (ELit (LInt 15))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 12345))) (ELit (LInt 6))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 10))) (ELit (LInt 11))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 12345))) (ELit (LInt 6))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 10))) (ELit (LInt 11))))))))
+(DTest false "fromComponents accepts each field at both ends of its range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a month outside 1 to 12" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 0))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 13))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a day the month does not have" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 0))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 32))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 31))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 30))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 1900))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a time of day outside its range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 24))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 60))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 60))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 1000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (EUnOp "-" (ELit (LInt 1)))))))))
+(DTypeSig false "wide" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Components"))))))))
+(DFunDef false "wide" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EBinOp "+" (ELit (LInt 1900)) (EApp (EApp (EVar "floorMod") (EVar "y")) (ELit (LInt 300))))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "mo")) (ELit (LInt 16))) (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "d")) (ELit (LInt 35))) (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "h")) (ELit (LInt 28))) (ELit (LInt 2)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "mi")) (ELit (LInt 64))) (ELit (LInt 2)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "s")) (ELit (LInt 64))) (ELit (LInt 2)))) (ELit (LInt 0))))
+(DTypeSig false "raw" (TyFun (TyCon "Components") (TyCon "DateTime")))
+(DFunDef false "raw" ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "c") "year")) (EFieldAccess (EVar "c") "month")) (EFieldAccess (EVar "c") "day")) (EFieldAccess (EVar "c") "hour")) (EFieldAccess (EVar "c") "minute")) (EFieldAccess (EVar "c") "second")) (EFieldAccess (EVar "c") "millisecond")))
+(DTypeSig false "survivesEpoch" (TyFun (TyCon "Components") (TyCon "Bool")))
+(DFunDef false "survivesEpoch" ((PVar "c")) (EBinOp "==" (EApp (EVar "toComponents") (EApp (EVar "fromEpochSeconds") (EApp (EVar "toEpochSeconds") (EApp (EVar "raw") (EVar "c"))))) (EVar "c")))
+(DProp false "fromComponents accepts exactly the fields that survive the epoch round trip" ((pp "y" (TyCon "Int")) (pp "mo" (TyCon "Int")) (pp "d" (TyCon "Int")) (pp "h" (TyCon "Int")) (pp "mi" (TyCon "Int")) (pp "s" (TyCon "Int"))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wide") (EVar "y")) (EVar "mo")) (EVar "d")) (EVar "h")) (EVar "mi")) (EVar "s"))) (DoExpr (EBinOp "==" (EApp (EVar "fromComponents") (EVar "c")) (EIf (EApp (EVar "survivesEpoch") (EVar "c")) (EApp (EVar "Some") (EApp (EVar "raw") (EVar "c"))) (EVar "None"))))))
+(DProp false "fromComponents inverts toComponents" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "withMs") (EApp (EVar "sane") (EVar "n"))) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EVar "fromComponents") (EApp (EVar "toComponents") (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DTest false "toComponents reads all seven fields" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123)))) (EApp (EVar "toComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))))
+(DTest false "each accessor reads its own field" (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2024)) (ELit (LInt 3)) (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 123)))) (EListLit (EApp (EVar "year") (EVar "dt")) (EApp (EVar "month") (EVar "dt")) (EApp (EVar "day") (EVar "dt")) (EApp (EVar "hour") (EVar "dt")) (EApp (EVar "minute") (EVar "dt")) (EApp (EVar "second") (EVar "dt")) (EApp (EVar "millisecond") (EVar "dt")))))))
+(DProp false "the accessors agree with toComponents" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "withMs") (EApp (EVar "sane") (EVar "n"))) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EApp (EVar "year") (EVar "dt"))) (EApp (EVar "month") (EVar "dt"))) (EApp (EVar "day") (EVar "dt"))) (EApp (EVar "hour") (EVar "dt"))) (EApp (EVar "minute") (EVar "dt"))) (EApp (EVar "second") (EVar "dt"))) (EApp (EVar "millisecond") (EVar "dt"))) (EApp (EVar "toComponents") (EVar "dt"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("time" "date_time") ((mem "DateTime" true) (mem "Weekday" true) (mem "dayOfYear" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "shift" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
+(DUse false (UseGroup ("time" "date_time") ((mem "Components" true) (mem "DateTime" true) (mem "Weekday" true) (mem "day" false) (mem "dayOfYear" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromComponents" false) (mem "fromEpochSeconds" false) (mem "hour" false) (mem "millisecond" false) (mem "minute" false) (mem "month" false) (mem "parseIso" false) (mem "parseRfc3339" false) (mem "second" false) (mem "shift" false) (mem "toComponents" false) (mem "toEpochSeconds" false) (mem "weekday" false) (mem "year" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "days" false) (mem "millis" false) (mem "toDays" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "length" false) (mem "padLeft" false) (mem "sliceClamped" false))))
@@ -744,3 +896,21 @@ prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n
 (DProp false "parseRfc3339 undoes the offset a timestamp is written with" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "o" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "innerInstant") (EVar "n")) (EVar "k"))) (DoLet false false (PVar "off") (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "o")) (ELit (LInt 2879))) (ELit (LInt 1439)))) (DoExpr (EBinOp "==" (EApp (EVar "parseRfc3339") (EApp (EApp (EVar "localText") (EVar "off")) (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
 (DProp false "parseRfc3339 agrees with parseIso where parseIso answers" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "parseRfc3339") (EVar "s")) (EApp (EVar "parseIso") (EVar "s"))) (EApp (EVar "agreesWithIso") (EVar "s"))))))
 (DProp false "parseRfc3339 agrees with parseIso on a text with one character changed" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int")) (pp "i" (TyCon "Int")) (pp "j" (TyCon "Int"))) (EApp (EVar "agreesWithIso") (EApp (EApp (EApp (EVar "mutate") (EVar "i")) (EVar "j")) (EApp (EVar "formatIso") (EApp (EApp (EVar "anyInstant") (EVar "n")) (EVar "k"))))))
+(DTypeSig false "parts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Components")))))))))
+(DFunDef false "parts" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "Components" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
+(DTest false "fromComponents builds the date and time its fields name" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EUnOp "-" (ELit (LInt 44)))) (ELit (LInt 3))) (ELit (LInt 15))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EUnOp "-" (ELit (LInt 44)))) (ELit (LInt 3))) (ELit (LInt 15))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 12345))) (ELit (LInt 6))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 10))) (ELit (LInt 11))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 12345))) (ELit (LInt 6))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 10))) (ELit (LInt 11))))))))
+(DTest false "fromComponents accepts each field at both ends of its range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 30))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a month outside 1 to 12" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 0))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 13))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a day the month does not have" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 0))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 32))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 4))) (ELit (LInt 31))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2023))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 2))) (ELit (LInt 30))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 1900))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 0))))))))
+(DTest false "fromComponents refuses a time of day outside its range" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 24))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 60))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 60))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 1000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (EUnOp "-" (ELit (LInt 1)))))))))
+(DTypeSig false "wide" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Components"))))))))
+(DFunDef false "wide" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EBinOp "+" (ELit (LInt 1900)) (EApp (EApp (EVar "floorMod") (EVar "y")) (ELit (LInt 300))))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "mo")) (ELit (LInt 16))) (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "d")) (ELit (LInt 35))) (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "h")) (ELit (LInt 28))) (ELit (LInt 2)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "mi")) (ELit (LInt 64))) (ELit (LInt 2)))) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "s")) (ELit (LInt 64))) (ELit (LInt 2)))) (ELit (LInt 0))))
+(DTypeSig false "raw" (TyFun (TyCon "Components") (TyCon "DateTime")))
+(DFunDef false "raw" ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "c") "year")) (EFieldAccess (EVar "c") "month")) (EFieldAccess (EVar "c") "day")) (EFieldAccess (EVar "c") "hour")) (EFieldAccess (EVar "c") "minute")) (EFieldAccess (EVar "c") "second")) (EFieldAccess (EVar "c") "millisecond")))
+(DTypeSig false "survivesEpoch" (TyFun (TyCon "Components") (TyCon "Bool")))
+(DFunDef false "survivesEpoch" ((PVar "c")) (EBinOp "==" (EApp (EVar "toComponents") (EApp (EVar "fromEpochSeconds") (EApp (EVar "toEpochSeconds") (EApp (EVar "raw") (EVar "c"))))) (EVar "c")))
+(DProp false "fromComponents accepts exactly the fields that survive the epoch round trip" ((pp "y" (TyCon "Int")) (pp "mo" (TyCon "Int")) (pp "d" (TyCon "Int")) (pp "h" (TyCon "Int")) (pp "mi" (TyCon "Int")) (pp "s" (TyCon "Int"))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wide") (EVar "y")) (EVar "mo")) (EVar "d")) (EVar "h")) (EVar "mi")) (EVar "s"))) (DoExpr (EBinOp "==" (EApp (EVar "fromComponents") (EVar "c")) (EIf (EApp (EVar "survivesEpoch") (EVar "c")) (EApp (EVar "Some") (EApp (EVar "raw") (EVar "c"))) (EVar "None"))))))
+(DProp false "fromComponents inverts toComponents" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "withMs") (EApp (EVar "sane") (EVar "n"))) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EVar "fromComponents") (EApp (EVar "toComponents") (EVar "dt"))) (EApp (EVar "Some") (EVar "dt"))))))
+(DTest false "toComponents reads all seven fields" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123)))) (EApp (EVar "toComponents") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123))))))
+(DTest false "each accessor reads its own field" (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 3))) (ELit (LInt 5))) (ELit (LInt 7))) (ELit (LInt 8))) (ELit (LInt 9))) (ELit (LInt 123)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2024)) (ELit (LInt 3)) (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 123)))) (EListLit (EApp (EVar "year") (EVar "dt")) (EApp (EVar "month") (EVar "dt")) (EApp (EVar "day") (EVar "dt")) (EApp (EVar "hour") (EVar "dt")) (EApp (EVar "minute") (EVar "dt")) (EApp (EVar "second") (EVar "dt")) (EApp (EVar "millisecond") (EVar "dt")))))))
+(DProp false "the accessors agree with toComponents" ((pp "n" (TyCon "Int")) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EApp (EVar "withMs") (EApp (EVar "sane") (EVar "n"))) (EVar "k"))) (DoExpr (EBinOp "==" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parts") (EApp (EVar "year") (EVar "dt"))) (EApp (EVar "month") (EVar "dt"))) (EApp (EVar "day") (EVar "dt"))) (EApp (EVar "hour") (EVar "dt"))) (EApp (EVar "minute") (EVar "dt"))) (EApp (EVar "second") (EVar "dt"))) (EApp (EVar "millisecond") (EVar "dt"))) (EApp (EVar "toComponents") (EVar "dt"))))))

@@ -1793,9 +1793,19 @@ The host clock: the time now, intervals, and waiting.
 
 ## [`time.date_time`](time.date_time.md)
 
-A civil date and time in UTC, to the millisecond.
+A date and time in UTC, to the millisecond.
 
-- [`DateTime`](time.date_time.md#datetime): `data DateTime`
+- [`Components`](time.date_time.md#components): `data Components`
+- [`DateTime`](time.date_time.md#datetime): `data DateTime  -- abstract: the constructors are not exported`
+- [`fromComponents`](time.date_time.md#fromcomponents): `Components -> Option DateTime`
+- [`toComponents`](time.date_time.md#tocomponents): `DateTime -> Components`
+- [`year`](time.date_time.md#year): `DateTime -> Int`
+- [`month`](time.date_time.md#month): `DateTime -> Int`
+- [`day`](time.date_time.md#day): `DateTime -> Int`
+- [`hour`](time.date_time.md#hour): `DateTime -> Int`
+- [`minute`](time.date_time.md#minute): `DateTime -> Int`
+- [`second`](time.date_time.md#second): `DateTime -> Int`
+- [`millisecond`](time.date_time.md#millisecond): `DateTime -> Int`
 - [`fromEpochSeconds`](time.date_time.md#fromepochseconds): `Int -> DateTime`
 - [`toEpochSeconds`](time.date_time.md#toepochseconds): `DateTime -> Int`
 - [`shift`](time.date_time.md#shift): `Duration -> DateTime -> DateTime`
