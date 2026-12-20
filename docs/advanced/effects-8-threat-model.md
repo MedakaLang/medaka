@@ -96,6 +96,9 @@ gives in full:
 - A bound is resolved once, when its function is entered, and `main` is entered
   when the program starts. A program that replaces `notes` itself with a link
   does not move the bound: the bound still names the directory that was there.
+- Making a symbolic link, or moving one, is a permission of its own,
+  `FileLink`. A program whose manifest has no `FileLink` makes no link and
+  moves none, so the only links it meets are ones the host made.
 - A dangling link is refused, wherever it points, because it has no real path to
   compare. A name that simply does not exist inside the bound is `ENOENT`.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
@@ -175,6 +178,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   function is entered. A function that put a link under its own bound on one
   call is bounded on the next call by what the link then names. It never
   reaches past the bounds around it, so the program's manifest still holds.
+  Putting a link there takes `FileLink`. Without it one route is left: a
+  relative link the host made changes meaning when the program renames the
+  directory that holds it.
 - **Moving files inside a directory the program may write.** `rename` needs
   `FileWrite` on both names and nothing more. A program that may write `logs/*`
   and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and

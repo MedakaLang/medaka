@@ -255,7 +255,7 @@ refuses a path unless some granted element admits the path's canonical form:
   components, none of which may be `..`; if the first of them exists but does not
   resolve (a dangling or looping symlink, whose target could lie anywhere) the
   path has no canonical form. An extern that acts on an entry rather than on
-  what it names (`removeFile`, `removeDir`, `rename`, `makeDir`,
+  what it names (`removeFile`, `removeDir`, `rename`, `renameLink`, `makeDir`,
   `setFileMode`, `createSymlink`, `isSymlink`, `readLink`,
   `pathEntryExists`) takes the canonical form of the entry's directory
   followed by the entry's own name.
@@ -364,9 +364,23 @@ canonical form when it is taken admits nothing. Two things follow:
 
 - A bound entered again is taken again. A function that put a link under its
   own bound during one call is bounded on its next call by what the link then
-  names, and by every bound that encloses it, `main`'s included.
+  names, and by every bound that encloses it, `main`'s included. Only a
+  function whose row carries `FileLink` can do that (below).
 - A link that something other than the program re-points during a run is not
   followed by a bound already entered: a path through it is refused.
+
+**Making or moving a symbolic link is a label of its own.** A link changes
+what a name resolves to, so the two externs that put one somewhere perform
+`FileLink` besides `FileWrite`: `createSymlink`, and `renameLink`, which moves
+an entry that is a link and refuses any other. `rename` refuses a source that
+is a link (`ENOTCAPABLE`); a destination that holds one is replaced like any
+other entry, which removes a link and moves none. `FileLink` is atomic, a host
+label, and part of the `IO` join. A program whose manifest has no `FileLink`
+therefore makes no link and moves none: the links it meets are the host's. One
+route remains to it, and it is `rename`'s: a relative link reads its text
+against the directory that holds it, so renaming that directory changes what a
+host-made relative link names. A path through such a link is still checked
+against every bound as it was entered.
 
 The arrow a function is checked against is the arrow its slot ends with, not
 the one it has when the function is first met. A constructor field typed
@@ -1442,8 +1456,8 @@ the history.)
 **`IO` as a widening alias.** `IO` is not a primitive label but the **join of the
 host labels the program's target can honour**, each at what the target grants. With no
 target selected, on `llvm/native-posix`, and under `medaka run` without a target, that is
-all eleven security labels at `⊤` (`Stdout ⊔ Stderr ⊔ … ⊔ Net⊤`); under a narrower
-profile it is that profile's grants (on `wasmgc/node`, the eight labels it grants, without
+all twelve security labels at `⊤` (`Stdout ⊔ Stderr ⊔ … ⊔ Net⊤`); under a narrower
+profile it is that profile's grants (on `wasmgc/node`, the nine labels it grants, without
 `Exec`, `Net` or `Signal`). One join holds for every module of the program, the shipped
 stdlib included. An inferred narrow row is `≤ <IO>` when the target grants its labels, so
 an `<IO>` annotation widens over what the target can do, while inference yields tight
@@ -1451,7 +1465,7 @@ narrow rows for the manifest; an `<IO>` definition that performs a label the tar
 not grant is a type error at the site that performs it. The join holds on both sides of the
 order: a performed `<IO>` fits a bound that names every label of the join (and, when the
 join is empty, only a bound that names `IO` itself), and a policy given to `check-policy`,
-which has no target, admits an `<IO>` entry when it allows all eleven. Because the
+which has no target, admits an `<IO>` entry when it allows all twelve. Because the
 typechecker already bounds `IO` by the selected profile, a profile's target check gates
 only the host labels and `FFI`. `IO` is admitted exactly when the selected profile's `IO` join is non-empty; on `wasmgc/wasi-p2`, which grants no host label (only `FFI`), an `IO` atom is refused ("does not grant any host label"). `FFI` ([#2071](https://github.com/MedakaLang/medaka/issues/2071))
 is deliberately EXCLUDED from this join by design — `<IO>` does not subsume

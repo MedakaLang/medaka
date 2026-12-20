@@ -250,7 +250,7 @@ profile = "wasmgc/edge"
 ```
 
 Selecting a profile also narrows the `IO` label. With no profile, `<IO>` stands
-for all eleven host labels. Under a profile it stands for the labels that profile
+for all twelve host labels. Under a profile it stands for the labels that profile
 grants, so an `<IO>` function that runs a command is refused under `wasmgc/node`
 at the call to `runCommand`.
 [What the Row Says](effects-1-rows.md#the-built-in-labels) has the details.
