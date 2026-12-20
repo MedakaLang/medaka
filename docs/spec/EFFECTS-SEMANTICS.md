@@ -258,7 +258,11 @@ refuses a path unless some granted element admits the path's canonical form:
   what it names (`removeFile`, `removeDir`, `rename`, `renameLink`, `makeDir`,
   `setFileMode`, `createSymlink`, `isSymlink`, `readLink`,
   `pathEntryExists`) takes the canonical form of the entry's directory
-  followed by the entry's own name.
+  followed by the entry's own name. That holds for a path whose text ends in
+  a name. After a trailing `/` or `.` the system resolves the name before it,
+  links included, so such a path is judged by its followed form by every
+  extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
+  the bound.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An

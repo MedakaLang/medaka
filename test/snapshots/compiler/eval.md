@@ -1,5 +1,5 @@
 # META
-source_lines=5976
+source_lines=5989
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3137,19 +3137,32 @@ cPathText p = match splitOnChar '\0' p
   first :: _ => first
   [] => p
 
+-- Whether the system takes the last component of [p] as an entry.  After a
+-- trailing `/` or `.` it resolves the name before it, links included.
+namesEntry : String -> Bool
+namesEntry p = match reverseL (splitOnChar '/' p)
+  leaf :: _ => leaf /= "" && leaf /= "."
+  [] => False
+
+-- The longest path `mdk_canon_path` (runtime/medaka_rt.c) canonicalizes is one
+-- byte short of PATH_MAX.
+pathMax : Int
+pathMax = 4096
+
 -- The canonical form of a path, or None when it has none.  In entry mode the
--- last component is appended to its directory's canonical form unresolved.
+-- last component is appended to its directory's canonical form unresolved,
+-- when the text ends in a name (`namesEntry`).
 canonPath : Bool -> String -> <FileRead | e> Option String
 canonPath entry whole =
   let p = cPathText whole
-  if p == "" then
+  if p == "" || stringByteLength p >= pathMax then
     None
   else
     let absolute = startsWith "/" p
     let cs = pathComponents p
     match reverseL cs
       final :: revInit =>
-        if entry && final /= ".." then
+        if entry && final /= ".." && namesEntry p then
           mapOption
             (d => appendComponent d final)
             (canonPath False (joinComponents absolute (reverseL revInit)))
@@ -7020,8 +7033,12 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
+(DTypeSig false "namesEntry" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "namesEntry" ((PVar "p")) (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (arm (PCons (PVar "leaf") PWild) () (EBinOp "&&" (EBinOp "/=" (EVar "leaf") (ELit (LString ""))) (EBinOp "/=" (EVar "leaf") (ELit (LString "."))))) (arm (PList) () (EVar "False"))))
+(DTypeSig false "pathMax" (TyCon "Int"))
+(DFunDef false "pathMax" () (ELit (LInt 4096)))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "p")) (EVar "pathMax"))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EVar "namesEntry") (EVar "p"))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
 (DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
 (DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "descriptorLink") (EVar "target")) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target"))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target"))) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))))))))))))))
@@ -8948,8 +8965,12 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "resolvePath" ((PVar "p")) (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "p"))) (EVar "None")))
 (DTypeSig false "cPathText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "cPathText" ((PVar "p")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\0"))) (EVar "p")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "p"))))
+(DTypeSig false "namesEntry" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "namesEntry" ((PVar "p")) (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (arm (PCons (PVar "leaf") PWild) () (EBinOp "&&" (EBinOp "/=" (EVar "leaf") (ELit (LString ""))) (EBinOp "/=" (EVar "leaf") (ELit (LString "."))))) (arm (PList) () (EVar "False"))))
+(DTypeSig false "pathMax" (TyCon "Int"))
+(DFunDef false "pathMax" () (ELit (LInt 4096)))
 (DTypeSig false "canonPath" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "==" (EVar "p") (ELit (LString ""))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
+(DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "p")) (EVar "pathMax"))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EVar "namesEntry") (EVar "p"))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
 (DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
 (DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "descriptorLink") (EVar "target")) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target"))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target"))) (EBinOp "-" (EVar "hops") (ELit (LInt 1)))))))))))))))

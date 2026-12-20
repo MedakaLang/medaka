@@ -727,13 +727,16 @@ function tryRealpath(vfs, p) {
 // prefix that resolves, followed by the remaining components, which may not include
 // `..` and whose first must be absent (an entry present that does not resolve is a
 // dangling or looping symlink).  In entry mode the last component is appended to
-// its directory's canonical form unresolved.
+// its directory's canonical form unresolved, when the text ends in a name: after a
+// trailing `/` or `.` the system resolves the name before it, links included.
 export function canonPath(vfs, p, entry) {
   if (p === '' || p.length >= PATH_MAX) return null;
   const absolute = p[0] === '/';
   const comps = pathComponents(p);
   const n = comps.length;
-  if (entry && n > 0 && comps[n - 1] !== '..') {
+  const leaf = p.slice(p.lastIndexOf('/') + 1);
+  const namesEntry = leaf !== '' && leaf !== '.';
+  if (entry && namesEntry && n > 0 && comps[n - 1] !== '..') {
     const probe = pathJoin(absolute, comps, n - 1);
     const dir = probe === null ? null : canonPath(vfs, probe, false);
     return dir === null ? null : pathAppend(dir, comps[n - 1]);

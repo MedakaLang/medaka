@@ -3815,6 +3815,9 @@ static int mdk_name_has_nul(long long name);
 long long mdk_get_env(long long name) {
   mdk_performed_extern("getEnv", 1, name);
   if (mdk_name_has_nul(name)) return mdk_none();
+  /* getenv(3) compares up to the name's own `=`, so `A=B` would answer with
+   * the tail of `A`'s value.  No variable has such a name. */
+  if (strchr((const char *)name + 24, '=')) return mdk_none();
   const char *v = getenv((const char *)name + 24);
   if (v == 0) return mdk_none();
   return mdk_some(mdk_str_lossy(v, (long long)strlen(v)));
@@ -3949,7 +3952,10 @@ static int mdk_canon_fd_link(const char *p, char *out) {
  * whose target could lie anywhere, unless its links end at an open descriptor's
  * file (`mdk_canon_fd_link`), which has the form that gives.  In entry mode the last component is
  * appended to its directory's canonical form unresolved, since unlink, rmdir,
- * rename and mkdir act on the entry, not on what it points to. */
+ * rename and mkdir act on the entry, not on what it points to.  That holds
+ * only for a path whose text ends in a name: after a trailing `/` or `.` the
+ * system resolves the name before it, links included, so such a path has the
+ * followed form in either mode. */
 static int mdk_canon_path(const char *p, int entry, char *out) {
   char *comps[PATH_MAX / 2 + 1];
   char buf[PATH_MAX], probe[PATH_MAX];
@@ -3957,6 +3963,9 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   int absolute = p[0] == '/';
   int n = mdk_path_components(p, buf, comps);
   if (n < 0) return 0;
+  const char *slash = strrchr(p, '/');
+  const char *leaf = slash ? slash + 1 : p;
+  if (leaf[0] == '\0' || strcmp(leaf, ".") == 0) entry = 0;
   if (entry && n > 0 && strcmp(comps[n - 1], "..") != 0) {
     char last[PATH_MAX];
     strcpy(last, comps[n - 1]);

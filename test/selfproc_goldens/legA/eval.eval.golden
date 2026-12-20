@@ -288,6 +288,7 @@ moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
 namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
+namesEntry : String -> Bool
 narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
 narrowToIface : String -> Value a -> Value a
 narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
@@ -502,6 +503,7 @@ pWriteFile : Value a -> Value a -> <FileWrite | a> Value a
 pWriteFileBytes : Value a -> Value a -> <FileWrite | a> Value a
 pWriteFileMode : Value a -> Value a -> Value a -> <FileWrite | a> Value a
 pathComponents : String -> List String
+pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 pickByKey : List (Value a) -> String -> <a> Value a
