@@ -1,5 +1,9 @@
--- Tests for the calendar, the ISO 8601 and RFC 3339 text, the millisecond
--- field and the date-time arithmetic in `stdlib/time/date_time.mdk`.
+-- Tests for the calendar, the checked construction from `Components`, the
+-- ISO 8601 and RFC 3339 text, the millisecond field and the date-time
+-- arithmetic in `stdlib/time/date_time.mdk`.
+--
+-- `at` builds a `DateTime` with the private constructor, so the expected
+-- values here do not pass through `fromComponents`.
 --
 -- The reference for the epoch-millisecond count is computed here from the
 -- public `toEpochSeconds` and the `millisecond` field, not through
@@ -9,17 +13,27 @@
 -- never all zero), so every other fraction is pinned as `None`.
 
 import time.date_time.{
+  Components(..),
   DateTime(..),
   Weekday(..),
+  day,
   dayOfYear,
   durationBetween,
   formatIso,
+  fromComponents,
   fromEpochSeconds,
+  hour,
+  millisecond,
+  minute,
+  month,
   parseIso,
   parseRfc3339,
+  second,
   shift,
+  toComponents,
   toEpochSeconds,
   weekday,
+  year,
 }
 import time.duration.{days, millis, toDays}
 import int.{floorMod}
@@ -552,3 +566,123 @@ prop "parseRfc3339 agrees with parseIso where parseIso answers" (n : Int) (k : I
 
 prop "parseRfc3339 agrees with parseIso on a text with one character changed" (n : Int) (k : Int) (i : Int) (j : Int) =
   agreesWithIso (mutate i j (formatIso (anyInstant n k)))
+
+-- # Components
+
+parts : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Components
+parts y mo d h mi s ms = Components {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+  millisecond = ms,
+}
+
+test "fromComponents builds the date and time its fields name" = expectAll [
+  expectEqual
+    (Some (at 2024 3 5 7 8 9 123))
+    (fromComponents (parts 2024 3 5 7 8 9 123)),
+  expectEqual
+    (Some (at (-44) 3 15 12 0 0 0))
+    (fromComponents (parts (-44) 3 15 12 0 0 0)),
+  expectEqual
+    (Some (at 12345 6 7 8 9 10 11))
+    (fromComponents (parts 12345 6 7 8 9 10 11)),
+]
+
+test "fromComponents accepts each field at both ends of its range" = expectAll [
+  expectEqual
+    (Some (at 2023 1 1 0 0 0 0))
+    (fromComponents (parts 2023 1 1 0 0 0 0)),
+  expectEqual
+    (Some (at 2023 12 31 23 59 59 999))
+    (fromComponents (parts 2023 12 31 23 59 59 999)),
+  expectEqual
+    (Some (at 2024 2 29 0 0 0 0))
+    (fromComponents (parts 2024 2 29 0 0 0 0)),
+  expectEqual
+    (Some (at 2000 2 29 0 0 0 0))
+    (fromComponents (parts 2000 2 29 0 0 0 0)),
+  expectEqual
+    (Some (at 2023 4 30 0 0 0 0))
+    (fromComponents (parts 2023 4 30 0 0 0 0)),
+]
+
+test "fromComponents refuses a month outside 1 to 12" = expectAll [
+  expectEqual None (fromComponents (parts 2024 0 5 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 13 5 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 (-1) 5 7 8 9 0)),
+]
+
+test "fromComponents refuses a day the month does not have" = expectAll [
+  expectEqual None (fromComponents (parts 2024 3 0 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 3 32 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2023 4 31 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2023 2 29 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 2 30 7 8 9 0)),
+  expectEqual None (fromComponents (parts 1900 2 29 7 8 9 0)),
+  expectEqual None (fromComponents (parts 2024 3 (-1) 7 8 9 0)),
+]
+
+test "fromComponents refuses a time of day outside its range" = expectAll [
+  expectEqual None (fromComponents (parts 2024 3 5 24 0 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 (-1) 0 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 60 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 (-1) 0 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 60 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 (-1) 0)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 9 1000)),
+  expectEqual None (fromComponents (parts 2024 3 5 7 8 9 (-1))),
+]
+
+-- Fields a little wider than their ranges, with millisecond 0. An
+-- out-of-range field does not survive the trip through epoch seconds, which
+-- carries it into the next field, so the round trip is a reference for
+-- validity that does not share `fromComponents`' range checks.
+wide : Int -> Int -> Int -> Int -> Int -> Int -> Components
+wide y mo d h mi s =
+  parts
+    (1900 + floorMod y 300)
+    (floorMod mo 16 - 1)
+    (floorMod d 35 - 1)
+    (floorMod h 28 - 2)
+    (floorMod mi 64 - 2)
+    (floorMod s 64 - 2)
+    0
+
+raw : Components -> DateTime
+raw c = at c.year c.month c.day c.hour c.minute c.second c.millisecond
+
+survivesEpoch : Components -> Bool
+survivesEpoch c = toComponents (fromEpochSeconds (toEpochSeconds (raw c))) == c
+
+prop "fromComponents accepts exactly the fields that survive the epoch round trip" (y : Int) (mo : Int) (d : Int) (h : Int) (mi : Int) (s : Int) =
+  let c = wide y mo d h mi s
+  fromComponents c == (if survivesEpoch c then Some (raw c) else None)
+
+prop "fromComponents inverts toComponents" (n : Int) (k : Int) =
+  let dt = withMs (sane n) k
+  fromComponents (toComponents dt) == Some dt
+
+test "toComponents reads all seven fields" =
+  expectEqual (parts 2024 3 5 7 8 9 123) (toComponents (at 2024 3 5 7 8 9 123))
+
+test "each accessor reads its own field" =
+  let dt = at 2024 3 5 7 8 9 123
+  expectEqual
+    [2024, 3, 5, 7, 8, 9, 123]
+    [year dt, month dt, day dt, hour dt, minute dt, second dt, millisecond dt]
+
+prop "the accessors agree with toComponents" (n : Int) (k : Int) =
+  let dt = withMs (sane n) k
+  parts
+      (year dt)
+      (month dt)
+      (day dt)
+      (hour dt)
+      (minute dt)
+      (second dt)
+      (millisecond dt)
+    == toComponents dt

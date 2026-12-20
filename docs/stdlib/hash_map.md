@@ -217,6 +217,20 @@ A result of `Some v` stores `v` at `key` and a result of `None` removes the
 entry, or leaves the key absent. With `m` holding `1 => 10`, after
 `alterInPlace (_ => None) 1 m` the call `get 1 m` answers `None`.
 
+### `getOrInsertWithInPlace`
+
+```
+getOrInsertWithInPlace : (Eq k, Hashable k) => (k -> <e> v) -> k -> HashMap k v -> <e> v
+getOrInsertWithInPlace f key m
+```
+
+The value at `key`, storing `f key` there first when the key is absent.
+
+`f` runs only when the key is absent, and then once. The table is changed
+in place. `f` may itself write to the table; a value it stores at `key` is
+replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
+answers `40`, and afterwards `get 4 m` answers `Some 40`.
+
 ## Deletion
 
 ### `deleteInPlace`

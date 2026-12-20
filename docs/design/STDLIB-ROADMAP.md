@@ -341,7 +341,7 @@ steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii`
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
-| B1 | `hash_map`: `update`, `getOrInsertWith`, `union`, `unionWith`, `filterWithKey`, `mapWithKey`, `foldWithKey`, `clear`. `hash_set`: `union`, `intersection`, `difference`, `isSubsetOf`, `clear` | Rust `HashMap`, convention 5 | **Built** as the parity list in section 0, and on 2026-12-19 `alterInPlace` (which covers `update`), `clearInPlace`, `fromListWith`, `hash_set.filter`, `isDisjoint` and `symmetricDifference`, then `foldWithKey` (in the order of `entries`). Not built: `getOrInsertWith` |
+| B1 | `hash_map`: `update`, `getOrInsertWith`, `union`, `unionWith`, `filterWithKey`, `mapWithKey`, `foldWithKey`, `clear`. `hash_set`: `union`, `intersection`, `difference`, `isSubsetOf`, `clear` | Rust `HashMap`, convention 5 | **Built** as the parity list in section 0, and on 2026-12-19 `alterInPlace` (which covers `update`), `clearInPlace`, `fromListWith`, `hash_set.filter`, `isDisjoint` and `symmetricDifference`, then `foldWithKey` (in the order of `entries`) and `getOrInsertWithInPlace` (the listed `getOrInsertWith`; it changes the table, so it carries `InPlace`, and its function is given the key) |
 | B2 | `map`: `alter`, `update`, `mapKeys`, `partition`, `filterMap`, `unions`, `fromListWith`, `split` at a key. `set`: `filter`, `partition`, `isDisjoint`, `unions`, an element map under a non-clashing name | Haskell `containers` | **Built:** all of it. `map.unions` and `set.filter` first (`map.filterMap` already existed through `Filterable`), the rest on 2026-12-19; `alter` covers `update`, and the element map is `set.map` |
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** all of it (`last`, `tail`, `reduce` first, the rest on 2026-12-19). Total peers are licensed by convention 1 |
 | B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | **Built:** `array.partitionPoint`, `list.unsnoc`, `isSorted`, `isSortedBy` first; on 2026-12-19 `array.binarySearch`, `binarySearchOn`, `binarySearchBy`, `elemIndex` (the listed `indexOf`), `chunks`, `partition`, `reverseInPlace`, `mapInPlace`, `adjustInPlace`, `vector.truncateInPlace` and `filterInPlace` (the listed `truncate` and `retain`), and `list.windows`, `zipLongest`, `maximumOn`, `minimumOn`. |
@@ -498,9 +498,12 @@ and the callback row for `string`, `map`, `hash_map`, `vector.mapInPlace`,
 `walkFilesLenientSkipping` and `walkTree`), the `int`, `float` and `char` modules, and
 the first modules per type: `time.duration`, `time.date_time` and `json.decoder` (was
 `json_decode`).
-`Map`, `Set`, `HashMap`, `HashSet`, `Vector` and `Duration` are abstract. `map` and `set`
-each export `empty`, which needs no `Ord`; compiler source writes it `Map.empty`.
-Not built: abstract `DateTime`, and the other modules per type.
+`Map`, `Set`, `HashMap`, `HashSet`, `Vector`, `Duration` and `DateTime` are abstract. `map`
+and `set` each export `empty`, which needs no `Ord`; compiler source writes it `Map.empty`.
+`DateTime` is built from the public record `Components` by `fromComponents`, which answers
+`None` for fields that name no date and time; `toComponents` and the accessors `year` to
+`millisecond` read it (chosen by Val on 2026-12-20, with the name `Components`).
+Not built: the other modules per type.
 `fs.replaceDurablyBytes` takes `Bytes`, as `writeFileBytes` does.
 
 - `map.set` becomes `insert`, beside `insertWith` and `set.insert`. An index write on an
