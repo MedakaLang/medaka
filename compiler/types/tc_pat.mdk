@@ -82,7 +82,7 @@ import types.repr.{Mono(..), Scheme(..), normalize, ppMono}
 import types.publish.{TcDiag(..)}
 import support.util.{anyList, i64HalvesLiteral, lookupAssoc, u64HalvesHex}
 import map as IdMap
-import map.{Map(..)}
+import map.{Map}
 
 -- `loc` is the BINDER's own source span (#2092) — `None` only where the binding
 -- site genuinely has none to give.  Discarding it is what made the hover tier
@@ -577,7 +577,7 @@ closeExistentialScope : ModuleCtx ->
 closeExistentialScope _mctx (ExistentialScope [] _) _ _ = ()
 closeExistentialScope mctx (ExistentialScope opened level) t loc =
   exitLevel mctx ()
-  let inValue = authCellsIn t Tip
+  let inValue = authCellsIn t Map.empty
   each
     (cell =>
       if IdMap.has (authvarId cell) inValue || authvarLevel cell < level then

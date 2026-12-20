@@ -86,7 +86,7 @@ import frontend.ast.{
   TyConOrigin(..),
   Lit(..),
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
@@ -267,7 +267,7 @@ methodGrantOfRow row = match row.msrScheme
   Forall _ _ _ _ force body => match grantOrder row.msrScheme
     [] => None
     ids =>
-      let cells = authCellsIn body (authRowCells force Tip)
+      let cells = authCellsIn body (authRowCells force Map.empty)
       Some MethodGrant {
         mgArity = tyArrowCount row.msrType,
         mgNames =

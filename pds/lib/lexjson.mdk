@@ -31,7 +31,7 @@ import base64.{decode, encode}
 import json.{Json(..), jArray, jObject}
 import lib.cid.{cidFromString, cidToString}
 import lib.dagcbor.{DagCbor(..)}
-import set.{Set(..), has, insert}
+import set.{Set, has, insert}
 
 -- ── DagCbor → Json (total) ─────────────────────────────────────────────
 
@@ -161,7 +161,7 @@ hasKey key pairs i0 n = go i0
       | otherwise = go (i + 1)
 
 hasDuplicateKey : Array (String, Json) -> Int -> Int -> Bool
-hasDuplicateKey pairs i n = hasDuplicateKeyFrom pairs i n Tip
+hasDuplicateKey pairs i n = hasDuplicateKeyFrom pairs i n Set.empty
 
 hasDuplicateKeyFrom : Array (String, Json) -> Int -> Int -> Set String -> Bool
 hasDuplicateKeyFrom pairs i0 n seen0 = go i0 seen0

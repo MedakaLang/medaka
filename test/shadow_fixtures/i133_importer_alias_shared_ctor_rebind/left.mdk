@@ -1,0 +1,1 @@
+public export data Left = Tip | Leaf Int

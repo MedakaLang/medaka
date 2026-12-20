@@ -173,7 +173,7 @@ import frontend.ast.{
   useMemberOrigin,
 }
 import types.registry.{HeadKey(..)}
-import map.{Map(..)}
+import map.{Map}
 import types.effect_domain.{Param(..)}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
@@ -443,9 +443,9 @@ unifyRowN dyn r1 r2 =
 -- Equality may solve a flexible variable toward a declared universal, but
 -- never the reverse. The join unifier already partitions cells by this role.
 rowHasRigid : ModuleCtx -> EffRow -> Bool
-rowHasRigid mctx row = match mctx.mcCells.rigidEffvarsRef.value
-  Tip => False
-  _ => anyList (isRigidCell mctx) (snd (rowFlat row))
+rowHasRigid mctx row =
+  not (Map.isEmpty mctx.mcCells.rigidEffvarsRef.value)
+    && anyList (isRigidCell mctx) (snd (rowFlat row))
 
 rowTailIsJoin : EffRow -> Bool
 rowTailIsJoin (EffRow _ (Some c)) = isJoinCell c
@@ -1894,7 +1894,7 @@ freshAuthSubstOpening : ModuleCtx ->
   (List (Int, Authority), List (Ref Authvar))
 freshAuthSubstOpening _mctx [] _ = ([], [])
 freshAuthSubstOpening mctx ids body =
-  freshAuthSubstOpeningIn mctx ids (authCellsIn body Tip)
+  freshAuthSubstOpeningIn mctx ids (authCellsIn body Map.empty)
 
 -- The same, given the scheme's cells already collected (a record's binder
 -- cells sit in its fields, not in its result).
@@ -1962,7 +1962,7 @@ freshAuthSubstFor : ModuleCtx ->
   List (Int, Authority)
 freshAuthSubstFor _mctx [] _ _ = []
 freshAuthSubstFor mctx ids body force =
-  let cells = authCellsIn body (authRowCells force Tip)
+  let cells = authCellsIn body (authRowCells force Map.empty)
   map
     (id => (id, AVar (freshInferenceAuthvar mctx id (IdMap.get id cells))))
     ids
@@ -1996,11 +1996,11 @@ freshInferenceAuthvar mctx id None =
 -- free generalizable authority variables: deeper than the current scope
 freeAuthvars : ModuleCtx -> Mono -> List Int
 freeAuthvars mctx t =
-  generalizableAuthvars mctx (IdMap.values (authCellsIn t Tip))
+  generalizableAuthvars mctx (IdMap.values (authCellsIn t Map.empty))
 
 rowFreeAuthvars : ModuleCtx -> EffRow -> List Int
 rowFreeAuthvars mctx row =
-  generalizableAuthvars mctx (IdMap.values (authRowCells row Tip))
+  generalizableAuthvars mctx (IdMap.values (authRowCells row Map.empty))
 
 generalizableAuthvars : ModuleCtx -> List (Ref Authvar) -> List Int
 generalizableAuthvars mctx cells =
@@ -2023,7 +2023,7 @@ defaultSourcelessAuthorities : ModuleCtx ->
   Unit
 defaultSourcelessAuthorities mctx declared force t =
   let sources = qualifierAuthIds t declared
-  let candidates = IdMap.values (authCellsIn t (authRowCells force Tip))
+  let candidates = IdMap.values (authCellsIn t (authRowCells force Map.empty))
   fold
     (_ cell =>
       if authvarLevel cell > mctx.mcCells.currentLevel.value
@@ -3033,7 +3033,7 @@ distinctVariables values =
       (acc (_, value) => match normalize value
         TVar cell => IdMap.insert (tyvarId cell) () acc
         _ => acc)
-      Tip
+      Map.empty
       values
   listLen (IdMap.keys roots) >= 2
 

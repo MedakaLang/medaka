@@ -52,7 +52,7 @@ import support.ordmap.{
 import support.util.{lookupAssoc, reverseL}
 import list.{take}
 import map.{
-  Map(..),
+  Map,
   entries,
 }
 import types.effect_rows.{

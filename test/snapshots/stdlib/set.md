@@ -1,5 +1,5 @@
 # META
-source_lines=1063
+source_lines=1069
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
 
    `toList` and the `Foldable` methods visit elements in ascending order,
    except `foldRight`, which combines from the largest down.
-   The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
+   The `Set { x, ... }` literal builds a set; the empty set is `Set.empty`. For
    elements that are `Hashable` but not `Ord`, or when order does not
    matter, see `hash_set`. -}
 
@@ -48,13 +48,12 @@ import core.{
 import list.{intersperse, isSortedBy, sort, sortBy}
 import seq.{Seq, unfold}
 
-{- | The set type.
+{- | An immutable set of distinct elements, ordered by `Ord`.
 
-   `Tip` is the empty tree and `Bin` is an interior node holding its
-   subtree's size, an element, and the left and right subtrees. The
-   constructors are visible for pattern matching, but build sets with the
-   functions in this module, which keep the tree balanced. -}
-public export data Set a = Tip | Bin Int a (Set a) (Set a)
+   The type is abstract: a set is made by `empty`, `singleton`, `fromList` or
+   a `Set { x, ... }` literal, and read and changed through this module's
+   functions, which keep the tree balanced. -}
+export data Set a = Tip | Bin Int a (Set a) (Set a)
 
 -- ── Internal smart constructors (mirror map.mdk) ────────────────────────
 
@@ -119,8 +118,15 @@ doubleR _x1 _ _t4 = panic "Set.doubleR: malformed left subtree"
 
 -- # Construction
 
--- The empty set is `Monoid.empty` (see `impl Monoid (Set a)` below); use
--- `Tip` internally.
+{- | The set with no elements.
+
+   It needs no `Ord a`, where the prelude's `empty` at this type does.
+
+   > toList (insert 1 empty)
+   [1] -}
+export
+empty : Set a
+empty = Tip
 
 {- | A set with one element.
 
@@ -1070,7 +1076,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "sort" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
-(DData Public "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
+(DData Abstract "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "bin" ((PVar "x") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "x")) (EVar "l")) (EVar "r")))
 (DTypeSig false "balance" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
@@ -1101,6 +1107,8 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "doubleR" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "doubleR" ((PVar "x1") (PCon "Bin" PWild (PVar "x2") (PVar "t1") (PCon "Bin" PWild (PVar "x3") (PVar "t2") (PVar "t3"))) (PVar "t4")) (EApp (EApp (EApp (EVar "bin") (EVar "x3")) (EApp (EApp (EApp (EVar "bin") (EVar "x2")) (EVar "t1")) (EVar "t2"))) (EApp (EApp (EApp (EVar "bin") (EVar "x1")) (EVar "t3")) (EVar "t4"))))
 (DFunDef false "doubleR" ((PVar "_x1") PWild (PVar "_t4")) (EApp (EVar "panic") (ELit (LString "Set.doubleR: malformed left subtree"))))
+(DTypeSig true "empty" (TyApp (TyCon "Set") (TyVar "a")))
+(DFunDef false "empty" () (EVar "Tip"))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Set") (TyVar "a"))))
 (DFunDef false "singleton" ((PVar "x")) (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "x")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a")))))
@@ -1334,7 +1342,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "sort" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
-(DData Public "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
+(DData Abstract "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "bin" ((PVar "x") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "x")) (EVar "l")) (EVar "r")))
 (DTypeSig false "balance" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
@@ -1365,6 +1373,8 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "doubleR" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "doubleR" ((PVar "x1") (PCon "Bin" PWild (PVar "x2") (PVar "t1") (PCon "Bin" PWild (PVar "x3") (PVar "t2") (PVar "t3"))) (PVar "t4")) (EApp (EApp (EApp (EVar "bin") (EVar "x3")) (EApp (EApp (EApp (EVar "bin") (EVar "x2")) (EVar "t1")) (EVar "t2"))) (EApp (EApp (EApp (EVar "bin") (EVar "x1")) (EVar "t3")) (EVar "t4"))))
 (DFunDef false "doubleR" ((PVar "_x1") PWild (PVar "_t4")) (EApp (EVar "panic") (ELit (LString "Set.doubleR: malformed left subtree"))))
+(DTypeSig true "empty#shadow" (TyApp (TyCon "Set") (TyVar "a")))
+(DFunDef false "empty#shadow" () (EVar "Tip"))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Set") (TyVar "a"))))
 (DFunDef false "singleton" ((PVar "x")) (EApp (EApp (EApp (EApp (EVar "Bin") (ELit (LInt 1))) (EVar "x")) (EVar "Tip")) (EVar "Tip")))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a")))))

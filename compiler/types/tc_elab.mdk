@@ -160,7 +160,7 @@ import support.ordmap.{
   OrdMap,
 }
 import types.evidence.{ScopeId(..)}
-import map.{Map(..)}
+import map.{Map}
 import types.runtime_ops.{arithmeticTag}
 import types.module_interface.{
   cellEntriesFrom, servedEntriesFrom, setServedArity
@@ -850,16 +850,16 @@ grantExpr : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExpr gctx pe e =
   let inner = grantExprInner gctx pe e
   let st = gctx.graphRun.grants
-  match st.gsValueBounds.value
-    Tip => inner
-    _ => match fileValueKey st.gsPassingModule.value e
-      Some key =>
-        let bounds = optionOr [] (omLookup key st.gsValueBounds.value)
-        fold
-          (result (ty, chain) => fileBoundValue gctx chain ty result)
-          inner
-          bounds
-      None => inner
+  if Map.isEmpty st.gsValueBounds.value then
+    inner
+  else match fileValueKey st.gsPassingModule.value e
+    Some key =>
+      let bounds = optionOr [] (omLookup key st.gsValueBounds.value)
+      fold
+        (result (ty, chain) => fileBoundValue gctx chain ty result)
+        inner
+        bounds
+    None => inner
 
 grantExprInner : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExprInner gctx pe (ELam pats body) = ELam pats (grantBody gctx pe body)
@@ -1067,21 +1067,22 @@ fileBoundValue gctx chain ty0 expr0 = go ty0 expr0
 grantBody : GraphCtx -> PassEvidence -> Expr -> Expr
 grantBody gctx pe body =
   let inner = grantExpr gctx pe body
-  match gctx.graphRun.grants.gsBounds.value
-    Tip => inner
-    boundsBySite =>
-      let bounds = match fileBodyLoc body
-        Some loc =>
-          optionOr
-            []
-            (omLookup
-              (fileBoundSite gctx.graphRun.grants.gsPassingModule.value loc)
-              boundsBySite)
-        None => []
-      fold
-        (result (row, chain) => fileBoundExpr gctx chain row result)
-        inner
-        bounds
+  let boundsBySite = gctx.graphRun.grants.gsBounds.value
+  if Map.isEmpty boundsBySite then
+    inner
+  else
+    let bounds = match fileBodyLoc body
+      Some loc =>
+        optionOr
+          []
+          (omLookup
+            (fileBoundSite gctx.graphRun.grants.gsPassingModule.value loc)
+            boundsBySite)
+      None => []
+    fold
+      (result (row, chain) => fileBoundExpr gctx chain row result)
+      inner
+      bounds
 
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundExpr gctx chain row body =

@@ -8,6 +8,28 @@ import test.{
 }
 import seq as Q
 
+-- A set of a type that has no `Ord`: only `S.empty` can make one.
+data Opaque = Opaque Int
+
+emptyOf : List a -> S.Set a
+emptyOf _ = S.empty
+
+test "empty has no elements and needs no Ord" =
+  expectEqual
+    (0, True)
+    (S.size (emptyOf [Opaque 1]), isEmpty (emptyOf [Opaque 1]))
+
+test "empty is the prelude's empty at an ordered element" =
+  expectEqual (S.empty : S.Set Int) (empty : S.Set Int)
+
+test "empty is the identity of union on either side" =
+  let s : S.Set Int = S.fromList [1, 2]
+  expectEqual (s, s) (S.union S.empty s, S.union s S.empty)
+
+test "inserting into empty gives a well-formed singleton" =
+  let s = S.insert 3 S.empty
+  expectEqual (True, [3]) (S.wellFormed s, toList s)
+
 test "Hashable Set: equal sets built in different orders hash equal" =
   expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
 

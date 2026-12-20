@@ -3,7 +3,7 @@
 -- The worklist solves summaries and their local existential dependencies before
 -- any cells are linked, including filtered cycles through higher-order calls.
 import map as M
-import map.{Map(..)}
+import map.{Map}
 import types.effect_authority.{
   renderAuthority, Authority(..), Authvar(..), authvarId, authvarLevel,
   authNorm, authSub, authVars, authJoinAll, linkAuthvar, authIsTop, authSplit,
@@ -109,9 +109,9 @@ public export data ScopeRoles = ScopeRoles {
 export
 noScopeRoles : ScopeRoles
 noScopeRoles = ScopeRoles {
-  rlQuantified = Tip,
-  rlOutward = Tip,
-  rlOutwardRows = Tip,
+  rlQuantified = M.empty,
+  rlOutward = M.empty,
+  rlOutwardRows = M.empty,
   rlTyped = None,
   rlMemberAuths = _ => [],
 }
@@ -155,9 +155,9 @@ openSummaryScope solver owner level =
         essOwner = owner,
         essEffvarFloor = owner,
         essLevel = level,
-        essNodes = Ref Tip,
-        essExistentials = Ref Tip,
-        essAllowances = Ref Tip,
+        essNodes = Ref M.empty,
+        essExistentials = Ref M.empty,
+        essAllowances = Ref M.empty,
         essRelations = Ref [],
         essAuthorities = Ref [],
       }
@@ -233,7 +233,7 @@ recordRelation solver exact context lower upper =
         esrUpper = upper,
         esrExact = exact,
         esrContext = context,
-        esrProtected = Tip,
+        esrProtected = M.empty,
       }
       :: scope.essRelations.value
 
@@ -294,9 +294,9 @@ newWorkNode : Ref Effvar -> WorkNode
 newWorkNode cell = WorkNode {
   ewnCell = cell,
   ewnAtoms = Ref [],
-  ewnLeaves = Ref Tip,
+  ewnLeaves = Ref M.empty,
   ewnPendingAtoms = Ref [],
-  ewnPendingLeaves = Ref Tip,
+  ewnPendingLeaves = Ref M.empty,
   ewnEdges = Ref [],
 }
 
@@ -351,25 +351,23 @@ grow work id atoms leaves = match M.get id work.eswNodes
       M.foldWithKey
         (acc key cell =>
           if M.has key node.ewnLeaves.value then acc else M.insert key cell acc)
-        Tip
+        M.empty
         leaves
     if isNonEmptyL newAtoms then
       node.ewnAtoms := atomsUnion node.ewnAtoms.value newAtoms
       node.ewnPendingAtoms := atomsUnion node.ewnPendingAtoms.value newAtoms
-    let changedLeaves = match newLeaves
-      Tip => False
-      _ =>
-        node.ewnLeaves :=
-          M.foldWithKey
-            (acc key cell => M.insert key cell acc)
-            node.ewnLeaves.value
-            newLeaves
-        node.ewnPendingLeaves :=
-          M.foldWithKey
-            (acc key cell => M.insert key cell acc)
-            node.ewnPendingLeaves.value
-            newLeaves
-        True
+    let changedLeaves = not (M.isEmpty newLeaves)
+    if changedLeaves then
+      node.ewnLeaves :=
+        M.foldWithKey
+          (acc key cell => M.insert key cell acc)
+          node.ewnLeaves.value
+          newLeaves
+      node.ewnPendingLeaves :=
+        M.foldWithKey
+          (acc key cell => M.insert key cell acc)
+          node.ewnPendingLeaves.value
+          newLeaves
     if isNonEmptyL newAtoms || changedLeaves then enqueue work id
 
 -- RHS leaves become either graph edges or external symbolic payload. No cell is
@@ -383,7 +381,7 @@ addEquation : SolveWork ->
   Unit
 addEquation work target rhs coverAtoms coverLeaves exact =
   let (atoms, cells) = rowFlat rhs
-  let leaves = addEdges work target cells coverAtoms coverLeaves exact Tip
+  let leaves = addEdges work target cells coverAtoms coverLeaves exact M.empty
   grow work target (work.eswEscape exact atoms coverAtoms) leaves
 
 addEdges : SolveWork ->
@@ -427,11 +425,11 @@ addLowers work id xs0 = go xs0
   where
     go [] = ()
     go (row :: rest) =
-      addEquation work id row [] Tip False
+      addEquation work id row [] M.empty False
       go rest
 
 leafSet : List (Ref Effvar) -> Map Int Unit
-leafSet cells = leafSetGo cells Tip
+leafSet cells = leafSetGo cells M.empty
 
 leafSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 leafSetGo [] acc = acc
@@ -469,7 +467,7 @@ drainWork work = match work.eswQueue.value
         let atoms = node.ewnPendingAtoms.value
         let leaves = node.ewnPendingLeaves.value
         node.ewnPendingAtoms := []
-        node.ewnPendingLeaves := Tip
+        node.ewnPendingLeaves := M.empty
         propagate work atoms leaves node.ewnEdges.value
       None => panic "missing queued effect equation"
     drainWork work
@@ -489,7 +487,7 @@ propagate work atoms delta xs0 = go xs0
         M.foldWithKey
           (acc id cell =>
             if M.has id edge.eseCoverLeaves then acc else M.insert id cell acc)
-          Tip
+          M.empty
           delta
       grow
         work
@@ -729,7 +727,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     nodes
     summaries
     relations
-    Tip
+    M.empty
     escape
     makeJoin
     makeResidual
@@ -740,7 +738,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let local = filter summaryFreeRelation residual0
   let _ = collapseInclusionCycles scope frozen retained2 local
   let residual = filter (rel => not (relationProven escape rel)) local
-  let retainedNodes = relationNodes scope frozen residual Tip
+  let retainedNodes = relationNodes scope frozen residual M.empty
   let borrowedRoots = leafSet (snd (rowFlatMembers [] (M.values borrowed)))
   solveEquations
     scope.essOwner
@@ -852,7 +850,7 @@ withoutRigid : Map Int Unit -> Map Int Unit -> Map Int Unit
 withoutRigid rigid outward =
   M.foldWithKey
     (acc id _ => if M.has id rigid then acc else M.insert id () acc)
-    Tip
+    M.empty
     outward
 
 -- An authority this scope neither owns nor may decide: one from an enclosing
@@ -876,17 +874,18 @@ solveOwnedStaged : SummaryScope c ->
   ScopeRoles ->
   (Int -> Authority -> Authority) ->
   Map Int Int
-solveOwnedStaged scope rigid roles widen = match roles.rlQuantified
-  Tip =>
+solveOwnedStaged scope rigid roles widen =
+  let quantifiable = roles.rlQuantified
+  if M.isEmpty quantifiable then
     solveOwnedAuthorities
       scope
       rigid
       (withoutRigid rigid roles.rlOutward)
-      Tip
+      M.empty
       (internalAuth roles)
       widen
-    Tip
-  quantifiable =>
+    M.empty
+  else
     let outward = withoutRigid rigid roles.rlOutward
     solveOwnedAuthorities
       scope
@@ -930,7 +929,8 @@ residualEligible : SummaryScope c ->
   List (Map Int Unit) ->
   List (AuthWanted c) ->
   Map Int Int
-residualEligible _ Tip _ _ _ _ = Tip
+residualEligible _ quantifiable _ _ _ _
+  | M.isEmpty quantifiable = M.empty
 residualEligible scope quantifiable outward rigid mentions wanteds =
   let cells =
     fold
@@ -939,7 +939,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           (m c => M.insert (authvarId c) c m)
           acc
           (authVars w.awLower ++ authVars w.awUpper))
-      Tip
+      M.empty
       wanteds
   let forced =
     fold
@@ -948,7 +948,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           fold (m c => M.insert (authvarId c) () m) acc (authVars w.awUpper)
         else
           acc)
-      Tip
+      M.empty
       wanteds
   let outside =
     id => match M.get id cells
@@ -959,7 +959,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
   let edges =
     fold
       (acc w => linkIds (filter (id => not (outside id)) (wantedVarIds w)) acc)
-      Tip
+      M.empty
       wanteds
   -- every component is walked once, eligible or not
   snd
@@ -968,7 +968,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
         if M.has id seen then
           (seen, acc)
         else
-          let comp = componentOf edges [id] Tip
+          let comp = componentOf edges [id] M.empty
           let seen2 = M.foldWithKey (m k _ => M.insert k () m) seen comp
           let ids = M.keys comp
           match componentMember quantifiable rigid outside forced mentions ids
@@ -980,7 +980,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
                 ids,
             )
             None => (seen2, acc))
-      (Tip, Tip)
+      (M.empty, M.empty)
       edges)
 
 wantedVarIds : AuthWanted c -> List Int
@@ -1024,7 +1024,7 @@ componentMember quantifiable rigid outside forced mentions ids =
       (acc id => match M.get id quantifiable
         Some member => M.insert member () acc
         None => acc)
-      Tip
+      M.empty
       ids
   let members = mentioningMembers mentions locals 0 quantifying
   let local =
@@ -1068,13 +1068,14 @@ solveAuthorities owned defaultable widen wanteds =
           else
             acc
         _ => acc)
-      Tip
+      M.empty
       wanteds
   match M.keys lowers
     [] => bottomUnbounded defaultable wanteds
     ids =>
       let names = map intToString ids
-      let idOfName = fold (acc id => M.insert (intToString id) id acc) Tip ids
+      let idOfName =
+        fold (acc id => M.insert (intToString id) id acc) M.empty ids
       let edges =
         fold
           (acc id =>
@@ -1084,7 +1085,7 @@ solveAuthorities owned defaultable widen wanteds =
                 intToString
                 (dependencies owned lowers (snd (nodeOf id lowers))))
               acc)
-          Tip
+          M.empty
           ids
       fold
         (_ members => solveClass lowers idOfName widen members)
@@ -1226,7 +1227,7 @@ keptResidual outside eligible w =
       (acc c => match M.get (authvarId c) eligible
         Some member => M.insert member () acc
         None => acc)
-      Tip
+      M.empty
       cells
   match M.keys members
     [member] =>
@@ -1315,7 +1316,7 @@ decideAuthorities solver scope rigid outward binder wanteds =
 -- into the same declaration) is one defect, reported where it was first
 -- recorded.  The two halves of one index equality are one pair, unordered.
 distinctFailures : List (SummaryFailure c) -> List (SummaryFailure c)
-distinctFailures failures = distinctFailuresGo failures Tip
+distinctFailures failures = distinctFailuresGo failures M.empty
 
 distinctFailuresGo : List (SummaryFailure c) ->
   Map String Unit ->
@@ -1403,7 +1404,7 @@ outerRelationLeaves scope relations =
         scope
         (snd (rowFlat rel.esrUpper))
         (outerLeavesInto scope (snd (rowFlat rel.esrLower)) acc))
-    Tip
+    M.empty
     relations
 
 outerLeavesInto : SummaryScope c ->
@@ -1438,8 +1439,8 @@ indexTransferRelations : List (RowRelation c) ->
 indexTransferRelations [] _ rows users = TransferWork {
   etwRows = rows,
   etwUsers = users,
-  etwSelected = Ref Tip,
-  etwSeen = Ref Tip,
+  etwSelected = Ref M.empty,
+  etwSeen = Ref M.empty,
 }
 indexTransferRelations (rel :: rest) id rows users =
   let roots = relationRoots rel
@@ -1467,7 +1468,7 @@ selectTransferRows work (root :: rest) =
             M.foldWithKey
               (acc key _ => key :: acc)
               pending
-              (optionOr Tip (M.get id work.etwRows)))
+              (optionOr M.empty (M.get id work.etwRows)))
         rest
         (optionOr [] (M.get root work.etwUsers))
     selectTransferRows work next
@@ -1479,10 +1480,11 @@ transferAllowanceRelations : SummarySolver c ->
   List (RowRelation c)
 transferAllowanceRelations solver protected outward relations =
   match solver.essStack.value
-    _ :: parent :: _ => match outward
-      Tip => relations
-      _ =>
-        let work = indexTransferRelations relations 0 Tip Tip
+    _ :: parent :: _ =>
+      if M.isEmpty outward then
+        relations
+      else
+        let work = indexTransferRelations relations 0 M.empty M.empty
         selectTransferRows work (M.keys outward)
         partitionTransferred parent protected work.etwSelected.value 0 relations
     _ => relations
@@ -1566,9 +1568,9 @@ solveEquations owner nodes summaries relations borrowed escape makeJoin makeResi
   let work = SolveWork {
     eswNodes = nodes,
     eswQueue = Ref [],
-    eswQueued = Ref Tip,
-    eswOrdinaryTargets = Ref Tip,
-    eswExactTargets = Ref Tip,
+    eswQueued = Ref M.empty,
+    eswOrdinaryTargets = Ref M.empty,
+    eswExactTargets = Ref M.empty,
     eswEscape = escape,
   }
   addBodyEquations work summaries
@@ -1594,7 +1596,7 @@ seedBorrowedResidual work borrowed makeResidual id node =
     && M.has id work.eswOrdinaryTargets.value
     && not (M.has id work.eswExactTargets.value) then
     let residual = makeResidual (inclusionLevel node.ewnCell)
-    grow work id [] (M.insert (effvarId residual) residual Tip)
+    grow work id [] (M.insert (effvarId residual) residual M.empty)
 
 -- Mutual reachability of unfiltered singleton inclusions proves equality.
 -- Collapse precisely those classes before least solving; an unconstrained
@@ -1613,7 +1615,7 @@ collapseInclusionCycles scope rigid retained relations =
       let cells =
         fold
           (acc (a, b) => M.insert (effvarId a) a (M.insert (effvarId b) b acc))
-          Tip
+          M.empty
           pairs
       -- Allocate each string key once for the existing SCC service. Edges
       -- reuse those keys; the hot row/worklist maps remain integer-keyed.
@@ -1621,7 +1623,7 @@ collapseInclusionCycles scope rigid retained relations =
       let byName =
         M.foldWithKey
           (acc id cell => M.insert (inclusionName names id) cell acc)
-          Tip
+          M.empty
           cells
       let edges =
         fold
@@ -1629,7 +1631,7 @@ collapseInclusionCycles scope rigid retained relations =
             let from = inclusionName names (effvarId a)
             let to = inclusionName names (effvarId b)
             M.insert from (to :: optionOr [] (M.get from acc)) acc)
-          Tip
+          M.empty
           pairs
       fold
         (collapseInclusionClass byName)

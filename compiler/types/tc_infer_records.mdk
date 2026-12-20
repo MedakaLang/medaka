@@ -78,7 +78,7 @@ import types.registry.{
 import types.repr.{Mono(..), normalize, ppMono}
 import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
-import map.{Map(..)}
+import map.{Map}
 import support.util.{
   contains,
   dedupBy,
@@ -1279,7 +1279,9 @@ updateAuthority : ModuleCtx ->
 updateAuthority mctx rname fields assigned id source
   | IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value =
     let mentioning =
-      map fst (filterList (f => IdMap.has id (authCellsIn (snd f) Tip)) fields)
+      map
+        fst
+        (filterList (f => IdMap.has id (authCellsIn (snd f) Map.empty)) fields)
     let replaced = filterList (n => contains n assigned) mentioning
     if isEmptyL replaced then
       sharedAuthority mctx id source

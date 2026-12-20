@@ -10,28 +10,40 @@ structure they have in common, so keeping old versions is cheap.
 Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
 and the folds visit entries in ascending key order (`foldRight` combines
 from the largest key down). The `Map { k => v }`
-literal builds a map; the empty map is `empty`. For keys that are
+literal builds a map; the empty map is `Map.empty`. For keys that are
 `Hashable` but not `Ord`, or when order does not matter, see
 `hash_map`.
 
 ## `Map`
 
 ```
-data Map k v
-  = Tip
-  | Bin Int k v (Map k v) (Map k v)
+data Map k v  -- abstract: the constructors are not exported
 ```
 
-The map type.
+An immutable map from keys to values, ordered by key.
 
-`Tip` is the empty tree and `Bin` is an interior node holding its
-subtree's size, a key, a value, and the left and right subtrees. The
-constructors are visible for pattern matching, but build maps with the
-functions in this module, which keep the tree balanced.
+The type is abstract: a map is made by `empty`, `singleton`, `fromList` or
+a `Map { k => v }` literal, and read and changed through this module's
+functions, which keep the tree balanced.
 
 Instances: [`Index`](#index-map-k-v-k-v), [`Mappable`](#mappable-map-k), [`Filterable`](#filterable-map-k), [`Foldable`](#foldable-map-k), [`Eq`](#eq-map-k-v), [`Ord`](#ord-map-k-v), [`Hashable`](#hashable-map-k-v), [`Debug`](#debug-map-k-v), [`Display`](#display-map-k-v), [`Semigroup`](#semigroup-map-k-v), [`FromEntries`](#fromentries-map-k-v-k-v), [`Monoid`](#monoid-map-k-v)
 
 ## Construction
+
+### `empty`
+
+```
+empty : Map k v
+```
+
+The map with no entries.
+
+It needs no `Ord k`, where the prelude's `empty` at this type does.
+
+```medaka
+> entries (insert 1 "a" empty)
+[(1, "a")]
+```
 
 ### `singleton`
 

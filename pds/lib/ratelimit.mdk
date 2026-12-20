@@ -51,7 +51,7 @@ import bytes as B
 import bytes.{Bytes, decodeUtf8}
 import http.{Header, headerName, headerValue, makeHeader}
 import list.{last}
-import map.{Map(..), filterWithKey, get, has, insert, size}
+import map.{Map, filterWithKey, get, has, insert, size}
 import regex.{Regex, isFullMatch, compileOrPanic}
 import string.{split, trimAscii}
 import lib.nsid.{sameNsidIdentity}
@@ -146,7 +146,7 @@ data ClientCounters = ClientCounters Int Int Int Int Int Int Int Int
 -- never negative.
 export
 initRateLimitState : RateLimitState
-initRateLimitState = RateLimitState (0 - 1) Tip Tip Tip
+initRateLimitState = RateLimitState (0 - 1) Map.empty Map.empty Map.empty
 
 export
 classAllowance : RateLimitClass -> Int
@@ -172,9 +172,9 @@ tablesInView stateWindow windowIdx previous current =
   if stateWindow == windowIdx then
     (previous, current)
   else if stateWindow + 1 == windowIdx then
-    (current, Tip)
+    (current, Map.empty)
   else
-    (Tip, Tip)
+    (Map.empty, Map.empty)
 
 countersFor : String -> Map String ClientCounters -> ClientCounters
 countersFor key table = optionOr emptyCounters (get key table)

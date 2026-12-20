@@ -22,7 +22,7 @@ import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
-import map.{Map(..)}
+import map.{Map}
 import list.{uniqueBy, reverse, mapAccum, last, lookup}
 import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
@@ -143,7 +143,7 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
       (map (m => (fst m, IdMap.fromList (reverse (modSchemes (snd m))))) perMod)
   let coreRows = IdMap.fromList (reverse core)
   let rows owner = match owner
-    SourceModule mid => optionOr Tip (IdMap.get mid byModule)
+    SourceModule mid => optionOr Map.empty (IdMap.get mid byModule)
     ShippedPrelude => coreRows
   let ownerOf key =
     if key.moduleId == "core"
@@ -391,7 +391,12 @@ public export data ZState = ZState {
 
 export
 emptyZonk : ZState
-emptyZonk = ZState { zTys = Tip, zEffs = Tip, zAuths = Tip, zLinks = Tip }
+emptyZonk = ZState {
+  zTys = Map.empty,
+  zEffs = Map.empty,
+  zAuths = Map.empty,
+  zLinks = Map.empty,
+}
 
 export
 zonkMono : ZState -> Mono -> (ZState, Mono)
@@ -675,7 +680,7 @@ data Walk = Walk (Map Int Unit) (List LiveCell)
 export
 liveCells : String -> PubScheme -> List LiveCell
 liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row t), psContext = ctx }) =
-  let w0 = Walk Tip []
+  let w0 = Walk Map.empty []
   let w1 = walkResiduals name authIds residuals w0
   let w2 = walkRow name effIds authIds row w1
   let w3 = walkMono name ids effIds authIds t w2

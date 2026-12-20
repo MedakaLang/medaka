@@ -1619,7 +1619,7 @@ projectOrigins origins groups constructors impls = CoreSymbolOrigins {
 -- replaces.
 stampBinders : Lowering -> Option BinderTypeTable -> CProgram -> CProgram
 stampBinders lowering table prog =
-  let rows = Ref BM.Tip
+  let rows = Ref BM.empty
   let stamped = mapProgramBinders (stampVisit lowering table rows) prog
   withBinderRows (BM.values !rows) stamped
 

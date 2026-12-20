@@ -1065,7 +1065,8 @@ Operations on `List a`.
 
 An immutable map from keys to values, ordered by key.
 
-- [`Map`](map.md#map-1): `data Map k v`
+- [`Map`](map.md#map-1): `data Map k v  -- abstract: the constructors are not exported`
+- [`empty`](map.md#empty): `Map k v`
 - [`singleton`](map.md#singleton): `k -> v -> Map k v`
 - [`fromList`](map.md#fromlist): `Ord k => List (k, v) -> Map k v`
 - [`fromListWith`](map.md#fromlistwith): `Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v`
@@ -1580,7 +1581,8 @@ Lazy, reusable sequences of values.
 
 An immutable set of distinct elements, ordered by `Ord`.
 
-- [`Set`](set.md#set-1): `data Set a`
+- [`Set`](set.md#set-1): `data Set a  -- abstract: the constructors are not exported`
+- [`empty`](set.md#empty): `Set a`
 - [`singleton`](set.md#singleton): `a -> Set a`
 - [`fromList`](set.md#fromlist): `Ord a => List a -> Set a`
 - [`size`](set.md#size): `Set a -> Int`

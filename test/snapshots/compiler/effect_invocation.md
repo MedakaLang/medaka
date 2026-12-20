@@ -31,7 +31,7 @@ import types.repr.{
 import types.effect_rows.{Atom, EffRow, effrowLabels, atomsUnion}
 import support.util.{joinWith}
 import map as M
-import map.{Map(..)}
+import map.{Map}
 
 public export data Variance = VCo | VContra | VInv
 
@@ -52,7 +52,7 @@ public export data InvocationOps = InvocationOps {
 export
 invocationSummary : InvocationOps -> Scheme -> List Atom
 invocationSummary ops (Forall _ _ _ _ force mono) =
-  let st = reach ops VCo mono (Walk [] Tip)
+  let st = reach ops VCo mono (Walk [] M.empty)
   atomsUnion (effrowLabels force) (walkAtoms st)
 
 -- The walk's state: the atoms charged so far, and the openings done, each
@@ -165,11 +165,11 @@ varianceTag VInv = "="
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" false) (mem "effrowLabels" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DData Public "Variance" () ((variant "VCo" (ConPos)) (variant "VContra" (ConPos)) (variant "VInv" (ConPos))) ())
 (DData Public "InvocationOps" () ((variant "InvocationOps" (ConNamed (field "headVariances" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))) (field "appliedFields" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))) (field "headKey" (TyFun (TyCon "Mono") (TyCon "String")))))) ())
 (DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "invocationSummary" ((PVar "ops") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EVar "Walk") (EListLit)) (EVar "Tip")))) (DoExpr (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "walkAtoms") (EVar "st"))))))
+(DFunDef false "invocationSummary" ((PVar "ops") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")))) (DoExpr (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "walkAtoms") (EVar "st"))))))
 (DData Private "Walk" () ((variant "Walk" (ConPos (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Unit"))))) ())
 (DTypeSig false "walkAtoms" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "walkAtoms" ((PCon "Walk" (PVar "atoms") PWild)) (EVar "atoms"))
@@ -210,11 +210,11 @@ varianceTag VInv = "="
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" false) (mem "effrowLabels" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("map") ((mem "Map" true))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DData Public "Variance" () ((variant "VCo" (ConPos)) (variant "VContra" (ConPos)) (variant "VInv" (ConPos))) ())
 (DData Public "InvocationOps" () ((variant "InvocationOps" (ConNamed (field "headVariances" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))) (field "appliedFields" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))) (field "headKey" (TyFun (TyCon "Mono") (TyCon "String")))))) ())
 (DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "invocationSummary" ((PVar "ops") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EVar "Walk") (EListLit)) (EVar "Tip")))) (DoExpr (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "walkAtoms") (EVar "st"))))))
+(DFunDef false "invocationSummary" ((PVar "ops") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")))) (DoExpr (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "walkAtoms") (EVar "st"))))))
 (DData Private "Walk" () ((variant "Walk" (ConPos (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Unit"))))) ())
 (DTypeSig false "walkAtoms" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "walkAtoms" ((PCon "Walk" (PVar "atoms") PWild)) (EVar "atoms"))

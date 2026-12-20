@@ -5,7 +5,7 @@ import types.capability_manifest.{
 }
 import types.capability_policy.{manifestAllowed}
 import map as FV
-import map.{Map(..)}
+import map.{Map}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
@@ -665,7 +665,7 @@ hostManifest analysis name =
 
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
-  let labels = fold indexFrozenLabel Tip manifest.atoms
+  let labels = fold indexFrozenLabel Map.empty manifest.atoms
   "[package.capabilities]\n"
     ++ joinTomlLines (map (frozenAtomToml (frozenKey labels)) manifest.atoms)
 
@@ -684,7 +684,7 @@ frozenKey labels a =
 export
 capabilityGrants : List FrozenAtom -> List FrozenAtom -> List (String, String)
 capabilityGrants atoms wanted =
-  let labels = fold indexFrozenLabel Tip atoms
+  let labels = fold indexFrozenLabel Map.empty atoms
   map (grantOf labels) wanted
 
 grantOf : Map String (String, Bool) -> FrozenAtom -> (String, String)
@@ -720,7 +720,7 @@ frozenAtomGrant key a =
     Some [p] => ("\{label} = \{paramToml p}", [])
     Some (ps@(_ :: _ :: _)) =>
       ("\{label} = [\{joinWith ", " (map paramToml ps)}]", [])
-    _ => (label ++ " = true", FV.values (frozenVars a.authority Tip))
+    _ => (label ++ " = true", FV.values (frozenVars a.authority Map.empty))
 
 frozenConsts : FrozenAuthority -> Option (List Param)
 frozenConsts (FrozenConst p) = Some [p]

@@ -43,7 +43,7 @@ import types.evidence_complete.{
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize, ppMono
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
 }
@@ -395,7 +395,7 @@ liveLocsOf mctx goals =
   if isEmptyL ids then
     []
   else
-    let live = fold (acc i => IdMap.insert i () acc) Tip ids
+    let live = fold (acc i => IdMap.insert i () acc) Map.empty ids
     let mentions =
       ms => anyList (m => anyList (i => IdMap.has i live) (monoUnboundIds m)) ms
     spanKeys
@@ -881,7 +881,7 @@ dictAppRoutes goals =
       (GPDictApp _, EvRoutes rs, EvId mod n) =>
         IdMap.insert n (mod, rs.value) acc
       _ => acc)
-    Tip
+    Map.empty
     goals
 
 -- Publish this module's solved evidence, AFTER its stampers have run and

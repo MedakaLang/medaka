@@ -25,6 +25,9 @@ import ir.core_ir.{
   originOf,
 }
 import types.symbol_origins.{SymbolOrigin(..)}
+import ir.constructor_facts.{
+  ConstructorFacts, declaredCtorArity, planConstructors
+}
 import ir.core_walk.{
   bindNames,
   implName,
@@ -36,7 +39,7 @@ import ir.core_walk.{
 -- inlines a binding whose unfolding is trivial.
 --
 -- A definition is trivial when it has one clause and is
--- - a top-level value whose body is a literal, or
+-- - a top-level value whose body is a literal or a nullary constructor, or
 -- - a function or impl entry whose parameters are all variables, none a
 --   dictionary, and whose body is its one parameter (`fromInt x = x`) or applies a
 --   head to all its parameters in order (`fromInt x = intToFloat x`).  The head
@@ -52,7 +55,7 @@ import ir.core_walk.{
 -- A trailing guard can select it when the guard reads a constant true global.
 --
 -- `propagateLiteralGlobals` then replaces each read of such a value by the
--- literal.
+-- literal or the constructor.
 --
 -- A call site is a saturated application of a top-level name that no enclosing
 -- binder rebinds, or of a method whose evidence selects one instance statically
@@ -106,19 +109,31 @@ inlineTrivialCalls noInline prog =
 -- carry its own copy of the bytes, and a Float is not replaced, since a Float
 -- read in a boxed position would allocate a cell on every read where the global
 -- is loaded.  Integer and U64/I64 literals are replaced.
+--
+-- A read of a value bound to a nullary constructor becomes the constructor, an
+-- immediate word, so data built from it is constant (`markStaticData`) and a
+-- match on it is decided.  A linked library's row is taken only when the program
+-- declares that constructor itself, since it is otherwise a name the program
+-- cannot build.
 export
 propagateLiteralGlobals : List String -> CProgram -> CProgram
 propagateLiteralGlobals noInline prog =
-  rewriteProgramScoped (readSite (unfoldingTable noInline prog)) prog
+  let ctors = planConstructors prog
+  rewriteProgramScoped (readSite ctors (unfoldingTable noInline prog)) prog
 
-readSite : OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
-readSite table scope (e@(CVar name _)) =
+readSite : ConstructorFacts -> OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
+readSite ctors table scope (e@(CVar name _)) =
   if omHasKey name scope then
     e
   else match omLookup (targetKey (TopLevel name)) table
     Some (Literal l) if scalarLit l => CLit l
+    Some (NullaryCtor c) if isNullaryCtor ctors c => CVar c AGlobal
     _ => e
-readSite _ _ e = e
+readSite _ _ _ e = e
+
+-- [c] is a declared constructor of no fields.
+isNullaryCtor : ConstructorFacts -> String -> Bool
+isNullaryCtor ctors c = declaredCtorArity ctors c == Some 0
 
 scalarLit : Lit -> Bool
 scalarLit (LString _) = False
@@ -165,6 +180,7 @@ bodyLoc inner _ = inner
 
 unfoldingArity : Unfolding -> Int
 unfoldingArity (Literal _) = 0
+unfoldingArity (NullaryCtor _) = 0
 unfoldingArity Identity = 1
 unfoldingArity (Forward n _ _) = n
 unfoldingArity (ForwardWithLiteral _ n _ _) = n
@@ -177,12 +193,13 @@ unfoldingArity (ForwardAtLeast _ _ n _ _) = n
 -- not define itself.  [noInline] names the top-level functions that keep their
 -- calls, a library's among them.
 unfoldingTable : List String -> CProgram -> OrdMap Unfolding
-unfoldingTable noInline (CProgram binds _ _ impls _ facts) =
+unfoldingTable noInline (prog@(CProgram binds _ _ impls _ facts)) =
   let linked = facts.factLinked
   let excluded = omFromNames noInline omEmpty
   let seeded = linkedSeed excluded binds impls linked.linkedUnfoldings
   let values = valueBinds excluded binds
-  let own = fold (acc b => bindRow excluded values b acc) seeded binds
+  let ctors = planConstructors prog
+  let own = fold (acc b => bindRow ctors excluded values b acc) seeded binds
   let raw = entryRows values impls own
   let resolved =
     fold
@@ -264,20 +281,27 @@ constantTrue (CVar "True" AGlobal) = True
 constantTrue (CLit (LBool b)) = b
 constantTrue _ = False
 
-bindRow : OrdMap Unit ->
+bindRow : ConstructorFacts ->
+  OrdMap Unit ->
   OrdMap Bool ->
   CBind ->
   OrdMap Unfolding ->
   OrdMap Unfolding
-bindRow excluded values (CBind name [CClause pats body] _ _) acc
-  | not (omHasKey name excluded) = match bindUnfolding values pats body
+bindRow ctors excluded values (CBind name [CClause pats body] _ _) acc
+  | not (omHasKey name excluded) = match bindUnfolding ctors values pats body
     Some u => omInsert (targetKey (TopLevel name)) u acc
     None => acc
-bindRow _ _ _ acc = acc
+bindRow _ _ _ _ acc = acc
 
-bindUnfolding : OrdMap Bool -> List Pat -> CExpr -> Option Unfolding
-bindUnfolding _ [] (CLit l) = Some (Literal l)
-bindUnfolding values pats body = functionUnfolding values pats body
+bindUnfolding : ConstructorFacts ->
+  OrdMap Bool ->
+  List Pat ->
+  CExpr ->
+  Option Unfolding
+bindUnfolding _ _ [] (CLit l) = Some (Literal l)
+bindUnfolding ctors _ [] (CVar c AGlobal)
+  | isNullaryCtor ctors c = Some (NullaryCtor c)
+bindUnfolding _ values pats body = functionUnfolding values pats body
 
 -- An impl method of more than one clause has one entry per clause, so a key
 -- seen twice is left out.

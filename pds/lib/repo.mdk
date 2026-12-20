@@ -9,7 +9,7 @@ import hex.{encode}
 import list.{reverse}
 import map.{Map, delete, fromList, get, size}
 import regex.{Regex, isFullMatchBytes, compileOrPanic}
-import set.{Set(..), has, insert}
+import set.{Set, has, insert}
 import string.{startsWith}
 import lib.blockstore.{
   BlockStore,
@@ -707,7 +707,7 @@ listRecords ((path, cid) :: rest) store acc = match decodeAt cid store
 data CidSeq = CidSeq (Set String) (List Cid)
 
 cidSeqEmpty : CidSeq
-cidSeqEmpty = CidSeq Tip []
+cidSeqEmpty = CidSeq Set.empty []
 
 -- A CID's byte encoding in hex, so key equality is `cidEqual`.
 cidKey : Cid -> String

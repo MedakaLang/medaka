@@ -73,7 +73,7 @@ import bytes.{Bytes, encodeUtf8}
 import crypto.hmac.{ctEq}
 import crypto.sha256
 import json.{Json}
-import map.{Map(..), get, keys, insert, entries, entriesFrom}
+import map.{Map, get, keys, insert, entries, entriesFrom}
 
 {- | One open session: the fingerprints of the access and refresh tokens it
    issued, the instant it stops verifying (seconds since the Unix epoch), past
@@ -160,7 +160,7 @@ emptyAuth = Auth None None (Sessions [] [] [])
 data BlobHalf = BlobHalf BlockStore (Map String (Cid, Option String)) Int Int
 
 blobHalfEmpty : BlobHalf
-blobHalfEmpty = BlobHalf blockStoreEmpty Tip 0 0
+blobHalfEmpty = BlobHalf blockStoreEmpty Map.empty 0 0
 
 -- The declared type recorded for a blob, or `None` for one that has no entry
 -- at all as well as one inserted without a type.

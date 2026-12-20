@@ -19,7 +19,7 @@ import bytes as B
 import bytes.{Bytes}
 import hex.{encode}
 import list.{reverse, sortBy}
-import map.{Map(..), get, has, insert, size}
+import map.{Map, get, has, insert, size}
 import set.{Set}
 import set as Set
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidToBytes}
@@ -999,7 +999,7 @@ validateBlocksWithTraversalLimit limit root blocks = do
   else
     Ok ()
   _ <- checkMstBlocks (length blocks)
-  index <- validateBlockRows blocks Tip
+  index <- validateBlockRows blocks Map.empty
   visited <- walkBlock
     root
     None

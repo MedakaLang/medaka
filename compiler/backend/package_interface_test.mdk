@@ -64,6 +64,7 @@ fixtureUnfoldings = [
   LinkedUnfolding (TopLevel "a_yes") (Literal (LBool True)),
   LinkedUnfolding (TopLevel "a_no") (Literal (LBool False)),
   LinkedUnfolding (TopLevel "a_unit") (Literal LUnit),
+  LinkedUnfolding (TopLevel "a_none") (NullaryCtor "Absent"),
   LinkedUnfolding (TopLevel "a_answer") Identity,
   LinkedUnfolding
     (TopLevel "b_answer")

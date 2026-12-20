@@ -265,7 +265,7 @@ import frontend.ast.{
 import types.repr.{
   IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom
 }
-import map.{Map(..)}
+import map.{Map}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
@@ -516,7 +516,7 @@ registerMethodBodyGrants : GraphCtx ->
   ScopeId ->
   Unit
 registerMethodBodyGrants gctx iface mname heads inst (ScopeId sid) =
-  let headIds = IdMap.keys (fold (acc h => authCellsIn h acc) Tip heads)
+  let headIds = IdMap.keys (fold (acc h => authCellsIn h acc) Map.empty heads)
   markSourceless gctx headIds
   match methodGrantOf gctx (ifaceWordOf iface.irOrigin iface.irName) mname
     None => ()
