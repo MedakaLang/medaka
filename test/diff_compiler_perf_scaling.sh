@@ -5040,14 +5040,14 @@ FINDALL_N="${PERF_FINDALL_N:-250}"
 fan1="$FINDALL_N"; fan2=$((FINDALL_N * 2))
 gen_findall() {
   {
-    printf 'import regex as R\nimport time as T\nimport string.{repeat}\n\n'
+    printf 'import regex as R\nimport time.instant as T\nimport time.duration as TD\nimport string.{repeat}\n\n'
     printf 'main =\n'
     printf '  let s = repeat %s "let foo = bar E1234 baz\\n"\n' "$1"
     printf '  let re = R.compileOrPanic "E[0-9]+"\n'
     printf '  let a0 = allocBytes ()\n'
-    printf '  let t0 = T.monotonic ()\n'
+    printf '  let t0 = T.now ()\n'
     printf '  let n = length (R.findAll re s)\n'
-    printf '  let secs = T.elapsedSince t0\n'
+    printf '  let secs = TD.toSecondsFloat (T.elapsed t0)\n'
     printf '  let mb = (allocBytes () - a0) / 1048576.0\n'
     printf '  println "findall \\{display n} \\{display mb} \\{display secs}"\n'
   } > "$2"
@@ -5137,14 +5137,14 @@ walkdir_tree() {
 }
 gen_walkdir() {
   {
-    printf 'import fs.{walkDir}\nimport time as T\n\n'
+    printf 'import fs.{walkDir}\nimport time.instant as T\nimport time.duration as TD\n\n'
     printf 'countWalk : String -> <FileRead> Int\n'
     printf 'countWalk dir = match walkDir dir\n  Ok xs => length xs\n  Err _ => 0 - 1\n\n'
     printf 'main =\n'
     printf '  let a0 = allocBytes ()\n'
-    printf '  let t0 = T.monotonic ()\n'
+    printf '  let t0 = T.now ()\n'
     printf '  let n = countWalk "%s"\n' "$1"
-    printf '  let secs = T.elapsedSince t0\n'
+    printf '  let secs = TD.toSecondsFloat (T.elapsed t0)\n'
     printf '  let mb = (allocBytes () - a0) / 1048576.0\n'
     printf '  println "walkdir \\{display n} \\{display mb} \\{display secs}"\n'
   } > "$2"
@@ -5231,7 +5231,7 @@ TOMLENT_N="${PERF_TOMLENT_N:-500}"
 ten1="$TOMLENT_N"; ten2=$((TOMLENT_N * 2))
 gen_tomlent() {
   {
-    printf 'import toml as TM\nimport time as T\nimport string.{join}\n\n'
+    printf 'import toml as TM\nimport time.instant as T\nimport time.duration as TD\nimport string.{join}\n\n'
     printf 'entryText : Int -> String\n'
     printf 'entryText i = "[[gate]]\\nname = \\"g\\{display i}\\"\\nshard = \\{display i}\\nowner = \\"o\\"\\nkind = \\"k\\"\\nlive = true"\n\n'
     printf 'main =\n'
@@ -5239,10 +5239,10 @@ gen_tomlent() {
     printf '    Err e => println e\n'
     printf '    Ok doc =>\n'
     printf '      let a0 = allocBytes ()\n'
-    printf '      let t0 = T.monotonic ()\n'
+    printf '      let t0 = T.now ()\n'
     printf '      let es = resultOrPanic "tableEntries" (TM.tableEntries "gate" doc)\n'
     printf '      let n = length es\n'
-    printf '      let secs = T.elapsedSince t0\n'
+    printf '      let secs = TD.toSecondsFloat (T.elapsed t0)\n'
     printf '      let mb = (allocBytes () - a0) / 1048576.0\n'
     printf '      println "tomlent \\{display n} \\{display mb} \\{display secs}"\n'
   } > "$2"
@@ -5327,11 +5327,11 @@ STDOUT_N="${PERF_STDOUT_N:-4000}"
 so1="$STDOUT_N"; so2=$((STDOUT_N * 2))
 gen_stdout() {
   {
-    printf 'import time as T\n\nmain =\n'
+    printf 'import time.instant as T\nimport time.duration as TD\n\nmain =\n'
     printf '  let a0 = allocBytes ()\n'
-    printf '  let t0 = T.monotonic ()\n'
+    printf '  let t0 = T.now ()\n'
     printf '  each (_ => putStrLn "0123456789012345678901234567890123456789") [1..=%s]\n' "$1"
-    printf '  let secs = T.elapsedSince t0\n'
+    printf '  let secs = TD.toSecondsFloat (T.elapsed t0)\n'
     printf '  let mb = (allocBytes () - a0) / 1048576.0\n'
     printf '  println "stdout %s \\{display mb} \\{display secs}"\n' "$1"
   } > "$2"
