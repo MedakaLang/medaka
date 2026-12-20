@@ -392,7 +392,12 @@ the one it has when the function is first met. A constructor field typed
 so a function stored in `Box <FileRead "cfg/*">`, or lifted into
 `Async <FileRead "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run,
 whoever runs it. A row still open when its scope closes is one a declaration
-quantifies, and the bound belongs to whoever instantiates it.
+quantifies, and the bound belongs to whoever instantiates it. The slot's shape
+is read as late as its row: a slot that is a type variable when the function
+is met, as the first parameter of `push : a -> List a -> List a` is in
+`push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
+bound by that arrow. The members of a list or array literal, and the head of a
+cons, flow into the element type they are joined at.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
