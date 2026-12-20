@@ -1,5 +1,5 @@
 # META
-source_lines=99
+source_lines=106
 stages=DESUGAR,MARK
 # SOURCE
 {- | The file primitives under a second name, for `fs` to call.
@@ -63,6 +63,13 @@ renameRaw : (src : String) ->
   <FileWrite src, FileWrite dst> Result String Unit
 renameRaw src dst = rename src dst
 
+{- | The primitive `renameLink`. -}
+export
+renameLinkRaw : (src : String) ->
+  (dst : String) ->
+  <FileWrite src, FileWrite dst, FileLink> Result String Unit
+renameLinkRaw src dst = renameLink src dst
+
 {- | The primitive `canonicalizePath`. -}
 export
 canonicalizePathRaw : (path : String) -> <FileRead path> Result String String
@@ -77,7 +84,7 @@ readLinkRaw path = readLink path
 export
 createSymlinkRaw : (target : String) ->
   (path : String) ->
-  <FileWrite path> Result String Unit
+  <FileWrite path, FileLink> Result String Unit
 createSymlinkRaw target path = createSymlink target path
 
 {- | The primitive `fileMode`. -}
@@ -122,11 +129,13 @@ fsyncRaw path = fsync path
 (DFunDef false "removeDirRaw" ((PVar "path")) (EApp (EVar "removeDir") (EVar "path")))
 (DTypeSig true "renameRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "renameRaw" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "rename") (EVar "src")) (EVar "dst")))
+(DTypeSig true "renameLinkRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "renameLinkRaw" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "renameLink") (EVar "src")) (EVar "dst")))
 (DTypeSig true "canonicalizePathRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "canonicalizePathRaw" ((PVar "path")) (EApp (EVar "canonicalizePath") (EVar "path")))
 (DTypeSig true "readLinkRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "readLinkRaw" ((PVar "path")) (EApp (EVar "readLink") (EVar "path")))
-(DTypeSig true "createSymlinkRaw" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "createSymlinkRaw" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "createSymlinkRaw" ((PVar "target") (PVar "path")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "path")))
 (DTypeSig true "fileModeRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "fileModeRaw" ((PVar "path")) (EApp (EVar "fileMode") (EVar "path")))
@@ -157,11 +166,13 @@ fsyncRaw path = fsync path
 (DFunDef false "removeDirRaw" ((PVar "path")) (EApp (EVar "removeDir") (EVar "path")))
 (DTypeSig true "renameRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "renameRaw" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "rename") (EVar "src")) (EVar "dst")))
+(DTypeSig true "renameLinkRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "renameLinkRaw" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "renameLink") (EVar "src")) (EVar "dst")))
 (DTypeSig true "canonicalizePathRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "canonicalizePathRaw" ((PVar "path")) (EApp (EVar "canonicalizePath") (EVar "path")))
 (DTypeSig true "readLinkRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "readLinkRaw" ((PVar "path")) (EApp (EVar "readLink") (EVar "path")))
-(DTypeSig true "createSymlinkRaw" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DTypeSig true "createSymlinkRaw" (TyFun (TyNamed "target" (TyCon "String")) (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "createSymlinkRaw" ((PVar "target") (PVar "path")) (EApp (EApp (EVar "createSymlink") (EVar "target")) (EVar "path")))
 (DTypeSig true "fileModeRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "fileModeRaw" ((PVar "path")) (EApp (EVar "fileMode") (EVar "path")))

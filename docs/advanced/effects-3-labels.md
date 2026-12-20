@@ -57,7 +57,7 @@ error: labels.mdk:1:19: unknown effect `Audit`
 ```
 
 `IO` does not cover a label you declare. It is a join of built-in host labels (all
-eleven, unless a target narrows it) and nothing else, so a function that calls `audit` under an `<IO>` bound is
+twelve, unless a target narrows it) and nothing else, so a function that calls `audit` under an `<IO>` bound is
 refused the same way:
 
 ```
@@ -310,7 +310,7 @@ error: ffi.mdk:4:17: performs <FFI "c"> where only <IO> is allowed
 ```
 
 The reason is the same as for user labels, sharpened: foreign code can do anything
-at all, including things the eleven labels do not describe, so a boundary has to opt
+at all, including things the twelve labels do not describe, so a boundary has to opt
 into it by name.
 
 The externs in the standard library's runtime catalog are the exception. They are

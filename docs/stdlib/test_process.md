@@ -178,7 +178,7 @@ Fail "boom" "1" "2"
 ### `makeSymlink`
 
 ```
-makeSymlink : String -> String -> <FileWrite> Result String Unit
+makeSymlink : String -> String -> <FileWrite, FileLink> Result String Unit
 makeSymlink target at
 ```
 

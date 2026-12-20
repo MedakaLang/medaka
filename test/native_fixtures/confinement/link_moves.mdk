@@ -1,0 +1,24 @@
+-- `renameLink` moves a symbolic link and nothing else, performs `FileLink`,
+-- and confines both names as `rename` does. `rename` onto a name that holds a
+-- link replaces the link: that removes one and moves none. run.sh builds the
+-- tree: cfg/link is a link to ../outdir/sub and cfg/a.txt is a file.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+moveLink : String -> String -> <FileWrite "cfg/*", FileLink> Result String Unit
+moveLink a b = renameLink ("cfg/" ++ a) ("cfg/" ++ b)
+
+moveCfg : String -> String -> <FileWrite "cfg/*"> Result String Unit
+moveCfg a b = rename ("cfg/" ++ a) ("cfg/" ++ b)
+
+isLink : String -> <FileRead "cfg/*"> Result String Bool
+isLink name = isSymlink ("cfg/" ++ name)
+
+main =
+  println "move a file: \{said (moveLink "a.txt" "b.txt")}"
+  println "move a link out: \{said (moveLink "link" "../outdir/stolen.txt")}"
+  println "move a link: \{said (moveLink "link" "moved")}"
+  println "moved is a link: \{debug (isLink "moved")}"
+  println "rename onto a link: \{said (moveCfg "a.txt" "moved")}"
+  println "moved is a link: \{debug (isLink "moved")}"

@@ -29,8 +29,8 @@ isTop _ = False
 grantedBy : String -> Result String (List String)
 grantedBy name = map (p => map fst (profileGrants p)) (lookupProfile name)
 
-elevenLabels : List String
-elevenLabels = [
+hostLabelNames : List String
+hostLabelNames = [
   "Stdout",
   "Stderr",
   "Stdin",
@@ -40,6 +40,7 @@ elevenLabels = [
   "Rand",
   "FileRead",
   "FileWrite",
+  "FileLink",
   "Net",
   "Signal",
 ]
@@ -47,9 +48,9 @@ elevenLabels = [
 test "(a) the six grant sets are TARGETS-DESIGN 8.1" = expectEach [
   (
     "llvm/native-posix",
-    expectEqual (Ok (elevenLabels ++ ["FFI"])) (grantedBy "llvm/native-posix"),
+    expectEqual (Ok (hostLabelNames ++ ["FFI"])) (grantedBy "llvm/native-posix"),
   ),
-  ("eval/run", expectEqual (Ok elevenLabels) (grantedBy "eval/run")),
+  ("eval/run", expectEqual (Ok hostLabelNames) (grantedBy "eval/run")),
   (
     "wasmgc/node",
     expectEqual
@@ -62,6 +63,7 @@ test "(a) the six grant sets are TARGETS-DESIGN 8.1" = expectEach [
         "Rand",
         "FileRead",
         "FileWrite",
+        "FileLink",
         "FFI",
       ])
       (grantedBy "wasmgc/node"),
@@ -69,7 +71,16 @@ test "(a) the six grant sets are TARGETS-DESIGN 8.1" = expectEach [
   (
     "wasmgc/browser-worker",
     expectEqual
-      (Ok ["Stdout", "Stderr", "Clock", "Rand", "FileRead", "FileWrite", "FFI"])
+      (Ok [
+        "Stdout",
+        "Stderr",
+        "Clock",
+        "Rand",
+        "FileRead",
+        "FileWrite",
+        "FileLink",
+        "FFI",
+      ])
       (grantedBy "wasmgc/browser-worker"),
   ),
   (
@@ -179,15 +190,15 @@ runView sel =
 
 test "run checks against eval/run, narrowed by the selected profile" = expectEach
   [
-    ("none", expectEqual (Ok ("eval/run", elevenLabels)) (runView None)),
+    ("none", expectEqual (Ok ("eval/run", hostLabelNames)) (runView None)),
     (
       "eval/run",
-      expectEqual (Ok ("eval/run", elevenLabels)) (runView (Some "eval/run")),
+      expectEqual (Ok ("eval/run", hostLabelNames)) (runView (Some "eval/run")),
     ),
     (
       "native drops FFI",
       expectEqual
-        (Ok ("eval/run ∩ llvm/native-posix", elevenLabels))
+        (Ok ("eval/run ∩ llvm/native-posix", hostLabelNames))
         (runView (Some "native")),
     ),
     -- The edge grants `Net`, which eval/run also grants, so `run` keeps it
@@ -210,7 +221,9 @@ test "run checks against eval/run, narrowed by the selected profile" = expectEac
   ]
 
 test "a profile gates the host labels and FFI, and no other label" = expectAll [
-  expectEqual (map (_ => True) elevenLabels) (map isGatedLabel elevenLabels),
+  expectEqual
+    (map (_ => True) hostLabelNames)
+    (map isGatedLabel hostLabelNames),
   expectFalse (isGatedLabel "IO"),
   expectTrue (isGatedLabel "FFI"),
   expectFalse (isGatedLabel "Log"),
@@ -225,7 +238,7 @@ ioJoinView sel =
   (map fst grants, all isTop grants)
 
 -- `run` takes the join from the profile `check` selected: `runProfile` keeps
--- every host-label grant of it, since `eval/run` grants all eleven.
+-- every host-label grant of it, since `eval/run` grants all twelve.
 runJoinAgrees : String -> Expectation
 runJoinAgrees name = match lookupProfile name
   Ok p =>
@@ -233,11 +246,11 @@ runJoinAgrees name = match lookupProfile name
   Err m => fail m
 
 test "IO joins the selected profile's host-label grants" = expectEach [
-  ("none", expectEqual (elevenLabels, True) (ioJoinView None)),
+  ("none", expectEqual (hostLabelNames, True) (ioJoinView None)),
   (
     "native drops FFI",
     expectEqual
-      (Ok (elevenLabels, True))
+      (Ok (hostLabelNames, True))
       (map (p => ioJoinView (Some p)) (lookupProfile "native")),
   ),
   (
@@ -253,6 +266,7 @@ test "IO joins the selected profile's host-label grants" = expectEach [
           "Rand",
           "FileRead",
           "FileWrite",
+          "FileLink",
         ],
         True,
       ))

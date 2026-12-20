@@ -462,6 +462,7 @@ doChainIsDeferred _ = False
 inferArrayLit : TcEnv -> List Expr -> Mono
 inferArrayLit env es =
   let elem = joinValueTypes env.teDyn JoinArray (inferProduced env es)
+  storedAt env es elem
   TApp (tconBuiltin "Array") elem
 
 -- [lo..hi] : List Int, [|lo..hi|] : Array Int
@@ -1154,7 +1155,18 @@ inferBinopE env op l r dref =
   -- expression rather than a lone operand.
   let at = envAtIfSome (binopSpanLoc l r) env
   recordBinopGoals at.teDyn.dcModule op dref lt
-  if op == "|>" then pipeOp at l r lt rt else inferBinop at.teDyn op lt rt
+  if op == "|>" then
+    pipeOp at l r lt rt
+  else
+    let result = inferBinop at.teDyn op lt rt
+    if op == "::" then storedAtHead at l result
+    result
+
+-- The head of a cons is stored at the element type of the list it makes.
+storedAtHead : TcEnv -> Expr -> Mono -> Unit
+storedAtHead env headExpr list = match normalize list
+  TApp _ elem => storedAt env [headExpr] elem
+  _ => ()
 
 -- Synthesize the whole-binop span from its operand Exprs: file + start of the
 -- left operand, end of the right operand.  An operand the parser leaves
@@ -2057,7 +2069,7 @@ argumentInto env arg dom xt = argumentIntoOrd False env arg dom xt
 argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 argumentIntoOrd valueFirst env arg dom xt =
   match arg
-    Some e => recordValueFileBound env.teDyn.dcModule e dom
+    Some e => recordValueFileBound env.teDyn.dcModule e dom xt
     None => ()
   match normalize dom
     TQual d q =>
@@ -2076,7 +2088,7 @@ argumentIntoOrd valueFirst env arg dom xt =
 -- the caller's own directed check, and [actual] is returned unchanged.
 checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 checkedInto env e expected actual =
-  recordValueFileBound env.teDyn.dcModule e expected
+  recordValueFileBound env.teDyn.dcModule e expected actual
   match normalize expected
     TQual _ _ =>
       argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
@@ -2435,7 +2447,14 @@ inferEach env (e :: es) =
 inferListLit : TcEnv -> List Expr -> Mono
 inferListLit env es =
   let elem = joinValueTypes env.teDyn JoinList (inferProduced env es)
+  storedAt env es elem
   TApp (tconBuiltin "List") elem
+
+-- Each of [es] is stored at the element type its container's members are
+-- joined at: that type is the slot it flows into (EFFECTS-SEMANTICS §2.3).
+storedAt : TcEnv -> List Expr -> Mono -> Unit
+storedAt env es elem =
+  each (e => recordValueFileBound env.teDyn.dcModule e elem elem) es
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty =

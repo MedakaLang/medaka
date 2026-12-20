@@ -430,7 +430,9 @@ onTree naming files decls manifestDirs links check =
     _ => False
 
 -- The link `<from>/ln` below [dir], to the directory `<to>` there.
-linkUnder : String -> (String, String) -> <FileWrite> Result String Unit
+linkUnder : String ->
+  (String, String) ->
+  <FileWrite, FileLink> Result String Unit
 linkUnder dir (from, to) = makeSymlink "\{dir}/\{to}" "\{dir}/\{from}/ln"
 
 -- The id each root that holds `file` mints for it, as if an import had

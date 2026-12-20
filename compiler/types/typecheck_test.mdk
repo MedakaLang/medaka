@@ -3549,7 +3549,7 @@ test "a missing impl for a type of a module the stdlib does not own offers the i
 
 nodeJoinClause : String
 nodeJoinClause =
-  "; `IO` on `wasmgc/node` is <Clock, Env, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
+  "; `IO` on `wasmgc/node` is <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
 
 test "an <IO> entry performing only granted labels is admitted on wasm" =
   let source = "main : <IO> Unit\nmain = say \"hi\"\n"

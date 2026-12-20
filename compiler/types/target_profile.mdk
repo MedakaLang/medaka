@@ -75,7 +75,7 @@ backendName BackendEval = "eval"
 wholeDomain : List String -> List (String, EffParamTy)
 wholeDomain labels = map (l => (l, EPTop)) labels
 
--- The eleven host labels: the labels `IO` is the join of, and with `FFI` the
+-- The twelve host labels: the labels `IO` is the join of, and with `FFI` the
 -- only labels a profile gates.  `FFI` is not one of them: an `<IO>` bound must not
 -- subsume an `<FFI>`-performing body, because FFI crosses a trust boundary the alias
 -- is not meant to paper over (#2071).
@@ -91,6 +91,7 @@ hostLabels = [
   "Rand",
   "FileRead",
   "FileWrite",
+  "FileLink",
   "Net",
   "Signal",
 ]
@@ -132,6 +133,7 @@ profileRows = [
       "Rand",
       "FileRead",
       "FileWrite",
+      "FileLink",
       "FFI",
     ]),
   TargetProfile
@@ -139,7 +141,14 @@ profileRows = [
     BackendWasmgc
     "env"
     (wholeDomain [
-      "Stdout", "Stderr", "Clock", "Rand", "FileRead", "FileWrite", "FFI"
+      "Stdout",
+      "Stderr",
+      "Clock",
+      "Rand",
+      "FileRead",
+      "FileWrite",
+      "FileLink",
+      "FFI",
     ]),
   TargetProfile
     "wasmgc/edge"

@@ -59,6 +59,13 @@ renameRaw : (src : String) ->
   <FileWrite src, FileWrite dst> Result String Unit
 renameRaw src dst = rename src dst
 
+{- | The primitive `renameLink`. -}
+export
+renameLinkRaw : (src : String) ->
+  (dst : String) ->
+  <FileWrite src, FileWrite dst, FileLink> Result String Unit
+renameLinkRaw src dst = renameLink src dst
+
 {- | The primitive `canonicalizePath`. -}
 export
 canonicalizePathRaw : (path : String) -> <FileRead path> Result String String
@@ -73,7 +80,7 @@ readLinkRaw path = readLink path
 export
 createSymlinkRaw : (target : String) ->
   (path : String) ->
-  <FileWrite path> Result String Unit
+  <FileWrite path, FileLink> Result String Unit
 createSymlinkRaw target path = createSymlink target path
 
 {- | The primitive `fileMode`. -}

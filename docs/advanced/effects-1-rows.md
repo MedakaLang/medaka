@@ -146,6 +146,7 @@ vocabulary:
 | `Stdin` | `readLine`, `readLineOpt`, `readAll`, `readExactly` |
 | `FileRead` | `readFile`, `readFileBytes`, `fileExists`, `listDir`, `statFile`, `canonicalizePath`, … |
 | `FileWrite` | `writeFile`, `appendFile`, `makeDir`, `removeFile`, `rename`, `fsync`, … |
+| `FileLink` | `createSymlink`, `renameLink` |
 | `Env` | `getEnv`, `executablePath` |
 | `Exec` | `runCommand` |
 | `Net` | `netResolve`, `netTcpConnect`, `netTcpListen`, `netSend`, `netRecv`, … |
@@ -155,9 +156,9 @@ vocabulary:
 | `FFI` | any `extern` you declare yourself |
 
 `IO` is not on the list because it is their abbreviation: `<IO>` is the join of the
-eleven labels above `FFI`. A bound of `<IO>` admits all eleven, so a row that performs
+twelve labels above `FFI`. A bound of `<IO>` admits all twelve, so a row that performs
 `<Stdout>` fits `<IO>`, and a function that performs `<IO>` fits a bound that spells
-the eleven labels out (a bound that names only ten refuses it, naming the missing
+the twelve labels out (a bound that names only eleven refuses it, naming the missing
 label). Two things it does not cover: `FFI`, which has to be named explicitly
 because it leaves the language, and any label you declare yourself
 ([chapter 3](effects-3-labels.md)). That is `IO` with no target selected; under

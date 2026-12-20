@@ -907,6 +907,13 @@ catalogRows = [
     (Inline WasmLeaf)
     Interpreted,
   ExternRow
+    "renameLink"
+    (CSymbol LlvmFile "mdk_rename_link")
+    (NotProvided
+      GapBug
+      "the wasm host moves no link: its `rename` refuses one and it has no `renameLink`")
+    Interpreted,
+  ExternRow
     "fsync"
     (CSymbol LlvmFile "mdk_fsync")
     (Inline WasmLeaf)

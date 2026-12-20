@@ -1,0 +1,33 @@
+-- After a trailing `/` or `.` the system resolves the name before it, links
+-- included, so an extern that acts on an entry would reach what a link points
+-- at. The bound judges such a path by where it leads. run.sh builds the tree:
+-- cfg/link is a link to ../outdir/sub and cfg/sub is a directory.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+setMode : String -> <FileWrite "cfg/*"> Result String Unit
+setMode name = setFileMode ("cfg/" ++ name) 448
+
+isLink : String -> <FileRead "cfg/*"> Result String Bool
+isLink name = isSymlink ("cfg/" ++ name)
+
+pointsAt : String -> <FileRead "cfg/*"> Result String String
+pointsAt name = readLink ("cfg/" ++ name)
+
+newDir : String -> <FileWrite "cfg/*"> Result String Unit
+newDir name = makeDir ("cfg/" ++ name)
+
+modeOutside : Unit -> <FileRead "outdir/*"> Result String Int
+modeOutside () = fileMode "outdir/sub"
+
+main =
+  let before = modeOutside ()
+  println "mode link/: \{said (setMode "link/")}"
+  println "mode link/.: \{said (setMode "link/.")}"
+  println "is link link/: \{said (isLink "link/")}"
+  println "points at link/: \{said (pointsAt "link/")}"
+  println "make dir link/: \{said (newDir "link/")}"
+  println "target's mode unchanged: \{debug (modeOutside () == before)}"
+  println "is link link: \{debug (isLink "link")}"
+  println "mode sub/: \{said (setMode "sub/")}"

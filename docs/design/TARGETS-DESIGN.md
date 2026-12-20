@@ -267,7 +267,7 @@ manifest machinery already prints:
 
 ```text
 error[T-TARGET-CAPABILITY]: main requires <Exec "_", Stdin>
-  target wasmgc/browser-worker grants {Stdout, Stderr, FileRead, FileWrite, Clock, Rand}
+  target wasmgc/browser-worker grants {Stdout, Stderr, FileRead, FileWrite, FileLink, Clock, Rand}
   reached via: main -> loadConfig -> runCommand
 ```
 
@@ -508,9 +508,9 @@ Issue: #3673 (symmetric walls).
 | Profile | Backend | Host ABI | Grants |
 |---|---|---|---|
 | `llvm/native-posix` | `llvm` | C symbols | every label; `FFI` (whole domain; the `c` binding host) |
-| `eval/run` | interpreter | `ioExternBindings` | what `medaka run` installs today: `Stdout Stderr Stdin Clock Env Exec Rand FileRead FileWrite Net Signal`; no `FFI`: an `eval/run` program reaches no foreign call |
-| `wasmgc/node` | `wasmgc` | `env` | `Stdout Stderr Stdin Clock Env Rand FileRead FileWrite FFI`; `js` bindings with a bindings module |
-| `wasmgc/browser-worker` | `wasmgc` | `env` | `Stdout Stderr Clock Rand FileRead FileWrite FFI` (vfs); `js` bindings through the playground's bindings |
+| `eval/run` | interpreter | `ioExternBindings` | what `medaka run` installs today: `Stdout Stderr Stdin Clock Env Exec Rand FileRead FileWrite FileLink Net Signal`; no `FFI`: an `eval/run` program reaches no foreign call |
+| `wasmgc/node` | `wasmgc` | `env` | `Stdout Stderr Stdin Clock Env Rand FileRead FileWrite FileLink FFI`; `js` bindings with a bindings module |
+| `wasmgc/browser-worker` | `wasmgc` | `env` | `Stdout Stderr Clock Rand FileRead FileWrite FileLink FFI` (vfs); `js` bindings through the playground's bindings |
 | `wasmgc/edge` | `wasmgc` | `env` | `Stdout Stderr Clock Rand Net FFI`; `Net` through the `fetchText` extern (a catalog row, not a `bind js` binding); `FFI` through `js` bindings |
 | `wasmgc/wasi-p2` | `wasmgc` | WIT | per world — a seam only, §8.4; grants `FFI` as implemented, with host `js` (an open ruling) |
 

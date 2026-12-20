@@ -1293,6 +1293,17 @@ static int call_rename(const mdk_vm_word *args, mdk_vm_word *result, const struc
   return 1;
 }
 
+extern long long mdk_rename_link(long long, long long, long long, long long);
+static int call_renameLink(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_rename_link(args[0], args[1], args[2], args[3]);
+  return 1;
+}
+
 extern void mdk_restore_random_state(long long);
 static int call_restoreRandomState(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1845,6 +1856,7 @@ static const mdk_vm_extern externs[] = {
   {"removeDir", 2, call_removeDir, 0},
   {"removeFile", 2, call_removeFile, 0},
   {"rename", 4, call_rename, 0},
+  {"renameLink", 4, call_renameLink, 0},
   {"restoreRandomState", 1, call_restoreRandomState, 0},
   {"round", 1, call_round, 0},
   {"runCommand", 2, call_runCommand, 0},

@@ -137,6 +137,10 @@ nativeCallSpecs =
         "rename"
         [PassWord, PassWord, StringList, StringList]
         ReturnWord,
+      nativeSpec
+        "renameLink"
+        [PassWord, PassWord, StringList, StringList]
+        ReturnWord,
       nativeSpec "removeFile" [PassWord, StringList] ReturnWord,
       nativeSpec "makeDir" [PassWord, StringList] ReturnWord,
       nativeSpec

@@ -48,6 +48,31 @@ test "a dangling link names an entry and a trailing slash requires a directory" 
         expectFalse (pathEntryExists (link ++ "\0")),
       ])
 
+-- Moving a link changes what a name resolves to, so `rename` refuses one and
+-- `renameLink`, which performs `FileLink`, moves it. Each refuses the other's
+-- entries, and neither reads the link's text.
+test "rename refuses a link and renameLink moves one" = withScratchDir (dir =>
+  let link = join dir "link"
+  let moved = join dir "moved"
+  let file = join dir "file.txt"
+  let prepared = do
+    () <- writeFile file "text"
+    makeSymlink "file.txt" link
+  match prepared
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectErrContains
+        "ENOTCAPABLE: \{link} is a symbolic link, which rename does not move; renameLink moves one"
+        (rename link moved),
+      expectTrue (pathEntryExists link),
+      expectErrContains "EINVAL: \{file}" (renameLink file moved),
+      expectEqual (Ok ()) (renameLink link moved),
+      expectFalse (pathEntryExists link),
+      expectEqual (Ok "file.txt") (readLink moved),
+      expectEqual (Ok ()) (rename file moved),
+      expectEqual (Ok False) (isSymlink moved),
+    ])
+
 -- Only one final newline is dropped: a blank last line is a line.
 test "readLines drops one final newline and the carriage return of each line" = withScratchDir
   (dir =>

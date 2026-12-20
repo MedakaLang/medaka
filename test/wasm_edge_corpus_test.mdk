@@ -12,8 +12,9 @@
 
    What `main` needs is read from the program's own type: the `main :` line
    of `check --types --target wasmgc/node`. The refusal assertion runs both
-   ways, so every program whose row carries `FileRead`, `FileWrite`, `Stdin`
-   or `Env` is refused on the edge, and every refusal carries one of them.
+   ways, so every program whose row carries `FileRead`, `FileWrite`,
+   `FileLink`, `Stdin` or `Env` is refused on the edge, and every refusal
+   carries one of them.
    The expected output is the program's run under the VM (`medaka run
    --engine vm`, as the engines gate's vmlink arm runs it), which the engines
    gate holds to the native build over this same corpus in the same run. A
@@ -171,7 +172,7 @@ data Sweep = Sweep {
 
 -- The labels the edge does not grant and a corpus program can need.
 gatedLabels : List String
-gatedLabels = ["FileRead", "FileWrite", "Stdin", "Env"]
+gatedLabels = ["FileRead", "FileWrite", "FileLink", "Stdin", "Env"]
 
 needsGated : String -> Bool
 needsGated row = any (l => contains l row) gatedLabels
@@ -577,7 +578,7 @@ test "wasm edge corpus: the admitted set and the refused set are both non-empty,
       expectEqual [] sweep.unprobed,
     ])
 
-test "wasm edge corpus: a program needing FileRead, FileWrite, Stdin or Env is refused at check, and only such a program" = withSweep
+test "wasm edge corpus: a program needing FileRead, FileWrite, FileLink, Stdin or Env is refused at check, and only such a program" = withSweep
   (sweep =>
     let leaked =
       map (p => p.key) (filter (p => needsGated p.nodeMain) (admittedOf sweep))

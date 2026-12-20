@@ -48,7 +48,7 @@ refusalLines (PolicyRefused _ ls) = ls
 eightLabels : List (String, EffParamTy)
 eightLabels = map wholeGrant (take 8 hostLabels)
 
-test "IO is the join: refused by eight labels, permitted by all eleven" = expectAll
+test "IO is the join: refused by eight labels, permitted by all twelve" = expectAll
   [
     refused (policyRefusals noDomains [ioAtom] eightLabels),
     expectEqual
@@ -117,7 +117,7 @@ test "the via-chain follows the smallest effectful callee and stops on a cycle" 
     expectEqual ["a"] (viaChain callGraph effTable "a" "Stdout"),
   ]
 
--- The typechecker's `IO` join over a profile granting everything is the eleven
+-- The typechecker's `IO` join over a profile granting everything is the twelve
 -- host labels, the same set `target_profile` gates on.
 test "the typechecker's IO join over the full profile is hostLabels" = expectAll
   [
@@ -130,6 +130,7 @@ test "the typechecker's IO join over the full profile is hostLabels" = expectAll
         "Clock",
         "Env",
         "Exec",
+        "FileLink",
         "FileRead",
         "FileWrite",
         "Net",
