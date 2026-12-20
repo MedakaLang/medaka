@@ -87,7 +87,6 @@ import types.tc_grants.{
   grantOccOf,
   hasFileBoundValue,
   methodGrantOf,
-  narrowFileAtom,
 }
 import types.tc_occurrence.{
   binopDispatchMethod,
@@ -138,7 +137,9 @@ import types.effect_authority.{
   authvarId,
 }
 import types.solver_contract.{ClassPredicate(..)}
-import types.effect_rows.{EffRow(..), atomAuth, atomLabel, rowFlat}
+import types.effect_rows.{
+  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
+}
 import types.route_key.{
   evDictRoutesIn,
   evidenceLookup,

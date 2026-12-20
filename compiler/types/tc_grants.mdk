@@ -49,7 +49,6 @@ import types.effect_authority.{
   Authority(..),
   Authvar(..),
   authHasVars,
-  authIsTop,
   authSub,
   authvarName,
 }
@@ -60,7 +59,7 @@ import types.effect_rows.{
   Effvar(..),
   atomAuth,
   atomKey,
-  atomLabelOf,
+  narrowFileAtom,
   rowFlat,
 }
 import types.repr.{
@@ -476,7 +475,7 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
       (candidate => match candidate
         FunctionInSlot e ty scope =>
           if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
-        ForcedBody body row scope => recordFileBoundAt mctx scope body row)
+        ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
       (reverseL candidates)
 
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
@@ -637,19 +636,23 @@ export
 recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordForcedFileBound mctx body row =
   if isEmptyL mctx.mcCells.openEffectScopes.value then
-    recordFileBound mctx body row
+    recordForcedBound mctx body row
   else
     mctx.mcCells.fileBoundCandidates :=
       ForcedBody body row (captureScope mctx ())
         :: mctx.mcCells.fileBoundCandidates.value
 
+-- A top-level value has no caller, so nothing instantiates a tail its row
+-- still has: the row's atoms are all the value performs, and its bound is the
+-- one a manifest reports for them.
 export
-narrowFileAtom : Atom -> Bool
-narrowFileAtom atom = match atomLabelOf atom
-  EffLabel label OriginBuiltin =>
-    (label == "FileRead" || label == "FileWrite")
-      && not (authIsTop (atomAuth atom))
-  _ => False
+recordForcedBound : ModuleCtx -> Expr -> EffRow -> Unit
+recordForcedBound mctx body row =
+  recordForcedBoundAt mctx (captureScope mctx ()) body row
+
+recordForcedBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordForcedBoundAt mctx scope body row =
+  recordFileBoundAt mctx scope body (EffRow (fst (rowFlat row)) None)
 
 export
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit

@@ -86,6 +86,7 @@ driver.build_cmd programModuleName "source_filename = \"program.ll\"\n" unspella
 driver.build_vm_runtime objectName "vm_" spellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
+driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
 eval.eval EVar "$eta" unspellable	1
 eval.eval PVar "$eta" unspellable	1
 eval.eval evalFileTagName "$__evalFile__" unspellable	1

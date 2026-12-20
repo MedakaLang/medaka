@@ -1,0 +1,29 @@
+-- Entering a bound that is already in force changes nothing: the bound keeps
+-- naming the files it named when it was first entered.  A bound that is not in
+-- force is taken when it is entered, and names what its elements name then.
+-- run.sh installs cfg/link -> ../outdir/sub.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+again : String -> <FileRead "cfg/link/*", Stdout> Unit
+again tag = println "\{tag}: \{said (readFile "cfg/link/up/a.txt")}"
+
+-- The read bound is taken at the first read, when cfg/link leads to
+-- outdir/sub.  `again` is entered with the same bound in force.
+moved : Unit ->
+  <FileRead "cfg/link/*", FileWrite "cfg/*", FileLink, Stdout> Unit
+moved () =
+  println "before: \{said (readFile "cfg/link/a.txt")}"
+  println "unlink: \{said (removeFile "cfg/link")}"
+  println "relink: \{said (createSymlink "." "cfg/link")}"
+  println "way back: \{said (createSymlink "../outdir/sub" "cfg/up")}"
+  again "in force"
+
+-- `main` reads one more file, so its own read bound is not `again`'s: the
+-- last call enters `again`'s bound with no such bound in force, when cfg/link
+-- leads to cfg.
+main =
+  println "main reads: \{said (readFile "cfg/a.txt")}"
+  moved ()
+  again "entered again"

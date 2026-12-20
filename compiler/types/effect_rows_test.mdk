@@ -1,8 +1,11 @@
-import test.{expectAll, expectEqual, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import frontend.ast.{TyConOrigin(..)}
+import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{
-  Atom(..), atomBuiltin, renderAtoms, EffRow(..), Effvar(..), effrowLabels,
-  rowFlat, joinRows, effvarId, effrowNorm, isJoinCell, linkRow
+  Atom(..), EffLabel(..), atomBuiltin, renderAtoms, EffRow(..), Effvar(..),
+  effrowLabels, rowFlat, joinRows, effvarId, effrowNorm, isJoinCell, linkRow,
+  narrowFileAtom, rowFileBounds
 }
 import support.util.{listLen}
 import list.{uniqueBy}
@@ -148,3 +151,29 @@ test "a shared labelled suffix costs nodes plus edges, not their product" =
     expectEqual [1] (map effvarId tails),
     expectTrue (visits < 128),
   ]
+
+-- A `FileRead` or `FileWrite` atom over the prefix [prefix]; the empty prefix
+-- is the whole domain.
+fileAtom : String -> String -> Atom
+fileAtom label prefix = atomBuiltin label (PPrefix (Some prefix))
+
+test "only a built-in file label with a narrowed authority is a narrow file atom" = expectAll
+  [
+    expectTrue (narrowFileAtom (fileAtom "FileRead" "config/")),
+    expectTrue (narrowFileAtom (fileAtom "FileWrite" "out/")),
+    expectFalse (narrowFileAtom (fileAtom "FileRead" "")),
+    expectFalse (narrowFileAtom (atomBuiltin "Stdout" PUnit)),
+    expectFalse
+      (narrowFileAtom
+        (Atom
+          (EffLabel "FileRead" (OriginModule "lib"))
+          (AConst (PPrefix (Some "config/"))))),
+  ]
+
+test "a row's file bounds are its narrow file atoms, as a grant's elements" =
+  expectEqual
+    [("FileRead", ["config/"])]
+    (rowFileBounds
+      (EffRow
+        [fileAtom "FileRead" "config/", fileAtom "FileRead" ""]
+        (Some (Ref (EUnbound 832 0)))))

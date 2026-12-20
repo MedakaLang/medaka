@@ -9,8 +9,8 @@ import support.opcount.{opBump}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import types.effect_domain.{Param}
 import types.effect_authority.{
-  Authority(..), Authvar, authJoin, authSub, authConst, authvarDefaultName,
-  authNorm, renderAuthorityWith
+  Authority(..), Authvar, GrantShape(..), authJoin, authSub, authConst,
+  authvarDefaultName, authGrantShape, authIsTop, authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
 import map.{Map, has, insert}
@@ -56,6 +56,36 @@ atomKey (Atom l _) = labelKey l
 export
 atomAuth : Atom -> Authority
 atomAuth (Atom _ a) = a
+
+-- The file bounds the atoms of [row] name, as (label, elements): what a run
+-- of the row is held to when nothing is left to instantiate its tail.  The
+-- elements are a grant's (`grantTerm`): a bound that admits nothing is the
+-- one empty element.
+export
+rowFileBounds : EffRow -> List (String, List String)
+rowFileBounds row =
+  flatMap
+    (atom =>
+      if narrowFileAtom atom then
+        [
+          (
+            atomLabel atom,
+            match authGrantShape (atomAuth atom)
+              GrantParts (elems@(_ :: _)) _ => elems
+              _ => [""],
+          ),
+        ]
+      else
+        [])
+    (fst (rowFlat row))
+
+export
+narrowFileAtom : Atom -> Bool
+narrowFileAtom atom = match atomLabelOf atom
+  EffLabel label OriginBuiltin =>
+    (label == "FileRead" || label == "FileWrite")
+      && not (authIsTop (atomAuth atom))
+  _ => False
 
 -- The concrete parameter an atom carries, when nothing symbolic is left in it.
 export

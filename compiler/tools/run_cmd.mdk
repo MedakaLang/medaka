@@ -45,8 +45,9 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership,
-  scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest
+  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, heldTrust,
+  stdlibOwnership, scratchOwnership, LoadedDecls, loadedSourceOf,
+  loadedSourceDigest
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -350,6 +351,7 @@ classesField (TrustClasses entry dependencies) =
     TrustOwnProject => "own"
     TrustDependency => "dependency"
     TrustNoProject => "none"
+    TrustHeld => "held"
   framedFields (entryClass :: omKeys dependencies)
 
 -- The entry kept in [slot].
@@ -478,7 +480,9 @@ prepareInvocation invocation sourcesMatch argv =
       let cacheable = match (invocation, engine)
         (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
         _ => False
-      let (trusted, classes) = projectTrust target roots stdlibDir mods
+      let (trusted, classes) = match policyText
+        Some _ => heldTrust target roots stdlibDir mods
+        None => projectTrust target roots stdlibDir mods
       let standsFor = match invocation
         UserRun => None
         ProbeBuild { sourceTarget } => Some sourceTarget

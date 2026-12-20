@@ -1,5 +1,5 @@
 # META
-source_lines=3562
+source_lines=3586
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2197,6 +2197,22 @@ projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
         (map fst mods))
   None => trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
 
+-- `projectTrust` for a program read for the claim its rows make: a run held
+-- to a policy, `manifest`, `check-policy`.  An internal primitive performs
+-- what no row records, and `allow-internal` is the program's own word, so the
+-- key is not read: the stdlib's modules alone are trusted.
+export
+heldTrust : String ->
+  List String ->
+  String ->
+  List (String, List Decl) ->
+  <IO> (List String, TrustClasses)
+heldTrust entry roots stdlibRoot mods =
+  let deps = match entryProjectRoot roots entry
+    Some projectRoot => readDeps projectRoot
+    None => []
+  trustAndClasses TrustHeld (stdlibJudged deps roots stdlibRoot mods)
+
 -- The project root of the entry [entry] of a load over [roots], found from its
 -- file (`entryFileOf`); none for an entry with no directory.
 entryProjectRoot : List String -> String -> <IO> Option String
@@ -2267,6 +2283,14 @@ entryTrustFrom findRoot file stdlibRoot =
           (internalTrustedRoots granted [dir] stdlibRoot),
     etClass = cls,
   }
+
+-- `entryTrust` for a file read as `heldTrust` reads a graph.
+export
+heldEntryTrust : String -> String -> <IO> EntryTrust
+heldEntryTrust file stdlibRoot = EntryTrust {
+  etTrusted = underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file),
+  etClass = TrustHeld,
+}
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
@@ -4032,6 +4056,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "joinArrow" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "stringConcat") (EListLit (EVar "x") (ELit (LString " → ")) (EApp (EVar "joinArrow") (EVar "xs")))))
 (DTypeSig true "projectTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
 (DFunDef false "projectTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustOwnProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods"))))))) (arm (PCon "None") () (EApp (EApp (EVar "trustAndClasses") (EVar "TrustNoProject")) (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))))))
+(DTypeSig true "heldTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
+(DFunDef false "heldTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "deps") (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EVar "readDeps") (EVar "projectRoot"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustHeld")) (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))))))
 (DTypeSig false "entryProjectRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "entryProjectRoot" ((PVar "roots") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entryDirectory") (EVar "entry"))) (ELam (PWild) (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))))))
 (DTypeSig false "trustAndClasses" (TyFun (TyCon "TrustClass") (TyFun (TyApp (TyCon "List") (TyCon "ModuleJudgement")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses")))))
@@ -4045,6 +4071,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EApp (EApp (EApp (EVar "entryTrustFrom") (EVar "findProjectRoot")) (EVar "file")) (EVar "stdlibRoot")))
 (DTypeSig true "entryTrustFrom" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))))
 (DFunDef false "entryTrustFrom" ((PVar "findRoot") (PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
+(DTypeSig true "heldEntryTrust" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust")))))
+(DFunDef false "heldEntryTrust" ((PVar "file") (PVar "stdlibRoot")) (ERecordCreate "EntryTrust" ((fa "etTrusted" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file")))) (fa "etClass" (EVar "TrustHeld")))))
 (DTypeSig true "stdlibOwnedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "stdlibOwnedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
 (DTypeSig false "stdlibTrustedMods" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -4718,6 +4746,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "joinArrow" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "stringConcat") (EListLit (EVar "x") (ELit (LString " → ")) (EApp (EVar "joinArrow") (EVar "xs")))))
 (DTypeSig true "projectTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
 (DFunDef false "projectTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustOwnProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods"))))))) (arm (PCon "None") () (EApp (EApp (EVar "trustAndClasses") (EVar "TrustNoProject")) (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))))))
+(DTypeSig true "heldTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
+(DFunDef false "heldTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "deps") (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EVar "readDeps") (EVar "projectRoot"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustHeld")) (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))))))
 (DTypeSig false "entryProjectRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "entryProjectRoot" ((PVar "roots") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "entryDirectory") (EVar "entry"))) (ELam (PWild) (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))))))
 (DTypeSig false "trustAndClasses" (TyFun (TyCon "TrustClass") (TyFun (TyApp (TyCon "List") (TyCon "ModuleJudgement")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses")))))
@@ -4731,6 +4761,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EApp (EApp (EApp (EVar "entryTrustFrom") (EVar "findProjectRoot")) (EVar "file")) (EVar "stdlibRoot")))
 (DTypeSig true "entryTrustFrom" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))))
 (DFunDef false "entryTrustFrom" ((PVar "findRoot") (PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
+(DTypeSig true "heldEntryTrust" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust")))))
+(DFunDef false "heldEntryTrust" ((PVar "file") (PVar "stdlibRoot")) (ERecordCreate "EntryTrust" ((fa "etTrusted" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file")))) (fa "etClass" (EVar "TrustHeld")))))
 (DTypeSig true "stdlibOwnedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "stdlibOwnedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
 (DTypeSig false "stdlibTrustedMods" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))

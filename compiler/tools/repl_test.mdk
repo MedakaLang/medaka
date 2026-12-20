@@ -18,6 +18,7 @@ import tools.repl.{
   endsWithKeyword,
   replResultScheme,
   initFailure,
+  probeSession,
   sessionWalk,
 }
 
@@ -123,6 +124,36 @@ test "a binding whose initialiser aborts is reported with its location" = expect
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
     expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
   ]
+
+input : String -> (String, List Decl)
+input text = (text, desugar (parse text))
+
+test "the start-up probe leaves an input that declares `main` out and keeps the later lines' numbers" =
+  expectEqual
+    "a = 1\n\n\n\nb = 2\n"
+    (probeSession [
+      input "a = 1\n",
+      input "main : <Stdout> Unit\nmain =\n  println \"ran\"\n",
+      input "b = 2\n",
+    ])
+
+-- The probe is a child `medaka run` of the session's text, and a program runs
+-- its `main`.
+test "a session's `main` is not run when a later binding is declared" = withScratchDir
+  (dir =>
+    let marker = "\{dir}/ran"
+    let source =
+      "main = writeFile \"\{marker}\" \"ran\"\na = 1\nboom = (panic \"late\" : Int)\nb = 2\n:q\n"
+    match promptOnTreeEvaluator source
+      Ok (code, out, err) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll ["val a : Int", "val b : Int"] out,
+        expectTextContainsAll
+          ["session.mdk:3:8: runtime error [E-PANIC]: late"]
+          err,
+        expectFalse (fileExists marker),
+      ]
+      Err e => fail e)
 
 test "a runtime error is the error of its input, binds nothing, and the session goes on" =
   let source =

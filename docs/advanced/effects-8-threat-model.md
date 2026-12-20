@@ -151,9 +151,14 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 - **`Exec`.** The label says which program is started. It says nothing about
   what that program does, and a started program is not confined at all. Granting
   `Exec "git"` grants whatever `git` can do.
-- **`--allow-internal`.** It lets a program name the primitives the standard
-  library is built from, some of which skip bounds checks. A program that needs
-  it is outside the claim.
+- **Internal primitives.** `--allow-internal`, or `allow-internal = true` in a
+  project's own `medaka.toml`, lets a program name the primitives the standard
+  library is built from. Some skip bounds checks, and no row describes what one
+  does. A program that needs either is outside the claim. A program cannot
+  grant this to itself where its rows are relied on: `medaka run --policy`,
+  `medaka manifest` and `medaka check-policy` do not read the key, and refuse
+  the program. Under a policy only `--allow-internal` on the host's own command
+  line lifts the refusal.
 - **Running with no policy.** `medaka run` with no `--policy` performs whatever
   `main`'s row says, except that it starts no subprocess. The row is still
   accurate; nobody has compared it with anything.
@@ -180,9 +185,10 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   where `TMPDIR` says. Neither path is one the program chooses, but the path
   `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
   `Env` label.
-- **A function that is called again.** A bound is resolved each time its
-  function is entered. A function that put a link under its own bound on one
-  call is bounded on the next call by what the link then names. It never
+- **A function that is called again.** A bound is resolved when its function
+  is entered, unless the same bound is already in force around the call. A
+  function that put a link under its own bound on one call is bounded on the
+  next call by what the link then names. It never
   reaches past the bounds around it, so the program's manifest still holds.
   Putting a link there takes `FileLink`. Without it one route is left: a
   relative link the host made changes meaning when the program renames the
@@ -228,6 +234,14 @@ These are open, and each is the thing to search the tracker for.
   parent's environment, working directory, standard input and open sockets. It
 also writes the child's output to temporary files.
   [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+- **A path that climbs out with `..` shows whether a directory exists.** A path
+  is judged by where the file system says it leads, so the system walks it
+  before the check. A program bounded to `granted/*` opens nothing outside it.
+  But a path it puts together at run time that climbs out through a directory
+  and back in is admitted when that directory exists and refused when it does
+  not, and one that stays out is refused in different words for the two cases.
+  The program learns that the directory exists, and nothing of what it holds.
+  [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 Three more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
