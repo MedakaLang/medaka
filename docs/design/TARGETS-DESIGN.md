@@ -267,7 +267,7 @@ manifest machinery already prints:
 
 ```text
 error[T-TARGET-CAPABILITY]: main requires <Exec "_", Stdin>
-  target wasmgc/browser-worker grants {Stdout, Stderr, FileRead, FileWrite, Clock, Rand}
+  target wasmgc/browser-worker grants {Stdout, Stderr, FileRead, FileWrite, FileLink, Clock, Rand}
   reached via: main -> loadConfig -> runCommand
 ```
 

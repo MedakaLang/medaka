@@ -180,8 +180,8 @@ program is for, and which effect labels that host grants. The profiles are:
 |---|---|---|
 | `llvm/native-posix` | a native executable | every label, and `FFI` |
 | `eval/run` | `medaka run` | every label except `FFI` |
-| `wasmgc/node` | WebAssembly under Node.js | `Stdout`, `Stderr`, `Stdin`, `Clock`, `Env`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
-| `wasmgc/browser-worker` | WebAssembly in a browser worker | `Stdout`, `Stderr`, `Clock`, `Rand`, `FileRead`, `FileWrite`, `FFI` |
+| `wasmgc/node` | WebAssembly under Node.js | `Stdout`, `Stderr`, `Stdin`, `Clock`, `Env`, `Rand`, `FileRead`, `FileWrite`, `FileLink`, `FFI` |
+| `wasmgc/browser-worker` | WebAssembly in a browser worker | `Stdout`, `Stderr`, `Clock`, `Rand`, `FileRead`, `FileWrite`, `FileLink`, `FFI` |
 | `wasmgc/edge` | WebAssembly on an edge runtime | `Stdout`, `Stderr`, `Clock`, `Rand`, `Net`, `FFI` |
 
 `native` is accepted as a short name for `llvm/native-posix`, and `wasm` for

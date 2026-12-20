@@ -53,7 +53,7 @@ export const SLICES = {
   math: { needs: [], keys: MATH_KEYS },
   strtod: { needs: [], keys: ['mdk_str_to_float', 'mdk_str_to_float_ok', ...PATH_KEYS] },
   fs: {
-    needs: ['FileRead', 'FileWrite'],
+    needs: ['FileRead', 'FileWrite', 'FileLink'],
     keys: [
       'mdk_read_file', 'mdk_file_exists', 'mdk_path_entry_exists', 'mdk_canonicalize_path',
       'mdk_write_file_reset', 'mdk_write_file_push', 'mdk_write_file_commit',
@@ -106,11 +106,11 @@ export const SLICES = {
 // and the compiler's target check refuses a reached extern that has none.
 export const PROFILES = {
   'wasmgc/node': {
-    grants: ['Stdout', 'Stderr', 'Stdin', 'Clock', 'Env', 'Rand', 'FileRead', 'FileWrite', 'FFI'],
+    grants: ['Stdout', 'Stderr', 'Stdin', 'Clock', 'Env', 'Rand', 'FileRead', 'FileWrite', 'FileLink', 'FFI'],
     process: true,
   },
   'wasmgc/browser-worker': {
-    grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'FileRead', 'FileWrite', 'FFI'],
+    grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'FileRead', 'FileWrite', 'FileLink', 'FFI'],
     process: false,
   },
   'wasmgc/edge': { grants: ['Stdout', 'Stderr', 'Clock', 'Rand', 'Net', 'FFI'], process: false },
