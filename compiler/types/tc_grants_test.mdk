@@ -47,11 +47,13 @@ import types.tc_grants.{
   narrowFileAtom,
   recordClauseFileBound,
   recordFileBound,
+  recordForcedBound,
   recordGrantOcc,
   recordMethodGrants,
   recordTopGrants,
   recordValueFileBound,
   registerLocalGrants,
+  rowFileBounds,
 }
 import types.tc_effects_test.{
   arrowOver,
@@ -253,6 +255,19 @@ test "an open row, an unlocated body and a wide row record no bound" =
   recordFileBound m (EVar "x") (EffRow [narrowRead] None)
   recordFileBound m (ELoc here (EVar "x")) (EffRow [topRead] None)
   expectEqual [] (boundKeys m)
+
+test "a top-level value is bound by its row's atoms, an open tail dropped" =
+  let m = scoped ()
+  recordForcedBound
+    m
+    (ELoc here (EVar "x"))
+    (EffRow [narrowRead] (Some (Ref (EUnbound 831 0))))
+  expectEqual [fileBoundSite "probe" here] (boundKeys m)
+
+test "a row's file bounds are its narrow file atoms, as a grant's elements" =
+  expectEqual
+    [("FileRead", ["config/"])]
+    (rowFileBounds (EffRow [narrowRead, topRead] (Some (Ref (EUnbound 832 0)))))
 
 test "a body carrying only the placeholder span records no bound" =
   let m = scoped ()

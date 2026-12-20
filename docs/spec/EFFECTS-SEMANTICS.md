@@ -410,7 +410,16 @@ cons, flow into the element type they are joined at.
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
 reports (§7), so every file a run reaches lies within its manifest's file
-elements, including through a callee whose own row has an open tail.
+elements, including through a callee whose own row has an open tail. Two shapes
+of `main` need saying:
+
+- A top-level value has no caller, so a tail its row is written with
+  (`main : <FileRead "cfg/*" | e> Unit`) is instantiated by nothing. The bound
+  is the row's file elements, as for the same row without the tail.
+- An `Async` main performs nothing when it is forced: its driver runs it
+  afterwards. The driver's call runs inside the bound that `main`'s index
+  names, so a function stored at an open index by a helper
+  (`Async <FileRead "cfg/*" | e> a`) is held by it.
 
 A function already stored inside a container cannot acquire a different narrowed
 file bound through covariance. For example, changing

@@ -31,6 +31,8 @@ narrowFileAtom : Atom -> Bool
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordForcedBound : ModuleCtx -> Expr -> EffRow -> Unit
+recordForcedBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
 recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
@@ -41,6 +43,7 @@ recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (Lis
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
+rowFileBounds : EffRow -> List (String, List String)
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool

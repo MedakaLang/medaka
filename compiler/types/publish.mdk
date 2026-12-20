@@ -358,6 +358,8 @@ public export data EntryOutcome = EntryOutcome {
   eoMainIsAsync : Bool,
   eoMainAsyncPayloadIsUnit : Bool,
   eoAutoPrint : Option EvId,
+  -- The file bounds an `Async` main's index names, as (label, elements).
+  eoMainRunBounds : List (String, List String),
 }
 
 export
@@ -368,6 +370,7 @@ noEntryOutcome = EntryOutcome {
   eoMainIsAsync = False,
   eoMainAsyncPayloadIsUnit = False,
   eoAutoPrint = None,
+  eoMainRunBounds = [],
 }
 
 public export data TcReport = TcReport {

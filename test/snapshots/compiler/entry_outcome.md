@@ -1,5 +1,5 @@
 # META
-source_lines=111
+source_lines=130
 stages=DESUGAR,MARK
 # SOURCE
 import types.invocation_basis.{frozenInvocationView}
@@ -12,6 +12,7 @@ import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
 import types.publish.{EntryOutcome(..)}
+import types.tc_grants.{rowFileBounds}
 
 -- The head node of a left-spine type application.
 mainHead : Mono -> Mono
@@ -63,6 +64,23 @@ mainIsFloatNow gctx _ = match gctx.mainSchemeRef.value
     _ => False
   None => False
 
+-- The file bounds an `Async` main's index names.  Its driver runs the program
+-- after `main` is forced, so the bound that holds the run is placed around the
+-- driver's call (`asyncWrapModules`, `compiler/driver/main_autoprint.mdk`).
+mainRunBoundsNow : GraphCtx -> Unit -> List (String, List String)
+mainRunBoundsNow gctx _ =
+  if not (mainIsAsyncNow gctx ()) then
+    []
+  else match gctx.mainSchemeRef.value
+    Some (Forall _ _ _ _ _ t) => match normalize t
+      TApp applied _ => match normalize applied
+        TApp _ index => match normalize index
+          TEff row => rowFileBounds row
+          _ => []
+        _ => []
+      _ => []
+    None => []
+
 -- The drive's answers to the post-drive questions, read after the drain and the
 -- auto-print verdict, when the graph's main scheme and obligation answer are final.
 export
@@ -73,6 +91,7 @@ entryOutcomeNow mctx hasObligations autoPrint = EntryOutcome {
   eoMainIsAsync = mainIsAsyncNow mctx.mcGraph (),
   eoMainAsyncPayloadIsUnit = mainAsyncPayloadIsUnitNow mctx.mcGraph (),
   eoAutoPrint = autoPrint,
+  eoMainRunBounds = mainRunBoundsNow mctx.mcGraph (),
 }
 
 export
@@ -120,6 +139,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -130,8 +150,10 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DFunDef false "mainIsUnitNow" ((PVar "gctx") (PVar "hasObligations") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EApp (EVar "not") (EVar "hasObligations"))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "mainIsFloatNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainIsFloatNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "mainRunBoundsNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "mainRunBoundsNow" ((PVar "gctx") PWild) (EIf (EApp (EVar "not") (EApp (EApp (EVar "mainIsAsyncNow") (EVar "gctx")) (ELit LUnit))) (EListLit) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "applied") PWild) () (EMatch (EApp (EVar "normalize") (EVar "applied")) (arm (PCon "TApp" PWild (PVar "index")) () (EMatch (EApp (EVar "normalize") (EVar "index")) (arm (PCon "TEff" (PVar "row")) () (EApp (EVar "rowFileBounds") (EVar "row"))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "entryOutcomeNow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "EvId")) (TyCon "EntryOutcome")))))
-(DFunDef false "entryOutcomeNow" ((PVar "mctx") (PVar "hasObligations") (PVar "autoPrint")) (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "hasObligations")) (ELit LUnit))) (fa "eoMainIsFloat" (EApp (EApp (EVar "mainIsFloatNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainIsAsync" (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainAsyncPayloadIsUnit" (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoAutoPrint" (EVar "autoPrint")))))
+(DFunDef false "entryOutcomeNow" ((PVar "mctx") (PVar "hasObligations") (PVar "autoPrint")) (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "hasObligations")) (ELit LUnit))) (fa "eoMainIsFloat" (EApp (EApp (EVar "mainIsFloatNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainIsAsync" (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainAsyncPayloadIsUnit" (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoAutoPrint" (EVar "autoPrint")) (fa "eoMainRunBounds" (EApp (EApp (EVar "mainRunBoundsNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))))))
 (DTypeSig true "driveOutputsNow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EntryOutcome") (TyCon "DriveOutputs"))))
 (DFunDef false "driveOutputsNow" ((PVar "mctx") (PVar "outcome")) (ERecordCreate "DriveOutputs" ((fa "doManifestRequests" (EListLit)) (fa "doManifests" (EListLit)) (fa "doServedModules" (ELit (LInt 0))) (fa "doEntryOutcome" (EVar "outcome")) (fa "doHadTypeErrors" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (fa "doHadMatchWarnings" (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")))) (fa "doInvocationView" (EApp (EVar "frozenInvocationView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value"))) (fa "doGrantsEnabled" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "markSetsRef") "value"))) (fa "doEffectDomains" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "effectDomains") "value")) (fa "doStickyDiags" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (fa "doIfaceExports" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deMethods") "meIfaceExports")) (fa "doFfiAliases" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (fa "doOrdIndex" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex")) (fa "doEffvarNext" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "effvarCounter") "value")) (fa "doInitOrders" (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "initOrdersRef") "value"))))))
 (DTypeSig true "printlnIface" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "IfaceRef"))))
@@ -151,6 +173,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -161,8 +184,10 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DFunDef false "mainIsUnitNow" ((PVar "gctx") (PVar "hasObligations") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EApp (EVar "not") (EVar "hasObligations"))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "mainIsFloatNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainIsFloatNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "mainRunBoundsNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "mainRunBoundsNow" ((PVar "gctx") PWild) (EIf (EApp (EVar "not") (EApp (EApp (EVar "mainIsAsyncNow") (EVar "gctx")) (ELit LUnit))) (EListLit) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "applied") PWild) () (EMatch (EApp (EVar "normalize") (EVar "applied")) (arm (PCon "TApp" PWild (PVar "index")) () (EMatch (EApp (EVar "normalize") (EMethodRef "index")) (arm (PCon "TEff" (PVar "row")) () (EApp (EVar "rowFileBounds") (EVar "row"))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "entryOutcomeNow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "EvId")) (TyCon "EntryOutcome")))))
-(DFunDef false "entryOutcomeNow" ((PVar "mctx") (PVar "hasObligations") (PVar "autoPrint")) (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "hasObligations")) (ELit LUnit))) (fa "eoMainIsFloat" (EApp (EApp (EVar "mainIsFloatNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainIsAsync" (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainAsyncPayloadIsUnit" (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoAutoPrint" (EVar "autoPrint")))))
+(DFunDef false "entryOutcomeNow" ((PVar "mctx") (PVar "hasObligations") (PVar "autoPrint")) (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EApp (EApp (EApp (EVar "mainIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "hasObligations")) (ELit LUnit))) (fa "eoMainIsFloat" (EApp (EApp (EVar "mainIsFloatNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainIsAsync" (EApp (EApp (EVar "mainIsAsyncNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoMainAsyncPayloadIsUnit" (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "eoAutoPrint" (EVar "autoPrint")) (fa "eoMainRunBounds" (EApp (EApp (EVar "mainRunBoundsNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))))))
 (DTypeSig true "driveOutputsNow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EntryOutcome") (TyCon "DriveOutputs"))))
 (DFunDef false "driveOutputsNow" ((PVar "mctx") (PVar "outcome")) (ERecordCreate "DriveOutputs" ((fa "doManifestRequests" (EListLit)) (fa "doManifests" (EListLit)) (fa "doServedModules" (ELit (LInt 0))) (fa "doEntryOutcome" (EVar "outcome")) (fa "doHadTypeErrors" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (fa "doHadMatchWarnings" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value")))) (fa "doInvocationView" (EApp (EVar "frozenInvocationView") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationViewRef") "value"))) (fa "doGrantsEnabled" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "markSetsRef") "value"))) (fa "doEffectDomains" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "effectDomains") "value")) (fa "doStickyDiags" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (fa "doIfaceExports" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deMethods") "meIfaceExports")) (fa "doFfiAliases" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (fa "doOrdIndex" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex")) (fa "doEffvarNext" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "effvarCounter") "value")) (fa "doInitOrders" (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "initOrdersRef") "value"))))))
 (DTypeSig true "printlnIface" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "IfaceRef"))))

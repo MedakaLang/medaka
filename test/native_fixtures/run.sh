@@ -255,7 +255,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' open_main async_main reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -654,6 +654,14 @@ relink: Ok
 way back: Ok
 in force: Ok
 entered again: Err ENOTCAPABLE: cfg/link/up/a.txt $outside [\"cfg/link/*\"]" interp
+# The entry is bounded by its manifest's file elements whatever `main`'s shape:
+# a row written with an open tail, and an `Async` whose helpers have an open
+# index, are held as a closed `main` is.
+entry_bound="inside: Ok
+read through the link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+write through the link: Err ENOTCAPABLE: cfg/link/new.txt $outside [\"cfg/*\"]"
+confine_case open_main . "$entry_bound" interp
+confine_case async_main . "$entry_bound" interp
 # canon_case <fixture> <stdout>: canonicalizePath answers the same on every engine,
 # the tree's physical path standing for @PHYS@ in <stdout>.
 canon_case() {
