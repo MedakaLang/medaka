@@ -364,12 +364,20 @@ within what its manifest named when the program started. An implementation may
 take the forms at the first file operation made under the bound, before that
 operation acts: only a file operation changes what a name resolves to, so no
 program can tell that from taking them at entry. An element that has no
-canonical form when it is taken admits nothing. Two things follow:
+canonical form when it is taken admits nothing. Entering a bound that is
+already in force, one of the same kind with the same elements, changes
+nothing: the body runs under the forms that bound was taken with. Three things
+follow:
 
-- A bound entered again is taken again. A function that put a link under its
-  own bound during one call is bounded on its next call by what the link then
-  names, and by every bound that encloses it, `main`'s included. Only a
-  function whose row carries `FileLink` can do that (below).
+- A bound that is not in force when it is entered is taken again. A function
+  that put a link under its own bound during one call is bounded on its next
+  call by what the link then names, and by every bound that encloses it,
+  `main`'s included. Only a function whose row carries `FileLink` can do that
+  (below).
+- A function that calls itself, or a function with the same bound, stays under
+  the bound it entered. A recursive bounded function takes its forms once, and
+  a link it re-points inside the bound does not move the bound for the calls
+  it makes.
 - A link that something other than the program re-points during a run is not
   followed by a bound already entered: a path through it is refused.
 

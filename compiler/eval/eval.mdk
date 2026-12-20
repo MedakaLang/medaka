@@ -2908,16 +2908,21 @@ data Confine = Follow | Entry | Presence Bool
 fileBounds : Ref (List (Bool, List String, Ref (Option (List ElementForm))))
 fileBounds = Ref []
 
+-- Entering a bound that is already in force changes nothing: it keeps the
+-- forms it was fixed with (EFFECTS-SEMANTICS §2.3).
 scopedFileBound : Bool -> Value e
 scopedFileBound write = VPrim (g => VPrim (thunk =>
   let saved = fileBounds.value
   let grant = match g
     VList elems => map unString elems
     _ => panic "file bound: the authority is not a List"
-  fileBounds := (write, grant, Ref None) :: saved
-  let result = apply thunk VUnit
-  fileBounds := saved
-  result))
+  if any ((w, held, _) => w == write && held == grant) saved then
+    apply thunk VUnit
+  else
+    fileBounds := (write, grant, Ref None) :: saved
+    let result = apply thunk VUnit
+    fileBounds := saved
+    result))
 
 confined : Bool ->
   Confine ->

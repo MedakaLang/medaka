@@ -180,9 +180,10 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   where `TMPDIR` says. Neither path is one the program chooses, but the path
   `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
   `Env` label.
-- **A function that is called again.** A bound is resolved each time its
-  function is entered. A function that put a link under its own bound on one
-  call is bounded on the next call by what the link then names. It never
+- **A function that is called again.** A bound is resolved when its function
+  is entered, unless the same bound is already in force around the call. A
+  function that put a link under its own bound on one call is bounded on the
+  next call by what the link then names. It never
   reaches past the bounds around it, so the program's manifest still holds.
   Putting a link there takes `FileLink`. Without it one route is left: a
   relative link the host made changes meaning when the program renames the
