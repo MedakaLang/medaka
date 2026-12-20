@@ -1,5 +1,5 @@
 # META
-source_lines=832
+source_lines=839
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -645,17 +645,20 @@ runManifest : EntryAnalysis -> String -> Result String String
 runManifest analysis fnName =
   map frozenManifestToml (hostManifest analysis fnName)
 
+-- The manifest of the entry [name].  A program's `main` is executed, not
+-- called by a host: when the drive published its executed manifest, which is
+-- the host one joined with what printing a value `main` performs, that is the
+-- one read.
 hostManifest : EntryAnalysis -> String -> Result String CapabilityManifest
 hostManifest analysis name =
   let outputs = analysis.eaTarget.tiOutputs
+  let named = filter (r => r.entry.binding == name) outputs.doManifestRequests
+  let executed = filter (r => isExecuted r.protocol) named
   let selected =
-    filter
-      (r =>
-        r.entry.binding == name
-          && (match r.protocol
-            HostInvocation => True
-            ExecutedMain => False))
-      outputs.doManifestRequests
+    if name == "main" && not (isEmpty executed) then
+      executed
+    else
+      filter (r => not (isExecuted r.protocol)) named
   match selected
     [request] =>
       match (lookupManifest
@@ -666,6 +669,10 @@ hostManifest analysis name =
         _ => Err "missing checked manifest for '\{name}'"
     [] => Err "no '\{name}' entry requested"
     _ => Err "ambiguous checked manifest for '\{name}'"
+
+isExecuted : InvocationProtocol -> Bool
+isExecuted ExecutedMain = True
+isExecuted HostInvocation = False
 
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
@@ -971,7 +978,10 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EVar "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
-(DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "selected") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")) (EMatch (EFieldAccess (EVar "r") "protocol") (arm (PCon "HostInvocation") () (EVar "True")) (arm (PCon "ExecutedMain") () (EVar "False")))))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
+(DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
+(DTypeSig false "isExecuted" (TyFun (TyCon "InvocationProtocol") (TyCon "Bool")))
+(DFunDef false "isExecuted" ((PCon "ExecutedMain")) (EVar "True"))
+(DFunDef false "isExecuted" ((PCon "HostInvocation")) (EVar "False"))
 (DTypeSig false "frozenManifestToml" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
 (DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EVar "fold") (EVar "indexFrozenLabel")) (EVar "Map.empty")) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EVar "map") (EApp (EVar "frozenAtomToml") (EApp (EVar "frozenKey") (EVar "labels")))) (EFieldAccess (EVar "manifest") "atoms")))))))
 (DTypeSig false "frozenKey" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))
@@ -1171,7 +1181,10 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EMethodRef "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
-(DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "selected") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")) (EMatch (EFieldAccess (EVar "r") "protocol") (arm (PCon "HostInvocation") () (EVar "True")) (arm (PCon "ExecutedMain") () (EVar "False")))))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
+(DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EVar "manifest"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
+(DTypeSig false "isExecuted" (TyFun (TyCon "InvocationProtocol") (TyCon "Bool")))
+(DFunDef false "isExecuted" ((PCon "ExecutedMain")) (EVar "True"))
+(DFunDef false "isExecuted" ((PCon "HostInvocation")) (EVar "False"))
 (DTypeSig false "frozenManifestToml" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
 (DFunDef false "frozenManifestToml" ((PVar "manifest")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EMethodRef "fold") (EVar "indexFrozenLabel")) (EVar "Map.empty")) (EFieldAccess (EVar "manifest") "atoms"))) (DoExpr (EBinOp "++" (ELit (LString "[package.capabilities]\n")) (EApp (EVar "joinTomlLines") (EApp (EApp (EMethodRef "map") (EApp (EVar "frozenAtomToml") (EApp (EVar "frozenKey") (EVar "labels")))) (EFieldAccess (EVar "manifest") "atoms")))))))
 (DTypeSig false "frozenKey" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "FrozenAtom") (TyCon "String"))))

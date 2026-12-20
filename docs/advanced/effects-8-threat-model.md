@@ -1,0 +1,234 @@
+# Effects VIII: What the Check Guarantees
+
+The earlier chapters describe how effect rows work. This one states what they
+are worth to someone deciding whether to run a program: what is guaranteed, what
+enforces it, what the guarantee rests on, and where it stops. Read it before you
+rely on a manifest.
+
+## The claim
+
+There are three statements, and they are not equally strong.
+
+1. **Labels.** A program performs no effect whose label is absent from the row
+   of its `main`. The compiler proves this before the program runs, and it holds
+   however the program is run.
+2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
+   program touches. The compiler checks it on the strings the program writes,
+   and the runtime checks each call again against the real path, with `..` and
+   symbolic links resolved. The exceptions are listed under
+   [Known holes](#known-holes).
+3. **`Net` and `Exec` parameters.** The compiler checks them, on strings. Nothing
+   checks them again when the program runs. `<Net "api.example.com/*">` tells you
+   which hosts the code names, and it is not yet a limit the runtime holds a
+   connection to.
+
+Everything below is the detail behind those three.
+
+## What is checked before the program runs
+
+Every function's row is inferred from its body, and a written signature is a
+bound the body must fit. An effect cannot be hidden inside a function that
+claims not to have it:
+
+```
+error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed
+  |
+3 |   let _ = ePutStrLn "tallying"
+  |                     ^
+  help: `tally`'s signature declares no effects; write `<Stderr>` before its result type, or leave the signature off
+```
+
+This holds through callbacks, interfaces, and data that stores a function, which
+chapters [II](effects-2-polymorphism.md), [V](effects-5-data.md) and
+[VI](effects-6-indexed.md) cover. The row of `main` is therefore a true upper
+bound on the whole program, and [`medaka manifest`](effects-3-labels.md#the-manifest)
+prints it.
+
+[`medaka run --policy`](engines-and-targets.md#running-under-a-policy) compares
+that row with a policy file before the program starts. A program that needs more
+than the policy grants does not run at all, so its first line has no chance to
+do anything:
+
+```
+$ medaka run --policy policy.toml wide.mdk
+error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*"
+```
+
+A built binary takes no policy. Check its source before you build it:
+[`medaka check-policy`](effects-3-labels.md#checking-a-policy) compares a
+program's row with the effects you allow, and `medaka build --target` compares
+it with what a target profile grants.
+
+## What is checked while the program runs
+
+Only the two file labels have a run-time check. Each call of a file operation
+carries the bound its call site was checked against, and the runtime refuses a
+path that the bound does not admit once the path is resolved:
+
+```medaka
+import fs.{errCode}
+
+summarize : String -> <FileRead "notes/*"> String
+summarize name = match readFile ("notes/" ++ name)
+  Ok text => "\{name}: \{intToString (stringLength text)} bytes"
+  Err e => "\{name}: \{errCode e}"
+
+main =
+  println (summarize "today.md")
+  println (summarize "../.ssh/id_ed25519")
+```
+
+```medaka-expect
+today.md: ENOENT
+../.ssh/id_ed25519: ENOTCAPABLE
+```
+
+Both strings begin with `notes/`, so both satisfy the compiler. The second one
+leaves the directory, and the runtime answers `ENOTCAPABLE` without opening
+anything. The first is `ENOENT` here only because the example runs in an empty
+directory.
+
+The rules, which [chapter IV](effects-4-authority.md#how-the-compiler-reads-a-path)
+gives in full:
+
+- The path and the bound are both resolved to real paths before they are
+  compared, so a symbolic link inside `notes/` that points outside it is refused.
+- A dangling link is refused, wherever it points, because it has no real path to
+  compare. A name that simply does not exist inside the bound is `ENOENT`.
+- The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
+  `Bool` and has no `Err` to give, so it panics with a message that names the
+  path and the bound.
+- A name that holds a NUL byte never reaches the operating system, which would
+  read only the text before it. That holds for a file, a host, a program and an
+  environment variable.
+
+The same check runs in a built binary and under `medaka run`. The tree
+evaluator, `medaka run --engine eval`, compares text where the others compare
+bytes, and so it refuses every path that passes through a name that is not valid
+UTF-8.
+
+## What the guarantee rests on
+
+The claim is only as good as these, and none of them is checked by the type
+system:
+
+- **The compiler's checker.** A bug in it is a hole in the claim.
+- **The rows written on the primitives.** Every effect starts at an `extern` in
+  the standard library whose row is written by hand, and the checker believes
+  it. Each of them has been read against its implementation, and the verdicts are
+  kept in
+  [`test/EXTERN-ROW-LEDGER.txt`](https://github.com/MedakaLang/medaka/blob/main/test/EXTERN-ROW-LEDGER.txt).
+  A new primitive, or a changed row, fails a test until someone rules on it.
+- **The runtime.** The C runtime and the bytecode VM perform the operations and
+  make the file check.
+- **The policy reader**, for `medaka run --policy`.
+- **The operating system, and the environment the program is started in.** A few
+  things are read from the environment without a label: the random generator's
+  seed from `MEDAKA_SEED`, the directory `makeTempDir` uses from `TMPDIR`, and
+  the diagnostic variables the runtime itself reads. Whoever starts a program
+  controls these.
+
+The rest of the standard library is ordinary Medaka, checked like your own code.
+
+## What is allowed on purpose
+
+- **`FFI`.** A foreign call needs the `FFI` label, which is not part of `IO`, so
+  a policy has to grant it by name. Past that point nothing is known: C code can
+  do anything the process can. See
+  [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).
+- **`Exec`.** The label says which program is started. It says nothing about
+  what that program does, and a started program is not confined at all. Granting
+  `Exec "git"` grants whatever `git` can do.
+- **`--allow-internal`.** It lets a program name the primitives the standard
+  library is built from, some of which skip bounds checks. A program that needs
+  it is outside the claim.
+- **Running with no policy.** `medaka run` with no `--policy` performs whatever
+  `main`'s row says, except that it starts no subprocess. The row is still
+  accurate; nobody has compared it with anything.
+- **An opened existential, and an instance head's index.** Neither has a caller
+  to supply an authority, so at run time each grants its whole domain. The
+  declaration that reaches one is still held to its declared row by the
+  compiler. [Chapter V](effects-5-data.md) introduces existentials.
+- **The wasm host's file check.** It makes the comparison native makes, in a
+  file system that has no symbolic links, with Linux's path-length limit on
+  every platform.
+- **A panic.** A program that panics writes one message to standard error and
+  exits, with or without the `Stderr` label.
+- **What has no label at all.** Writing to a `Ref`, ending the process with
+  `exit`, reading the command line, and reading the constants a build stamps
+  into its binary carry no label. None of them reaches outside the process
+  except by ending it.
+- **Temporary files the runtime makes for itself.** Copying a file stages its
+  bytes in an unnamed temporary file, and `makeTempDir` puts its directory
+  where `TMPDIR` says. Neither path is one the program chooses, but the path
+  `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
+  `Env` label.
+- **A timed wait on a descriptor.** `ioPoll` carries `Clock` alone, and its
+  answer tells a program whether standard input has data waiting, without the
+  `Stdin` label. It reads nothing.
+
+## What is not covered
+
+- **Resources.** A program with an empty row can still loop forever or use all
+  the memory it is given.
+- **Timing and other side channels.** A program with `Clock` can time things.
+- **Information flow.** If a program may read a file and may write to a host, the
+  row does not say whether the file's contents reach the host.
+- **Bugs in the host**: the operating system, the C library, the browser.
+
+## Known holes
+
+These are open, and each is the thing to search the tracker for.
+
+- **File confinement checks a path, then uses it.** A link swapped in between
+  the check and the open can escape the bound.
+  [#3585](https://github.com/MedakaLang/medaka/issues/3585)
+- **A file bound follows a link the program makes itself.** A bound is resolved
+  again at each call. So a program that may write the name one of its own
+  bounds is spelled through can put a link there, and the bound then names
+  whatever the link points at. Found in December 2026, and not yet fixed.
+- **A `Net` bound holds of strings only.** The socket operations are given no
+  bound at run time, a host is not normalized, and a socket handle that is used
+  after it was closed acts on whatever descriptor took its number. On the wasm
+  target `fetchText` follows redirects.
+  [#3592](https://github.com/MedakaLang/medaka/issues/3592)
+- **An `Exec` bound holds of strings only.** `runCommand` with a bare name
+  searches `PATH`, follows a link at the program's path, and hands the child the
+  parent's environment, working directory, standard input and open sockets. It
+also writes the child's output to temporary files.
+  [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+Three more are places where the system refuses a program it should accept, or
+accepts one that it then refuses at run time. None lets a program do more than
+its row says:
+
+- A row variable written in a signature's context is read as the empty row.
+  [#5320](https://github.com/MedakaLang/medaka/issues/5320)
+- One literal file read in an unannotated `main` confines every `<IO>` helper to
+  that file. [#5393](https://github.com/MedakaLang/medaka/issues/5393)
+- A `..` in a suffix chosen at run time is not seen by the compiler, and the
+  runtime refuses it, as in the example above.
+  [#3644](https://github.com/MedakaLang/medaka/issues/3644)
+
+## How this differs from a sandbox
+
+A sandbox, a container, or a permission flag on a runtime confines a process
+while it runs. It answers "what may this process do", for the whole process, and
+it finds out what the code wanted when the code asks.
+
+An effect row is known before the program runs, and it is known for every
+function and every dependency, not only for the process. You can read what a
+library will ask for before you call it, refuse a script before its first line
+executes, and see in a diff that a change added `Net` to a function that never
+had it.
+
+The two compose, and for anything you do not trust they should. A row tells you
+what to put in the sandbox's allow-list; the sandbox holds the line for
+everything on this page that the row does not cover.
+
+## Reporting a hole
+
+A program that checks, and whose run performs an effect its manifest does not
+list, is a hole. So is a file operation that reaches outside its bound in a way
+not listed above. Report either one privately, as
+[`SECURITY.md`](https://github.com/MedakaLang/medaka/blob/main/SECURITY.md)
+describes, with the program and the command that shows it.

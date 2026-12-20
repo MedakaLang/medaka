@@ -163,6 +163,7 @@ import types.publish.{TcReport(..), tcCode}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{
+  executedMainInputs,
   shouldAutoPrintMain,
   valueMainCandidate,
 }
@@ -2851,6 +2852,17 @@ analyzeTarget verb target fn =
     Ok modsWithPath =>
       analyzeLoaded prelude target roots stdlibDir fn modsWithPath
 
+-- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
+-- built binary execute, so its manifest is asked for as they judge it: a `main`
+-- that is a value other than `Unit` is printed, and the print is charged.
+entryInputs : String -> List (String, List Decl) -> DriveInputs -> DriveInputs
+entryInputs "main" modsD inputs =
+  executedMainInputs
+    inputs
+    EntryKey { moduleId = "async", binding = "runMain" }
+    modsD
+entryInputs _ _ inputs = inputs
+
 -- One front-end run (`frontEnd`) whose drive is the elaboration the verb reads.
 -- A graph resolve rejects is refused with its resolve errors and not driven;
 -- past resolve, the gate is `run`'s: the per-module diagnostics of the one elaboration, rendered located
@@ -2883,11 +2895,14 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
           None
           d.fdResolved)
       FrontInput {
-        fiInputs = { driveInputsFor !selectedProfile False [] |
-          diSibling = siblingPairsOf roots modsWithPath,
-          diManifestRequests = [EntryOverPrelude fn HostInvocation],
-          diPreludeKey = Some (preludeGeneration rsrc csrc),
-        },
+        fiInputs = entryInputs
+          fn
+          modsD
+          { driveInputsFor !selectedProfile False [] |
+            diSibling = siblingPairsOf roots modsWithPath,
+            diManifestRequests = [EntryOverPrelude fn HostInvocation],
+            diPreludeKey = Some (preludeGeneration rsrc csrc),
+          },
         fiAllowInternal = False,
         fiTrusted = trusted,
         fiClasses = classes,

@@ -106,6 +106,12 @@ the tree before you act on the item.
    `compiler/backend/extern_catalog_gate_test.mdk` fails with `has no verdict` or
    `was ruled on at`. Read the C, the VM binding and the evaluator binding before
    ruling. Proof: `grep -n "VERDICTS" -A22 test/EXTERN-ROW-LEDGER.txt`.
+   An extern with an effect row also needs one `mdk_performed_extern("<name>",
+   <k>, <cells>)` call as the first statement of its C function, with one cell
+   for each `String` parameter its row names, in order, or
+   `compiler/tools/containment_gate_test.mdk` fails with `has a row and no
+   mdk_performed_extern call`. Proof:
+   `grep -n "mdk_performed_extern(\"readFile\"" runtime/medaka_rt.c`.
 5. **The ABI row and count.** An extern gets a `CallableShape` row in
    `compiler/types/runtime_abi_data.mdk`, and the count pin in
    `compiler/types/runtime_abi_test.mdk` moves with it. Read the number from the

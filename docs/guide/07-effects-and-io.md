@@ -135,6 +135,8 @@ argument's effects through. Those are out of scope for this guide. The
 [effects topic](../advanced/effects-1-rows.md) in Advanced Topics picks up
 exactly here and goes all the way to labels that name which file or host a
 function may touch; the [syntax reference](../spec/SYNTAX.md) has the spellings.
+If you mean to rely on a row when deciding whether to run someone else's code,
+read [What the Check Guarantees](../advanced/effects-8-threat-model.md) first.
 
 ## What `do` is not
 

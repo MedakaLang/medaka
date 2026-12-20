@@ -1,0 +1,19 @@
+-- #5292: an impl whose head is the pure arrow `Unit -> Int` was selected for a
+-- goal at an effectful arrow, so `pureCaller`, declared pure, performed its
+-- argument's row.  The row here is `Stderr`, which `main` does not otherwise
+-- have.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stderr> Int
+noisy u =
+  let _ = ePutStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller u = runIt noisy
+
+main = println (pureCaller ())

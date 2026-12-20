@@ -1,0 +1,18 @@
+-- #5293: an impl head's row variable was not rigid while the method body was
+-- checked, so a method declared with a pure arrow ran its argument.  The row
+-- here is `Stderr`, which `main` does not otherwise have.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> <e> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stderr> Int
+noisy u =
+  let _ = ePutStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller u = runIt noisy
+
+main = println (pureCaller ())

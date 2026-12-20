@@ -1,0 +1,23 @@
+-- Effects that arrive through a callback: a row variable carries the
+-- callback's row to the caller, and a stored closure keeps its own.
+each : (a -> <e> Unit) -> List a -> <e> Unit
+each _ [] = ()
+each f (x :: rest) =
+  f x
+  each f rest
+
+twice : (Unit -> <e> a) -> <e> a
+twice f =
+  let _ = f ()
+  f ()
+
+data Step = Step (Unit -> <Stderr> Unit)
+
+runStep : Step -> <Stderr> Unit
+runStep (Step f) = f ()
+
+main =
+  each (n => println n) [1, 2]
+  each (name => println (isSome (getEnv name))) ["HOME"]
+  println (twice (_ => monotonicSec () >= 0.0))
+  runStep (Step (_ => ePutStrLn "step"))

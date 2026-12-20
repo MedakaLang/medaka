@@ -81,6 +81,7 @@ The guide's sequel: each topic (effects first) is a run of chapters that starts 
 | [`effects-5-data.md`](advanced/effects-5-data.md) | Effects V: Authority in Data | — |
 | [`effects-6-indexed.md`](advanced/effects-6-indexed.md) | Effects VI: Effect-Indexed Types | — |
 | [`effects-7-reference.md`](advanced/effects-7-reference.md) | Effects VII: Reference and Open Edges | — |
+| [`effects-8-threat-model.md`](advanced/effects-8-threat-model.md) | Effects VIII: What the Check Guarantees | — |
 | [`engines-and-targets.md`](advanced/engines-and-targets.md) | Engines and Targets | — |
 | [`foreign-functions.md`](advanced/foreign-functions.md) | Calling C | — |
 | [`interfaces-1-selection.md`](advanced/interfaces-1-selection.md) | Interfaces I: How an Implementation Is Chosen | — |

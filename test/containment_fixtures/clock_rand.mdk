@@ -1,0 +1,5 @@
+-- The two labels with no parameter that a script most often has.
+main =
+  sleepMs 0
+  println (monotonicSec () >= 0.0)
+  println (randomInt 1 1)

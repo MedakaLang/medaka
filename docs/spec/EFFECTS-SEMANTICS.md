@@ -1500,6 +1500,14 @@ declared variance (§6.4). Starting positive at the entry's type:
 `manifest` and `check-policy` share this summary
 (`compiler/types/effect_invocation.mdk`).
 
+**An executed `main`.** `run` and a built binary execute a program's `main`
+themselves. A `main` whose value is not `Unit` is printed with `println`, and an
+`Async` main is driven by `async.runMain`. The manifest of `main` is therefore
+its invocation summary joined with the summary of that wrapper applied to it:
+`main = 6 * 7` has the manifest `Stdout`. `manifest`, `check-policy --fn main`,
+`run --policy` and a target profile's check all read this one manifest, so what
+a host is told about a program is what running it performs.
+
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or
 rendered as empty authority. A forcing effect cannot disappear merely because

@@ -87,6 +87,10 @@ the surface syntax and library are still settling ahead of a first tagged
 release. Open work is tracked in
 [GitHub issues](https://github.com/MedakaLang/medaka/issues).
 
+Effect rows are meant to be relied on when you decide whether to run a program.
+[What the Check Guarantees](docs/advanced/effects-8-threat-model.md) states what
+is checked, what the check rests on, and the holes that are known.
+
 ## Install
 
 Medaka builds from source and needs only **clang and the Boehm GC**. There is no

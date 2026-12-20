@@ -75,7 +75,19 @@ export MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER"
 # CEILINGS — see the derivation table above. Do NOT quietly bump one if it
 # starts failing — re-measure, understand what regrew (or confirm it is
 # cross-toolchain drift), and only then adjust WITH a comment.
-# Both byte ceilings raised again, fib 23,000 -> 27,000 and bintrees 26,000 -> 30,000.
+# Both byte ceilings raised a third time, fib 27,000 -> 30,000 and bintrees
+# 30,000 -> 34,000. The runtime now holds the performed log (`mdk_performed_on`,
+# `mdk_performed_extern`, `mdk_performed_line`, read from MEDAKA_PERFORMED_LOG),
+# which every binary carries: it is how compiler/tools/containment_gate_test.mdk
+# compares what a run performs with its manifest. On this box, against a shared
+# libgc and with one compiler, the runtime before that change gives fib 24,768 /
+# bintrees 28,696 bytes and the runtime with it 26,560 / 30,496. `size`
+# attributes it to text +1.4 KB each (mdk_performed_extern 636 B,
+# mdk_performed_on 246 B, the hook calls and the writer) and data +36 B; the rest
+# of the file growth is symbol and string tables. Each ceiling is 1.2 x the
+# measurement before the change, rounded to 1K.
+#
+# The raise before it, fib 23,000 -> 27,000 and bintrees 26,000 -> 30,000:
 # The runtime now notes a failed write to standard output and reports it when the
 # program exits (`mdk_stdout_report_at_exit`, registered by a constructor), which
 # every binary carries. On this box, against a shared libgc and with one compiler,
@@ -85,7 +97,7 @@ export MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER"
 # the constructor 26 B, the rest inlined into the writers) and data +32 B; the rest
 # of the file growth is symbol and string tables. Each ceiling is 1.2 x the
 # measurement before the change, rounded to 1K, as the raise below derived its own.
-CEIL_fib_bytes="${FIB_BYTES_CEIL:-27000}"
+CEIL_fib_bytes="${FIB_BYTES_CEIL:-30000}"
 # bintrees raised 23,000 -> 26,000. The binary links the runtime statically, and the
 # size/kind allocator work (inline free lists for both cell kinds, the pointer-free
 # list roots callback, the stress knob) grew it: on this box, against a shared libgc,
@@ -95,7 +107,7 @@ CEIL_fib_bytes="${FIB_BYTES_CEIL:-27000}"
 # mdk_gc_init +117 B, an outlined mdk_fwrite_str 520 B) and data +0.1 KB; the rest of
 # the file growth is symbol and string tables. 26,000 is 1.2 x the merge-base 21,504,
 # rounded to 1K. fib stayed at 23,000 then (22,216 was under it).
-CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-30000}"
+CEIL_bintrees_bytes="${BINTREES_BYTES_CEIL:-34000}"
 CEIL_fib_ir="${FIB_IR_CEIL:-3500000000}"
 CEIL_bintrees_ir="${BINTREES_IR_CEIL:-2880000000}"
 

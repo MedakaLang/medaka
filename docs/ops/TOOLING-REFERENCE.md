@@ -123,6 +123,35 @@ again by the runs that reuse its bytecode.
 - Every cache failure is fail-open: the run prepares its program as it would
   with no cache.
 
+## The performed log
+
+`MEDAKA_PERFORMED_LOG=<file>` makes a run append one line to `<file>` for each
+call of an extern that has an effect row, so that a test can compare what a
+program performed with the manifest `medaka manifest` prints for it. Both a
+built binary and `medaka run` write it; the file is created when absent and
+never truncated, and a file that cannot be opened ends the run with exit 1.
+
+```
+log 1
+begin
+call	readFile	=cfg/a.txt
+call	readFile	=cfg/../secret.txt
+refused
+call	putStrLn
+end
+```
+
+- `call`, the extern's name, then the text of each String argument its row
+  names, in the row's order, each after `=`. Fields are tab-separated. A
+  control byte or a backslash is written `\xHH`. A text longer than 4096 bytes
+  is cut, and its field begins `+`.
+- `refused` follows a call that a granted authority refused.
+- `begin` and `end` bracket a program run by the VM. Under `medaka run` the
+  lines outside them are the compiler's own calls.
+
+A child process inherits the variable and appends to the same file. The gate
+that reads the log is `compiler/tools/containment_gate_test.mdk`.
+
 ## Projects and `medaka.toml`
 
 `medaka new myproj` creates `myproj/` containing `medaka.toml`, `main.mdk`,

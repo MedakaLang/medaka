@@ -1,0 +1,20 @@
+-- Paths chosen at run time under a declared pattern, an exact path, and a
+-- write under a second pattern.  None of the files exists, so each call is an
+-- Err from the host; the call was still made at that path.
+import fs.{errCode}
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+writeOut : String -> String -> <FileWrite "out/*"> Result String Unit
+writeOut name text = writeFile ("out/" ++ name) text
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println (map (name => code (readCfg name)) ["a.txt", "sub/b.txt", "./c.txt"])
+  println (code (readFile "notes.txt"))
+  println (code (writeOut "report.txt" "done"))
+  println (fileExists "cfg/a.txt")
