@@ -456,29 +456,20 @@ cachedDefaultProgram =
       ],
     }
 
+-- The `define internal` headers of `@<name>`, whichever convention the emitter
+-- gave it: this test is about names, not conventions.
+internalDefines : String -> String -> Int
+internalDefines name ll =
+  countOccurrences "define internal tailcc i64 @\{name}(" ll
+    + countOccurrences "define internal fastcc i64 @\{name}(" ll
+
 test "default name cache keeps distinct descriptor components and an unrelated impl" =
   let ll = llvmText cachedDefaultProgram
   expectAll [
-    expectEqual
-      1
-      (countOccurrences
-        "define internal tailcc i64 @mdk.default.49.6d.6669727374("
-        ll),
-    expectEqual
-      1
-      (countOccurrences
-        "define internal tailcc i64 @mdk.default.49.6d.7365636f6e64("
-        ll),
-    expectEqual
-      1
-      (countOccurrences
-        "define internal tailcc i64 @mdk.default.4f74686572.6d.6669727374("
-        ll),
-    expectEqual
-      1
-      (countOccurrences
-        "define internal tailcc i64 @mdk.impl.74616734.6e65696768626f72("
-        ll),
+    expectEqual 1 (internalDefines "mdk.default.49.6d.6669727374" ll),
+    expectEqual 1 (internalDefines "mdk.default.49.6d.7365636f6e64" ll),
+    expectEqual 1 (internalDefines "mdk.default.4f74686572.6d.6669727374" ll),
+    expectEqual 1 (internalDefines "mdk.impl.74616734.6e65696768626f72" ll),
   ]
 
 identityProgram : Bool -> CProgram

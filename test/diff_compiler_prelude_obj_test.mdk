@@ -11,7 +11,7 @@
    Runs under `medaka test --native`: it spawns clang-backed builds and runs the
    produced binaries, which the interpreter does not bind. -}
 
-import string.{startsWith, lines, words}
+import string.{contains, startsWith, lines, words}
 import hex.{encodeString}
 import path.{stem}
 import regex.{Regex, compileOrPanic, isMatch}
@@ -19,6 +19,7 @@ import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
   Expectation,
+  expectTrue,
   expectAll,
   expectEach,
   expectAtLeast,
@@ -314,7 +315,8 @@ initCalls [] = []
 initCalls (l :: rest) =
   if l == "}" then
     []
-  else if startsWith "  call tailcc void @mdk.init." l then
+  else if startsWith "  call tailcc void @mdk.init." l
+    || startsWith "  call fastcc void @mdk.init." l then
     stripCall l :: initCalls rest
   else
     initCalls rest
@@ -362,11 +364,17 @@ wholeInits label modules ll =
       :: map
         (m => (
           "\{label} defines the initialiser of \{m}",
-          expectTextContainsAll
-            ["\ndefine internal tailcc void \{initSym m}() {\n"]
-            ll,
+          expectTrue (definesInit m ll),
         ))
         modules)
+
+-- Whether [ll] defines [m]'s initialiser. Only `@mdk_program_main` calls it,
+-- directly, so the emitter may give it fastcc in place of tailcc
+-- (`fastDefines`, compiler/backend/llvm_text_coverage.mdk).
+definesInit : String -> String -> Bool
+definesInit m ll =
+  contains "\ndefine internal tailcc void \{initSym m}() {\n" ll
+    || contains "\ndefine internal fastcc void \{initSym m}() {\n" ll
 
 wholeInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 wholeInitRow w =

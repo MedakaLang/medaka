@@ -1412,19 +1412,27 @@ nativeWide f = f 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 2
 main = 0
 """
 
-callbackWrapper : String -> String -> Int -> String
-callbackWrapper name target arity =
+-- A C-convention entry calling [target] the way [ll] defines it: a function
+-- only its module calls directly is emitted fastcc (`fastDefines`,
+-- backend/llvm_text_coverage.mdk), which these appended callers must match.
+callbackWrapper : String -> String -> String -> Int -> String
+callbackWrapper ll name target arity =
   let params = join ", " (map (i => "i64 %x\{display i}") [0..arity])
   let symbol = LN.llvmName (LN.LUserFunction target)
-  "define i64 @\{name}(\{params}) {\n  %r = call tailcc i64 @\{symbol}(\{params})\n  ret i64 %r\n}\n"
+  let convention =
+    if contains "define internal fastcc i64 @\{symbol}(" ll then
+      "fastcc"
+    else
+      "tailcc"
+  "define i64 @\{name}(\{params}) {\n  %r = call \{convention} i64 @\{symbol}(\{params})\n  ret i64 %r\n}\n"
 
-callbackNativeWrappers : String
-callbackNativeWrappers = join "" [
-  callbackWrapper "native_invoke" "nativeInvoke" 2,
-  callbackWrapper "native_over" "nativeOver" 3,
-  callbackWrapper "native_partial" "nativePartial" 1,
-  callbackWrapper "native_array" "nativeArray" 1,
-  callbackWrapper "native_wide" "nativeWide" 1,
+callbackNativeWrappers : String -> String
+callbackNativeWrappers ll = join "" [
+  callbackWrapper ll "native_invoke" "nativeInvoke" 2,
+  callbackWrapper ll "native_over" "nativeOver" 3,
+  callbackWrapper ll "native_partial" "nativePartial" 1,
+  callbackWrapper ll "native_array" "nativeArray" 1,
+  callbackWrapper ll "native_wide" "nativeWide" 1,
 ]
 
 callbackVmSource : String
@@ -1449,12 +1457,10 @@ nativeCallbacks : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 nativeCallbacks opt dir =
+  let native = llOf callbackNativeSource
   let ir =
-    replaceFirst
-        "@mdk_program_main("
-        "@unused_program_main("
-        (llOf callbackNativeSource)
-      ++ callbackNativeWrappers
+    replaceFirst "@mdk_program_main(" "@unused_program_main(" native
+      ++ callbackNativeWrappers native
   match writeFile (dir ++ "/native.ll") ir
     Err e => fail e
     Ok _ => match buildProbeSources dir opt (medakaRoot ()
@@ -1543,7 +1549,8 @@ prepareLibraryNative dir = do
     ((_, target) =>
       let symbol =
         LN.llvmName (LN.LUserFunction (mangledName "callback_native" target))
-      contains "define internal tailcc i64 @\{symbol}(i64 %arg0)" ir)
+      contains "define internal tailcc i64 @\{symbol}(i64 %arg0)" ir
+        || contains "define internal fastcc i64 @\{symbol}(i64 %arg0)" ir)
     entries then
     Ok ()
   else
@@ -1553,7 +1560,7 @@ prepareLibraryNative dir = do
       ""
       (map
         ((name, target) =>
-          callbackWrapper name (mangledName "callback_native" target) 1)
+          callbackWrapper ir name (mangledName "callback_native" target) 1)
         entries)
   let renamed = replaceFirst "@mdk_program_main(" "@unused_program_main(" ir
   _ <- writeFile (dir ++ "/native.ll") "\{renamed}\n\{wrappers}"
@@ -1836,7 +1843,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
       let wrappers = join "\n" [
         bridgeWrapper "raw_step" (mangledName "sample" "nativeStep"),
         bridgeWrapper "raw_wide" (mangledName "sample" "nativeWide"),
-        callbackWrapper "ordinary_step" (mangledName "sample" "nativeStep") 2,
+        callbackWrapper ir "ordinary_step" (mangledName "sample" "nativeStep") 2,
       ]
       _ <- writeFile (dir ++ "/native.ll") "\{renamed}\n\{wrappers}"
       Ok (cp, input, nativePlan, ir, ordinary, empty, entry)
@@ -1925,17 +1932,28 @@ nativeStaticCallbacks opt dir =
       Err "native tuple was not emitted as static data"
     let ir =
       replaceFirst "@mdk_program_main(" "@unused_program_main(" text
-        ++ callbackWrapper "native_tuple" (mangledName "sample" "nativeTuple") 1
         ++ callbackWrapper
+          text
+          "native_tuple"
+          (mangledName "sample" "nativeTuple")
+          1
+        ++ callbackWrapper
+          text
           "native_control"
           (mangledName "sample" "nativeControl")
           1
-        ++ callbackWrapper "native_list" (mangledName "sample" "nativeList") 1
         ++ callbackWrapper
+          text
+          "native_list"
+          (mangledName "sample" "nativeList")
+          1
+        ++ callbackWrapper
+          text
           "native_string"
           (mangledName "sample" "nativeString")
           1
         ++ callbackWrapper
+          text
           "native_nested"
           (mangledName "sample" "nativeNested")
           1
