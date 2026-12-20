@@ -1,5 +1,5 @@
 # META
-source_lines=2127
+source_lines=2128
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -91,7 +91,6 @@ import types.tc_grants.{
   grantOccOf,
   hasFileBoundValue,
   methodGrantOf,
-  narrowFileAtom,
 }
 import types.tc_occurrence.{
   binopDispatchMethod,
@@ -142,7 +141,9 @@ import types.effect_authority.{
   authvarId,
 }
 import types.solver_contract.{ClassPredicate(..)}
-import types.effect_rows.{EffRow(..), atomAuth, atomLabel, rowFlat}
+import types.effect_rows.{
+  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
+}
 import types.route_key.{
   evDictRoutesIn,
   evidenceLookup,
@@ -2144,13 +2145,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false) (mem "narrowFileAtom" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unminted" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -2524,13 +2525,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false) (mem "narrowFileAtom" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unminted" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))

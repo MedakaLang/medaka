@@ -48,10 +48,7 @@ import types.expr_loc.{isNoLoc}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
-  GrantShape(..),
-  authGrantShape,
   authHasVars,
-  authIsTop,
   authSub,
   authvarName,
 }
@@ -62,8 +59,7 @@ import types.effect_rows.{
   Effvar(..),
   atomAuth,
   atomKey,
-  atomLabel,
-  atomLabelOf,
+  narrowFileAtom,
   rowFlat,
 }
 import types.repr.{
@@ -657,36 +653,6 @@ recordForcedBound mctx body row =
 recordForcedBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordForcedBoundAt mctx scope body row =
   recordFileBoundAt mctx scope body (EffRow (fst (rowFlat row)) None)
-
--- The file bounds the atoms of [row] name, as (label, elements): what a run
--- of the row is held to when nothing is left to instantiate its tail.  The
--- elements are a grant's (`grantTerm`): a bound that admits nothing is the
--- one empty element.
-export
-rowFileBounds : EffRow -> List (String, List String)
-rowFileBounds row =
-  flatMap
-    (atom =>
-      if narrowFileAtom atom then
-        [
-          (
-            atomLabel atom,
-            match authGrantShape (atomAuth atom)
-              GrantParts (elems@(_ :: _)) _ => elems
-              _ => [""],
-          ),
-        ]
-      else
-        [])
-    (fst (rowFlat row))
-
-export
-narrowFileAtom : Atom -> Bool
-narrowFileAtom atom = match atomLabelOf atom
-  EffLabel label OriginBuiltin =>
-    (label == "FileRead" || label == "FileWrite")
-      && not (authIsTop (atomAuth atom))
-  _ => False
 
 export
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit

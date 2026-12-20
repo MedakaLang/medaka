@@ -27,7 +27,6 @@ markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
-narrowFileAtom : Atom -> Bool
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
@@ -43,7 +42,6 @@ recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (Lis
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
-rowFileBounds : EffRow -> List (String, List String)
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool

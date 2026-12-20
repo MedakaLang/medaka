@@ -8,7 +8,7 @@ import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
 import types.publish.{EntryOutcome(..)}
-import types.tc_grants.{rowFileBounds}
+import types.effect_rows.{rowFileBounds}
 
 -- The head node of a left-spine type application.
 mainHead : Mono -> Mono

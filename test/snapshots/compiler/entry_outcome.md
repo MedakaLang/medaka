@@ -12,7 +12,7 @@ import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
 import types.publish.{EntryOutcome(..)}
-import types.tc_grants.{rowFileBounds}
+import types.effect_rows.{rowFileBounds}
 
 -- The head node of a left-spine type application.
 mainHead : Mono -> Mono
@@ -139,7 +139,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "rowFileBounds" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -173,7 +173,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "rowFileBounds" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))

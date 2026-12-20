@@ -1,6 +1,6 @@
 -- Tests of `types.tc_grants`'s own API: grant order and the grants a use records
 -- (`grantOrder`, `recordGrantOcc`, `markSourceless`), the file-bound
--- values (`narrowFileAtom`, `hasFileBoundValue`, `fileBodyLoc`, `fileBoundSite`, `fileValueKey`,
+-- values (`hasFileBoundValue`, `fileBodyLoc`, `fileBoundSite`, `fileValueKey`,
 -- `recordFileBound`, `recordClauseFileBound`, `recordValueFileBound`), the method grants an
 -- interface records (`recordMethodGrants`), and the small projections the grant rows read
 -- (`evOrdinal`, `appSpineArgCount`, `clausesAt`, `clausesOf`).  Each test builds the
@@ -14,9 +14,7 @@ import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_rows.{
-  Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin
-}
+import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), Effvar(..)}
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
 import types.tc_test_support.{ifaceOf, intM, placeholderMarkSets, scoped}
@@ -44,7 +42,6 @@ import types.tc_grants.{
   grantOrder,
   hasFileBoundValue,
   markSourceless,
-  narrowFileAtom,
   recordClauseFileBound,
   recordFileBound,
   recordForcedBound,
@@ -53,7 +50,6 @@ import types.tc_grants.{
   recordTopGrants,
   recordValueFileBound,
   registerLocalGrants,
-  rowFileBounds,
 }
 import types.tc_effects_test.{
   arrowOver,
@@ -152,20 +148,6 @@ test "an authority variable marked sourceless is in the graph's sourceless table
 
 -- ── file-bound values ─────────────────────────────────────────────────────
 
-test "only a built-in file label with a narrowed authority is a narrow file atom" = expectAll
-  [
-    expectTrue (narrowFileAtom narrowRead),
-    expectTrue
-      (narrowFileAtom (atomBuiltin "FileWrite" (PPrefix (Some "out/")))),
-    expectFalse (narrowFileAtom topRead),
-    expectFalse (narrowFileAtom (atomBuiltin "Stdout" PUnit)),
-    expectFalse
-      (narrowFileAtom
-        (Atom
-          (EffLabel "FileRead" (OriginModule "lib"))
-          (AConst (PPrefix (Some "config/"))))),
-  ]
-
 test "a function value is file-bound when a closed row of it, or of its result, is narrowed" = expectAll
   [
     expectTrue (hasFileBoundValue (arrowOver (EffRow [narrowRead] None))),
@@ -263,11 +245,6 @@ test "a top-level value is bound by its row's atoms, an open tail dropped" =
     (ELoc here (EVar "x"))
     (EffRow [narrowRead] (Some (Ref (EUnbound 831 0))))
   expectEqual [fileBoundSite "probe" here] (boundKeys m)
-
-test "a row's file bounds are its narrow file atoms, as a grant's elements" =
-  expectEqual
-    [("FileRead", ["config/"])]
-    (rowFileBounds (EffRow [narrowRead, topRead] (Some (Ref (EUnbound 832 0)))))
 
 test "a body carrying only the placeholder span records no bound" =
   let m = scoped ()
