@@ -1189,8 +1189,9 @@ Unit` (`nanosleep`). Mirror `wallTimeSec`'s `<Clock>` wiring (eval `prim1M` →
 
 **Module API:** in `time.duration`, `Duration` (ms-backed) with `millis`/`seconds`/
 `minutes`/`hours`/`days`, `toMillis`/`toSeconds`, `add`/`sub`; in `time.date_time`,
-the abstract `DateTime` (built from a `Components` record by `fromComponents`, read
-back by `toComponents` and the accessors `year` to `millisecond`),
+the abstract `DateTime` (a `Date` of `time.date` and a `TimeOfDay` of
+`time.time_of_day`, put together by `combine`; or built from a `Components` record by
+`fromComponents`, read back by `toComponents` and the accessors `year` to `millisecond`),
 `fromEpochSeconds`/`toEpochSeconds` (Hinnant days-from-civil,
 leap-year and pre-epoch correct, negatives via floorDiv), `formatIso` (ISO 8601 `…Z`)
 and `now`; in `time`, the effectful `now`/`monotonic`/`elapsedSince`/`sleep`.

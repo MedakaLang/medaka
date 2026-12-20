@@ -289,10 +289,14 @@ suites = [
   ("test", (77, NativeCapability)),
   ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
+  ("time/date", (29, VmAndNative)),
+  ("time/date_test", (30, VmAndNative)),
   ("time/date_time", (34, VmAndNative)),
   ("time/date_time_test", (55, VmAndNative)),
   ("time/duration", (13, VmAndNative)),
   ("time/duration_test", (10, VmAndNative)),
+  ("time/time_of_day", (16, VmAndNative)),
+  ("time/time_of_day_test", (15, VmAndNative)),
   ("time_test", (1, VmAndNative)),
   ("toml", (56, VmAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
@@ -828,6 +832,12 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
+test "stdlib/time/date.mdk executed >= 29 assertions" =
+  floorExpectation "time/date"
+
+test "stdlib/time/date_test.mdk executed >= 30 assertions" =
+  floorExpectation "time/date_test"
+
 test "stdlib/time/date_time.mdk executed >= 34 assertions" =
   floorExpectation "time/date_time"
 
@@ -839,6 +849,12 @@ test "stdlib/time/duration.mdk executed >= 13 assertions" =
 
 test "stdlib/time/duration_test.mdk executed >= 10 assertions" =
   floorExpectation "time/duration_test"
+
+test "stdlib/time/time_of_day.mdk executed >= 16 assertions" =
+  floorExpectation "time/time_of_day"
+
+test "stdlib/time/time_of_day_test.mdk executed >= 15 assertions" =
+  floorExpectation "time/time_of_day_test"
 
 test "stdlib/time_test.mdk executed >= 1 assertions" =
   floorExpectation "time_test"
