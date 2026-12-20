@@ -1199,7 +1199,7 @@ the abstract `DateTime` (a `Date` of `time.date` and a `TimeOfDay` of
 `fromEpochSeconds`/`toEpochSeconds` (Hinnant days-from-civil,
 leap-year and pre-epoch correct, negatives via floorDiv), `formatIso` (ISO 8601 `…Z`),
 `formatRfc3339`/`parseRfc3339WithOffset`, `toComponentsAt`/`fromComponentsAt`,
-`formatHttp`/`parseHttp` and `now`; in `time`, the effectful `now`/`monotonic`/`elapsedSince`/`sleep`.
+`formatHttp`/`parseHttp` and `now`; in `time`, the effectful `now`/`nowEpochSeconds`/`nowEpochMillis`/`sleep`.
 UTC-only; **timezones = P2**. 15 doctests (cross-checked vs `date -u`) + a
 round-trip prop.
 
