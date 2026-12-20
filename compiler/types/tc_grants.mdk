@@ -433,7 +433,15 @@ fileValueShape : Expr -> String
 fileValueShape (ELoc _ _) = "loc"
 fileValueShape (EApp f _) = "app" ++ intToString (appSpineArgCount f + 1)
 fileValueShape (ELam _ _) = "lambda"
+fileValueShape (EBinOp _ l _ _) = "op" ++ intToString (operatorDepth l + 1)
 fileValueShape _ = "value"
+
+-- The operators nested at the start of [e].  An operator carries no span of
+-- its own and begins where its left operand does, so `a |> f |> g` and its
+-- `a |> f` are told apart by this depth, as an application is by its arity.
+operatorDepth : Expr -> Int
+operatorDepth (EBinOp _ l _ _) = 1 + operatorDepth l
+operatorDepth _ = 0
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -495,7 +503,7 @@ unsettledPackedFileBound packed upper lower = match (
     unsettledPackedFileBound True uf lf || unsettledPackedFileBound True ux lx
   (TFun ud ur ux, TFun ld lr lx) =>
     packed && unsettledFileRow ur lr
-      || unsettledPackedFileBound packed ld ud
+      || unsettledPackedFileBound True ld ud
       || unsettledPackedFileBound packed ux lx
   _ => False
 
@@ -514,10 +522,14 @@ checkFileValueFlow mctx (loc, upper, lower) =
       mctx
       TFileBoundValue
       loc
-      ("a function's file bound cannot change inside a container: "
+      ("a function's file bound cannot change inside a container or a function's parameter: "
         ++ ppMonosShared [lower, upper]
-        ++ "; annotate the function with the container's FileRead or FileWrite bound before packing it")
+        ++ "; annotate the function with the FileRead or FileWrite bound it is used at, where it is written, before it is packed or passed")
 
+-- [packed] is a position no wrapper reaches: inside a container, and a
+-- function's parameter, whose argument is supplied later by other code.  A
+-- function's own arrow and its result are wrapped where it flows
+-- (`recordValueFileBound`).
 changesPackedFileBound : Bool -> Mono -> Mono -> Bool
 changesPackedFileBound packed upper lower = match (
   normalize upper,
@@ -529,7 +541,7 @@ changesPackedFileBound packed upper lower = match (
     changesPackedFileBound True uf lf || changesPackedFileBound True ux lx
   (TFun ud ur ux, TFun ld lr lx) =>
     packed && changesFileRow ur lr
-      || changesPackedFileBound packed ld ud
+      || changesPackedFileBound True ld ud
       || changesPackedFileBound packed ux lx
   _ => False
 

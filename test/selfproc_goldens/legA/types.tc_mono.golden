@@ -110,6 +110,7 @@ monoArgUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
+monoHasPackedArrow : Mono -> Bool
 monoHasQualifier : Mono -> Bool
 monoHeadIsDecl : Mono -> Bool
 monoIndexEffvarIds : Mono -> List Int

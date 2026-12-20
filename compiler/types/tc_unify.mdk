@@ -60,7 +60,7 @@ import types.tc_mono.{
   isUnshaped,
   joinCellOf,
   minLevelOf,
-  monoHasArrowInSlot,
+  monoHasPackedArrow,
   monoHasQualifier,
   monoIsApp,
   monoSpineDepth,
@@ -2694,7 +2694,7 @@ unifyInto dyn pos e a = unifyIntoOrd dyn False pos e a
 export
 unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoOrd dyn valueFirst pos e a =
-  if monoHasArrowInSlot e || monoHasArrowInSlot a then
+  if monoHasPackedArrow e || monoHasPackedArrow a then
     if pos then
       recordFileValueFlow dyn.dcModule dyn.dcModule.mcLoc e a
     else

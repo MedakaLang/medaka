@@ -405,7 +405,9 @@ is read as late as its row: a slot that is a type variable when the function
 is met, as the first parameter of `push : a -> List a -> List a` is in
 `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
-cons, flow into the element type they are joined at.
+cons, flow into the element type they are joined at. In a composition `g >> h`
+(and `h << g`) the result of `g` flows into the parameter of `h` as an argument
+does, so a function that `g` returns is bound by that parameter's arrow.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -429,6 +431,17 @@ file bound through covariance. For example, changing
 changing its container's type. Annotate the function with the required bound
 before packing it. Equal file authorities, pure functions, and widening an
 already bounded function to a whole-domain row remain allowed.
+
+A function's parameter is such a position too. `apply`, declared
+`(Unit -> <FileRead "cfg/*"> a) -> …`, is rejected with `T-FILE-BOUND-VALUE`
+where it is passed at `(Unit -> <FileRead "cfg/link/*"> a) -> …`, as it is in
+`compose through apply` for `compose : (a -> b) -> (b -> c) -> a -> c`: the
+callback would meet `apply`'s parameter inside `compose`, where no expression of
+the program is there to wrap. Give the callback the bound it is used at where it
+is written: annotate what `through` returns
+(`leaf => (through leaf : Unit -> <FileRead "cfg/*"> a)`), or pass a lambda whose
+parameter is annotated with the type it receives. Either is an expression that
+is bound where it stands.
 
 **Patterns.** Extending a value by an unknown suffix is the closure
 `π = extend` on the domain: `π(⊤) = ⊤`, `π(s*) = s*`, and `π(e) = e*` for an
