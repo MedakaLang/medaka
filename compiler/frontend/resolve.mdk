@@ -974,7 +974,7 @@ checkAuthorityName bound cur n =
 builtInEffects : List String
 builtInEffects = [
   "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
-  "FileRead", "FileWrite", "Signal", "FFI"
+  "FileRead", "FileWrite", "FileLink", "Signal", "FFI"
 ]
 
 checkEffect : Option Loc -> Env -> String -> List ResError

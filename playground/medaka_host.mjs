@@ -1115,7 +1115,15 @@ export function createHost(profile, opts = {}) {
       const gs = host.grantFirst, gd = takeGrant();
       const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
       if (refused !== null) return refuseErr(refused);
-      try { host.vfs.rename(src, dst); return 1; } catch (e) { return fail(e); }
+      // A link is not moved: that changes what a name resolves to, which native keeps
+      // to `renameLink` and its `FileLink` label.  This host has no `renameLink`.
+      try {
+        if (host.vfs.isSymlink(src)) {
+          return refuseErr(`${src} is a symbolic link, which rename does not move; renameLink moves one`);
+        }
+        host.vfs.rename(src, dst);
+        return 1;
+      } catch (e) { return fail(e); }
     },
     // listDir: the entry names, sorted by their UTF-8 bytes, each followed by a NUL.
     mdk_list_dir: () => {

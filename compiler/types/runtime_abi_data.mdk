@@ -430,6 +430,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "renameLink",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 4,
+      parameterHeads = ["String", "String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit",
+    },
+  ),
+  (
     "fsync",
     CallableShape {
       writtenValueArity = 1,
@@ -514,7 +525,7 @@ runtimeAbiRows = [
       parameterHeads = ["String", "String"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:(target : String) -> (path : String) -> <FileWrite path> Result String Unit",
+        "v1:(target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit",
     },
   ),
   (

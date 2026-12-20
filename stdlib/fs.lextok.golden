@@ -574,6 +574,55 @@ RPAREN
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "renameLink"
+COLON
+LPAREN
+IDENT "src"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+INDENT
+LPAREN
+IDENT "dst"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+LT
+UPPER "FileWrite"
+IDENT "src"
+COMMA
+UPPER "FileWrite"
+IDENT "dst"
+COMMA
+UPPER "FileLink"
+GT
+UPPER "Result"
+UPPER "IoError"
+UPPER "Unit"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "renameLink"
+IDENT "src"
+IDENT "dst"
+EQUAL
+IDENT "mapErr"
+LPAREN
+IDENT "fromHostTextAt"
+IDENT "src"
+RPAREN
+LPAREN
+UPPER "Host"
+DOT
+IDENT "renameLinkRaw"
+IDENT "src"
+IDENT "dst"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "canonicalizePath"
 COLON
 LPAREN
@@ -661,6 +710,8 @@ ARROW
 LT
 UPPER "FileWrite"
 IDENT "path"
+COMMA
+UPPER "FileLink"
 GT
 UPPER "Result"
 UPPER "IoError"

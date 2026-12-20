@@ -70,6 +70,7 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `makeDir` | refused | real | refused | real | real | real |
 | `removeFile` | refused | real | refused | real | real | real |
 | `rename` | refused | real | refused | real | real | real |
+| `renameLink` | refused | real | refused | real | refused | real |
 | `fsync` | refused | real | refused | real | real | real |
 | `removeDir` | refused | real | refused | real | real | real |
 | `statFile` | refused | real | refused | real | real | real |

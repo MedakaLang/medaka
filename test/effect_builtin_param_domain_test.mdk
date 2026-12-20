@@ -211,13 +211,13 @@ test "IO does not subsume an FFI-performing body" = expectCheckReject (fixture
 test "IO still subsumes an Exec-performing body" =
   expectCheckAccept (fixture "exec_io_accept.mdk")
 
-test "a performed IO fits a bound naming the eleven host labels" =
+test "a performed IO fits a bound naming the twelve host labels" =
   expectCheckAccept (fixture "io_join_accept.mdk")
 
-test "a performed IO under ten host labels is refused naming the missing one" =
+test "a performed IO under eleven host labels is refused naming the missing one" =
   expectCheckReject (fixture "io_join_reject.mdk") ["performs <Net> where only"]
 
-test "an IO value stored at eleven labels is refused when applied under ten" = expectCheckReject
+test "an IO value stored at twelve labels is refused when applied under eleven" = expectCheckReject
   (fixture "io_join_launder_reject.mdk")
   ["performs <Net> where only"]
 

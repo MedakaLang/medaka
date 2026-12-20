@@ -4,7 +4,7 @@ Files and directories: reading, writing, listing, walking and removing
 them.
 
 `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
-`listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`,
+`listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`, `renameLink`,
 `canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
 `setModifiedTime` and `fsync` are the file primitives with a typed error.
 A primitive of the same name is in scope without an import and returns
@@ -207,7 +207,24 @@ rename src dst
 Moves or renames a path, replacing a file that is already at the
 destination.
 
-A failure is about the source path.
+A source that is a symbolic link is refused, with an `Err` of kind
+`io_error.NotCapable`: moving a link changes what a name resolves to, and
+`renameLink` does that. A failure is about the source path.
+
+### `renameLink`
+
+```
+renameLink : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result IoError Unit
+renameLink src dst
+```
+
+Moves or renames a symbolic link, replacing a file that is already at
+the destination.
+
+The text the link holds is not read or changed, so a relative target is
+read against the link's new directory. A source that is not a link is an
+`Err` of kind `io_error.InvalidInput`. A failure is about the source
+path.
 
 ### `canonicalizePath`
 
@@ -245,7 +262,7 @@ Err InvalidInput
 ### `createSymlink`
 
 ```
-createSymlink : (target : String) -> (path : String) -> <FileWrite path> Result IoError Unit
+createSymlink : (target : String) -> (path : String) -> <FileWrite path, FileLink> Result IoError Unit
 createSymlink target path
 ```
 

@@ -5536,7 +5536,7 @@ pReadLink : Value e -> <FileRead | e> Value e
 pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
 pReadLink _ = panic "readLink: not a String"
 
-pCreateSymlink : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
 pCreateSymlink (VString target) (VString path) =
   unitResultToValue (createSymlink target path)
 pCreateSymlink _ _ = panic "createSymlink: expected String String"
@@ -5623,6 +5623,10 @@ pRemoveDir _ = panic "removeDir: not a String"
 pRename : Value e -> Value e -> <FileWrite | e> Value e
 pRename (VString old) (VString new) = unitResultToValue (rename old new)
 pRename _ _ = panic "rename: expected String String"
+
+pRenameLink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
+pRenameLink (VString old) (VString new) = unitResultToValue (renameLink old new)
+pRenameLink _ _ = panic "renameLink: expected String String"
 
 pFsync : Value e -> <FileWrite | e> Value e
 pFsync (VString path) = unitResultToValue (fsync path)
@@ -5834,6 +5838,7 @@ ioHostExterns _ = [
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),
+  ("renameLink", grantedPair pRenameLink),
   ("fsync", granted1 True Follow pFsync),
   -- Env
   ("args", prim1M pArgs),

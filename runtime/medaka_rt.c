@@ -5143,17 +5143,42 @@ long long mdk_remove_file(long long path, long long grant) {
   return mdk_err_errno_path(errno, path);
 }
 
-/* rename : String -> String -> Result String Unit — rename(2) old new. */
-long long mdk_rename(long long oldp, long long newp, long long grant_src,
-                     long long grant_dst) {
-  mdk_performed_extern("rename", 2, oldp, newp);
+/* rename(2) old new, for an entry that is a symbolic link (`link` 1) or one
+ * that is not (`link` 0).  Moving a link changes what a name resolves to, so
+ * it is a separate extern with a label of its own (`FileLink`), and each of the
+ * two refuses the other's entries.  A destination that holds a link is
+ * replaced like any other entry: that removes a link and moves none. */
+static long long mdk_rename_entry(long long oldp, long long newp, long long grant_src,
+                                  long long grant_dst, int link) {
   if (mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(oldp, grant_src, 1, 1);
   MDK_CONFINE(newp, grant_dst, 1, 1);
   const char *o = (const char *)oldp + 24;
   const char *n = (const char *)newp + 24;
+  struct stat st;
+  if (lstat(o, &st) != 0) return mdk_err_errno_path(errno, oldp);
+  if (S_ISLNK(st.st_mode) && !link)
+    return mdk_err_token("ENOTCAPABLE",
+        mdk_string_append(oldp, mdk_str_cstr(" is a symbolic link, which rename does not move; renameLink moves one")));
+  if (!S_ISLNK(st.st_mode) && link) return mdk_err_errno_path(EINVAL, oldp);
   if (rename(o, n) == 0) return mdk_ok(1);  /* Ok () */
   return mdk_err_errno_path(errno, oldp);
+}
+
+/* rename : String -> String -> Result String Unit — rename(2) old new, for an
+ * entry that is not a symbolic link. */
+long long mdk_rename(long long oldp, long long newp, long long grant_src,
+                     long long grant_dst) {
+  mdk_performed_extern("rename", 2, oldp, newp);
+  return mdk_rename_entry(oldp, newp, grant_src, grant_dst, 0);
+}
+
+/* renameLink : String -> String -> Result String Unit — rename(2) old new, for
+ * an entry that is a symbolic link.  The link's text is not read or changed. */
+long long mdk_rename_link(long long oldp, long long newp, long long grant_src,
+                          long long grant_dst) {
+  mdk_performed_extern("renameLink", 2, oldp, newp);
+  return mdk_rename_entry(oldp, newp, grant_src, grant_dst, 1);
 }
 
 /* removeDir : String -> Result String Unit — rmdir(2); empty dir only. */
