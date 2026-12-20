@@ -134,6 +134,12 @@ system:
   the diagnostic variables the runtime itself reads. Whoever starts a program
   controls these.
 
+- **Medaka's own files.** The compiler binary, the standard library's source
+  and the run cache (`~/.cache/medaka`, or `MEDAKA_CACHE_DIR`) decide what a
+  later run does. A program that is granted `FileWrite` over any of them can
+  change that, as a program that may write a shell script can. Its manifest
+  shows the grant.
+
 The rest of the standard library is ordinary Medaka, checked like your own code.
 
 ## What is allowed on purpose
@@ -188,6 +194,10 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 - **A link the host re-points while the program runs.** A bound that was
   already entered keeps naming the old target, so a path through the new one
   is refused until the function is entered again.
+- **A second name the host gave a file.** A bound is a set of real paths. A
+  file the host hard-linked into a bound, or a directory it mounted there, has
+  a real path inside the bound and is admitted by it. No Medaka operation
+  makes either; a child process can, and running one takes `Exec`.
 - **A timed wait on a descriptor.** `ioPoll` carries `Clock` alone, and its
   answer tells a program whether standard input has data waiting, without the
   `Stdin` label. It reads nothing.
