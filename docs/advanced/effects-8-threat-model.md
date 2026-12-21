@@ -273,6 +273,7 @@ also writes the child's output to temporary files.
   not, and one that stays out is refused in different words for the two cases.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
+
 Three more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
@@ -287,8 +288,8 @@ its row says:
 
 ## How this differs from a sandbox
 
-A sandbox, a container, or a permission flag on a runtime confines a process
-while it runs. It answers "what may this process do", for the whole process, and
+A sandbox, a container, or a permission flag on a runtime (Deno's
+`--allow-read` and `--allow-net`, for one) confines a process while it runs. It answers "what may this process do", for the whole process, and
 it finds out what the code wanted when the code asks.
 
 An effect row is known before the program runs, and it is known for every
