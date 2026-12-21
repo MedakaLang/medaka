@@ -1,4 +1,6 @@
-import tools.run_policy.{RunPolicy(..), Grant(..), readPolicy, policyEntries}
+import tools.run_policy.{
+  RunPolicy(..), Grant(..), readPolicy, policyEntries, policyFileBounds
+}
 import frontend.ast.{EffParamTy(..), effParamSurface}
 import types.effect_domain.{Param(..)}
 import test.{expectAll, expectEqual, expectErrContains}
@@ -122,3 +124,29 @@ test "a product's Set axis takes its elements together and any other axis one at
           Axes [("Host", ["a.com", "b.com"]), ("Method", ["GET", "POST"])],
         ),
       ]))
+
+-- The file labels' domains, as a checked program publishes them.
+fileDomains : List (String, Param)
+fileDomains = [("FileRead", PPath None), ("FileWrite", PPath None)]
+
+fileBoundsOf : List (String, Grant) -> List (String, List String)
+fileBoundsOf grants = policyFileBounds fileDomains RunPolicy {
+  file = "p.toml",
+  grants = grants,
+  declared = [],
+}
+
+test "a policy's file bounds are the elements of the file labels it narrows" = expectAll
+  [
+    expectEqual
+      [("FileRead", ["cfg/*", "notes/a.txt"]), ("FileWrite", ["out/*"])]
+      (fileBoundsOf [
+        ("Exec", Elements ["git"]),
+        ("FileRead", Elements ["cfg/*", "notes/a.txt"]),
+        ("FileWrite", Elements ["out/*"]),
+      ]),
+    expectEqual [] (fileBoundsOf [("FileRead", Whole), ("Stdout", Whole)]),
+    expectEqual
+      [("FileWrite", [""])]
+      (fileBoundsOf [("FileWrite", Elements [])]),
+  ]

@@ -1,0 +1,31 @@
+-- In a composition the first function's result is passed to the second with
+-- no expression of its own, so the first function is held as one whose result
+-- is stored at the second's parameter.  `apply`'s own bound is wider than its
+-- hook's, so only the hook's slot can refuse.  A chain of operators begins
+-- where its first operand does, so each link is told apart by its depth.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+apply : (Unit -> <FileRead "cfg/*"> Read) ->
+  <FileRead "cfg/*", FileRead "outdir/*"> Read
+apply hook = hook ()
+
+through : String -> Unit -> <FileRead "cfg/link/*"> Read
+through leaf () = readFile ("cfg/link/" ++ leaf)
+
+inside : String -> Unit -> <FileRead "cfg/*"> Read
+inside leaf () = readFile ("cfg/" ++ leaf)
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main =
+  let leaf = "a.txt"
+  println "inside: \{said ((inside >> apply) leaf)}"
+  println "direct: \{said (apply (through leaf))}"
+  println "forward: \{said ((through >> apply) leaf)}"
+  println "backward: \{said ((apply << through) leaf)}"
+  println "chained: \{said ((through >> identity >> apply) leaf)}"
+  println "lambda: \{said (((name => through name) >> apply) leaf)}"
+  println "piped: \{said (leaf |> through |> apply)}"
