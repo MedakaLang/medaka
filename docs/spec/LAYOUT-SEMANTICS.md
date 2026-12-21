@@ -358,7 +358,9 @@ bracket pair.
 (`HoleFrame` brace depth): a `{` inside an interpolation increments the
 interpolation depth, **not** the bracket depth, so the layout-disabling counter
 is never confused by interpolation braces. Layout is likewise disabled inside an
-interpolated expression.
+interpolated expression: a hole is a bracket pair for layout, with the same
+free-form default and the same herald exception (§6.1), and its `}` closes the
+blocks opened inside it.
 
 **Brace-in-comment safety.** Because comments are recognized in Stage A *before*
 any character reaches the bracket-depth counter, a `{` (or `(`/`[`) appearing

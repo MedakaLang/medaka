@@ -4,6 +4,12 @@ import frontend.lex_token.{
   Token(..), RawTok(..), isCommaTok, isThenTok, isElseTok
 }
 
+frameHasLive : List BracketFrame -> Bool
+frameHasLive ((BracketFrame f _ _) :: _) = f > 0
+frameHasLive [] = False
+
+-- An interpolation hole is a bracket pair for layout: `TInterpOpen` opens it,
+-- `TInterpEnd` closes it, and a `TInterpMid` ends one hole and starts the next.
 bracketOpener : Token -> Bool
 bracketOpener TLParen = True
 bracketOpener TLBracket = True
@@ -11,6 +17,7 @@ bracketOpener TLBracketTight = True
 bracketOpener TLArray = True
 bracketOpener TLBrace = True
 bracketOpener TDotLBrace = True
+bracketOpener (TInterpOpen _) = True
 bracketOpener _ = False
 
 bracketCloser : Token -> Bool
@@ -18,6 +25,7 @@ bracketCloser TRParen = True
 bracketCloser TRBracket = True
 bracketCloser TRArray = True
 bracketCloser TRBrace = True
+bracketCloser (TInterpEnd _) = True
 bracketCloser _ = False
 
 isOpener : Token -> Bool
@@ -39,6 +47,7 @@ public export data BracketFrame = BracketFrame Int Bool Bool
 -- Whether `t` ends the elements before it at the frame's own level, so that
 -- the layout contexts they opened close first.
 endsElement : Token -> List BracketFrame -> Bool
+endsElement (TInterpMid _) frames = frameHasLive frames
 endsElement t ((BracketFrame f _ inGuard) :: _) =
   f > 0 && not inGuard && isCommaTok t
 endsElement _ [] = False
