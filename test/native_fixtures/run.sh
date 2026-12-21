@@ -208,6 +208,10 @@ Ok granted
 Ok (echo cfg/a.txt)
 Ok granted
 [Ok granted]"
+grant_case aliased_method "Ok granted
+Ok grantedgranted
+Ok granted
+Ok (echo cfg/a.txt)"
 grant_case partial_write "Ok ()
 Ok x
 Ok ()"

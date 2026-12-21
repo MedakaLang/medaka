@@ -679,7 +679,12 @@ inferMethodAtCell env name c =
       c.ecInner
   match st.gsLastMethodInst.value
     Some (scheme, subst) =>
-      recordMethodGrantOcc env.teDyn.dcModule name c.ecId scheme subst
+      recordMethodGrantOcc
+        env.teDyn.dcModule
+        (originMethodName env.teDyn.dcModule name)
+        c.ecId
+        scheme
+        subst
     None => ()
   t
 

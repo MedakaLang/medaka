@@ -968,7 +968,13 @@ methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
 methodGrantUse gctx pe n ev =
   let (PassMethod iface _ _) = passMethodOf pe ev
   let recorded = grantOccOf gctx ev
-  let use = match methodGrantOf gctx iface n
+  -- The table is keyed by the method's declared name, and a use can spell it
+  -- through an import's alias (`A.load`): a recorded use carries the declared
+  -- name.
+  let declared = match recorded
+    Some occ => occ.goCallee
+    None => n
+  let use = match methodGrantOf gctx iface declared
     None => NoGrants
     Some mg => match recorded
       Some occ => MethodGrants mg.mgArity (methodTerms gctx n mg occ)

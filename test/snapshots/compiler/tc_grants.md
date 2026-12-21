@@ -1,5 +1,5 @@
 # META
-source_lines=692
+source_lines=693
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -208,7 +208,8 @@ recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
     FileExternCallee =>
       recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
--- A method candidate's use: its grants follow its value arguments.
+-- A method candidate's use: its grants follow its value arguments.  [name] is
+-- the method's declared name, which `methodGrantUse` looks its grants up by.
 export
 recordMethodGrantOcc : ModuleCtx ->
   String ->
