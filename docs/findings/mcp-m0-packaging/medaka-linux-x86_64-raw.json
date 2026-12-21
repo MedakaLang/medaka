@@ -1,0 +1,1057 @@
+{
+ "schema_version": 1,
+ "summary": {
+  "compiler": {
+   "sessions": 35,
+   "failed": 0,
+   "cold_init_ns": {
+    "samples": 35,
+    "median": 100558347,
+    "max": 147844095,
+    "limit": 300000000,
+    "within": true
+   },
+   "first_query_ns": {
+    "samples": 35,
+    "median": 12610291,
+    "max": 68361828
+   },
+   "later_query_ns": {
+    "samples": 30,
+    "median": 4304269.0,
+    "max": 34481554
+   },
+   "query_latency_ns": {
+    "samples": 65,
+    "median": 10862927,
+    "max": 68361828,
+    "limit": 170000000,
+    "within": true
+   },
+   "peak_memory_charge_bytes": {
+    "samples": 35,
+    "median": 33570816,
+    "max": 110796800,
+    "limit": 135266304,
+    "within": true
+   },
+   "cpu_ns": {
+    "samples": 35,
+    "median": 54769000,
+    "max": 119463000
+   }
+  },
+  "supervisor": {
+   "sessions": 35,
+   "failed": 0,
+   "cold_init_ns": {
+    "samples": 35,
+    "median": 85561772,
+    "max": 200769869,
+    "limit": 300000000,
+    "within": true
+   },
+   "first_query_ns": {
+    "samples": 35,
+    "median": 29545521,
+    "max": 94427163
+   },
+   "later_query_ns": {
+    "samples": 30,
+    "median": 6978690.0,
+    "max": 39184964
+   },
+   "query_latency_ns": {
+    "samples": 65,
+    "median": 20941558,
+    "max": 94427163,
+    "limit": 170000000,
+    "within": true
+   },
+   "peak_memory_charge_bytes": {
+    "samples": 35,
+    "median": 36188160,
+    "max": 127148032,
+    "limit": 135266304,
+    "within": true
+   },
+   "cpu_ns": {
+    "samples": 35,
+    "median": 59027000,
+    "max": 159063000
+   }
+  }
+ },
+ "samples": [
+  {
+   "arm": "compiler",
+   "case": "import-definition",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 100522241,
+   "query_ns": [
+    426728,
+    215576
+   ],
+   "cpu_ns": 29582000,
+   "peak_memory_charge_bytes": 17821696
+  },
+  {
+   "arm": "supervisor",
+   "case": "import-definition",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 86952797,
+   "query_ns": [
+    11528639,
+    1008859
+   ],
+   "cpu_ns": 38532000,
+   "peak_memory_charge_bytes": 21233664
+  },
+  {
+   "arm": "compiler",
+   "case": "shadow-references",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 106251906,
+   "query_ns": [
+    11784279,
+    206463
+   ],
+   "cpu_ns": 44327000,
+   "peak_memory_charge_bytes": 38617088
+  },
+  {
+   "arm": "supervisor",
+   "case": "shadow-references",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 60123517,
+   "query_ns": [
+    20941558,
+    4419765
+   ],
+   "cpu_ns": 46102000,
+   "peak_memory_charge_bytes": 40517632
+  },
+  {
+   "arm": "compiler",
+   "case": "stdlib-filter",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 84760758,
+   "query_ns": [
+    31459526,
+    17568539
+   ],
+   "cpu_ns": 81928000,
+   "peak_memory_charge_bytes": 110796800
+  },
+  {
+   "arm": "supervisor",
+   "case": "stdlib-filter",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 78438284,
+   "query_ns": [
+    69436581,
+    17402160
+   ],
+   "cpu_ns": 115971000,
+   "peak_memory_charge_bytes": 127148032
+  },
+  {
+   "arm": "compiler",
+   "case": "repair-diagnostic",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 83918870,
+   "query_ns": [
+    14626436,
+    795804,
+    11096723
+   ],
+   "cpu_ns": 62338000,
+   "peak_memory_charge_bytes": 34467840
+  },
+  {
+   "arm": "supervisor",
+   "case": "repair-diagnostic",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 69324374,
+   "query_ns": [
+    20013497,
+    3869595,
+    8628702
+   ],
+   "cpu_ns": 54401000,
+   "peak_memory_charge_bytes": 37769216
+  },
+  {
+   "arm": "compiler",
+   "case": "changed-source",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 76870231,
+   "query_ns": [
+    8602911
+   ],
+   "cpu_ns": 40549000,
+   "peak_memory_charge_bytes": 27381760
+  },
+  {
+   "arm": "supervisor",
+   "case": "changed-source",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 73012194,
+   "query_ns": [
+    29662855
+   ],
+   "cpu_ns": 47828000,
+   "peak_memory_charge_bytes": 30064640
+  },
+  {
+   "arm": "compiler",
+   "case": "dispatch",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 107726574,
+   "query_ns": [
+    10129699,
+    12292835
+   ],
+   "cpu_ns": 55157000,
+   "peak_memory_charge_bytes": 34938880
+  },
+  {
+   "arm": "supervisor",
+   "case": "dispatch",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 103462540,
+   "query_ns": [
+    33916259,
+    18730939
+   ],
+   "cpu_ns": 80685000,
+   "peak_memory_charge_bytes": 36818944
+  },
+  {
+   "arm": "compiler",
+   "case": "worktree-validation",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 110028485,
+   "query_ns": [
+    10960831
+   ],
+   "cpu_ns": 49158000,
+   "peak_memory_charge_bytes": 26116096
+  },
+  {
+   "arm": "supervisor",
+   "case": "worktree-validation",
+   "repetition": 0,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 87566207,
+   "query_ns": [
+    38871242
+   ],
+   "cpu_ns": 61952000,
+   "peak_memory_charge_bytes": 28164096
+  },
+  {
+   "arm": "supervisor",
+   "case": "import-definition",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 200769869,
+   "query_ns": [
+    29034742,
+    2159991
+   ],
+   "cpu_ns": 52005000,
+   "peak_memory_charge_bytes": 19955712
+  },
+  {
+   "arm": "compiler",
+   "case": "import-definition",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 147844095,
+   "query_ns": [
+    22839979,
+    776786
+   ],
+   "cpu_ns": 36497000,
+   "peak_memory_charge_bytes": 16908288
+  },
+  {
+   "arm": "supervisor",
+   "case": "shadow-references",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 116962926,
+   "query_ns": [
+    38549860,
+    1352817
+   ],
+   "cpu_ns": 60166000,
+   "peak_memory_charge_bytes": 40464384
+  },
+  {
+   "arm": "compiler",
+   "case": "shadow-references",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 114509355,
+   "query_ns": [
+    22189560,
+    279436
+   ],
+   "cpu_ns": 60353000,
+   "peak_memory_charge_bytes": 37457920
+  },
+  {
+   "arm": "supervisor",
+   "case": "stdlib-filter",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 85561772,
+   "query_ns": [
+    89465339,
+    39184964
+   ],
+   "cpu_ns": 141748000,
+   "peak_memory_charge_bytes": 126726144
+  },
+  {
+   "arm": "compiler",
+   "case": "stdlib-filter",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 119478521,
+   "query_ns": [
+    48918355,
+    29682905
+   ],
+   "cpu_ns": 96474000,
+   "peak_memory_charge_bytes": 109477888
+  },
+  {
+   "arm": "supervisor",
+   "case": "repair-diagnostic",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 88950314,
+   "query_ns": [
+    23437063,
+    1269667,
+    8754359
+   ],
+   "cpu_ns": 54439000,
+   "peak_memory_charge_bytes": 36814848
+  },
+  {
+   "arm": "compiler",
+   "case": "repair-diagnostic",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 89700677,
+   "query_ns": [
+    8985790,
+    348875,
+    7812734
+   ],
+   "cpu_ns": 46058000,
+   "peak_memory_charge_bytes": 33718272
+  },
+  {
+   "arm": "supervisor",
+   "case": "changed-source",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 75569566,
+   "query_ns": [
+    30637239
+   ],
+   "cpu_ns": 54178000,
+   "peak_memory_charge_bytes": 28708864
+  },
+  {
+   "arm": "compiler",
+   "case": "changed-source",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 94156369,
+   "query_ns": [
+    10240555
+   ],
+   "cpu_ns": 47526000,
+   "peak_memory_charge_bytes": 25862144
+  },
+  {
+   "arm": "supervisor",
+   "case": "dispatch",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 85048647,
+   "query_ns": [
+    21085823,
+    9248993
+   ],
+   "cpu_ns": 56287000,
+   "peak_memory_charge_bytes": 36646912
+  },
+  {
+   "arm": "compiler",
+   "case": "dispatch",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 106371864,
+   "query_ns": [
+    13209289,
+    11649128
+   ],
+   "cpu_ns": 61544000,
+   "peak_memory_charge_bytes": 33693696
+  },
+  {
+   "arm": "supervisor",
+   "case": "worktree-validation",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 93844060,
+   "query_ns": [
+    24037563
+   ],
+   "cpu_ns": 43739000,
+   "peak_memory_charge_bytes": 29040640
+  },
+  {
+   "arm": "compiler",
+   "case": "worktree-validation",
+   "repetition": 1,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 86257359,
+   "query_ns": [
+    17133851
+   ],
+   "cpu_ns": 59139000,
+   "peak_memory_charge_bytes": 26464256
+  },
+  {
+   "arm": "compiler",
+   "case": "import-definition",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 101195704,
+   "query_ns": [
+    447510,
+    231042
+   ],
+   "cpu_ns": 36544000,
+   "peak_memory_charge_bytes": 17686528
+  },
+  {
+   "arm": "supervisor",
+   "case": "import-definition",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 69447496,
+   "query_ns": [
+    19119678,
+    1676664
+   ],
+   "cpu_ns": 50203000,
+   "peak_memory_charge_bytes": 20271104
+  },
+  {
+   "arm": "compiler",
+   "case": "shadow-references",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 74039723,
+   "query_ns": [
+    13368429,
+    245926
+   ],
+   "cpu_ns": 43960000,
+   "peak_memory_charge_bytes": 37568512
+  },
+  {
+   "arm": "supervisor",
+   "case": "shadow-references",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 85893901,
+   "query_ns": [
+    25496675,
+    896964
+   ],
+   "cpu_ns": 47182000,
+   "peak_memory_charge_bytes": 40218624
+  },
+  {
+   "arm": "compiler",
+   "case": "stdlib-filter",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 67811517,
+   "query_ns": [
+    35464172,
+    23045068
+   ],
+   "cpu_ns": 94715000,
+   "peak_memory_charge_bytes": 109355008
+  },
+  {
+   "arm": "supervisor",
+   "case": "stdlib-filter",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 74062438,
+   "query_ns": [
+    94427163,
+    19368557
+   ],
+   "cpu_ns": 148406000,
+   "peak_memory_charge_bytes": 126697472
+  },
+  {
+   "arm": "compiler",
+   "case": "repair-diagnostic",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 100558347,
+   "query_ns": [
+    16543486,
+    479631,
+    11393298
+   ],
+   "cpu_ns": 58641000,
+   "peak_memory_charge_bytes": 33570816
+  },
+  {
+   "arm": "supervisor",
+   "case": "repair-diagnostic",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 77718068,
+   "query_ns": [
+    26382161,
+    2095669,
+    12671578
+   ],
+   "cpu_ns": 67596000,
+   "peak_memory_charge_bytes": 36188160
+  },
+  {
+   "arm": "compiler",
+   "case": "changed-source",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 91800792,
+   "query_ns": [
+    9340895
+   ],
+   "cpu_ns": 40743000,
+   "peak_memory_charge_bytes": 25944064
+  },
+  {
+   "arm": "supervisor",
+   "case": "changed-source",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 68457278,
+   "query_ns": [
+    33977506
+   ],
+   "cpu_ns": 63607000,
+   "peak_memory_charge_bytes": 28659712
+  },
+  {
+   "arm": "compiler",
+   "case": "dispatch",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 80245392,
+   "query_ns": [
+    12610291,
+    12626727
+   ],
+   "cpu_ns": 62436000,
+   "peak_memory_charge_bytes": 33583104
+  },
+  {
+   "arm": "supervisor",
+   "case": "dispatch",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 67000007,
+   "query_ns": [
+    22850125,
+    19033701
+   ],
+   "cpu_ns": 60803000,
+   "peak_memory_charge_bytes": 36245504
+  },
+  {
+   "arm": "compiler",
+   "case": "worktree-validation",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 98706970,
+   "query_ns": [
+    8525941
+   ],
+   "cpu_ns": 37252000,
+   "peak_memory_charge_bytes": 26021888
+  },
+  {
+   "arm": "supervisor",
+   "case": "worktree-validation",
+   "repetition": 2,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 86962392,
+   "query_ns": [
+    20908837
+   ],
+   "cpu_ns": 42813000,
+   "peak_memory_charge_bytes": 28803072
+  },
+  {
+   "arm": "supervisor",
+   "case": "import-definition",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 75863766,
+   "query_ns": [
+    12639958,
+    1105370
+   ],
+   "cpu_ns": 33672000,
+   "peak_memory_charge_bytes": 20226048
+  },
+  {
+   "arm": "compiler",
+   "case": "import-definition",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 92732761,
+   "query_ns": [
+    472650,
+    195767
+   ],
+   "cpu_ns": 33479000,
+   "peak_memory_charge_bytes": 17506304
+  },
+  {
+   "arm": "supervisor",
+   "case": "shadow-references",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 77114764,
+   "query_ns": [
+    29929110,
+    1478714
+   ],
+   "cpu_ns": 59976000,
+   "peak_memory_charge_bytes": 40333312
+  },
+  {
+   "arm": "compiler",
+   "case": "shadow-references",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 102792592,
+   "query_ns": [
+    15126379,
+    296965
+   ],
+   "cpu_ns": 48819000,
+   "peak_memory_charge_bytes": 37240832
+  },
+  {
+   "arm": "supervisor",
+   "case": "stdlib-filter",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 82549567,
+   "query_ns": [
+    94151892,
+    33374712
+   ],
+   "cpu_ns": 141973000,
+   "peak_memory_charge_bytes": 126615552
+  },
+  {
+   "arm": "compiler",
+   "case": "stdlib-filter",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 126935039,
+   "query_ns": [
+    68361828,
+    34481554
+   ],
+   "cpu_ns": 107349000,
+   "peak_memory_charge_bytes": 109469696
+  },
+  {
+   "arm": "supervisor",
+   "case": "repair-diagnostic",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 99953279,
+   "query_ns": [
+    21605998,
+    2363919,
+    10677697
+   ],
+   "cpu_ns": 59027000,
+   "peak_memory_charge_bytes": 36372480
+  },
+  {
+   "arm": "compiler",
+   "case": "repair-diagnostic",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 122112983,
+   "query_ns": [
+    15822167,
+    635586,
+    10001430
+   ],
+   "cpu_ns": 61587000,
+   "peak_memory_charge_bytes": 33533952
+  },
+  {
+   "arm": "supervisor",
+   "case": "changed-source",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 95153609,
+   "query_ns": [
+    36487563
+   ],
+   "cpu_ns": 59728000,
+   "peak_memory_charge_bytes": 28286976
+  },
+  {
+   "arm": "compiler",
+   "case": "changed-source",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 115797380,
+   "query_ns": [
+    19744444
+   ],
+   "cpu_ns": 66186000,
+   "peak_memory_charge_bytes": 25681920
+  },
+  {
+   "arm": "supervisor",
+   "case": "dispatch",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 105425873,
+   "query_ns": [
+    28997984,
+    14314389
+   ],
+   "cpu_ns": 70877000,
+   "peak_memory_charge_bytes": 35958784
+  },
+  {
+   "arm": "compiler",
+   "case": "dispatch",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 86645115,
+   "query_ns": [
+    10756733,
+    9136025
+   ],
+   "cpu_ns": 65119000,
+   "peak_memory_charge_bytes": 33452032
+  },
+  {
+   "arm": "supervisor",
+   "case": "worktree-validation",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 95725856,
+   "query_ns": [
+    28736786
+   ],
+   "cpu_ns": 64314000,
+   "peak_memory_charge_bytes": 28160000
+  },
+  {
+   "arm": "compiler",
+   "case": "worktree-validation",
+   "repetition": 3,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 119214549,
+   "query_ns": [
+    14066991
+   ],
+   "cpu_ns": 55114000,
+   "peak_memory_charge_bytes": 25903104
+  },
+  {
+   "arm": "compiler",
+   "case": "import-definition",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 90186106,
+   "query_ns": [
+    637497,
+    226975
+   ],
+   "cpu_ns": 40345000,
+   "peak_memory_charge_bytes": 17031168
+  },
+  {
+   "arm": "supervisor",
+   "case": "import-definition",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 86374071,
+   "query_ns": [
+    24006774,
+    1897048
+   ],
+   "cpu_ns": 44498000,
+   "peak_memory_charge_bytes": 19648512
+  },
+  {
+   "arm": "compiler",
+   "case": "shadow-references",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 84358598,
+   "query_ns": [
+    14241345,
+    289714
+   ],
+   "cpu_ns": 45997000,
+   "peak_memory_charge_bytes": 37355520
+  },
+  {
+   "arm": "supervisor",
+   "case": "shadow-references",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 77525776,
+   "query_ns": [
+    29545521,
+    1042011
+   ],
+   "cpu_ns": 50847000,
+   "peak_memory_charge_bytes": 40787968
+  },
+  {
+   "arm": "compiler",
+   "case": "stdlib-filter",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 123075670,
+   "query_ns": [
+    48409047,
+    25006119
+   ],
+   "cpu_ns": 119463000,
+   "peak_memory_charge_bytes": 109477888
+  },
+  {
+   "arm": "supervisor",
+   "case": "stdlib-filter",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 84953558,
+   "query_ns": [
+    79926053,
+    30386929
+   ],
+   "cpu_ns": 159063000,
+   "peak_memory_charge_bytes": 126689280
+  },
+  {
+   "arm": "compiler",
+   "case": "repair-diagnostic",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 118846162,
+   "query_ns": [
+    9434103,
+    386716,
+    12850577
+   ],
+   "cpu_ns": 68721000,
+   "peak_memory_charge_bytes": 33681408
+  },
+  {
+   "arm": "supervisor",
+   "case": "repair-diagnostic",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 3,
+   "cold_init_ns": 88733232,
+   "query_ns": [
+    34540247,
+    5328678,
+    10642963
+   ],
+   "cpu_ns": 74785000,
+   "peak_memory_charge_bytes": 36233216
+  },
+  {
+   "arm": "compiler",
+   "case": "changed-source",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 102947595,
+   "query_ns": [
+    10953699
+   ],
+   "cpu_ns": 53518000,
+   "peak_memory_charge_bytes": 26333184
+  },
+  {
+   "arm": "supervisor",
+   "case": "changed-source",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 70744795,
+   "query_ns": [
+    30509450
+   ],
+   "cpu_ns": 56516000,
+   "peak_memory_charge_bytes": 28172288
+  },
+  {
+   "arm": "compiler",
+   "case": "dispatch",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 87056831,
+   "query_ns": [
+    9787385,
+    10016273
+   ],
+   "cpu_ns": 54769000,
+   "peak_memory_charge_bytes": 33603584
+  },
+  {
+   "arm": "supervisor",
+   "case": "dispatch",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 2,
+   "cold_init_ns": 85931919,
+   "query_ns": [
+    30882172,
+    12161219
+   ],
+   "cpu_ns": 65317000,
+   "peak_memory_charge_bytes": 35913728
+  },
+  {
+   "arm": "compiler",
+   "case": "worktree-validation",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 116242319,
+   "query_ns": [
+    10862927
+   ],
+   "cpu_ns": 48311000,
+   "peak_memory_charge_bytes": 25968640
+  },
+  {
+   "arm": "supervisor",
+   "case": "worktree-validation",
+   "repetition": 4,
+   "outcome": "success",
+   "calls": 1,
+   "cold_init_ns": 92030291,
+   "query_ns": [
+    30004399
+   ],
+   "cpu_ns": 58877000,
+   "peak_memory_charge_bytes": 28688384
+  }
+ ]
+}

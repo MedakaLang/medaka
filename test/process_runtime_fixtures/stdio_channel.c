@@ -5,6 +5,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -250,6 +251,96 @@ static void scenario_epipe(void) {
   close(in[0]); close(in[1]); close(out[1]);
 }
 
+/* Each case below runs in a child of its own, because a request to end lasts
+   as long as the process. */
+static void (*handler_of(int sig))(int) {
+  struct sigaction now;
+  CHECK(!sigaction(sig, NULL, &now));
+  return now.sa_handler;
+}
+static int reads_end(long long t) { return field(some_value(mdk_stdio_try_read(t, boxed(16))), 1) == 0; }
+static void catch_own(int signo) { (void)signo; }
+
+static void end_requested(int sig) { /* bytes are waiting, and reads end all the same */
+  int other = sig == SIGTERM ? SIGHUP : SIGTERM;
+  long long t = ok_value(mdk_stdio_open(1));
+  CHECK(!raise(sig));
+  CHECK(reads_end(t) && reads_end(t));
+  CHECK(!raise(other) && reads_end(t));
+  CHECK((some_value(mdk_stdio_try_write(t, block("bye", 3), boxed(0), boxed(3))) >> 1) == 3);
+  CHECK(is_ok(mdk_stdio_release(t)));
+  for (int s = 1; s < 16; ++s)
+    if (s == SIGHUP || s == SIGINT || s == SIGTERM) CHECK(handler_of(s) == SIG_DFL);
+  t = ok_value(mdk_stdio_open(1));
+  CHECK(reads_end(t) && handler_of(SIGINT) == SIG_DFL);
+  CHECK(is_ok(mdk_stdio_release(t)));
+  printf(" AFTER");
+  exit(3);
+}
+static void end_unreleased(int sig) { CHECK(is_ok(mdk_stdio_open(1)) && !raise(sig)); exit(0); }
+static void end_repeated(int sig) {
+  long long t = ok_value(mdk_stdio_open(1));
+  CHECK(!raise(sig) && !raise(sig) && !raise(SIGINT) && !raise(SIGTERM) && reads_end(t));
+  exit(0);
+}
+static void end_insisted(int sig) {
+  CHECK(is_ok(mdk_stdio_open(1)) && !raise(sig == SIGINT ? SIGTERM : SIGINT));
+  struct timespec grace = {3, 100000000};
+  CHECK(!nanosleep(&grace, NULL));
+  raise(sig); _exit(0);
+}
+static void end_after_release(int sig) {
+  CHECK(is_ok(mdk_stdio_release(ok_value(mdk_stdio_open(1)))));
+  raise(sig); _exit(0);
+}
+static void end_not_ours(int sig) {
+  signal(sig, SIG_IGN);
+  long long t = ok_value(mdk_stdio_open(1));
+  CHECK(handler_of(sig) == SIG_IGN && !raise(sig) && !reads_end(t));
+  CHECK(is_ok(mdk_stdio_release(t)) && handler_of(sig) == SIG_IGN);
+  signal(sig, catch_own);
+  t = ok_value(mdk_stdio_open(1));
+  CHECK(handler_of(sig) == catch_own && !raise(sig) && is_ok(mdk_stdio_try_read(t, boxed(16))));
+  CHECK(is_ok(mdk_stdio_release(t)) && handler_of(sig) == catch_own);
+  exit(0);
+}
+
+static void expect_ending(void (*body)(int), int sig, int killed, const char *output) {
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  send_all(in[1], "more than one read of input");
+  fflush(stdout);
+  pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    sigset_t none;
+    sigemptyset(&none);
+    CHECK(!sigprocmask(SIG_SETMASK, &none, NULL));
+    signal(SIGHUP, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL);
+    CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1);
+    body(sig);
+  }
+  int status = 0;
+  CHECK(waitpid(pid, &status, 0) == pid);
+  if (killed) CHECK(WIFSIGNALED(status) && WTERMSIG(status) == sig);
+  else CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  char text[64];
+  drain(out[0], text, sizeof text);
+  expect_text(text, output);
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+}
+static void scenario_ending(void) {
+  const int each[] = {SIGHUP, SIGINT, SIGTERM};
+  for (int i = 0; i < 3; ++i) {
+    expect_ending(end_requested, each[i], 1, "bye AFTER");
+    expect_ending(end_unreleased, each[i], 1, "");
+    expect_ending(end_repeated, each[i], 1, "");
+    expect_ending(end_after_release, each[i], 1, "");
+    expect_ending(end_not_ours, each[i], 0, "");
+  }
+  expect_ending(end_insisted, SIGTERM, 1, "");
+}
+
 static void scenario_validation(void) {
   int in[2], out[2];
   CHECK(!pipe(in) && !pipe(out));
@@ -342,6 +433,7 @@ int mdk_program_main(int argc, char **argv) {
   scenario_validation();
   scenario_failed_open();
   scenario_exit_restores();
+  scenario_ending();
   scenario_sticky_eof();
   scenario_legacy_read_first();
   printf("stdio channel: %d checks passed\n", checks);

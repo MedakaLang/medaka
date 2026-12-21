@@ -1584,7 +1584,8 @@ while IFS= read -r f; do
         # any gzip/ change) — see the "PROJECT-GRAPH EDGES" block above.
         _proj_set="$(_affected_projects "$_proj")"
         for _ap in $_proj_set; do
-          add "$_ap/test/*"
+          # A gate name spells a directory's '-' as '_'; '?' matches both.
+          add "$(printf '%s' "$_ap" | tr - '?')/test/*"
         done
         for _cg in $(_corpus_gates_for_set "$_proj_set"); do
           add "$_cg"

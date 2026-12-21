@@ -84,7 +84,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
-import driver.source_stamp.{sourceFingerprint}
+import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -340,14 +340,8 @@ liveSourceFingerprint root =
       if h == "" then None else Some h
     _ => None
 
--- An absent stamp or source tree leaves the identity unknown. Only a positive
--- match lets the VM reuse the source check made at startup.
-data BuildSources =
-  | UnknownSources
-  | MatchingSources
-  | StaleSources String
-  deriving (Eq)
-
+-- Only a positive match lets the VM reuse the source check made at startup. The
+-- MCP server repeats the check per request.
 buildSources : Unit -> <IO> BuildSources
 buildSources _ =
   let baked = buildFingerprint ()
@@ -360,12 +354,6 @@ buildSources _ =
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir
 
--- The MCP repeats the source check per request.
-sourceStalenessVerdict : Unit -> <IO> Option String
-sourceStalenessVerdict _ = match buildSources ()
-  StaleSources dir => Some dir
-  _ => None
-
 -- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
 -- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
 -- belongs to the user program, `test --json`'s to its report — and this warning
@@ -373,7 +361,7 @@ sourceStalenessVerdict _ = match buildSources ()
 -- envelope; SILENCING it would hide a stale binary from every MCP/LSP consumer,
 -- a severity INCREASE dressed as a fix ([W-QUIETER]).  So on those paths the
 -- verdict is DEFERRED into `pendingStaleNotice` and rides INSIDE the envelope
--- as a "staleBinary" field — the same shape `attachStaleness` already uses for
+-- as a "staleBinary" field — the same shape `noticedResult` already uses for
 -- MCP results.  Every such arm that leaves WITHOUT an envelope flushes it back
 -- out as prose (`runAbort`, `testDie`, `testExit`), so it is relocated on every
 -- path, dropped on none.
@@ -3892,7 +3880,7 @@ runMcpServerFromEnv _ =
         prelude.pnRuntimeSrc
         prelude.pnCoreSrc
         stdlibDir
-        sourceStalenessVerdict
+        buildSources
         medakaVersion)
   match r
     Err msg => dieMsg msg

@@ -32,3 +32,8 @@ deployment and worker-origin identity remain SPIKE-FIRST. Indexed Exec is not
 containment; no positive protected containment deployment has been demonstrated.
 Qualification and #4770 remain open, and actual macOS evidence remains #4820.
 #4413, #4626 and the #4811 VM/ABI arc retain their independent obligations.
+
+## 2026-12-21: the Medaka supervisor qualifies on Linux
+
+See [the Medaka report](MEDAKA-2026-12-21.md). It does not change the measurements
+above, and #4770 stays open for macOS under #4820.

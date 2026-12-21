@@ -360,7 +360,9 @@ scripts/make_dist              packages a relocatable install tree into a dist t
                                a gate — the assertion that the tarball it produces actually
                                works stands alone as test/dist_install_smoke_test.mdk, which IS a
                                gate (enrolled in test/gates.toml).
-scripts/medaka-mcp-wrapper     stdio launch shim that .mcp.json execs into `medaka mcp` — not a gate.
+scripts/medaka-mcp-wrapper     stdio launch shim .mcp.json runs: execs the installed supervisor, else `medaka mcp` — not a gate.
+agent-service/install          installs the MCP supervisor for one user. A setup action; its checks are
+                               agent-service/test/installation.py, run by agent-service/test/check_test.mdk.
 scripts/pr                     the verified PR-lifecycle helper (#1414): `body`/`watch`/`enqueue`/
                                `complete` over gh — a dev tool, not a gate. Its test
                                (test/pr_helper_test.sh) is in the `tools` shard and exercises it.
