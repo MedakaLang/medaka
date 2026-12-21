@@ -17,16 +17,13 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl, listLen, reverseL}
 import string.{join}
-import support.ordmap.{omEmpty}
 import types.tc_types.{
-  AssumptionTraceEntry(..), DispatchTrace(..), DriveInputs(..), GraphCtx(..),
-  TraceSink(..), MethodReturnMemoView(..), ModuleCtx(..),
-  NumericPredicateTraceEntry(..), DriveOutputs(..), InvocationView(..),
-  TcConfig(..), ElabFacts(..)
+  AssumptionTraceEntry(..), DriveInputs(..), GraphCtx(..), TraceSink(..),
+  MethodReturnMemoView(..), ModuleCtx(..), NumericPredicateTraceEntry(..),
+  DriveOutputs(..), InvocationView(..), TcConfig(..), ElabFacts(..)
 }
-import types.dispatch_evidence.{DispatchSite}
+import types.dispatch_evidence.{DispatchSite, ModuleDispatches(..)}
 import types.evidence.{ScopeId(..)}
-import types.tc_dispatch_evidence.{dispatchRecorder}
 import types.scopes as Scopes
 import types.tc_state.{currentScopeStore}
 import frontend.resolve.{openWalk, resolveFile}
@@ -289,16 +286,10 @@ export
 beginMethodReturnTrace : Unit -> TraceSink
 beginMethodReturnTrace _ = { offTraceSink () | tsMethodReturnEnabled = True }
 
--- A sink whose drive appends every dispatch it settled to [sites]
--- (`tc_dispatch_evidence`).
+-- Every dispatch a drive traced by `dispatchTrace record` settled.
 export
-beginDispatchTrace : Ref (List DispatchSite) -> TraceSink
-beginDispatchTrace sites = { offTraceSink () |
-  tsDispatch = Some DispatchTrace {
-    dtRecorder = dispatchRecorder sites,
-    dtSelections = Ref omEmpty,
-  },
-}
+dispatchSites : Ref (List ModuleDispatches) -> List DispatchSite
+dispatchSites record = flatMap (m => m.mdSites) record.value
 
 -- Test visibility (`typecheck_test.mdk`): the length of [gctx]'s method-cell index,
 -- which spans only its graph lineage.

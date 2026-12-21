@@ -80,7 +80,7 @@ import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
 import types.tc_solve_test_support.{
   checkDiags,
   beginAssumptionTrace,
-  beginDispatchTrace,
+  dispatchSites,
   beginMethodReturnTrace,
   beginNumericPredicateTrace,
   evCellsSpanProbe,
@@ -141,6 +141,7 @@ import support.util.{
 import list.{get, last, unique, sort, reverse, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{TcReport(..)}
+import types.tc_dispatch_evidence.{dispatchTrace}
 import types.tc_solve_test.{
   finishMethodReturnTrace,
   methodReturnMemoCurrentViews,
@@ -3099,11 +3100,10 @@ test "the graph-end drain reports no scheme-quantified goal ambiguous" =
 -- a goal reaches is not chosen for a goal its caller owns, so both slots forward
 -- `relay`'s own dictionaries rather than being keyed on `Float`.
 test "the graph-end drain mints no instance route for a scheme-quantified goal" =
-  let sites = Ref []
-  let _ =
-    drainCheck (traced (beginDispatchTrace sites)) drainProjectedGoalSource
+  let record = Ref []
+  let _ = drainCheck (traced (dispatchTrace record)) drainProjectedGoalSource
   let relaySites =
-    filter (site => site.dsOwner == InBinding "relay") sites.value
+    filter (site => site.dsOwner == InBinding "relay") (dispatchSites record)
   expectAll [
     expectEqual
       [CallConstraint "value" 0, CallConstraint "value" 1]

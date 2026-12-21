@@ -36,6 +36,7 @@ set of entries (#4141).
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
 | `lsp.mdk` | The language server: hover, completion, references, rename | LSP server |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
+| `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |

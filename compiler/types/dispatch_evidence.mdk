@@ -6,9 +6,10 @@
 --
 -- Spec: DICT section 2 (what a dictionary carries), section 3 (the rules a derivation is
 -- built from), section 6 C1 (at most one most specific instance).
--- Closure rule: imports `frontend.ast` alone.
+-- Closure rule: imports `frontend.ast` and the stdlib alone.
 
 import frontend.ast.{ImplSource, Loc}
+import string.{join}
 
 -- An interface by its declaration: the module that declares it, absent for one the
 -- compiler provides or an occurrence no declaration was resolved for.
@@ -40,6 +41,11 @@ public export data Goal = Goal {
   goalArgs : List String,
   goalOpen : Bool,
 } deriving (Eq, Debug)
+
+-- A goal as a constraint is written: the interface, then its arguments.
+export
+goalText : Goal -> String
+goalText goal = join " " (goal.goalInterface.interfaceName :: goal.goalArgs)
 
 -- An impl as declared.  [implId] is its route word, the key every other table of the
 -- compiler names it by.
@@ -115,6 +121,13 @@ public export data NoEvidenceReason =
 
 -- Where the code that runs is written: in the chosen impl, or the interface's default.
 public export data MethodBody = SuppliedBody | DefaultBody deriving (Eq, Debug)
+
+-- The dispatches of one module of a check.  A module a check did not reach has none of
+-- these; one that writes no dispatch has an empty one.
+public export data ModuleDispatches = ModuleDispatches {
+  mdModule : String,
+  mdSites : List DispatchSite,
+}
 
 -- One dispatch.  [dsNode] is the ordinal of the tree node in the drive that recorded it,
 -- the key of that drive's published evidence.  [dsSpan] is not a key: an operator has its

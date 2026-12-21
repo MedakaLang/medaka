@@ -8,16 +8,17 @@ import frontend.ast.{
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{openWalk, resolveGraph}
-import list.{get}
+import list.{get, take}
 import string.{join}
 import support.diag_codes.{codeText}
 import test.{Expectation, expectAll, expectEqual}
 import types.dispatch_evidence.{
-  DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
+  DispatchSite(..), Evidence(..), GivenFacts(..), ImplFacts(..),
   InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
-  Owner(..), Premise(..), SiteUse(..)
+  Owner(..), Premise(..), SiteUse(..), goalText
 }
-import types.tc_solve_test_support.{beginDispatchTrace, traced}
+import types.tc_dispatch_evidence.{dispatchTrace}
+import types.tc_solve_test_support.{dispatchSites, traced}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.typecheck.{checkModulesEntryFullReportK, entrySplit, tcCode}
 
@@ -64,6 +65,8 @@ tagDecls =
 data Observed = Observed {
   obCodes : List String,
   obSites : List DispatchSite,
+  -- the modules recorded, the latest first
+  obModules : List String,
   obEvidence : EvTable,
 }
 
@@ -71,10 +74,10 @@ data Observed = Observed {
 -- first, over the test prelude.
 observe : List (String, String) -> String -> Observed
 observe before source =
-  let sites = Ref []
+  let record = Ref []
   let (report, _) =
     checkModulesEntryFullReportK
-      (traced (beginDispatchTrace sites))
+      (traced (dispatchTrace record))
       False
       (resolveGraph
         (openWalk [] (desugar (parse prelude)))
@@ -84,7 +87,8 @@ observe before source =
   let (_, _, errors, _) = entrySplit report
   Observed {
     obCodes = map (d => codeText (tcCode d)) errors,
-    obSites = sites.value,
+    obSites = dispatchSites record,
+    obModules = map (m => m.mdModule) record.value,
     obEvidence = match report.trChecked
       Some checked => checked.cpEvidence
       None => [],
@@ -136,9 +140,6 @@ useText ArithmeticUse = "arithmetic"
 useText LiteralUse = "literal"
 useText (CallConstraint callee slot) = "\{callee}#\{debug slot}"
 useText (MethodConstraint method slot) = "\{method}'s own #\{debug slot}"
-
-goalText : Goal -> String
-goalText goal = join " " (goal.goalInterface.interfaceName :: goal.goalArgs)
 
 evidenceText : Evidence -> String
 evidenceText (FromInstance ins) =
@@ -665,6 +666,21 @@ derivedName (FromInstance ins) = match ins.insImpl.implSource
   DerivedImpl (Some (Loc _ line from _ to)) => Some (line, from, to)
   DerivedImpl None | WrittenImpl _ => None
 derivedName _ = None
+
+test "a module that writes no dispatch is recorded, with none" =
+  let observed =
+    observe
+      [("quiet", "export same : a -> a\nsame x = x")]
+      "import quiet.{same}\nuse = same"
+  expectAll [
+    expectEqual [] observed.obCodes,
+    expectEqual ["m", "quiet"] (take 2 observed.obModules),
+    expectEqual
+      []
+      (map
+        (s => s.dsNode)
+        (filter (s => s.dsModule /= "core") observed.obSites)),
+  ]
 
 -- ── the record against the published evidence ─────────────────────────────────
 

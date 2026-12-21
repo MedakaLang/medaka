@@ -1,0 +1,138 @@
+-- agent_explain_test: which recorded dispatches a place selects, and what may be said of
+-- one in a program with and without errors.
+import frontend.ast.{Loc(..)}
+import test.{expectAll, expectEqual}
+import tools.agent_explain.{
+  Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
+  explainAt, verdictOn
+}
+import types.dispatch_evidence.{
+  DispatchSite(..), Evidence(..), Goal(..), ImplFacts(..), InstanceFacts(..),
+  InterfaceId(..), NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+}
+import frontend.ast.{ImplSource(..)}
+
+goal : String -> Goal
+goal arg = Goal {
+  goalInterface = InterfaceId { interfaceModule = None, interfaceName = "Tag" },
+  goalArgs = [arg],
+  goalOpen = False,
+}
+
+-- A use of [name] over columns [from] to [to] of the second line.
+useAt : String -> Option (Int, Int) -> DispatchSite
+useAt name span = DispatchSite {
+  dsModule = "m",
+  dsNode = 0,
+  dsSpan = map ((from, to) => Loc "" 2 from 2 to) span,
+  dsOwner = InModule,
+  dsUse = CallConstraint name 0,
+  dsGoal = Some (goal "Int"),
+  dsEvidence = BuiltIn "Int",
+  dsBody = None,
+}
+
+seen : Int -> List DispatchSite -> Observation
+seen errors sites = Observation { obSites = Some sites, obErrors = errors }
+
+place : Int -> String -> Place
+place col token = Place { plLine = 2, plCol = col, plToken = token }
+
+-- The names an answer gives: those placed, then those with no position.
+names : Answer -> (String, List String, List String)
+names (Dispatches here named) =
+  ("dispatches", map nameOf here, map nameOf named)
+names NoDispatch = ("none", [], [])
+names (MayBeUnplaced count) = ("may be one of \{count}", [], [])
+names ErrorsHide = ("errors", [], [])
+names NotObserved = ("not observed", [], [])
+
+nameOf : Finding -> String
+nameOf (Finding site _) = match site.dsUse
+  CallConstraint name _ => name
+  _ => "?"
+
+test "a place selects every span around it, the innermost first, and unplaced uses of its token" =
+  let sites = [
+    useAt "whole" (Some (0, 20)),
+    useAt "f" (Some (4, 5)),
+    useAt "f" None,
+    useAt "g" None,
+    useAt "after" (Some (5, 9)),
+    useAt "part" (Some (0, 9)),
+  ]
+  expectAll [
+    expectEqual
+      ("dispatches", ["f", "part", "whole"], ["f"])
+      (names (explainAt (seen 0 sites) (place 4 "f"))),
+    expectEqual
+      ("dispatches", ["whole"], [])
+      (names (explainAt (seen 0 sites) (place 12 "x"))),
+  ]
+
+test "no dispatch is claimed only of a module the check reached in a program with no errors" = expectAll
+  [
+    expectEqual "none" (state (explainAt (seen 0 []) (place 0 "x"))),
+    expectEqual "errors" (state (explainAt (seen 1 []) (place 0 "x"))),
+    expectEqual "not observed" (state (explainAt (unseen 0) (place 0 "x"))),
+    expectEqual "errors" (state (explainAt (unseen 1) (place 0 "x"))),
+  ]
+
+test "a use with neither a position nor a name keeps an empty place from being called empty" =
+  let nameless = { useAt "" None | dsUse = ArithmeticUse }
+  expectAll [
+    expectEqual
+      "may be one of 1"
+      (state (explainAt (seen 0 [nameless, useAt "g" None]) (place 0 "+"))),
+    expectEqual
+      "none"
+      (state (explainAt (seen 0 [useAt "g" None]) (place 0 "+"))),
+  ]
+
+unseen : Int -> Observation
+unseen errors = Observation { obSites = None, obErrors = errors }
+
+state : Answer -> String
+state found = match names found
+  (name, _, _) => name
+
+-- The impl a rejected program committed, with one premise nothing answers.
+committed : NoEvidenceReason -> Evidence
+committed why = FromInstance InstanceFacts {
+  insImpl = ImplFacts {
+    implId = "w",
+    implModule = "m",
+    implHead = "Tag (Box a)",
+    implRequires = ["Tag a"],
+    implSource = WrittenImpl None,
+  },
+  insCandidates = None,
+  insRequires = [Premise (goal "Int") (NoEvidence why)],
+  insSupers = [],
+}
+
+said : Bool -> Evidence -> String
+said rejected evidence =
+  match verdictOn rejected (Some (goal "Box Int")) evidence
+    Decided _ => "decided"
+    Withheld => "withheld"
+    NotDecided failures => "unmet \{debug (map failed failures)}"
+
+failed : Failure -> List String
+failed (Failure at _) = option [] (g => g.goalArgs) at
+
+test "a rejected program shows a goal it judged unmet and no impl, and withholds everything else" = expectAll
+  [
+    expectEqual "unmet [[\"Int\"]]" (said True (committed NoInstance)),
+    expectEqual "unmet [[\"Box Int\"]]" (said True (NoEvidence NoInstance)),
+    expectEqual "withheld" (said True (committed NotCarried)),
+    expectEqual "withheld" (said True (NoEvidence NoRoute)),
+    expectEqual "withheld" (said True (NoEvidence Unexplained)),
+    expectEqual "withheld" (said True (BuiltIn "Int")),
+  ]
+
+test "a program that checks shows its evidence, or that there is none" = expectAll
+  [
+    expectEqual "decided" (said False (committed NotCarried)),
+    expectEqual "unmet [[\"Box Int\"]]" (said False (NoEvidence Unexplained)),
+  ]

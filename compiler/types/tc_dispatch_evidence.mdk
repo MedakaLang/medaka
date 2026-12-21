@@ -18,8 +18,8 @@ import support.ordmap.{
 import support.util.{contains, isNonEmptyL}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
-  Owner(..), Premise(..), SiteUse(..)
+  InstanceFacts(..), InterfaceId(..), MethodBody(..), ModuleDispatches(..),
+  NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
 }
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
@@ -43,12 +43,12 @@ import types.tc_solve_entail.{
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_types.{
-  DispatchRecorder, EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GivenEntry(..), GivenProvenance(..), GraphCtx(..), GraphRun(..), ImplRow(..),
-  InstRef(..), MethodReturnRequest(..), MethodReturnResolution(..),
-  ModuleCells(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
-  PendingMethodDict(..), PredicateSlot(..), PredicateSlotArgs(..),
-  RecDictApp(..), SelectionNote(..), SiteKind(..)
+  DispatchRecorder, DispatchTrace(..), TraceSink(..), EvCell(..), EvDest(..),
+  GoalKind(..), GoalPayload(..), GivenEntry(..), GivenProvenance(..),
+  GraphCtx(..), GraphRun(..), ImplRow(..), InstRef(..), MethodReturnRequest(..),
+  MethodReturnResolution(..), ModuleCells(..), ModuleCtx(..), Obligation(..),
+  PendingDictApp(..), PendingMethodDict(..), PredicateSlot(..),
+  PredicateSlotArgs(..), RecDictApp(..), SelectionNote(..), SiteKind(..)
 }
 
 -- What a module's records are built from: its record, its visible impls by route word, its
@@ -87,11 +87,27 @@ data SolvedUse = SolvedUse {
   suMethod : Option String,
 }
 
--- The recorder that adds each module's sites to [sites], in the order their goals were
--- recorded, ahead of those of the modules drained before it.
+-- A trace whose drive adds to [record] the dispatches of each module it drains, the latest
+-- module first, and records nothing else.
 export
-dispatchRecorder : Ref (List DispatchSite) -> DispatchRecorder
-dispatchRecorder sites mctx selections goals =
+dispatchTrace : Ref (List ModuleDispatches) -> TraceSink
+dispatchTrace record = TraceSink {
+  tsAssumptionEnabled = False,
+  tsAssumptionEntries = Ref [],
+  tsNumericPredicateEnabled = False,
+  tsNumericPredicateEntries = Ref [],
+  tsMethodReturnEnabled = False,
+  tsMethodReturnEntries = Ref [],
+  tsDispatch = Some DispatchTrace {
+    dtRecorder = dispatchRecorder record,
+    dtSelections = Ref omEmpty,
+  },
+}
+
+-- The recorder that adds each module's dispatches to [record], a module's in the order
+-- their goals were recorded.
+dispatchRecorder : Ref (List ModuleDispatches) -> DispatchRecorder
+dispatchRecorder record mctx selections goals =
   let rc = Recorder {
     rcModule = mctx,
     rcRows = rowsByWord mctx,
@@ -99,7 +115,11 @@ dispatchRecorder sites mctx selections goals =
     rcInferred = omFromNames mctx.mcCells.promotedRef.value omEmpty,
     rcSelections = selectionsByGoal selections,
   }
-  sites := flatMap (sitesOf rc) (reverse goals) ++ sites.value
+  let here = ModuleDispatches {
+    mdModule = mctx.mcCells.currentModuleRef.value,
+    mdSites = flatMap (sitesOf rc) (reverse goals),
+  }
+  record := here :: record.value
 
 -- Two impls sharing a word are a conflict the program is rejected for; the first stands.
 rowsByWord : ModuleCtx -> OrdMap ImplRow

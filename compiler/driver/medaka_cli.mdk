@@ -694,6 +694,7 @@ runCheckCmd argv =
                 cfParse = parseModule,
                 cfSeed = seedCheckedLibraries dieMsg prelude,
                 cfHeads = servedHeadsUnlessProfile,
+                cfTrace = None,
               }
               perfOn
               perfT0

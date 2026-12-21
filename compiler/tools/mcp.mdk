@@ -641,6 +641,7 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
             option () note notice
             served,
         cfHeads = servedHeadsUnlessProfile,
+        cfTrace = None,
       }
       let (json, hasErr) =
         checkJsonFile files False runtimeSrc coreSrc path stdlibDir
