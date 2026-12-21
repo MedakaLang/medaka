@@ -1,0 +1,258 @@
+-- Tests for `stdlib/graph.mdk`.
+--
+-- The fixed cases state each answer as worked out by hand from the edge
+-- direction (a node after everything it depends on) and the visiting order
+-- (keys ascending, targets ascending). The properties check generated graphs
+-- against a reference written without depth-first search: reachability as
+-- "add every target" repeated until nothing changes.
+
+import graph.{reachable, stronglyConnected, topologicalSort, transpose}
+import list.{head, indexed, range, reverse, sort}
+import map.{Map}
+import set.{Set}
+import test.{expectAll, expectEqual}
+
+-- # The reference reading
+
+-- A graph on the nodes 0 to 6 from a list of edges; a pair's numbers are
+-- reduced to that range.
+graphOf : List (Int, Int) -> Map Int (List Int)
+graphOf es =
+  Map.fromListWith (++) (map (e => (node (fst e), [node (snd e)])) es)
+
+node : Int -> Int
+node x = (x % 7 + 7) % 7
+
+targets : Map Int (List Int) -> Int -> List Int
+targets g v = Map.getOr [] v g
+
+-- The keys and every node named in a list.
+nodesOf : Map Int (List Int) -> Set Int
+nodesOf g = Set.fromList (Map.keys g ++ flatMap (e => snd e) (Map.entries g))
+
+edgesOf : Map Int (List Int) -> List (Int, Int)
+edgesOf g = flatMap (e => map (b => (fst e, b)) (snd e)) (Map.entries g)
+
+-- The starting nodes and their targets, repeated until no node is added.
+refReach : Map Int (List Int) -> List Int -> Set Int
+refReach g starts = grow (Set.fromList starts)
+  where
+    grow s =
+      let more = Set.union s (Set.fromList (flatMap (targets g) (toList s)))
+      if Set.size more == Set.size s then s else grow more
+
+-- Whether a path of at least one edge leads from `a` to `b`.
+pathFrom : Map Int (List Int) -> Int -> Int -> Bool
+pathFrom g a b = Set.has b (refReach g (targets g a))
+
+-- Every node a key, every list ascending without repeats.
+normalize : Map Int (List Int) -> Map Int (List Int)
+normalize g =
+  Map.fromList
+    (map (v => (v, toList (Set.fromList (targets g v)))) (toList (nodesOf g)))
+
+-- Each node's position in a list of groups.
+groupIndex : List (List Int) -> Map Int Int
+groupIndex groups =
+  Map.fromList (flatMap (p => map (v => (v, fst p)) (snd p)) (indexed groups))
+
+-- Each node's position in an order.
+position : List Int -> Map Int Int
+position order = Map.fromList (map (p => (snd p, fst p)) (indexed order))
+
+-- # Fixed cases
+
+test "the empty graph" =
+  let g : Map Int (List Int) = Map.empty
+  expectAll [
+    expectEqual Set.empty (reachable [] g),
+    expectEqual (Set.fromList [1]) (reachable [1] g),
+    expectEqual [] (stronglyConnected g),
+    expectEqual (Ok []) (topologicalSort g),
+    expectEqual Map.empty (transpose g),
+  ]
+
+test "a single node with no edges" =
+  let g = Map.fromList [(1, [])]
+  expectAll [
+    expectEqual (Set.fromList [1]) (reachable [1] g),
+    expectEqual [[1]] (stronglyConnected g),
+    expectEqual (Ok [1]) (topologicalSort g),
+    expectEqual (Map.fromList [(1, [])]) (transpose g),
+  ]
+
+test "a node with an edge to itself is a cycle" =
+  let g = Map.fromList [(1, [1]), (2, [1])]
+  expectAll [
+    expectEqual (Set.fromList [1]) (reachable [1] g),
+    expectEqual [[1], [2]] (stronglyConnected g),
+    expectEqual (Err [1]) (topologicalSort g),
+    expectEqual (Map.fromList [(1, [1, 2]), (2, [])]) (transpose g),
+  ]
+
+test "a chain lists the last node first" =
+  let g = Map.fromList [(1, [2]), (2, [3])]
+  expectAll [
+    expectEqual (Set.fromList [2, 3]) (reachable [2] g),
+    expectEqual [[3], [2], [1]] (stronglyConnected g),
+    expectEqual (Ok [3, 2, 1]) (topologicalSort g),
+    expectEqual (Map.fromList [(1, []), (2, [1]), (3, [2])]) (transpose g),
+  ]
+
+test "a diamond lists the shared node once, first" =
+  let g = Map.fromList [(1, [2, 3]), (2, [4]), (3, [4])]
+  expectAll [
+    expectEqual (Set.fromList [2, 4]) (reachable [2] g),
+    expectEqual (Set.fromList [1, 2, 3, 4]) (reachable [1] g),
+    expectEqual [[4], [2], [3], [1]] (stronglyConnected g),
+    expectEqual (Ok [4, 2, 3, 1]) (topologicalSort g),
+    expectEqual
+      (Map.fromList [(1, []), (2, [1]), (3, [1]), (4, [2, 3])])
+      (transpose g),
+  ]
+
+test "two separate cycles are two groups, and the first is the error" =
+  let g = Map.fromList [(1, [2]), (2, [1]), (3, [4]), (4, [3])]
+  expectAll [
+    expectEqual [[1, 2], [3, 4]] (stronglyConnected g),
+    expectEqual (Err [1, 2]) (topologicalSort g),
+    expectEqual (Set.fromList [3, 4]) (reachable [4] g),
+  ]
+
+test "a cycle at the end of a chain, and a chain leaving a cycle" =
+  let hanging = Map.fromList [(1, [2]), (2, [3]), (3, [4]), (4, [2])]
+  let leaving = Map.fromList [(1, [2]), (2, [1, 3]), (3, [4])]
+  expectAll [
+    expectEqual [[2, 3, 4], [1]] (stronglyConnected hanging),
+    expectEqual (Err [2, 3, 4]) (topologicalSort hanging),
+    expectEqual [[4], [3], [1, 2]] (stronglyConnected leaving),
+    expectEqual (Err [1, 2]) (topologicalSort leaving),
+    expectEqual (Set.fromList [3, 4]) (reachable [3] leaving),
+  ]
+
+test "a node named only in a list is a node with no edges" =
+  let g = Map.fromList [("a", ["y", "x"])]
+  expectAll [
+    expectEqual [["x"], ["y"], ["a"]] (stronglyConnected g),
+    expectEqual (Ok ["x", "y", "a"]) (topologicalSort g),
+    expectEqual
+      (Map.fromList [("a", []), ("x", ["a"]), ("y", ["a"])])
+      (transpose g),
+    expectEqual (Set.fromList ["y"]) (reachable ["y"] g),
+  ]
+
+test "a starting node that is not a key is still reached" =
+  let g = Map.fromList [(1, [2])]
+  expectAll [
+    expectEqual (Set.fromList [1, 2, 7]) (reachable [7, 1, 7] g),
+    expectEqual (Set.fromList [2]) (reachable [2] g),
+  ]
+
+test "duplicate edges and the order of a list change no result" =
+  let plain = Map.fromList [(1, [2, 3]), (2, [3])]
+  let noisy = Map.fromList [(1, [3, 2, 2, 3]), (2, [3, 3])]
+  expectAll [
+    expectEqual [[3], [2], [1]] (stronglyConnected noisy),
+    expectEqual (stronglyConnected plain) (stronglyConnected noisy),
+    expectEqual (Ok [3, 2, 1]) (topologicalSort noisy),
+    expectEqual (transpose plain) (transpose noisy),
+    expectEqual
+      (Map.fromList [(1, []), (2, [1]), (3, [1, 2])])
+      (transpose noisy),
+    expectEqual (Ok [2, 3, 1]) (topologicalSort (Map.fromList [(1, [3, 2])])),
+  ]
+
+test "transposing twice gives the graph back, normalized" =
+  let g = Map.fromList [(1, [3, 2, 2]), (4, [4])]
+  expectEqual
+    (Map.fromList [(1, [2, 3]), (2, []), (3, []), (4, [4])])
+    (transpose (transpose g))
+
+test "a chain of 20,000 nodes" =
+  let n = 20000
+  let chain = Map.fromList (map (i => (i, [i + 1])) (range 0 (n - 1)))
+  let ring = Map.insert (n - 1) [0] chain
+  let order = topologicalSort chain
+  expectAll [
+    expectEqual n (Set.size (reachable [0] chain)),
+    expectEqual (Ok n) (map length order),
+    expectEqual (Ok (Some (n - 1))) (map head order),
+    expectEqual (Err n) (mapErr length (topologicalSort ring)),
+    expectEqual [n - 2] (Map.getOr [] (n - 1) (transpose chain)),
+  ]
+
+-- # Properties
+
+prop "the groups hold every node exactly once" (es : List (Int, Int)) =
+  let g = graphOf es
+  sort (flatMap (vs => vs) (stronglyConnected g)) == toList (nodesOf g)
+
+prop "two nodes share a group exactly when each reaches the other" (es : List (Int, Int)) =
+  let g = graphOf es
+  let at = groupIndex (stronglyConnected g)
+  let nodes = toList (nodesOf g)
+  let same a b = Map.get a at == Map.get b at
+  let mutual a b = Set.has b (refReach g [a]) && Set.has a (refReach g [b])
+  all (a => all (b => same a b == mutual a b) nodes) nodes
+
+prop "a group comes after every group it depends on" (es : List (Int, Int)) =
+  let g = graphOf es
+  let at = groupIndex (stronglyConnected g)
+  all (e => Map.get (snd e) at <= Map.get (fst e) at) (edgesOf g)
+
+prop "the nodes inside a group are ascending" (es : List (Int, Int)) =
+  all (vs => sort vs == vs) (stronglyConnected (graphOf es))
+
+prop "topologicalSort fails exactly when some node lies on a cycle" (es : List (Int, Int)) =
+  let g = graphOf es
+  let cyclic = any (v => pathFrom g v v) (toList (nodesOf g))
+  match topologicalSort g
+    Ok _ => not cyclic
+    Err _ => cyclic
+
+prop "an order holds every node once, after each node it depends on" (es : List (Int, Int)) =
+  let g = graphOf es
+  match topologicalSort g
+    Ok order =>
+      let at = position order
+      sort order == toList (nodesOf g)
+        && all
+          (e => fst e == snd e || Map.get (snd e) at < Map.get (fst e) at)
+          (edgesOf g)
+    Err _ => True
+
+prop "the error holds an ascending cycle" (es : List (Int, Int)) =
+  let g = graphOf es
+  match topologicalSort g
+    Ok _ => True
+    Err cycle =>
+      sort cycle == cycle
+        && all (a => all (b => pathFrom g a b) cycle) cycle
+        && elem cycle (stronglyConnected g)
+
+prop "reachable agrees with the reference" (es : List (Int, Int)) (starts : List Int) =
+  let g = graphOf es
+  let from = map (x => (x % 9 + 9) % 9) starts
+  reachable from g == refReach g from
+
+prop "reaching is reversed by transpose" (es : List (Int, Int)) =
+  let g = graphOf es
+  let t = transpose g
+  let nodes = toList (nodesOf g)
+  all
+    (a =>
+      all
+        (b => Set.has b (reachable [a] g) == Set.has a (reachable [b] t))
+        nodes)
+    nodes
+
+prop "transposing twice normalizes the graph" (es : List (Int, Int)) =
+  let g = graphOf es
+  transpose (transpose g) == normalize g
+
+prop "the order of a list and repeated edges change no result" (es : List (Int, Int)) =
+  let g = graphOf es
+  let noisy = Map.mapWithKey (_ vs => reverse vs ++ vs) g
+  stronglyConnected noisy == stronglyConnected g
+    && topologicalSort noisy == topologicalSort g
+    && transpose noisy == transpose g

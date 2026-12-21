@@ -244,6 +244,13 @@ families = [
     floor = 1,
   },
   Family {
+    sub = "stdlib_random",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/random",
+    corpus = Dir "stdlib/random",
+    floor = 1,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",
