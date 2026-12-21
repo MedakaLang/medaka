@@ -223,12 +223,11 @@ foldChildren _ acc (CMethod _ _) = acc
 foldChildren _ acc (CDict _ _) = acc
 foldChildren f acc (CStatic e) = foldExpr f acc e
 
--- [f] is threaded, not closed over: a where-local go allocates a closure per
--- call until the lambda-lift pass (#4878), and this runs once per node list.
--- lint-disable-next-line rule-threaded-invariant
 foldExprs : (a -> CExpr -> a) -> a -> List CExpr -> a
-foldExprs _ acc [] = acc
-foldExprs f acc (e :: es) = foldExprs f (foldExpr f acc e) es
+foldExprs f acc0 es0 = go acc0 es0
+  where
+    go acc [] = acc
+    go acc (e :: es) = go (foldExpr f acc e) es
 
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
 foldBindBodies f acc (CBind _ clauses _ _) =

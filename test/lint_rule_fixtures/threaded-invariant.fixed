@@ -1,6 +1,21 @@
 -- Positives the fix withholds come first: the fix adds lines, and the
 -- `unfixed` positives must keep their line numbers.
 
+-- Seven parameters, past the lambda-lift cap: the `go` would stay local and
+-- its list builder would take a stack frame per element.
+spread : Int -> Int -> Int -> Int -> Int -> Int -> List Int -> List Int
+-- expect-next-line rule-threaded-invariant unfixed
+spread _ _ _ _ _ _ [] = []
+spread a b c d e f (x :: xs) =
+  a + b + c + d + e + f + x :: spread a b c d e f xs
+
+-- A list builder under a class constraint: a copy per instance would keep the
+-- `go` local.
+atLeast : Ord a => a -> a -> List a -> List a
+-- expect-next-line rule-threaded-invariant unfixed
+atLeast _ _ [] = []
+atLeast lo hi (x :: xs) = max lo (min hi x) :: atLeast lo hi xs
+
 -- A clause pattern-matches an invariant parameter.
 fromZero : Int -> Int -> List Int -> Int
 -- expect-next-line rule-threaded-invariant unfixed
