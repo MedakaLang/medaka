@@ -14,6 +14,7 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
+  ImplSource(..),
   Decl(..),
   IfaceMethod(..),
   Ty(..),
@@ -134,7 +135,7 @@ sameImplIn m = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginModule m,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 -- `interface Same a` with the given method names, declared in module [m].
@@ -704,7 +705,7 @@ ieSameImplIn m = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginModule m,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 -- the concrete-bucket key module [m]'s own `impl Same Blob` is indexed under.
@@ -772,7 +773,7 @@ ieOtherImplIn m = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginModule m,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 -- a fully-general `impl Gen a`: `univReceiverTag` answers `None` for a `TyVar` head,
@@ -785,7 +786,7 @@ ieGenImplIn m = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginModule m,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 -- `impl Loose Blob` with an IDENTITY-LESS interface: `oblIfaceKeys` mints ONE key for
@@ -800,7 +801,7 @@ ieLooseImplIn _m = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginUnresolved,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 ieHeadProbeAmod : List Decl

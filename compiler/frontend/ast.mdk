@@ -2098,6 +2098,22 @@ public export data Attr =
   | AttrMustUse
   | AttrNoInline
 
+-- What wrote an impl.  [WrittenImpl]: an `impl` block, at the span of the interface name in
+-- it.  [DerivedImpl]: a `deriving` clause, at the span of the name in that clause.  A span
+-- is absent on a parse that records none and for an impl a tool synthesises.
+-- Two ways to declare an impl, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+public export data ImplSource =
+  | WrittenImpl (Option Loc)
+  | DerivedImpl (Option Loc)
+  deriving (Eq)
+
+-- The span of the interface name an `impl` block writes; a derived impl has none.
+export
+implIfaceLoc : ImplSource -> Option Loc
+implIfaceLoc (WrittenImpl loc) = loc
+implIfaceLoc (DerivedImpl _) = None
+
 -- One name inside a `deriving (…)` clause, carrying the span of the NAME itself
 -- so desugar can point a "cannot derive" diagnostic at the offending name rather
 -- than at the decl.  The loc is `Some` only on the `parseLocated` path (the same
@@ -2333,7 +2349,7 @@ public export data Decl =
     reqs : List Require,
     methods : List ImplMethod,
     implOrigin : TyConOrigin,
-    implIfaceLoc : Option Loc,
+    implSource : ImplSource,
   }
   -- `tyAliasRhs` is the expansion; `tyAliasOrigin` is #1110 decl identity.
   | DTypeAlias {
@@ -2519,7 +2535,7 @@ dImplUnresolved pub iface tys reqs methods = DImpl {
   reqs = reqs,
   methods = methods,
   implOrigin = OriginUnresolved,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 export
@@ -2558,7 +2574,7 @@ setDeclNameLoc l (d@(DInterface { ifaceOrigin = _ })) =
   DInterface { d | ifaceNameLoc = Some l }
 -- An `impl`'s "name" is the interface it names: the span of that token.
 setDeclNameLoc l (d@(DImpl { implOrigin = _ })) =
-  DImpl { d | implIfaceLoc = Some l }
+  DImpl { d | implSource = WrittenImpl (Some l) }
 setDeclNameLoc _ d = d
 
 -- The span of a declaration's name where the declaration records one.

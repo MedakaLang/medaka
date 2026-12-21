@@ -8,7 +8,7 @@
 -- built from), section 6 C1 (at most one most specific instance).
 -- Closure rule: imports `frontend.ast` alone.
 
-import frontend.ast.{Loc}
+import frontend.ast.{ImplSource, Loc}
 
 -- An interface by its declaration: the module that declares it, absent for one the
 -- compiler provides or an occurrence no declaration was resolved for.
@@ -42,13 +42,13 @@ public export data Goal = Goal {
 } deriving (Eq, Debug)
 
 -- An impl as declared.  [implId] is its route word, the key every other table of the
--- compiler names it by.  [implLoc] is absent for an impl the compiler wrote.
+-- compiler names it by.
 public export data ImplFacts = ImplFacts {
   implId : String,
   implModule : String,
   implHead : String,
   implRequires : List String,
-  implLoc : Option Loc,
+  implSource : ImplSource,
 } deriving (Eq)
 
 -- The scope a site or a given belongs to, innermost only.

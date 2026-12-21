@@ -192,6 +192,7 @@ import types.solver_contract.{
   Wanted(..),
 }
 import frontend.ast.{
+  ImplSource(..),
   TyConOrigin(..),
   Ns(..),
   Lit(..),
@@ -2175,7 +2176,7 @@ methodReturnProbeImpl moduleId ifaceName = DImpl {
   reqs = [],
   methods = [ImplMethod "make" [] (ELit LUnit)],
   implOrigin = OriginModule moduleId,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 export

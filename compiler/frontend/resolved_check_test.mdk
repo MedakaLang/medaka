@@ -4,6 +4,7 @@
 
 import test.{expectEach, expectEqual}
 import frontend.ast.{
+  ImplSource(..),
   Arm(..),
   BinderId(..),
   Decl(..),
@@ -122,7 +123,7 @@ test "an unresolved variable in an instance method body is a fault" =
         reqs = [],
         methods = [ImplMethod "show" [px b1] (EVar "g")],
         implOrigin = OriginModule "m",
-        implIfaceLoc = None,
+        implSource = WrittenImpl None,
       }))
 
 test "an unresolved variable in a let body is a fault" =
@@ -394,7 +395,7 @@ implOf head req = DImpl {
   reqs = [reqOn req],
   methods = [],
   implOrigin = head,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 test "a head resolve's stamp left with no origin is a fault, one it filled is not" = expectEach

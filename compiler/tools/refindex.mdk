@@ -55,6 +55,7 @@
 -- non-allocating scan-quadratic, so op-count is the discriminator).
 
 import frontend.ast.{
+  implIfaceLoc,
   patAnnotTys,
   variantName,
   Loc(..),
@@ -1497,14 +1498,14 @@ recordImplHeads : W -> Decl -> Loc -> DeclPos -> Unit
 recordImplHeads w x0 loc p = go x0
   where
     go (DAttrib _ inner) = go inner
-    go (DImpl { iface, implIfaceLoc, tys, methods, ... }) =
+    go (DImpl { iface, implSource, tys, methods, ... }) =
       let locs = childLocsOf (uriOf w) p
       implHeadsGo w (ifaceModId w iface) loc methods locs
       pushInstance
         w
         False
         iface
-        (childLocOr loc (map (locWithUriOf w) implIfaceLoc))
+        (childLocOr loc (map (locWithUriOf w) (implIfaceLoc implSource)))
         (filterMap (headTypeKey w) tys)
         (methodHeads methods locs)
     go _ = ()
@@ -1549,8 +1550,8 @@ headTypeKey _ _ = None
 -- with the instance it stands for.
 recordInstances : W -> Loc -> Decl -> Unit
 recordInstances w loc decl = match bareDecl decl
-  DImpl { iface, implIfaceLoc, tys, ... } =>
-    recordImplIfaceUse w iface implIfaceLoc
+  DImpl { iface, implSource, tys, ... } =>
+    recordImplIfaceUse w iface (implIfaceLoc implSource)
     walkTys w loc tys
   DData { dataName, dataDerives, ... } =>
     each (recordDerive w dataName) dataDerives

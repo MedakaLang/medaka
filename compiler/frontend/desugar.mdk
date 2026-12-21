@@ -11,6 +11,7 @@
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  ImplSource(..),
   TyConOrigin(..),
   patHasOr,
   patBoundNames,
@@ -63,7 +64,6 @@ import frontend.ast.{
   Attr,
   Decl(..),
   DeriveRef(..),
-  deriveRefName,
   Route(..),
 }
 import support.util.{
@@ -246,7 +246,15 @@ intLit n = ENumLit n unminted ""
 -- applyDeriveParams rewrites tys + reqs afterwards for the type's params.
 derivedImpl : String -> String -> List ImplMethod -> Decl
 derivedImpl iface tyName methods =
-  dImplUnresolved True iface [tyConUnresolved tyName None] [] methods
+  derivedAt
+    None
+    (dImplUnresolved True iface [tyConUnresolved tyName None] [] methods)
+
+-- The generated impl [d] as the one the name at [loc] in a `deriving` clause asks for.
+derivedAt : Option Loc -> Decl -> Decl
+derivedAt loc (d@(DImpl { implOrigin = _ })) =
+  DImpl { d | implSource = DerivedImpl loc }
+derivedAt _ d = d
 
 -- two-parameter impl method: `m a b = body`
 binMethod : String -> String -> String -> Expr -> ImplMethod
@@ -798,8 +806,8 @@ attribHead attrs (first :: rest) = DAttrib attrs first :: rest
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveImpls _ [] = []
-deriveImpls f (d :: ds) = match f (deriveRefName d)
-  Some gen => gen :: deriveImpls f ds
+deriveImpls f ((DeriveRef name loc) :: ds) = match f name
+  Some gen => derivedAt loc gen :: deriveImpls f ds
   None => deriveImpls f ds
 
 -- Every `data` deriver, keyed by the name that selects it in `deriving (…)`.

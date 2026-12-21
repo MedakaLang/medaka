@@ -590,6 +590,12 @@ tagAttrMustUse () = 2
 tagAttrNoInline : Unit -> Int
 tagAttrNoInline () = 3
 
+-- ImplSource
+tagWrittenImpl : Unit -> Int
+tagWrittenImpl () = 0
+tagDerivedImpl : Unit -> Int
+tagDerivedImpl () = 1
+
 -- Decl
 tagDTypeSig : Unit -> Int
 tagDTypeSig () = 0
@@ -1023,6 +1029,12 @@ sexpAttr AttrInline = tagAtom (tagAttrInline ())
 sexpAttr AttrMustUse = tagAtom (tagAttrMustUse ())
 sexpAttr AttrNoInline = tagAtom (tagAttrNoInline ())
 
+sexpImplSource : ImplSource -> SExp
+sexpImplSource (WrittenImpl a0) =
+  SList [tagAtom (tagWrittenImpl ()), sexpOpt sexpLoc a0]
+sexpImplSource (DerivedImpl a0) =
+  SList [tagAtom (tagDerivedImpl ()), sexpOpt sexpLoc a0]
+
 sexpDeriveRef : DeriveRef -> SExp
 sexpDeriveRef (DeriveRef a0 a1) = SList [sexpString a0, sexpOpt sexpLoc a1]
 
@@ -1105,7 +1117,7 @@ sexpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKind
     sexpTyConOrigin a7,
     sexpOpt sexpLoc a8,
   ]
-sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implIfaceLoc = a6 }) = SList
+sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implSource = a6 }) = SList
   [
     tagAtom (tagDImpl ()),
     sexpBool a0,
@@ -1114,7 +1126,7 @@ sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implO
     sexpList sexpRequire a3,
     sexpList sexpImplMethod a4,
     sexpTyConOrigin a5,
-    sexpOpt sexpLoc a6,
+    sexpImplSource a6,
   ]
 sexpDecl (DTypeAlias { tyAliasPub = a0, tyAliasName = a1, tyAliasParams = a2, tyAliasParamKinds = a3, tyAliasRhs = a4, tyAliasOrigin = a5, tyAliasNameLoc = a6 }) = SList
   [
@@ -1210,6 +1222,9 @@ dfltConPayload = ConPos []
 
 dfltAttr : Attr
 dfltAttr = AttrInline
+
+dfltImplSource : ImplSource
+dfltImplSource = WrittenImpl None
 
 dfltDecl : Decl
 dfltDecl = DTypeSig False "" dfltTy dfltLoc
@@ -2011,6 +2026,19 @@ readAttrTagged t cur
     AttrDeprecated a0
   | otherwise = cursorFail cur dfltAttr
 
+readImplSource : SexpCursor -> ImplSource
+readImplSource cur = readTagged readImplSourceTagged (refuse dfltImplSource) cur
+
+readImplSourceTagged : Int -> SexpCursor -> ImplSource
+readImplSourceTagged t cur
+  | t == tagWrittenImpl () =
+    let a0 = readOpt readLoc cur
+    WrittenImpl a0
+  | t == tagDerivedImpl () =
+    let a0 = readOpt readLoc cur
+    DerivedImpl a0
+  | otherwise = cursorFail cur dfltImplSource
+
 readDeriveRef : SexpCursor -> DeriveRef
 readDeriveRef cur =
   cursorOpen cur
@@ -2136,7 +2164,7 @@ readDeclTagged t cur
     let a3 = cursorList readRequire cur
     let a4 = cursorList readImplMethod cur
     let a5 = readTyConOrigin cur
-    let a6 = readOpt readLoc cur
+    let a6 = readImplSource cur
     DImpl {
       pub = a0,
       iface = a1,
@@ -2144,7 +2172,7 @@ readDeclTagged t cur
       reqs = a3,
       methods = a4,
       implOrigin = a5,
-      implIfaceLoc = a6,
+      implSource = a6,
     }
   | t == tagDTypeAlias () =
     let a0 = readBool cur

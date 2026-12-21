@@ -6,6 +6,7 @@
 -- `tc_infer_*` or `tc_solve` module.  Everything here sits below them.
 
 import frontend.ast.{
+  ImplSource,
   BinderId(..),
   NameRef(..),
   Ns,
@@ -638,11 +639,10 @@ public export data InstRef = InstRef String Int Int
 -- reader of it expands an alias); the context; and the explicit/synthesized impl
 -- method table.  The table is not a selection key;
 -- after exact row selection it also supplies the method route-word collision set.
--- The last field is the declaration's `implIfaceLoc`: coherence runs over rows
--- with no construct around it, so a conflict is located at the impl's interface
--- name.  A synthesized impl (a derived one) has none.
+-- The last field is what wrote the impl: coherence runs over rows with no construct
+-- around it, so a conflict is located at the interface name a written impl holds.
 public export data ImplRow =
-  ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) (Option Loc)
+  ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) ImplSource
 
 -- The registry.  `ieRows` is the POPULATION in build order (ordinal order across
 -- modules, `implDeclsWithReqs` order within one); the rest are INDEXES over it.

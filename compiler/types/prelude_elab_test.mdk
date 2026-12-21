@@ -8,12 +8,13 @@
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail, labelFail}
 import test_process.{underRoot}
 import frontend.ast.{
-  Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..),
-  EvVal(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
-  TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
-  noBinderId, noDeclLoc, PropParam(..), DataVis(..), ExternDecl(..)
+  ImplSource(..), Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..),
+  EvEntry(..), EvId(..), EvVal(..), Expr(..), FieldAssign(..), FunClause(..),
+  Guard(..), GuardArm(..), NameRef(..), IfaceMethod(..), ImplMethod(..),
+  InterpPart(..), LetBind(..), Lit(..), MethodDefault(..), Pat(..),
+  RecPatField(..), Section(..), TyConOrigin(..), Ty(..), UsePath(..), Ident(..),
+  Ns(..), identOriginBuiltin, noBinderId, noDeclLoc, PropParam(..), DataVis(..),
+  ExternDecl(..)
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -495,7 +496,7 @@ declRows = [
       reqs = [],
       methods = [ImplMethod "m" [boundVar] var],
       implOrigin = OriginUnresolved,
-      implIfaceLoc = None,
+      implSource = WrittenImpl None,
     },
   ),
   ("DProp", DProp False "p" [] binding),
@@ -795,7 +796,7 @@ everyKind = [
     reqs = [],
     methods = [ImplMethod "m" [siteVar "x" 6] var],
     implOrigin = OriginUnresolved,
-    implIfaceLoc = None,
+    implSource = WrittenImpl None,
   },
   DTypeAlias {
     tyAliasPub = False,

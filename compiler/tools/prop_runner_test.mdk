@@ -43,6 +43,7 @@ import list.{unique}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}
 import frontend.ast.{
+  ImplSource(..),
   Decl(..),
   mapTyInDecl,
   Require(..),
@@ -160,7 +161,7 @@ genericTreeArbitrary = DImpl {
   ],
   methods = [],
   implOrigin = OriginModule "core",
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 boxArbitrary : Decl
@@ -171,7 +172,7 @@ boxArbitrary = DImpl {
   reqs = [],
   methods = [],
   implOrigin = OriginModule "core",
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 plannedWithGenericTree : Ty -> Result PlanError GenPlan

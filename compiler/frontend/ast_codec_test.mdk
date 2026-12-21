@@ -317,11 +317,11 @@ allCtors = [
   "DataVis.VisAbstract", "DataVis.VisPublic", "Field.Field",
   "ConPayload.ConPos", "ConPayload.ConNamed", "Variant.Variant",
   "Attr.AttrDeprecated", "Attr.AttrInline", "Attr.AttrMustUse",
-  "Attr.AttrNoInline", "DeriveRef.DeriveRef", "ExternDecl.ExternDecl",
-  "ExternBind.ExternBind", "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef",
-  "Decl.DData", "Decl.DUse", "Decl.DEffect", "Decl.DProp", "Decl.DTest",
-  "Decl.DInterface", "Decl.DImpl", "Decl.DTypeAlias", "Decl.DNewtype",
-  "Decl.DLetGroup", "Decl.DAttrib"
+  "Attr.AttrNoInline", "ImplSource.WrittenImpl", "ImplSource.DerivedImpl",
+  "DeriveRef.DeriveRef", "ExternDecl.ExternDecl", "ExternBind.ExternBind",
+  "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef", "Decl.DData", "Decl.DUse",
+  "Decl.DEffect", "Decl.DProp", "Decl.DTest", "Decl.DInterface", "Decl.DImpl",
+  "Decl.DTypeAlias", "Decl.DNewtype", "Decl.DLetGroup", "Decl.DAttrib"
 ]
 
 -- Syntax the fixture directories do not happen to spell, parsed and desugared.
@@ -338,6 +338,7 @@ cornerSource = stringJoin "\n" [
   "h = (x : Int) => x",
   "m = Map { 1 => 2 }",
   "s = Set { 1, 2 }",
+  "data Mark = Mark deriving (Eq)",
 ]
 
 cornerSamples : List Sample
@@ -1105,6 +1106,12 @@ dumpAttr AttrInline = SList [SAtom "ctor:Attr.AttrInline"]
 dumpAttr AttrMustUse = SList [SAtom "ctor:Attr.AttrMustUse"]
 dumpAttr AttrNoInline = SList [SAtom "ctor:Attr.AttrNoInline"]
 
+dumpImplSource : ImplSource -> SExp
+dumpImplSource (WrittenImpl a0) =
+  SList [SAtom "ctor:ImplSource.WrittenImpl", dumpOpt dumpLoc a0]
+dumpImplSource (DerivedImpl a0) =
+  SList [SAtom "ctor:ImplSource.DerivedImpl", dumpOpt dumpLoc a0]
+
 dumpDeriveRef : DeriveRef -> SExp
 dumpDeriveRef (DeriveRef a0 a1) =
   SList [SAtom "ctor:DeriveRef.DeriveRef", dumpString a0, dumpOpt dumpLoc a1]
@@ -1193,7 +1200,7 @@ dumpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKind
     dumpTyConOrigin a7,
     dumpOpt dumpLoc a8,
   ]
-dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implIfaceLoc = a6 }) = SList
+dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implSource = a6 }) = SList
   [
     SAtom "ctor:Decl.DImpl",
     dumpBool a0,
@@ -1202,7 +1209,7 @@ dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implO
     dumpList dumpRequire a3,
     dumpList dumpImplMethod a4,
     dumpTyConOrigin a5,
-    dumpOpt dumpLoc a6,
+    dumpImplSource a6,
   ]
 dumpDecl (DTypeAlias { tyAliasPub = a0, tyAliasName = a1, tyAliasParams = a2, tyAliasParamKinds = a3, tyAliasRhs = a4, tyAliasOrigin = a5, tyAliasNameLoc = a6 }) = SList
   [

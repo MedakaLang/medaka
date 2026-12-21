@@ -241,6 +241,8 @@ import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
 import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
+  implIfaceLoc,
+  ImplSource(..),
   Constraint(..),
   Decl(..),
   Expr(..),
@@ -343,13 +345,13 @@ checkGradedImplHeadDecl : ModuleCtx ->
 checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
-    go (DImpl { iface, tys, reqs, implOrigin = o, implIfaceLoc = loc, ... }) =
+    go (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
       checkGradedImplTys mctx ce cur o iface 0 tys
       reportWrittenKinds
         mctx
         sc
         []
-        loc
+        (implIfaceLoc implSource)
         (implSlotKinds ce cur o iface 0 tys
           ++ flatMap (requireSlotKinds sc) reqs)
     go _ = ()
@@ -1084,8 +1086,7 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- whether its head is concrete or parametric.  Direct supers suffice because every
 -- impl is checked, the super's own impl included.
 --
--- A parsed `impl` always records its interface token's span; a derived one records
--- none, so it is reported at the `data`/`newtype` declaration that produced it, and
+-- A finding is at the interface name of a written `impl`; a derived one is reported at the `data`/`newtype` declaration that produced it, and
 -- its remedies are a `deriving` clause or a hand-written impl, since a `deriving`
 -- clause takes no `requires`.
 checkImplSuperContexts : ModuleCtx ->
@@ -1101,9 +1102,10 @@ checkImplSuperContexts : ModuleCtx ->
 -- lint-disable-next-line rule-threaded-invariant
 checkImplSuperContexts mctx decls ce cur rows (DAttrib _ d) =
   checkImplSuperContexts mctx decls ce cur rows d
-checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOrigin = o, implIfaceLoc = ifaceLoc, ... }) =
-  let derived = isNone ifaceLoc
-  let loc = if derived then derivedImplDeclLoc decls tys else ifaceLoc
+checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
+  let (derived, loc) = match implSource
+    WrittenImpl at => (False, at)
+    DerivedImpl _ => (True, derivedImplDeclLoc decls tys)
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
     Some r if listLen (ceRowTyparams r) == listLen tys =>
       let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
@@ -1343,13 +1345,14 @@ implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implCompletenessMsgsOfMap ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
-    go (DImpl { iface, tys, methods, implOrigin = o, implIfaceLoc = ifaceLoc, ... }) =
+    go (DImpl { iface, tys, methods, implOrigin = o, implSource, ... }) =
       match ceRequiredAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
         None => []  -- unknown interface (reported elsewhere) → skip
         Some required =>
           let defined = map implMethodName methods
           -- An impl with no method body of its own is located at its interface name.
-          let loc = orElseLoc (firstImplMethodLoc methods) ifaceLoc
+          let loc =
+            orElseLoc (firstImplMethodLoc methods) (implIfaceLoc implSource)
           map
             (m => (loc, missingImplMethodMsg iface tys m))
             (filter (m => not (contains m defined)) required)
@@ -1763,7 +1766,7 @@ derivingTypeLoc _ = None
 export
 implDeclLoc : Decl -> Option (Option Loc)
 implDeclLoc (DAttrib _ d) = implDeclLoc d
-implDeclLoc (DImpl { implIfaceLoc, ... }) = Some implIfaceLoc
+implDeclLoc (DImpl { implSource, ... }) = Some (implIfaceLoc implSource)
 implDeclLoc _ = None
 
 inferOneImpl : TcEnv -> List String -> ClassEnv -> Int -> Decl -> Unit

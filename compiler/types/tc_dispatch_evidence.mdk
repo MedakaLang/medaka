@@ -557,12 +557,12 @@ interfaceId iface = InterfaceId {
 }
 
 implFacts : ImplRow -> ImplFacts
-implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ loc)) = ImplFacts {
+implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ source)) = ImplFacts {
   implId = rowRouteKey row,
   implModule = mid,
   implHead = "\{iface.irName} \{join " " (map ppTyAtom heads)}",
   implRequires = map requireText reqs,
-  implLoc = loc,
+  implSource = source,
 }
 
 requireText : Require -> String

@@ -2,7 +2,9 @@
 -- answers DICT sections 3, 4 and 6 give.  An expected line reads
 -- `<owner>: <use>: <goal> <- <evidence>`.
 
-import frontend.ast.{EvEntry(..), EvId(..), EvTable, EvVal(..), Route(..)}
+import frontend.ast.{
+  EvEntry(..), EvId(..), EvTable, EvVal(..), ImplSource(..), Loc(..), Route(..)
+}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{openWalk, resolveGraph}
@@ -146,7 +148,7 @@ evidenceText (FromInstance ins) =
     None => " by no comparison"
   let reqs = premisesText "requires" ins.insRequires
   let supers = premisesText "super" ins.insSupers
-  "impl \{ins.insImpl.implHead}\{among}\{reqs}\{supers}"
+  "\{implText ins.insImpl}\{among}\{reqs}\{supers}"
 evidenceText (FromGiven given path) =
   let how = if given.givenDeclared then "declared" else "inferred"
   "given \{goalText given.givenPredicate}, \{how} by \{ownerText given.givenOwner}\{pathText path}"
@@ -158,6 +160,11 @@ evidenceText (NoEvidence UndecidedInterface) = "undecided interface"
 evidenceText (NoEvidence NoRoute) = "no route"
 evidenceText (NoEvidence NotCarried) = "not carried"
 evidenceText (NoEvidence Unexplained) = "unexplained"
+
+implText : ImplFacts -> String
+implText facts = match facts.implSource
+  WrittenImpl _ => "impl \{facts.implHead}"
+  DerivedImpl _ => "derived impl \{facts.implHead}"
 
 implsText : List ImplFacts -> String
 implsText impls = join ", " (map (i => i.implHead) impls)
@@ -239,6 +246,23 @@ test "an instance dictionary carries its superinterface's instance" = expectDisp
     "call: second: B a <- given B a, declared by call",
     "use: call#0: B Int <- impl B Int [super A Int <- impl A Int]",
   ]
+
+-- The dictionary is read for its method alone, which the instance supplies itself.
+test "a superinterface the call's dictionary leaves out is recorded as left out, not as missing" = expectDispatches
+  """
+    interface A a where
+      first : a -> Unit
+    interface B a requires A a where
+      second : a -> Unit
+    impl A Int where
+      first _ = ()
+    impl B Int where
+      second _ = ()
+    use : Int -> Unit
+    use n = second n
+    """
+  []
+  ["use: second: B Int <- impl B Int [super A Int <- not carried]"]
 
 test "a call in return position is answered by the type its use needs" = expectDispatches
   """
@@ -610,6 +634,37 @@ test "two impls of one method each answer from their own requires clause" = expe
     "impl Mark.mark: tag: Tag a <- given Tag a, declared by impl Mark.mark",
     "impl Mark.mark: mark: Mark a <- given Mark a, declared by impl Mark.mark",
   ]
+
+test "a derived impl is known as derived, at its name in the deriving clause, and carries its premise" =
+  let observed =
+    observe
+      []
+      """
+      data Box a = Box a
+        deriving (Eq)
+      use : Box Int -> Box Int -> Bool
+      use x y = x == y
+      """
+  let used =
+    filter
+      (s => s.dsModule == "m" && s.dsOwner == InBinding "use")
+      observed.obSites
+  expectAll [
+    expectEqual [] observed.obCodes,
+    expectEqual
+      [
+        "use: operator eq: Eq (Box Int) <- derived impl Eq (Box a) [requires Eq Int <- impl Eq Int]",
+      ]
+      (map siteLine used),
+    expectEqual [Some (2, 12, 14)] (map (s => derivedName s.dsEvidence) used),
+  ]
+
+-- The line and columns of the name a derived impl was asked for by.
+derivedName : Evidence -> Option (Int, Int, Int)
+derivedName (FromInstance ins) = match ins.insImpl.implSource
+  DerivedImpl (Some (Loc _ line from _ to)) => Some (line, from, to)
+  DerivedImpl None | WrittenImpl _ => None
+derivedName _ = None
 
 -- ── the record against the published evidence ─────────────────────────────────
 
