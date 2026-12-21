@@ -1,4 +1,7 @@
-"""Measure installed prototypes on Linux; write raw per-session observations."""
+"""Measure the installed Python experiment on Linux; write raw per-session observations.
+
+The installed Medaka supervisor is measured by `measure.py`.
+"""
 import json
 import os
 from pathlib import Path
@@ -25,27 +28,15 @@ def high_water(pid):
     return None
 
 
-def measure(bundle, supervisor, destination):
+def measure(bundle, destination):
     root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
     workspace = root / 'workspace'
     workspace.mkdir(exist_ok=True)
     (workspace / 'probe.mdk').write_text('main = "x" + 1\n')
-    manifests = {}
-    packaging = {}
-    for candidate in ('python', 'medaka'):
-        manifests[candidate], packaging[candidate] = timed(lambda: assemble(
-            candidate, {'bundle': bundle, 'supervisor': supervisor}, [], root / candidate))
+    manifest, packaging = timed(lambda: assemble(bundle, root / 'python'))
     rows = []
     for repetition in range(5):
-        start = time.monotonic_ns()
-        failure = subprocess.run([str(root / 'medaka' / 'supervisor')], cwd=workspace,
-                                 capture_output=True, text=True, preexec_fn=offline)
-        rows.append({'candidate': 'medaka', 'repetition': repetition,
-                     'launch_to_exit_ns': time.monotonic_ns() - start,
-                     'exit': failure.returncode, 'stdout': failure.stdout,
-                     'semantic_query': 'unavailable'})
-        assert 'unavailable' in failure.stdout
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         start = time.monotonic_ns()
         process = subprocess.Popen([sys.executable, str(root / 'python' / 'external.py')],
@@ -55,7 +46,7 @@ def measure(bundle, supervisor, destination):
             init = exchange(process, {'type': 'initialize', 'versions': [1]})
             init_ns = time.monotonic_ns() - start
             assert init['version'] == 1
-            worker = manifests['python']['worker']
+            worker = manifest['worker']
             opened, open_ns = timed(lambda: exchange(process, request('open', 'A', 'openWorkspace',
                 {'root': str(workspace), 'artifact': {'id': worker, 'digest': digest(worker)}})))
             pid = opened['result']['pid']
@@ -86,9 +77,9 @@ def measure(bundle, supervisor, destination):
             if process.poll() is None:
                 process.kill(); process.wait()
             process.stdin.close(); process.stdout.close(); process.stderr.close()
-    return {'packaging_ns': packaging, 'manifests': manifests, 'sessions': rows}
+    return {'packaging_ns': {'python': packaging}, 'manifests': {'python': manifest}, 'sessions': rows}
 
 
 if __name__ == '__main__':
-    result = measure(*sys.argv[1:4])
+    result = measure(*sys.argv[1:3])
     print(json.dumps(result, indent=2))

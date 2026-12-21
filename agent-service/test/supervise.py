@@ -1,8 +1,8 @@
 """Independent checks of the installed Medaka supervisor, driven over MCP.
 
-    supervise.py <extracted distribution> <compiled supervisor> <built checkout>
+    supervise.py <extracted distribution> <built checkout> [scenario ...]
 
-Every scenario has its own supervisor, denied sockets, and its own scratch
+The distribution's own installer makes each installation. Every scenario has its own supervisor, denied sockets, and its own scratch
 checkouts. Most checkouts hold a scripted compiler that hangs, dies or lies on
 request; the ones about semantics and staleness hold the real one. Verdicts on
 processes read /proc, never the supervisor's word.
@@ -20,9 +20,9 @@ import threading
 import time
 import traceback
 
-from exercise import offline
-from package import IDENTITY, assemble
+from offline import offline
 
+IDENTITY = 'medaka-lang.dev/identity'
 PROVENANCE = 'medaka-lang.dev/provenance'
 
 # A compiler that does what the checked "source" says. It records each call it
@@ -113,14 +113,14 @@ def await_file(path, timeout=10):
 class Client:
     """One MCP connection. Answers are matched by id, in whatever order."""
 
-    def __init__(self, install, home, environment=None, **settings):
+    def __init__(self, install, home, environment=None, command=None, **settings):
         env = {key: value for key, value in os.environ.items()
-               if key != 'MEDAKA_ROOT' and not key.startswith('MEDAKA_MCP')}
+               if not key.startswith('MEDAKA_')}
         env['CLAUDE_PROJECT_DIR'] = str(home)
         env.update({'MEDAKA_MCP_' + key: str(value) for key, value in settings.items()})
         env.update(environment or {})
         self.started = time.monotonic()
-        self.process = subprocess.Popen([str(install / 'supervisor')], cwd=home, env=env, text=True,
+        self.process = subprocess.Popen(command or [str(install / 'supervisor')], cwd=home, env=env, text=True,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, preexec_fn=offline)
         self.answers, self.arrived, self.next = {}, threading.Condition(), 0
@@ -182,14 +182,14 @@ def said_by(result):
 
 
 class Bench:
-    def __init__(self, tmp, bundle, supervisor, checkout):
-        self.tmp, self.bundle, self.supervisor, self.checkout = tmp, bundle, supervisor, checkout
+    def __init__(self, tmp, bundle, checkout):
+        self.tmp, self.bundle, self.checkout = tmp, bundle, checkout
 
     def install(self, name='install'):
-        dest = self.tmp / name
-        docs = [self.checkout / 'docs/spec/SYNTAX.md', self.checkout / 'docs/stdlib/index.md']
-        assemble('medaka', {'bundle': self.bundle, 'supervisor': self.supervisor}, docs, dest)
-        return dest
+        prefix = self.tmp / name
+        subprocess.run(['sh', str(self.bundle / 'agent-service/install.sh'), '--prefix', str(prefix)],
+                       check=True, stdout=subprocess.DEVNULL, preexec_fn=offline)
+        return (prefix / 'current').resolve()
 
     def bare(self, name):
         """A compiler checkout with nothing built in it."""
@@ -659,14 +659,14 @@ SCENARIOS = [unbuilt_checkout, real_semantics, edited_manifest, real_crash, rout
 
 
 def main(argv):
-    bundle, supervisor, checkout = (Path(arg).resolve() for arg in argv[:3])
-    chosen = [s for s in SCENARIOS if not argv[3:] or s.__name__ in argv[3:]]
+    bundle, checkout = (Path(arg).resolve() for arg in argv[:2])
+    chosen = [s for s in SCENARIOS if not argv[2:] or s.__name__ in argv[2:]]
 
     def attempt(scenario):
         began = time.monotonic()
         with tempfile.TemporaryDirectory(prefix='mcp-supervise-', dir=os.environ.get('TMPDIR')) as tmp:
             try:
-                scenario(Bench(Path(tmp).resolve(), bundle, supervisor, checkout))
+                scenario(Bench(Path(tmp).resolve(), bundle, checkout))
                 failure = None
             except Exception:
                 failure = traceback.format_exc()

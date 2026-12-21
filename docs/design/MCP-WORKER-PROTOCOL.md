@@ -21,7 +21,7 @@ a result whose `_meta` has the same key, holding:
 | `profile` | the selected target profile, or null |
 
 A client that does not ask sees no difference. `compiler/tools/mcp_identity.mdk`
-owns the answer and `scripts/mcp_bench/prototypes/workspace.mdk` decides what may
+owns the answer and `agent-service/workspace.mdk` decides what may
 be concluded from it. The supervisor tells its own client who answered under
 `_meta["medaka-lang.dev/provenance"]`.
 

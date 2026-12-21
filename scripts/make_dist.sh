@@ -11,6 +11,10 @@
 # (compiler/driver/medaka_cli.mdk) answers UnknownSources when <root>/compiler doesn't
 # exist, so a shipped install emits no staleness warning without it.
 #
+# Beside them, `agent-service/` holds the MCP supervisor, compiled here, with the
+# documents it serves and the installer (docs/ops/MCP.md). It is compiled under
+# MEDAKA_STRICT=1, so a `medaka` older than its sources is refused, not packaged.
+#
 # Requires `medaka` and `medaka_emitter` already built (`make medaka`) — this
 # script does not build them itself.
 #
@@ -60,7 +64,7 @@ esac
 
 ARTIFACT="medaka-${VERSION}-${OS_NAME}-${ARCH_NAME}"
 
-for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc"; do
+for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc" "$REPO_ROOT/agent-service/main.mdk" "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT/docs/stdlib/index.md"; do
   if [ ! -e "$f" ]; then
     echo "make_dist.sh: missing $f — run 'make medaka' first" >&2
     exit 1
@@ -83,6 +87,13 @@ mkdir -p "$TREE/runtime/vm"
 cp "$REPO_ROOT"/runtime/vm/*.c "$REPO_ROOT"/runtime/vm/*.h "$TREE/runtime/vm/"
 cp "$REPO_ROOT/LICENSE" "$TREE/LICENSE"
 cp "$REPO_ROOT/LICENSE-bdwgc" "$TREE/LICENSE-bdwgc"
+
+# stdout is this script's result, the tarball's path, so the build's goes to stderr.
+AGENT="$TREE/agent-service"
+mkdir -p "$AGENT/docs"
+env -u MEDAKA_ROOT MEDAKA_STRICT=1 "$REPO_ROOT/medaka" build "$REPO_ROOT/agent-service/main.mdk" -o "$AGENT/supervisor" >&2
+cp "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$AGENT/"
+cp "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT"/docs/stdlib/*.md "$AGENT/docs/"
 
 # Test scaffolding, not an install artifact — the repo's own golden fixtures,
 # irrelevant once shipped (764 KB of the 8.6 MB tree, #2514 review F-7).
@@ -112,6 +123,12 @@ directory, or move the whole directory anywhere and run it from there.
   and library at build time (Debian/Ubuntu: \`apt install libgc-dev\`; macOS:
   \`brew install bdw-gc\`). When that install ships \`libgc.a\`, the programs
   it builds carry libgc inside them too.
+
+## For coding agents
+
+\`sh agent-service/install.sh\` installs Medaka's MCP server for your user,
+with this release, and prints the command to give your MCP client. It needs
+no network and no compiler. Linux only for now.
 
 See LICENSE for the terms this software is distributed under, and
 LICENSE-bdwgc for the Boehm GC's notice.

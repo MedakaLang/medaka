@@ -1,24 +1,16 @@
 # Supervisor experiments
 
-Two installed supervisors for `medaka mcp`, both around an unchanged extracted
-distribution. These are prototypes, not a production service.
+**The Medaka supervisor** is no longer here: it is the `agent-service/` project, and
+[MCP.md](../../../docs/ops/MCP.md) says how to install it. `measure.py <installation>
+<output.json>` still compares its cost with the compiler's own through the M0
+collector. It needs root and `MEDAKA_MCP_CGROUP_PARENT`, and an installation other
+users can read.
 
-**Medaka** (`installed_main.mdk`, `service`, `supervisor`, `worker`, `workspace`,
-`framing`) is the candidate for M1. From a built checkout:
-
-```sh
-sh scripts/make_dist.sh "$OUT" && tar -xzf "$OUT"/medaka-*.tar.gz -C "$OUT"
-./medaka build scripts/mcp_bench/prototypes/installed_main.mdk -o "$OUT/supervisor"
-python3 scripts/mcp_bench/prototypes/supervise.py "$BUNDLE" "$OUT/supervisor" "$PWD"
-```
-
-`supervise.py` takes scenario names after those arguments to run only some.
-`measure.py <installation> <output.json>` compares its cost with the compiler's
-own through the M0 collector; it needs root and `MEDAKA_MCP_CGROUP_PARENT`, and
-an installation other users can read. `package.assemble` makes an installation.
-
-**Python** (`external.py`, `protocol.py`) is a measurement reference. Its artifact
-hash is inferred and matching mode is unavailable. `exercise.py <bundle>` checks it.
+**Python** (`external.py`, `protocol.py`) is a measurement reference, not a
+production service. It drives installed `medaka mcp` workers around an unchanged
+extracted distribution; its artifact hash is inferred and matching mode is
+unavailable. `exercise.py <bundle>` checks it and `report.py <bundle> <directory>`
+measures it.
 
 `process_contract_probe.py` replays the separate owned-process boundary spike:
 native Medaka authority/policy probes and an independent C lifecycle model.

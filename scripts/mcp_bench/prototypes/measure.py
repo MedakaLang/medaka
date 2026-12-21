@@ -1,12 +1,13 @@
 """Cost of the installed Medaka supervisor beside the compiler it delegates to.
 
-    measure.py <installation made by package.assemble> <output.json> [repetitions]
+    measure.py <installation> <output.json> [repetitions]
 
 Both arms run the M0 interactive cases through the M0 collector, alternating
-order, with the same compiler and library. The installation must be readable by
-other users: the collector drops to an unprivileged one. A repetition whose
-arms answer differently, or could not read their input, is an error rather
-than a sample. Payloads are not written to the output.
+order, with the same compiler and library. An installation is what `current`
+points at after `agent-service/install.sh`, and must be readable by other users:
+the collector drops to an unprivileged one. A repetition whose arms answer
+differently, or could not read their input, is an error rather than a sample.
+Payloads are not written to the output.
 """
 import json
 from pathlib import Path
