@@ -230,6 +230,8 @@ suites = [
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("fs_typed_test", (15, NativeCapability)),
+  ("graph", (7, VmAndNative)),
+  ("graph_test", (23, VmAndNative)),
   ("grapheme", (5, VmAndNative)),
   ("grapheme_test", (8, VmAndNative)),
   ("hash_map", (32, VmAndNative)),
@@ -269,6 +271,8 @@ suites = [
   ("percent", (8, VmAndNative)),
   ("percent_test", (9, VmAndNative)),
   ("random", (16, VmAndNative)),
+  ("random/generator", (15, VmAndNative)),
+  ("random/generator_test", (15, VmAndNative)),
   -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
@@ -291,10 +295,10 @@ suites = [
   ("test", (77, NativeCapability)),
   ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
-  ("time/date", (29, VmAndNative)),
-  ("time/date_test", (30, VmAndNative)),
-  ("time/date_time", (62, VmAndNative)),
-  ("time/date_time_test", (96, VmAndNative)),
+  ("time/date", (33, VmAndNative)),
+  ("time/date_test", (43, VmAndNative)),
+  ("time/date_time", (64, VmAndNative)),
+  ("time/date_time_test", (102, VmAndNative)),
   ("time/duration", (21, VmAndNative)),
   ("time/duration_test", (20, VmAndNative)),
   ("time/instant_test", (6, VmAndNative)),
@@ -702,6 +706,11 @@ test "stdlib/fs_tree_test.mdk executed >= 16 assertions" =
 test "stdlib/fs_typed_test.mdk executed >= 15 assertions" =
   floorExpectation "fs_typed_test"
 
+test "stdlib/graph.mdk executed >= 7 assertions" = floorExpectation "graph"
+
+test "stdlib/graph_test.mdk executed >= 23 assertions" =
+  floorExpectation "graph_test"
+
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
 
@@ -794,6 +803,12 @@ test "stdlib/percent_test.mdk executed >= 9 assertions" =
 
 test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
 
+test "stdlib/random/generator.mdk executed >= 15 assertions" =
+  floorExpectation "random/generator"
+
+test "stdlib/random/generator_test.mdk executed >= 15 assertions" =
+  floorExpectation "random/generator_test"
+
 test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
   floorExpectation "random_secure_test"
 
@@ -844,16 +859,16 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time/date.mdk executed >= 29 assertions" =
+test "stdlib/time/date.mdk executed >= 33 assertions" =
   floorExpectation "time/date"
 
-test "stdlib/time/date_test.mdk executed >= 30 assertions" =
+test "stdlib/time/date_test.mdk executed >= 43 assertions" =
   floorExpectation "time/date_test"
 
-test "stdlib/time/date_time.mdk executed >= 62 assertions" =
+test "stdlib/time/date_time.mdk executed >= 64 assertions" =
   floorExpectation "time/date_time"
 
-test "stdlib/time/date_time_test.mdk executed >= 96 assertions" =
+test "stdlib/time/date_time_test.mdk executed >= 102 assertions" =
   floorExpectation "time/date_time_test"
 
 test "stdlib/time/duration.mdk executed >= 21 assertions" =
@@ -953,7 +968,8 @@ test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
 
 test "stdlib/time.mdk runs 0 assertions" = zeroExpectation "time"
 
-test "stdlib/time/instant.mdk runs 0 assertions" = zeroExpectation "time/instant"
+test "stdlib/time/instant.mdk runs 0 assertions" =
+  zeroExpectation "time/instant"
 
 -- # Non-vacuity
 

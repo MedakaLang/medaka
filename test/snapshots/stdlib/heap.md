@@ -1,5 +1,5 @@
 # META
-source_lines=327
+source_lines=330
 stages=DESUGAR,MARK
 # SOURCE
 {- | A persistent priority queue, smallest element first.
@@ -76,8 +76,11 @@ isLeaf _ = False
 
 -- Runs `step` from `st0` until `done` holds. The call depth is logarithmic
 -- in the number of steps: a direct loop of at most 256 steps under a
--- driver that doubles the span each level.
+-- driver that doubles the span each level. `graph` drives its walks by the
+-- same rule. This copy is private, and sharing it would be an export outside
+-- the approved surface.
 loop : (s -> Bool) -> (s -> <e> s) -> s -> <e> s
+-- lint-disable-next-line rule-duplicate-body
 loop done step st0 = go 0 st0
   where
     go d st = if done st then st else go (d + 1) (levels d st)

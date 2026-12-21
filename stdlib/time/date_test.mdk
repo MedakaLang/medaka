@@ -8,6 +8,8 @@ import time.date.{
   Date,
   Weekday(..),
   addDays,
+  addMonths,
+  addYears,
   day,
   dayOfYear,
   daysBetween,
@@ -201,6 +203,116 @@ prop "addDays (daysBetween a b) a == b" (a : Int) (b : Int) =
 prop "daysBetween a (addDays n a) == n" (a : Int) (n : Int) =
   let start = fromEpochDays (someDays a)
   daysBetween start (addDays (n % 1000000) start) == n % 1000000
+
+-- # addMonths and addYears
+
+-- `addMonths n` on the date `y`-`m`-`d`, as a year, month and day.
+plusMonths : Int -> Int -> Int -> Int -> Option (Int, Int, Int)
+plusMonths n y m d = map (x => ymd (addMonths n x)) (fromYmd y m d)
+
+-- `addYears n` on the date `y`-`m`-`d`, as a year, month and day.
+plusYears : Int -> Int -> Int -> Int -> Option (Int, Int, Int)
+plusYears n y m d = map (x => ymd (addYears n x)) (fromYmd y m d)
+
+-- The year and month `n` months after year `y`, month `m`, one month at a
+-- time.
+refStepMonths : Int -> (Int, Int) -> (Int, Int)
+refStepMonths n (y, m)
+  | n > 0 = refStepMonths (n - 1) (if m == 12 then (y + 1, 1) else (y, m + 1))
+  | n < 0 = refStepMonths (n + 1) (if m == 1 then (y - 1, 12) else (y, m - 1))
+  | otherwise = (y, m)
+
+-- A date within about 800,000 years of 1970 whose day is from 1 to 28.
+earlyDay : Int -> Int -> Date
+earlyDay n k =
+  let d = fromEpochDays (someDays n)
+  optionOrPanic
+    "earlyDay: not a date"
+    (fromYmd (year d) (month d) (1 + floorMod k 28))
+
+test "addMonths clamps the day to the end of a shorter month" = expectAll [
+  expectEqual (Some (2024, 6, 30)) (plusMonths 1 2024 5 31),
+  expectEqual (Some (2024, 4, 30)) (plusMonths 1 2024 3 31),
+  expectEqual (Some (2023, 2, 28)) (plusMonths 1 2023 1 31),
+  expectEqual (Some (2024, 2, 29)) (plusMonths 1 2024 1 31),
+  expectEqual (Some (2024, 2, 29)) (plusMonths (-1) 2024 3 31),
+  expectEqual (Some (2023, 2, 28)) (plusMonths (-1) 2023 3 31),
+  expectEqual (Some (2023, 2, 28)) (plusMonths 1 2023 1 30),
+  expectEqual (Some (2023, 2, 28)) (plusMonths 3 2022 11 30),
+]
+
+test "addMonths keeps the day when the new month has it" = expectAll [
+  expectEqual (Some (2024, 2, 15)) (plusMonths 1 2024 1 15),
+  expectEqual (Some (2024, 3, 30)) (plusMonths 2 2024 1 30),
+  expectEqual (Some (2033, 6, 30)) (plusMonths 120 2023 6 30),
+  expectEqual (Some (2024, 1, 31)) (plusMonths 0 2024 1 31),
+]
+
+test "addMonths goes back across a year start" = expectAll [
+  expectEqual (Some (2023, 12, 15)) (plusMonths (-1) 2024 1 15),
+  expectEqual (Some (2022, 12, 29)) (plusMonths (-14) 2024 2 29),
+  expectEqual (Some (2023, 2, 28)) (plusMonths (-13) 2024 3 31),
+  expectEqual (Some (-1, 12, 15)) (plusMonths (-1) 0 1 15),
+]
+
+test "addMonths moves more than a year at a time" = expectAll [
+  expectEqual (Some (2026, 2, 28)) (plusMonths 25 2024 1 31),
+  expectEqual (Some (2026, 2, 28)) (plusMonths 26 2023 12 31),
+  expectEqual (Some (0, 2, 29)) (plusMonths 2 (-1) 12 31),
+]
+
+test "addMonths reaches the first and last supported months" = expectAll [
+  expectEqual (Some (999999, 12, 30)) (plusMonths 1 999999 11 30),
+  expectEqual (Some (999999, 12, 31)) (plusMonths 12 999998 12 31),
+  expectEqual (Some (-999999, 1, 28)) (plusMonths (-1) (-999999) 2 28),
+  expectEqual (Some (999999, 12, 1)) (plusMonths 23999987 (-999999) 1 1),
+  expectEqual (Some (-999999, 1, 31)) (plusMonths (-23999987) 999999 12 31),
+]
+
+test "addYears moves February 29th to February 28th outside a leap year" = expectAll
+  [
+    expectEqual (Some (2025, 2, 28)) (plusYears 1 2024 2 29),
+    expectEqual (Some (2028, 2, 29)) (plusYears 4 2024 2 29),
+    expectEqual (Some (2023, 2, 28)) (plusYears (-1) 2024 2 29),
+    expectEqual (Some (2020, 2, 29)) (plusYears (-4) 2024 2 29),
+    expectEqual (Some (2100, 2, 28)) (plusYears 100 2000 2 29),
+    expectEqual (Some (2424, 2, 29)) (plusYears 400 2024 2 29),
+  ]
+
+test "addYears keeps every other month and day" = expectAll [
+  expectEqual (Some (2025, 3, 31)) (plusYears 1 2024 3 31),
+  expectEqual (Some (2023, 2, 28)) (plusYears 0 2023 2 28),
+  expectEqual (Some (999999, 12, 31)) (plusYears 1999998 (-999999) 12 31),
+  expectEqual (Some (-999999, 1, 1)) (plusYears (-1999998) 999999 1 1),
+]
+
+prop "addMonths steps the month table and clamps the day" (n : Int) (k : Int) =
+  let d = fromEpochDays (someDays n)
+  let steps = k % 40
+  let (y, m) = refStepMonths steps (year d, month d)
+  ymd (addMonths steps d) == (y, m, min (day d) (refLength y m))
+
+prop "addMonths never raises the day" (n : Int) (k : Int) =
+  let d = fromEpochDays (someDays n)
+  day (addMonths (k % 100000) d) <= day d
+
+prop "addMonths keeps a day up to 28" (n : Int) (j : Int) (k : Int) =
+  let d = earlyDay n j
+  day (addMonths (k % 100000) d) == day d
+
+prop "addMonths (a + b) is addMonths a then addMonths b, for a day up to 28" (n : Int) (j : Int) (a : Int) (b : Int) =
+  let d = earlyDay n j
+  addMonths (a % 100000 + b % 100000) d
+    == addMonths (b % 100000) (addMonths (a % 100000) d)
+
+prop "addYears n is addMonths (12 * n)" (n : Int) (k : Int) =
+  let d = fromEpochDays (someDays n)
+  addYears (k % 10000) d == addMonths (12 * (k % 10000)) d
+
+prop "addMonths moves the month count by n" (n : Int) (k : Int) =
+  let d = fromEpochDays (someDays n)
+  let r = addMonths (k % 100000) d
+  (year r - year d) * 12 + (month r - month d) == k % 100000
 
 -- # Reading the calendar
 

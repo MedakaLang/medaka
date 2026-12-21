@@ -7,7 +7,8 @@ from -999999 to 999999; year 0 is the year before year 1. `fromYmd` builds
 one from a year, a month and a day and answers `None` for a day that does
 not exist, and `year`, `month` and `day` read it back. `fromEpochDays` and
 `toEpochDays` convert to and from a count of days since 1970-01-01,
-`addDays` and `daysBetween` do arithmetic in whole days, and `weekday`,
+`addDays` and `daysBetween` do arithmetic in whole days, `addMonths` and
+`addYears` in calendar months and years, and `weekday`,
 `dayOfYear`, `daysInMonth` and `isLeapYear` read the calendar. `formatIso`
 and `parseIso` convert to and from ISO 8601 text. `today` reads the host
 clock.
@@ -177,6 +178,50 @@ Panics when the result is outside the years -999999 to 999999.
 Some "2024-02-29"
 > map (d => formatIso (addDays (0 - 1) d)) (fromYmd 2024 1 1)
 Some "2023-12-31"
+```
+
+## `addMonths`
+
+```
+addMonths : Int -> Date -> Date
+addMonths n d
+```
+
+The date a number of months later, or earlier when the number is
+negative.
+
+The day of the month stays the same when the new month has it, and is
+otherwise the new month's last day: January 31st plus one month is
+February 28th, or February 29th in a leap year.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (d => formatIso (addMonths 1 d)) (fromYmd 2024 1 31)
+Some "2024-02-29"
+> map (d => formatIso (addMonths (-2) d)) (fromYmd 2024 1 15)
+Some "2023-11-15"
+```
+
+## `addYears`
+
+```
+addYears : Int -> Date -> Date
+addYears n d
+```
+
+The date a number of years later, or earlier when the number is
+negative.
+
+February 29th becomes February 28th in a year that is not a leap year,
+and every other date keeps its month and day. `addYears n` is
+`addMonths (12 * n)`.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (d => formatIso (addYears 1 d)) (fromYmd 2024 2 29)
+Some "2025-02-28"
+> map (d => formatIso (addYears 4 d)) (fromYmd 2024 2 29)
+Some "2028-02-29"
 ```
 
 ## `daysBetween`

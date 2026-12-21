@@ -33,6 +33,9 @@
 # is absent.
 #
 # Usage:  sh test/build_native_medaka.sh [output-path]   (default ./medaka)
+#         MEDAKA_LINK_ENTRY=compiler/entries/<x>.mdk sh test/build_native_medaka.sh <output-path>
+#           Stage A, then that entry in place of the CLI: the same emitter and the
+#           same partitioned link, with no package, provenance object or cache.
 # Exit:   0 on success; 2 if clang/libgc absent (opt-in skip); 1 on any failure.
 set -u
 
@@ -1289,6 +1292,35 @@ else
   promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
+fi
+
+# ---- ENTRY MODE: one compiler entry instead of the CLI ----------------------------
+# test/build_oracles.sh builds the multicall oracle here: a compiler-sized module
+# that `medaka build` would hand to one clang.  It links what `medaka build` links
+# for an entry (no provenance, package or collector settings of the CLI's own).
+if [ -n "${MEDAKA_LINK_ENTRY:-}" ]; then
+  case "$MEDAKA_LINK_ENTRY" in /*) _entry="$MEDAKA_LINK_ENTRY" ;; *) _entry="$ROOT/$MEDAKA_LINK_ENTRY" ;; esac
+  [ "$OUT" != "$ROOT/medaka" ] || { echo "FAIL: MEDAKA_LINK_ENTRY needs an output path of its own"; exit 1; }
+  [ -f "$_entry" ] || { echo "FAIL: no such entry: $_entry"; exit 1; }
+  ENTRY_LL="$WORK/entry.ll"
+  ENTRY_OPT="${CLI_OPT:--O2}"
+  ENTRY_T0="$(date +%s)"
+  if ! emit_graph "$ENTRY_LL" "$WORK/emit.err" "$_entry"; then
+    echo "FAIL (emitter crashed compiling $_entry):"; cat "$WORK/emit.err"; exit 1
+  fi
+  trim_unit "$ENTRY_LL"
+  [ -s "$ENTRY_LL" ] || { echo "FAIL: empty IR for $_entry"; cat "$WORK/emit.err"; exit 1; }
+  ENTRY_T1="$(date +%s)"
+  OUT_NEW="$OUT.new.$$"
+  rm -f "$OUT_NEW"
+  if [ -n "$PCG_BIN" ]; then
+    pcg_link "$ENTRY_LL" "$OUT_NEW" "$ENTRY_OPT" "$WORK/cc.err"
+  else
+    "$CC" -pthread "$ENTRY_OPT" $GC_SECTION_CFLAGS $GC_CFLAGS "$ENTRY_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$OUT_NEW" 2>"$WORK/cc.err"
+  fi || { rm -f "$OUT_NEW"; echo "FAIL ($PCG_MODE codegen, $_entry): $(cat "$WORK/cc.err")"; exit 1; }
+  mv "$OUT_NEW" "$OUT" || exit 1
+  echo "entry: built $OUT ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}; emit $(( ENTRY_T1 - ENTRY_T0 ))s, link $(( $(date +%s) - ENTRY_T1 ))s)."
+  exit 0
 fi
 
 # ---- STAGE B (WARM): the (fresh) emitter emits the medaka_cli graph -> ./medaka --

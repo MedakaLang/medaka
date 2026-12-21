@@ -1,0 +1,268 @@
+{- | Directed graphs held in a `Map k (List k)`, each key mapped to the
+   nodes it has an edge to.
+
+   An edge from one node to another means that the first depends on the
+   second. The nodes of a graph are its keys and every node named in one of
+   its lists; a node that appears only in a list has no edges of its own.
+   Duplicate edges and edges from a node to itself are allowed.
+
+   The functions that order nodes list each node after everything it
+   depends on, the order in which to build them. The order is fixed by the
+   graph alone: the nodes are visited depth first, starting from the keys
+   in ascending order and following each node's edges in ascending order of
+   their targets, so reordering a list or repeating an edge changes no
+   result. -}
+
+-- Every walk is a step function run under `loop`, because the interpreter
+-- has no tail-call optimisation and caps its call depth, and a walk over a
+-- chain of 100,000 nodes takes several steps per node.
+
+import list.{sort}
+import map.{Map}
+import set.{Set}
+
+-- Runs `step` from `st0` until `done` holds. The call depth is logarithmic
+-- in the number of steps: a direct loop of at most 256 steps under a
+-- driver that doubles the span each level. `heap` drives its walks by the
+-- same rule. This copy is private, and sharing it would be an export outside
+-- the approved surface.
+loop : (s -> Bool) -> (s -> s) -> s -> s
+-- lint-disable-next-line rule-duplicate-body
+loop done step st0 = go 0 st0
+  where
+    go d st = if done st then st else go (d + 1) (levels d st)
+    levels d st
+      | done st = st
+      | d == 0 = chunk 256 st
+      | otherwise = levels (d - 1) (levels (d - 1) st)
+    chunk k st = if k <= 0 || done st then st else chunk (k - 1) (step st)
+
+-- The targets of the edges from `v`, ascending, each once.
+successors : Ord k => k -> Map k (List k) -> List k
+successors v g = ascendingOnce (Map.getOr [] v g)
+
+ascendingOnce : Ord k => List k -> List k
+ascendingOnce [] = []
+ascendingOnce [x] = [x]
+ascendingOnce xs = toList (Set.fromList xs)
+
+-- The elements of `xs` in reverse order, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto xs acc = snd (loop (isEmpty << fst) moveOne (xs, acc))
+
+moveOne : (List a, List a) -> (List a, List a)
+moveOne ([], acc) = ([], acc)
+moveOne (x :: xs, acc) = (xs, x :: acc)
+
+-- # Reachability
+
+{- | The nodes reachable from the starting nodes by following edges,
+   the starting nodes included.
+
+   A starting node that is not a key of `g` is still in the result.
+
+   > reachable [1] (Map.fromList [(1, [2]), (2, [3]), (4, [1])])
+   fromList [1, 2, 3]
+   > reachable [5] (Map.fromList [(1, [2])])
+   fromList [5] -}
+export
+reachable : Ord k => List k -> Map k (List k) -> Set k
+reachable starts g =
+  fst (loop (isEmpty << snd) (reachStep g) (Set.empty, [starts]))
+
+-- One step of the walk: the next pending node is marked and its targets
+-- become pending, unless it is already marked.
+reachStep : Ord k =>
+  Map k (List k) ->
+  (Set k, List (List k)) ->
+  (Set k, List (List k))
+reachStep _ (seen, []) = (seen, [])
+reachStep _ (seen, [] :: pending) = (seen, pending)
+reachStep g (seen, (v :: vs) :: pending)
+  | Set.has v seen = (seen, vs :: pending)
+  | otherwise = (Set.insert v seen, Map.getOr [] v g :: vs :: pending)
+
+-- # Components
+
+-- Tarjan's algorithm with its call stack held in `frames`. `Visit v ws`
+-- is a node whose targets `ws` are still to be followed; `Close v acc` is a
+-- node that roots a component, popping that component off `stack` with the
+-- nodes popped so far in `acc`.
+data Frame k = Visit k (List k) | Close k (List k)
+
+-- `Open number low` marks a node that is on `stack`: the order it was
+-- reached in and the lowest such number it is known to reach. `Done` marks
+-- a node whose component has been found.
+data Mark = Open Int Int | Done
+
+data Walk k = {
+  roots : List k,
+  frames : List (Frame k),
+  next : Int,
+  marks : Map k Mark,
+  stack : List k,
+  found : List (List k),
+}
+
+{- | The strongly connected components: the groups of nodes that all reach
+   each other.
+
+   Every node is in exactly one group, and each group's nodes are
+   ascending. A group comes after every group it depends on; groups that do
+   not depend on each other come in the order a depth-first walk from the
+   keys in ascending order finishes them.
+
+   > stronglyConnected (Map.fromList [(1, [2]), (2, [1, 3]), (3, [])])
+   [[3], [1, 2]]
+   > stronglyConnected (Map.fromList [("b", ["a"]), ("c", ["c"])])
+   [["a"], ["b"], ["c"]] -}
+export
+stronglyConnected : Ord k => Map k (List k) -> List (List k)
+stronglyConnected g =
+  let start = Walk {
+    roots = Map.keys g,
+    frames = [],
+    next = 0,
+    marks = Map.empty,
+    stack = [],
+    found = [],
+  }
+  reverseOnto (loop walkDone (walkStep g) start).found []
+
+walkDone : Walk k -> Bool
+walkDone w = isEmpty w.roots && isEmpty w.frames
+
+walkStep : Ord k => Map k (List k) -> Walk k -> Walk k
+walkStep g w = match w.frames
+  [] => match w.roots
+    [] => w
+    r :: rs =>
+      if Map.has r w.marks then
+        { w | roots = rs }
+      else
+        enter g r { w | roots = rs }
+  (Visit v []) :: rest => finish v rest w
+  (Visit v (t :: ts)) :: rest =>
+    follow g v t { w | frames = Visit v ts :: rest }
+  (Close v acc) :: rest => popOne v acc rest w
+
+-- Numbers `v`, pushes it on the stack and starts following its edges.
+enter : Ord k => Map k (List k) -> k -> Walk k -> Walk k
+enter g v w = { w |
+  next = w.next + 1,
+  marks = Map.insert v (Open w.next w.next) w.marks,
+  stack = v :: w.stack,
+  frames = Visit v (successors v g) :: w.frames,
+}
+
+-- Follows the edge from `v` to `t`.
+follow : Ord k => Map k (List k) -> k -> k -> Walk k -> Walk k
+follow g v t w = match Map.get t w.marks
+  None => enter g t w
+  Some (Open n _) => lowerTo v n w
+  Some Done => w
+
+lowerTo : Ord k => k -> Int -> Walk k -> Walk k
+lowerTo v n w = { w | marks = Map.adjust (lowerMark n) v w.marks }
+
+lowerMark : Int -> Mark -> Mark
+lowerMark n (Open m low) = Open m (min n low)
+lowerMark _ Done = Done
+
+-- `v` has no edges left to follow: it closes a component when nothing
+-- below it reaches further back, and otherwise hands its low number to the
+-- node that reached it.
+finish : Ord k => k -> List (Frame k) -> Walk k -> Walk k
+finish v rest w = match Map.getOr Done v w.marks
+  Open n low if n == low => { w | frames = Close v [] :: rest }
+  Open _ low => returnFrom low rest w
+  Done => { w | frames = rest }
+
+returnFrom : Ord k => Int -> List (Frame k) -> Walk k -> Walk k
+returnFrom low (rest@((Visit u _) :: _)) w = lowerTo u low { w | frames = rest }
+returnFrom _ rest w = { w | frames = rest }
+
+-- Pops one node of the component rooted at `v`. The node that reached `v`
+-- needs no new low number: it was reached before `v`.
+popOne : Ord k => k -> List k -> List (Frame k) -> Walk k -> Walk k
+popOne v acc rest w = match w.stack
+  [] => { w | frames = rest }
+  u :: us =>
+    let popped = { w | stack = us, marks = Map.insert u Done w.marks }
+    if u == v then
+      { popped | frames = rest, found = sort (u :: acc) :: w.found }
+    else
+      { popped | frames = Close v (u :: acc) :: rest }
+
+-- # Ordering
+
+{- | Every node once, each after everything it depends on, or `Err` with
+   the nodes of a cycle.
+
+   The order is the order of `stronglyConnected`. A cycle is a group of
+   more than one node that all reach each other, or a single node with an
+   edge to itself; the `Err` holds the first such group `stronglyConnected`
+   lists, ascending.
+
+   > topologicalSort (Map.fromList [("app", ["lib", "log"]), ("lib", ["log"])])
+   Ok ["log", "lib", "app"]
+   > topologicalSort (Map.fromList [(1, [2]), (2, [3]), (3, [2])])
+   Err [2, 3] -}
+export
+topologicalSort : Ord k => Map k (List k) -> Result (List k) (List k)
+topologicalSort g =
+  let groups = stronglyConnected g
+  match loop (atCycle g) dropFirst groups
+    cycle :: _ => Err cycle
+    [] =>
+      Ok (reverseOnto (snd (loop (isEmpty << fst) moveNode (groups, []))) [])
+
+-- Whether the walk has run out of groups or stands on a cycle.
+atCycle : Ord k => Map k (List k) -> List (List k) -> Bool
+atCycle _ [] = True
+atCycle g (group :: _) = isCycle g group
+
+isCycle : Ord k => Map k (List k) -> List k -> Bool
+isCycle _ [] = False
+isCycle g [v] = elem v (Map.getOr [] v g)
+isCycle _ _ = True
+
+dropFirst : List a -> List a
+dropFirst [] = []
+dropFirst (_ :: xs) = xs
+
+-- Moves the next node of the groups onto the reversed result.
+moveNode : (List (List k), List k) -> (List (List k), List k)
+moveNode ([], acc) = ([], acc)
+moveNode ([] :: groups, acc) = (groups, acc)
+moveNode ((v :: vs) :: groups, acc) = (vs :: groups, v :: acc)
+
+-- # Transformation
+
+{- | The graph with every edge reversed.
+
+   Every node of `g` is a key of the result, so a node no edge points to
+   maps to `[]`. Each list is ascending, and a duplicate edge appears once.
+
+   > transpose (Map.fromList [(1, [2, 3]), (2, [3, 3])])
+   fromList [(1, []), (2, [1]), (3, [1, 2])] -}
+export
+transpose : Ord k => Map k (List k) -> Map k (List k)
+transpose g =
+  let start = (Map.mapWithKey (_ _ => Set.empty) g, Map.entries g)
+  Map.mapWithKey
+    (_ s => toList s)
+    (fst (loop (isEmpty << snd) reverseEdge start))
+
+-- Adds the reverse of the next edge to the result.
+reverseEdge : Ord k =>
+  (Map k (Set k), List (k, List k)) ->
+  (Map k (Set k), List (k, List k))
+reverseEdge (m, []) = (m, [])
+reverseEdge (m, (_, []) :: pending) = (m, pending)
+reverseEdge (m, (from, to :: tos) :: pending) =
+  (Map.alter (addSource from) to m, (from, tos) :: pending)
+
+addSource : Ord k => k -> Option (Set k) -> Option (Set k)
+addSource from None = Some (Set.singleton from)
+addSource from (Some s) = Some (Set.insert from s)
