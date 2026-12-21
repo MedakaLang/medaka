@@ -1668,6 +1668,10 @@ baz : Int -> Int
 baz x = x
 ```
 
+An attribute may stand above any declaration, an `extern`, a type, an interface, an
+`impl` or an `import` included. It is metadata: the declaration under it declares, and
+exports, exactly what it would without the attribute.
+
 The names are `deprecated`, `inline`, `must_use` and `noinline`. Any other name is
 a parse error. `@deprecated` takes its message optionally, and the others take none.
 
