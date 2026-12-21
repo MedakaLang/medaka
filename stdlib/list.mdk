@@ -1465,12 +1465,12 @@ uniqueBy same xs = go xs []
    [1, 3, 2] -}
 export
 deleteBy : (a -> a -> <e> Bool) -> a -> List a -> <e> List a
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-deleteBy _ _ [] = []
-deleteBy same x (y :: rest)
-  | same x y = rest
-  | otherwise = y :: deleteBy same x rest
+deleteBy same x xs = go xs
+  where
+    go [] = []
+    go (y :: rest)
+      | same x y = rest
+      | otherwise = y :: go rest
 
 {- | The list without the first occurrence of `x`.
 
@@ -1773,12 +1773,12 @@ prop "sort is ascending and length-preserving" (xs : List Int) =
 
 -- Reference stable sort: insert each element after the last element that does not compare greater.
 refInsert : (a -> a -> <e> Ordering) -> a -> List a -> <e> List a
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-refInsert _ x [] = [x]
-refInsert cmp x (y :: ys) = match cmp y x
-  Gt => x :: y :: ys
-  _ => y :: refInsert cmp x ys
+refInsert cmp x sorted = go sorted
+  where
+    go [] = [x]
+    go (y :: ys) = match cmp y x
+      Gt => x :: y :: ys
+      _ => y :: go ys
 
 refGo : (a -> a -> <e> Ordering) -> List a -> List a -> <e> List a
 refGo _ acc [] = acc

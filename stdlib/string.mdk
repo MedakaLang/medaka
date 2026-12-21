@@ -277,11 +277,11 @@ findWindow = 64
 -- The positions of the occurrences at or after `lo`, with the length of
 -- the needle `m` and of the haystack `n`.
 indicesFrom : String -> Int -> Int -> Int -> String -> List Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-indicesFrom needle m n lo haystack = match findFrom needle n lo haystack
-  None => []
-  Some i => i :: indicesFrom needle m n (i + m) haystack
+indicesFrom needle m n lo0 haystack = go lo0
+  where
+    go lo = match findFrom needle n lo haystack
+      None => []
+      Some i => i :: go (i + m)
 
 -- The first occurrence of a non-empty needle at or after `lo` in a haystack
 -- of `n` characters. When every character is one byte a position is a byte
@@ -301,15 +301,15 @@ findFrom needle n lo haystack =
 -- window is the first hit in the string, and a hit at distance d is found
 -- after copying O(d) characters rather than the whole suffix.
 findWindowed : String -> Int -> Int -> String -> Int -> Option Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-findWindowed needle n lo haystack w =
-  let hi = min (lo + w) n
-  -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
-  -- lint-disable-next-line rule-reslice-in-loop
-  match stringIndexOf needle (stringSlice lo hi haystack)
-    Some i => Some (lo + i)
-    None => if hi >= n then None else findWindowed needle n lo haystack (w * 2)
+findWindowed needle n lo haystack w0 = go w0
+  where
+    go w =
+      let hi = min (lo + w) n
+      -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
+      -- lint-disable-next-line rule-reslice-in-loop
+      match stringIndexOf needle (stringSlice lo hi haystack)
+        Some i => Some (lo + i)
+        None => if hi >= n then None else go (w * 2)
 
 -- # Building
 
@@ -451,30 +451,30 @@ firstNonSpaceStr blank s i0 n = go i0
 -- already a non-blank index (or the string length), so the scan never passes
 -- a non-blank at lo.
 lastNonSpaceStr : (Char -> Bool) -> String -> Int -> Int -> Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-lastNonSpaceStr blank s i lo
-  | i < lo = lo - 1
-  -- Bound: one string probed backward from the end over its whitespace run; same bound as firstNonSpaceStr, native-linear and WasmGC-quadratic.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | blank (charAtStr s i) = lastNonSpaceStr blank s (i - 1) lo
-  | otherwise = i
+lastNonSpaceStr blank s i0 lo = go i0
+  where
+    go i
+      | i < lo = lo - 1
+      -- Bound: one string probed backward from the end over its whitespace run; same bound as firstNonSpaceStr, native-linear and WasmGC-quadratic.
+      -- lint-disable-next-line rule-reslice-in-loop
+      | blank (charAtStr s i) = go (i - 1)
+      | otherwise = i
 
 firstNonSpace : Array Char -> Int -> Int -> Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-firstNonSpace a i n
-  | i >= n = n
-  | isSpace (arrayGetUnsafe i a) = firstNonSpace a (i + 1) n
-  | otherwise = i
+firstNonSpace a i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      | isSpace (arrayGetUnsafe i a) = go (i + 1)
+      | otherwise = i
 
 firstSpace : Array Char -> Int -> Int -> Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-firstSpace a i n
-  | i >= n = n
-  | isSpace (arrayGetUnsafe i a) = i
-  | otherwise = firstSpace a (i + 1) n
+firstSpace a i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      | isSpace (arrayGetUnsafe i a) = i
+      | otherwise = go (i + 1)
 
 {- | The string with every letter in uppercase, by Unicode's full case mapping.
 
@@ -819,14 +819,14 @@ split sep s =
 -- `stringSlice lo hi` walks the UTF-8 bytes from 0 to reach `lo`, so slicing
 -- by character position is quadratic in the number of pieces.
 splitFrom : String -> Int -> String -> Int -> Int -> List String
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-splitFrom s n sep sepLen start =
-  let i = stringFindBytesFrom sep s start
-  if i < 0 then
-    [if start == 0 then s else stringSliceBytes start n s]
-  else
-    stringSliceBytes start i s :: splitFrom s n sep sepLen (i + sepLen)
+splitFrom s n sep sepLen start0 = go start0
+  where
+    go start =
+      let i = stringFindBytesFrom sep s start
+      if i < 0 then
+        [if start == 0 then s else stringSliceBytes start n s]
+      else
+        stringSliceBytes start i s :: go (i + sepLen)
 
 subChars : Array Char -> Int -> Int -> String
 subChars a lo hi =
@@ -859,14 +859,14 @@ lines s = match stringIndexOf "\n" s
 -- next line starts, so the call depth under `medaka run` is the line count,
 -- not the byte count.
 linesFrom : String -> Int -> Int -> List String
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-linesFrom s n start =
-  let e = newlineFrom s n start
-  if e >= n then
-    [stripCR (stringSliceBytes start n s)]
-  else
-    stripCR (stringSliceBytes start e s) :: linesFrom s n (e + 1)
+linesFrom s n start0 = go start0
+  where
+    go start =
+      let e = newlineFrom s n start
+      if e >= n then
+        [stripCR (stringSliceBytes start n s)]
+      else
+        stripCR (stringSliceBytes start e s) :: go (e + 1)
 
 -- The byte offset of the first `\n` at or after byte `i0`, or `n` when there
 -- is none.
@@ -989,35 +989,35 @@ indent prefix s =
   stringConcat (indentFrom prefix a (arrayLength a) 0)
 
 indentFrom : String -> Array Char -> Int -> Int -> List String
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-indentFrom prefix a n start
-  | start >= n = []
-  | otherwise =
-    let e = afterLineEnd a n start
-    let piece = subChars a start e
-    let out = if allSpace a start e then piece else prefix ++ piece
-    out :: indentFrom prefix a n e
+indentFrom prefix a n start0 = go start0
+  where
+    go start
+      | start >= n = []
+      | otherwise =
+        let e = afterLineEnd a n start
+        let piece = subChars a start e
+        let out = if allSpace a start e then piece else prefix ++ piece
+        out :: go e
 
 -- Whether every character of `[i, e)` is whitespace, so the line is blank.
 allSpace : Array Char -> Int -> Int -> Bool
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-allSpace a i e
-  | i >= e = True
-  | otherwise = isSpace (arrayGetUnsafe i a) && allSpace a (i + 1) e
+allSpace a i0 e = go i0
+  where
+    go i
+      | i >= e = True
+      | otherwise = isSpace (arrayGetUnsafe i a) && go (i + 1)
 
 -- The index just past the line ending of the line that starts at `i`, or `n`
 -- when the last line has none.
 afterLineEnd : Array Char -> Int -> Int -> Int
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-afterLineEnd a n i
-  | i >= n = n
-  | arrayGetUnsafe i a == '\r' =
-    if i + 1 < n && arrayGetUnsafe (i + 1) a == '\n' then i + 2 else i + 1
-  | isLineBreak (arrayGetUnsafe i a) = i + 1
-  | otherwise = afterLineEnd a n (i + 1)
+afterLineEnd a n i0 = go i0
+  where
+    go i
+      | i >= n = n
+      | arrayGetUnsafe i a == '\r' =
+        if i + 1 < n && arrayGetUnsafe (i + 1) a == '\n' then i + 2 else i + 1
+      | isLineBreak (arrayGetUnsafe i a) = i + 1
+      | otherwise = go (i + 1)
 
 -- A character that ends a line other than `\r`: Python's splitlines set.
 isLineBreak : Char -> Bool
@@ -1284,13 +1284,13 @@ chars s = charsFrom s (stringByteLength s) 0
 
 -- The characters from byte `off`.
 charsFrom : String -> Int -> Int -> List Char
--- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
--- lint-disable-next-line rule-threaded-invariant
-charsFrom s n off
-  | off >= n = []
-  | otherwise =
-    let packed = stringCodepointAtByte s off
-    scalarChar (packed / 8) :: charsFrom s n (off + packed % 8)
+charsFrom s n off0 = go off0
+  where
+    go off
+      | off >= n = []
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        scalarChar (packed / 8) :: go (off + packed % 8)
 
 -- The byte offset of the first character of `s` that fails `p`, or the byte
 -- length of `s` when none does.
