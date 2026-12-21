@@ -174,6 +174,7 @@ import frontend.visibility.{
 }
 import frontend.desugar.{collectRecordNames, punImportedRecords}
 import frontend.import_qualifier.{moduleQualifier}
+import frontend.let_order.{orderLetGroup}
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
@@ -6053,10 +6054,14 @@ stampLet env m True (PVar f fl bid) e1 e2 =
 stampLet env m isRec pat e1 e2 =
   ELet m isRec (stampPat env pat) (stampExpr env e1) (stampBody env [pat] e2)
 
+-- The members leave here in the order they run (`frontend/let_order.mdk`): every engine
+-- installs them in list order, and the order reads the stamps the members now carry.
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLetGroup env binds body =
   let groupScope = insertBinders (letBinders binds) env
-  ELetGroup (map (stampLetBind groupScope) binds) (stampExpr groupScope body)
+  ELetGroup
+    (orderLetGroup (map (stampLetBind groupScope) binds))
+    (stampExpr groupScope body)
 
 stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetBind groupScope (LetBind name clauses site bid) =

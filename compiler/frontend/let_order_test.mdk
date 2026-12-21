@@ -1,0 +1,144 @@
+-- Sibling test for frontend/let_order.mdk: the order the bindings of a `where` group
+-- run in.  Each program is desugared and stamped as the module driver stamps it, and the
+-- expected order is worked out from language-design I1: a value after every value it
+-- reaches, ties by source position, with a function placed before the first value that may
+-- call it.
+
+import frontend.ast.{Expr(..), letBindName}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse}
+import frontend.resolve.{stampDeclWith, stampTopScope}
+import test.{Expectation, expectEqual}
+
+-- The names of the outermost local groups of [src], each in the order they run.
+groupsOf : String -> List (List String)
+groupsOf src =
+  let decls = desugar (parse src)
+  let (top, _) = stampTopScope "m" decls
+  flatMap
+    ((DeclBody _ body) => groupsIn body)
+    (flatMap declBodies (map (stampDeclWith (_ => None) (_ => None) top) decls))
+
+groupsIn : Expr -> List (List String)
+groupsIn (ELetGroup binds _) = [map letBindName binds]
+groupsIn e = flatMap groupsIn (childExprs e)
+
+runs : List String -> String -> Expectation
+runs names src = expectEqual [names] (groupsOf src)
+
+test "a value runs after the later value a function it calls reads" =
+  runs
+    ["b", "g", "a"]
+    """
+f x = a
+  where
+    g y = y + b
+    a = g 1
+    b = x
+"""
+
+test "a value runs after the later value and the later function it names" =
+  runs ["b", "g", "a"] """
+f x = a
+  where
+    a = g b
+    g y = y
+    b = x
+"""
+
+test "a group whose written order is right keeps it" =
+  runs
+    ["n", "even", "odd", "m", "last"]
+    """
+f x = last
+  where
+    n = x
+    even k = if k == 0 then True else odd (k - 1)
+    odd k = if k == 0 then False else even (k - n)
+    m = even n
+    last = m
+"""
+
+test "independent values keep their source order around the values they wait for" =
+  runs
+    ["b", "c", "a", "d"]
+    """
+f x = a
+  where
+    a = c
+    b = 1
+    c = 2
+    d = 3
+"""
+
+test "a function that names a later value does not move the values" =
+  runs
+    ["first", "second", "helper"]
+    """
+f x = helper 1
+  where
+    helper z = z + second
+    first = say 1
+    second = say 2
+"""
+
+test "a value that names a later function keeps its place among the values" =
+  runs
+    ["q", "p", "r"]
+    """
+f x = p
+  where
+    p = keep (n => q n)
+    r = 1
+    q n = n
+"""
+
+test "functions that name each other across a value run beside each other" =
+  runs
+    ["three", "one", "v"]
+    """
+f k = map one [v]
+  where
+    one z = three z
+    v = k
+    three z = z + k
+"""
+
+test "a value bound to a lambda runs after the function its body names" =
+  runs ["j", "g"] """
+f x = g x
+  where
+    g = y => j y
+    j y = y
+"""
+
+test "in a cycle the functions run before the values" =
+  runs
+    ["helper", "b"]
+    """
+f x = helper 3
+  where
+    b = Box helper
+    helper n = use b n
+"""
+
+test "a mention of an inner binder spelled like a member orders nothing" =
+  runs ["a", "b"] """
+f x = a
+  where
+    a = keep (b => b)
+    b = x
+"""
+
+test "a group that repeats a name keeps its written order" =
+  runs
+    ["a", "b", "a", "c"]
+    """
+f x = a
+  where
+    a = c
+    b = 1
+    a = 2
+    c = 3
+"""
