@@ -517,7 +517,7 @@ does. This is the largest, most string-heavy emit target yet (the `.ll` is
 ~10 MB) and the FIRST time the emitter's OWN code runs natively, so it exercises
 emitter correctness the earlier slices never did.
 
-Harness: `test/selfcompile_emit.sh`. Builds the native `emit` via the gap-tolerant
+Harness: `selfcompile_emit.sh` (retired 2026-12-21; `test/selfcompile_fixpoint.sh` subsumes it). Builds the native `emit` via the gap-tolerant
 bootstrap driver (`llvm_bootstrap_lex_main.mdk`, real `core.mdk` at BUILD time so
 its dead-code gaps become placeholders; the native binary's own runtime
 `emitProgram` has gap-recording OFF). Then for each of the 6
@@ -557,7 +557,7 @@ guards — not a semantics change: the interpreted emitter produces identical IR
 (`diff_compiler_llvm_modules.sh` stays 6/6).
 
 ### Validation
-- `test/selfcompile_emit.sh` → **6/6** byte-identical (adt_dispatch, data_ctor,
+- `selfcompile_emit.sh` → **6/6** byte-identical (adt_dispatch, data_ctor,
   dict_constr_module, impl_body_prim_dispatch, prim_arg_dispatch,
   return_dispatch).
 - All seven bootstraps stay green: `bootstrap_lex.sh` **19/19**,
@@ -577,7 +577,7 @@ end-to-end — the first time the native compiler compiles a REAL, prelude-beari
 program. Same end state as B1 (`bootstrap_lex.sh`, 19/19) EXCEPT the emit step is
 done by a NATIVE binary instead of the OCaml-hosted interpreter.
 
-Harness: `test/selfcompile_lex.sh`.
+Harness: `selfcompile_lex.sh` (retired 2026-12-21; `test/selfcompile_fixpoint.sh` subsumes it).
 1. Build the native gap-tolerant emitter: interpreted `llvm_bootstrap_lex_main.mdk`
    emits its OWN module graph → clang + `runtime/medaka_rt.c` + libgc → native
    `bootstrap-emit`.
@@ -634,11 +634,11 @@ ordering compare), so all `diff_compiler_*` gates stay byte-identical and C1 sta
 6/6.
 
 ### Validation
-- `test/selfcompile_lex.sh` → **19/19** byte-match the interpreter oracle, AND the
+- `selfcompile_lex.sh` → **19/19** byte-match the interpreter oracle, AND the
   native-emitted `lex.ll` == the interpreted-emitter `lex.ll` **byte-for-byte**
   (the C1 guarantee, now at REAL scale: the native emitter reproduced the
   interpreter's compilation of a real, prelude-bearing program).
-- `test/selfcompile_emit.sh` stays **6/6**; all seven bootstraps green
+- `selfcompile_emit.sh` stays **6/6**; all seven bootstraps green
   (`bootstrap_lex.sh` 19/19 … `bootstrap_eval.sh` 20/20); all 15 `diff_compiler_*`
   gates byte-identical.
 

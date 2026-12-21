@@ -5,7 +5,9 @@
 # MEDAKA_NO_INTERFACE=1 (typecheck the prelude), arm b loads the interface.
 # `check` and `check --json` are compared on exit code, stdout and stderr, byte
 # for byte, over the five rejected-program corpora plus a 400-entry sample of
-# the rest of test/*.mdk. The sample is derived at run time (LC_ALL=C sort,
+# the rest of test/*.mdk (ONOFF_TIER=full, nightly), or over a seeded sample of
+# each (ONOFF_TIER=merge, the default). Every positive control and fallback row
+# below runs in both tiers. The sample is derived at run time (LC_ALL=C sort,
 # seeded stride) so no committed list enrols this gate in every corpus directory.
 #
 # Positive control first: a comparison between two arms that both skip the
@@ -30,13 +32,21 @@
 # typecheck.module count each row states, for `check` and `check --json`, and
 # under MEDAKA_STRICT exit 1 on the notice.
 #
-# Env: JOBS (parallelism, default 8), SEED (sample seed, default 20261022).
+# Env: JOBS (parallelism, default 8), SEED (sample seed, default 20261022),
+# ONOFF_TIER (merge or full), EWANT and TWANT (see the tree arm).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 M="$ROOT/medaka"
 JOBS="${JOBS:-8}"
 SEED="${SEED:-20261022}"
-WANT=400
+# Entries compared: CWANT of the five corpora, WANT of the rest of test/, EWANT
+# engines programs and TWANT *_test.mdk files.
+ONOFF_TIER="${ONOFF_TIER:-merge}"
+case "$ONOFF_TIER" in
+  merge) CWANT=60; WANT=40; EWANT="${EWANT:-15}"; TWANT="${TWANT:-1}" ;;
+  full) CWANT=1000000; WANT=400; EWANT="${EWANT:-60}"; TWANT="${TWANT:-4}" ;;
+  *) echo "FAIL: ONOFF_TIER='$ONOFF_TIER' is neither merge nor full"; exit 1 ;;
+esac
 unset MEDAKA_STRICT MEDAKA_EMITTER MEDAKA_PRELUDE_OBJ MEDAKA_NO_INTERFACE MEDAKA_STAGE_COUNTS MEDAKA_VM_LINK MEDAKA_VM_LINK_REPORT 2>/dev/null || true
 export MEDAKA_ROOT="$ROOT"
 
@@ -107,6 +117,19 @@ done
 
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/onoff.XXXXXX") || fail "mktemp"
 trap 'rm -rf "$OUT"' EXIT
+
+# sample WANT: seeded stride sample of the sorted lines on stdin.
+sample() {
+  awk -v want="$1" -v seed="$SEED" '
+    { line[NR] = $0 }
+    END {
+      stride = int(NR / want); if (stride < 1) stride = 1
+      off = seed % stride
+      n = 0
+      for (i = 1 + off; i <= NR && n < want; i += stride) { print line[i]; n++ }
+    }'
+}
+
 LIST="$OUT/entries"
 : > "$LIST"
 for c in test/error_quality_fixtures test/check_json_fixtures test/typecheck_error_fixtures test/must_fail_fixtures; do
@@ -117,18 +140,13 @@ for e in "$ROOT"/test/run_check_agreement_fixtures/*.expected; do
     echo "${e%.expected}.mdk" >> "$LIST"
   fi
 done
+sample "$CWANT" < "$LIST" > "$OUT/five"
+mv "$OUT/five" "$LIST"
 NFIVE=$(wc -l < "$LIST")
 find "$ROOT/test" -name '*.mdk' -type f \
   | grep -v -E '/test/(error_quality_fixtures|check_json_fixtures|typecheck_error_fixtures|must_fail_fixtures|run_check_agreement_fixtures)/' \
   | grep -v '_test\.mdk$' | LC_ALL=C sort > "$OUT/rest"
-awk -v want="$WANT" -v seed="$SEED" '
-  { line[NR] = $0 }
-  END {
-    stride = int(NR / want); if (stride < 1) stride = 1
-    off = seed % stride
-    n = 0
-    for (i = 1 + off; i <= NR && n < want; i += stride) { print line[i]; n++ }
-  }' "$OUT/rest" >> "$LIST"
+sample "$WANT" < "$OUT/rest" >> "$LIST"
 N=$(wc -l < "$LIST")
 
 cat > "$OUT/one.sh" <<'EOS'
@@ -174,7 +192,7 @@ while [ "$i" -lt "$n" ]; do
     echo "$i $(sed -n "${i}p" "$LIST")" >> "$OUT/DIFFS"
   fi
 done
-echo "on/off: $N entries ($NFIVE in the five corpora), $rej rejected (off exit /= 0), $bad differ"
+echo "on/off ($ONOFF_TIER tier): $N entries ($NFIVE in the five corpora), $rej rejected (off exit /= 0), $bad differ"
 if [ "$bad" -ne 0 ]; then
   head -20 "$OUT/DIFFS"
   fail "parity differences between interface on and off"
@@ -186,27 +204,13 @@ fi
 # `build`, `test`, `repl`, `check-policy` and `manifest`. Arm a is
 # MEDAKA_NO_INTERFACE=1, arm b loads the files (with MEDAKA_STRICT=1 on arm b
 # only, so a stale file fails loudly rather than falling back to arm a's path).
-# Env: EWANT (engines entries, default 60), TWANT (sampled *_test.mdk, default 4).
+# Env: EWANT (engines entries), TWANT (sampled *_test.mdk); defaults by ONOFF_TIER.
 # A sampled *_test.mdk is one that provisions no oracle or toolchain of its own:
 # a test that builds under test/bin races with itself across the two arms and
 # depends on the machine's toolchain, which is a different question from parity.
 # The two arms of one probe run one after the other; probes run in parallel.
 # ---------------------------------------------------------------------------
-EWANT="${EWANT:-60}"
-TWANT="${TWANT:-4}"
 FIX="$ROOT/test/stage_count_fixtures"
-
-# sample WANT: seeded stride sample of the sorted lines on stdin.
-sample() {
-  awk -v want="$1" -v seed="$SEED" '
-    { line[NR] = $0 }
-    END {
-      stride = int(NR / want); if (stride < 1) stride = 1
-      off = seed % stride
-      n = 0
-      for (i = 1 + off; i <= NR && n < want; i += stride) { print line[i]; n++ }
-    }'
-}
 
 # Positive control for the tree arm: the on arm's `run hello` typechecks one
 # module fewer (core is not elaborated).
