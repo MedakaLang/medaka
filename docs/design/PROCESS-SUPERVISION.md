@@ -764,8 +764,9 @@ compiled children through real pipes) and by the C-level controls in
 `test/process_runtime_test.mdk` runs.
 
 Not delivered: descendant containment and `process_scope` (#4855); the
-supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk`
-off its `readLineOpt` loop (#4856); macOS qualification of the unit, which uses
+production supervisor (M1; the prototype is #4856); migrating
+`compiler/tools/mcp.mdk` off its `readLineOpt` loop, which the prototype did not
+need, because a worker answers one call at a time; macOS qualification of the unit, which uses
 only POSIX calls and builds there but is not qualified (#4820); and a child that
 inherits stdout, since `SpawnOptions` offers only Piped or Null.
 

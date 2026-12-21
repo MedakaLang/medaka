@@ -33,6 +33,9 @@ semantic tool present (industry-wide; see
 [anthropics/claude-code#32599](https://github.com/anthropics/claude-code/issues/32599)
 and #847).
 
+A client that has to know which compiler answered can ask for it: see the
+[worker boundary](../design/MCP-WORKER-PROTOCOL.md).
+
 ## 2. The 8 tools
 
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.

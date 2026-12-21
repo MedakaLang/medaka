@@ -66,8 +66,10 @@ against itself. Proposed `process_scope.mdk` awaits its own authority proof and
 has no implemented APIs. Its sketches and import limits are specified there; no
 shell supervisor or second event loop is part of this direction.
 
-Broker launch and wait ownership, protected broker deployment and worker-origin
-identity remain SPIKE-FIRST. Indexed
+Worker-origin identity is settled and an installed Medaka supervisor runs on Linux:
+see the [worker boundary](MCP-WORKER-PROTOCOL.md) and the
+[2026-12-21 report](../findings/mcp-m0-packaging/MEDAKA-2026-12-21.md). Broker launch and
+wait ownership and protected broker deployment remain SPIKE-FIRST. Indexed
 Exec grants invocation authority, not containment. A Linux protected cgroup broker
 is a candidate without a positive deployment proof; unsupported authority must
 refuse before target spawn. #4811 owns shared VM/ABI coordination, while #4413 and

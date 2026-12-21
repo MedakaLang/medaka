@@ -1,12 +1,24 @@
 # Supervisor experiments
 
-The Python stdlib experiment drives installed `medaka mcp` workers; its artifact
-hash is inferred and matching mode is unavailable. The Medaka executable reports
-its live-process capability failure. Both use an unchanged extracted distribution.
-`exercise.py` accepts the extracted bundle directory and the compiled Medaka
-supervisor path and the source checkout to rebuild. Python 3, the installed native runtime dependencies, and the
-platform's usual process facilities are required. These are prototypes, not a
-production service.
+Two installed supervisors for `medaka mcp`, both around an unchanged extracted
+distribution. These are prototypes, not a production service.
+
+**Medaka** (`installed_main.mdk`, `service`, `supervisor`, `worker`, `workspace`,
+`framing`) is the candidate for M1. From a built checkout:
+
+```sh
+sh scripts/make_dist.sh "$OUT" && tar -xzf "$OUT"/medaka-*.tar.gz -C "$OUT"
+./medaka build scripts/mcp_bench/prototypes/installed_main.mdk -o "$OUT/supervisor"
+python3 scripts/mcp_bench/prototypes/supervise.py "$BUNDLE" "$OUT/supervisor" "$PWD"
+```
+
+`supervise.py` takes scenario names after those arguments to run only some.
+`measure.py <installation> <output.json>` compares its cost with the compiler's
+own through the M0 collector; it needs root and `MEDAKA_MCP_CGROUP_PARENT`, and
+an installation other users can read. `package.assemble` makes an installation.
+
+**Python** (`external.py`, `protocol.py`) is a measurement reference. Its artifact
+hash is inferred and matching mode is unavailable. `exercise.py <bundle>` checks it.
 
 `process_contract_probe.py` replays the separate owned-process boundary spike:
 native Medaka authority/policy probes and an independent C lifecycle model.
