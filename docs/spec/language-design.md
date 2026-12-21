@@ -425,7 +425,7 @@ data Person = { name : String, age : Int }
   ```
   let p2 = { p | address.city = "Boston" }
   ```
-  Equivalent to `{ p | address = { p.address | city = "Boston" } }`. The path can only appear on the LHS; the RHS is a plain expression.
+  Equivalent to `{ p | address = { p.address | city = "Boston" } }`. The path can only appear on the LHS; the RHS is a plain expression. Several paths through one field, written next to each other, update it together: `{ p | address.city = "Boston", address.zip = "02134" }`. An update that assigns a field twice, or returns to a field after assigning another, is a parse error.
 - **Construction requires all fields** — no partial construction, no runtime surprises
 - **Fields are namespaced** to the type — no global namespace pollution
 
