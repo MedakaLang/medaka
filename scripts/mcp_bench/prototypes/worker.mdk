@@ -6,7 +6,7 @@
    back, and a late answer would be read as the next call's. Stop it and
    launch another. -}
 
-import async.{Async, liftIO, spawn}
+import async.{Async, expired, liftIO, spawn}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
 import framing.{Partial, feed}
 import framing as Framing
@@ -16,9 +16,9 @@ import process.{
   StartError(..), closeStdin, dispose, pid, pollExit, spawnOptions
 }
 import process_async.{
-  CancelToken, Deadline, ReadResult(..), StartResult(..), WaitResult(..),
-  WriteResult(..), after, newCancelToken, readUntil, startUntil, terminateUntil,
-  waitUntil, writeUntil
+  CancelToken, Deadline, deadlineWait, ReadResult(..), StartResult(..),
+  WaitResult(..), WriteResult(..), after, newCancelToken, readUntil, startUntil,
+  terminateUntil, waitUntil, writeUntil
 }
 import string.{drop, trim}
 import time.duration.{Duration, millis, seconds}
@@ -119,17 +119,19 @@ processId w = toOption (pid w.process)
 
    The executable is examined before the launch and again after, and a launch
    it changed under is thrown away and tried again, so the worker's stamp is
-   that of the file it runs. -}
+   that of the file it runs. Cancelling `token` gives the launch up. -}
 export
-launch : Launch -> Async <Clock, Exec, FileRead | e> (Result String Worker)
-launch how = attempt 3
+launch : Launch ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result String Worker)
+launch how token = attempt 3
   where
     attempt tries = defer
       before <- liftIO (_ => fileStamp how.program)
       match before
         None => deferPure (Err "there is no compiler at \{how.program}")
         Some stamp => defer
-          started <- begin how stamp
+          started <- begin how stamp token
           now <- liftIO (_ => fileStamp how.program)
           match started
             Err why => deferPure (Err why)
@@ -144,8 +146,9 @@ launch how = attempt 3
 
 begin : Launch ->
   (Int, Float) ->
+  CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
-begin how stamp = defer
+begin how stamp token = defer
   deadline <- after startLimit
   let options = { spawnOptions |
     arguments = ["mcp"],
@@ -156,7 +159,7 @@ begin how stamp = defer
     stderr = Piped,
     group = OwnGroup,
   }
-  started <- startUntil how.program options deadline (newCancelToken ())
+  started <- startUntil how.program options deadline token
   match started
     Err (StartRejected e) => deferPure (Err (display e))
     Err (StartCleanupPending e _) => deferPure (Err (display e))
@@ -175,12 +178,14 @@ begin how stamp = defer
       }
       defer
         spawn (listen w)
-        introduce w
+        introduce w token
     Ok _ => deferPure (Err "\{how.program} did not start in time")
 
 -- The handshake. A worker that does not complete it is stopped here.
-introduce : Worker -> Async <Clock, Exec, FileRead | e> (Result String Worker)
-introduce w = defer
+introduce : Worker ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result String Worker)
+introduce w token = defer
   let params = askingIdentity [
     ("protocolVersion", JString workerProtocol),
     ("capabilities", jObject []),
@@ -192,7 +197,7 @@ introduce w = defer
       ],
     ),
   ]
-  answer <- call w "initialize" params startLimit (newCancelToken ())
+  answer <- call w "initialize" params startLimit token
   match answer
     Ok result =>
       let version = andThen (get "protocolVersion" result) asString
@@ -289,7 +294,9 @@ answerTo w id deadline token = go ()
           Some outcome => deferPure outcome
           None => go ()
       [] => defer
-        got <- readUntil w.process ChildStdout 65536 deadline token
+        tick <- after (millis 250)
+        got <- readUntil w.process ChildStdout 65536 tick token
+        late <- expired (deadlineWait deadline)
         match got
           Ok (Read bytes) => match feed answerLimit bytes !w.partial
             Ok (lines, partial) => defer
@@ -303,7 +310,12 @@ answerTo w id deadline token = go ()
                   (BadAnswer
                     "sent an answer longer than \{intToString answerLimit} bytes (\{intToString size})"))
           Ok EndOfStream => ending w
-          Ok ReadTimedOut => deferPure (Err CallTimedOut)
+          Ok ReadTimedOut if late => deferPure (Err CallTimedOut)
+          -- A process that left the worker's group can hold its output open
+          -- after it has ended, so the end of output is not waited for.
+          Ok ReadTimedOut => defer
+            running <- liftIO (_ => pollExit w.process == Ok None)
+            if running then go () else ending w
           Ok ReadCancelled => deferPure (Err CallCancelled)
           Err _ => ending w
 

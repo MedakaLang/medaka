@@ -30,6 +30,10 @@ PROVENANCE = 'medaka-lang.dev/provenance'
 FAKE = r'''#!%(python)s
 import json, os, subprocess, sys, time
 NAME = %(name)r
+if %(fail_first)r and not os.path.exists(__file__ + '.tried'):
+    open(__file__ + '.tried', 'w').close()
+    sys.exit(7)
+time.sleep(%(slow_start)r)
 HERE = os.path.dirname(os.path.abspath(__file__))
 def send(value):
     print(json.dumps(value), flush=True)
@@ -51,6 +55,9 @@ for line in sys.stdin:
         with open(os.path.join(HERE, 'child'), 'w') as log:
             log.write(str(child.pid))
         time.sleep(300)
+    if source == 'die-held':
+        subprocess.Popen(['sleep', '8'], start_new_session=True)
+        sys.exit(3)
     if source == 'die':
         print('fatal: scripted death', file=sys.stderr, flush=True)
         sys.exit(3)
@@ -71,8 +78,12 @@ for line in sys.stdin:
     if source == 'chatty':
         send({'jsonrpc': '2.0', 'method': 'notifications/message', 'params': {}})
     result = {'content': [{'type': 'text', 'text': NAME + ':' + source}], 'isError': False}
-    if source != 'silent':
+    if source not in ('silent', 'old-stale'):
         result['_meta'] = identity
+    if source == 'old-stale':
+        result['staleBinary'] = {'message': 'stale'}
+    if source == 'environment':
+        result['content'][0]['text'] = ' '.join(sorted(k for k in os.environ if k.startswith('MEDAKA')))
     send(dict(reply, result=result))
 '''
 
@@ -102,11 +113,12 @@ def await_file(path, timeout=10):
 class Client:
     """One MCP connection. Answers are matched by id, in whatever order."""
 
-    def __init__(self, install, home, **settings):
+    def __init__(self, install, home, environment=None, **settings):
         env = {key: value for key, value in os.environ.items()
                if key != 'MEDAKA_ROOT' and not key.startswith('MEDAKA_MCP')}
         env['CLAUDE_PROJECT_DIR'] = str(home)
         env.update({'MEDAKA_MCP_' + key: str(value) for key, value in settings.items()})
+        env.update(environment or {})
         self.started = time.monotonic()
         self.process = subprocess.Popen([str(install / 'supervisor')], cwd=home, env=env, text=True,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -189,11 +201,12 @@ class Bench:
         (root / 'stdlib/core.mdk').write_text('')
         return root
 
-    def build(self, root, name, state='matching', protocol='2025-11-25'):
+    def build(self, root, name, state='matching', protocol='2025-11-25', fail_first=False, slow_start=0):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
         new.write_text(FAKE % {'python': sys.executable, 'name': name, 'state': state,
-                               'protocol': protocol, 'key': IDENTITY})
+                               'protocol': protocol, 'key': IDENTITY,
+                               'fail_first': fail_first, 'slow_start': slow_start})
         new.chmod(0o755)
         new.rename(root / 'medaka')
 
@@ -320,8 +333,19 @@ def routing(bench):
                        (bench.tmp / 'alias/f.mdk', 'route-a')):
         path.write_text('')
         assert text(client.tool('medaka_check', file=str(path))) == want + ':'
-    assert text(client.tool('medaka_check', source='home')) == 'route-a:home'
+    unnamed = text(client.tool('medaka_check', source='home'))
+    assert unnamed.startswith('route-a:home') and f'named no workspace, so this is about {a}' in unnamed, unnamed
+    # A worktree nested in the home checkout, reached by a relative path.
+    nested = bench.fake('route-a/trees/nested')
+    (nested / 'f.mdk').write_text('')
+    result = client.tool('medaka_check', file='trees/nested/f.mdk')
+    assert text(result).startswith('route-a/trees/nested:'), result
+    for path in ('trees/nested/f.mdk', '../route-b/f.mdk'):
+        crossed = client.tool('medaka_check', workspace=str(a), file=path)
+        assert crossed['isError'] and 'is not in the workspace' in text(crossed), crossed
     assert len(starts(a)) == 1 and len(starts(b)) == 1
+    listed = client.tool('medaka_lint', paths=[str(a / 'trees')])
+    assert listed['_meta'][PROVENANCE]['files'][0]['changedDuringCall'] is None, listed
     both = client.tool('medaka_lint', paths=[str(a / 'f.mdk'), str(b / 'f.mdk')])
     assert both['isError'] and 'one checkout in each call' in text(both), both
     outside = client.tool('medaka_check', workspace=str(a), file=str(b / 'f.mdk'))
@@ -401,6 +425,11 @@ def failing_worker(bench):
     silent = client.check(root, 'silent')
     assert said_by(silent) == 'unproven' and '[medaka]' in text(silent), silent
     assert len(starts(root)) == count
+    assert said_by(client.check(root, 'old-stale')) == 'stale'
+    held = time.monotonic()
+    died = client.check(root, 'die-held')
+    assert 'status 3' in text(died) and time.monotonic() - held < 4, died
+    assert text(client.check(root, 'x')) == 'failing:x'
     # One that ended while idle is replaced before it is asked anything.
     os.kill(pids(root)[-1], 9)
     await_dead([pids(root)[-1]])
@@ -423,6 +452,8 @@ def rebuilt_compiler(bench):
     after = client.check(root, 'y')
     assert text(after) == 'second:y' and said_by(after) == 'matching', after
     await_dead([pids(root)[0]])
+    bench.build(root, 'passing', fail_first=True)
+    assert 'did not start' in text(client.check(root, 'z'))
     for break_it in ('protocol', 'corrupt'):
         if break_it == 'protocol':
             bench.build(root, 'wrong', protocol='1999-01-01')
@@ -432,7 +463,7 @@ def rebuilt_compiler(bench):
             (root / 'medaka.new').rename(root / 'medaka')
         kept = client.check(root, 'z')
         assert text(kept).startswith('second:z') and said_by(kept) == 'stale', kept
-        assert 'did not start' in text(kept), kept
+        assert 'did not start' in text(kept) and 'make medaka' not in text(kept), kept
         count = len(starts(root))
         client.check(root, 'z')
         assert len(starts(root)) == count, 'a refused build was tried again'
@@ -490,6 +521,114 @@ def damaged_install(bench):
     assert client.status(app)['installedRelease'] is None
     assert 'without a compiler release' in text(client.check(app, 'main = 1'))
     client.finish()
+    # A `medaka` where the supervisor stands is not an installed one.
+    bench.build(app, 'stray')
+    client = Client(empty, app)
+    assert 'without a compiler release' in text(client.check(app, 'main = 1'))
+    client.finish()
+
+
+def shared_places(bench):
+    """Calls made together never run more compilers than the limit, and a busy checkout takes turns."""
+    roots = [bench.fake(f'place-{i}') for i in range(5)]
+    client = Client(bench.install(), roots[0], WORKERS=1)
+    most, stop = [0], threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            live = subprocess.run(['pgrep', '-P', str(client.process.pid)], capture_output=True, text=True)
+            most[0] = max(most[0], len([p for p in live.stdout.split() if alive(int(p))]))
+            time.sleep(0.01)
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    together = [(root, client.start('medaka_check', workspace=str(root), source='x')) for root in roots]
+    for root, call in together:
+        assert text(client.wait(call)['result']) == root.name + ':x'
+    hog = [client.start('medaka_check', workspace=str(roots[0]), source='slow') for _ in range(4)]
+    time.sleep(0.2)
+    began = time.monotonic()
+    assert text(client.check(roots[1], 'y')) == 'place-1:y'
+    assert time.monotonic() - began < 4, 'the busy checkout kept its place'
+    for call in hog:
+        client.wait(call)
+    stop.set()
+    watcher.join()
+    assert most[0] == 1, f'{most[0]} compilers ran at once'
+    client.finish()
+
+
+def queued_calls(bench):
+    """Calls still waiting when they are cancelled, or when the client leaves, start nothing."""
+    root = bench.fake('queued')
+    client = Client(bench.install(), root)
+    slow = client.start('medaka_check', workspace=str(root), source='slow')
+    waiting = client.start('medaka_check', workspace=str(root), source='never')
+    client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': waiting}})
+    client.wait(slow)
+    assert text(client.check(root, 'x')) == 'queued:x'
+    assert calls(root) == ['slow', 'x'] and len(starts(root)) == 1, (calls(root), starts(root))
+    bench.build(root, 'sluggish', slow_start=1.5)
+    client.start('medaka_check', workspace=str(root), source='hang')
+    for _ in range(5):
+        client.start('medaka_check', workspace=str(root), source='never')
+    await_file(root / 'child')
+    client.process.stdin.close()
+    began = time.monotonic()
+    assert client.process.wait(timeout=10) == 0 and time.monotonic() - began < 3
+    assert len(starts(root)) == 2, starts(root)
+
+
+def foreign_environment(bench):
+    """Variables that would put another emitter or root behind the answer do not reach the compiler."""
+    root = bench.fake('environment')
+    client = Client(bench.install(), root, environment={
+        'MEDAKA_EMITTER': '/bin/false', 'MEDAKA_RT_OBJ': '/x', 'MEDAKA': '/x', 'MEDAKA_STRICT': '1',
+        'MEDAKA_TEST_JOBS': '2'})
+    seen = text(client.check(root, 'environment')).split()
+    assert 'MEDAKA_ROOT' in seen and 'MEDAKA_TEST_JOBS' in seen, seen
+    assert not {'MEDAKA', 'MEDAKA_EMITTER', 'MEDAKA_RT_OBJ', 'MEDAKA_STRICT'} & set(seen), seen
+    native = client.tool('medaka_test', workspace=str(root), source='x')
+    assert said_by(native) == 'unproven' and 'medaka_emitter' in text(native), native
+    interpreted = client.tool('medaka_test', workspace=str(root), source='x', engine='eval')
+    assert said_by(interpreted) == 'matching', interpreted
+    client.finish()
+
+
+def deaf_client(bench):
+    """A client that stops reading and leaves does not keep the supervisor alive."""
+    root = bench.fake('deaf')
+    client = Client(bench.install(), root)
+    client.check(root, 'x')
+    process = subprocess.Popen(client.process.args, cwd=root, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(root)),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    for call in range(3):
+        process.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': call, 'method': 'tools/call', 'params': {
+            'name': 'medaka_check', 'arguments': {'workspace': str(root), 'source': 'x' * 300000}}}) + '\n')
+    process.stdin.flush()
+    time.sleep(1)
+    process.stdin.close()
+    try:
+        assert process.wait(timeout=8) is not None
+    finally:
+        process.kill()
+        process.stdout.close()
+    client.finish()
+
+
+def signalled(bench):
+    """A known limit: a supervisor ended by a signal in the middle of a call leaves the compiler running."""
+    root = bench.fake('signalled')
+    client = Client(bench.install(), root)
+    client.start('medaka_check', workspace=str(root), source='hang')
+    child = int(await_file(root / 'child'))
+    client.process.terminate()
+    client.process.wait()
+    time.sleep(0.5)
+    left = [pid for pid in [child] + pids(root) if alive(pid)]
+    for pid in left:
+        os.kill(pid, 9)
+    # When termination is handled, this turns red and the claim can be made.
+    assert left, 'nothing was left running: state the stronger guarantee'
 
 
 def closing_down(bench):
@@ -515,7 +654,8 @@ def closing_down(bench):
 
 SCENARIOS = [unbuilt_checkout, real_semantics, edited_manifest, real_crash, routing, stuck_call, escaped_child,
              cancelled_call,
-             failing_worker, rebuilt_compiler, bounded_workers, damaged_install, closing_down]
+             failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
+             deaf_client, damaged_install, signalled, closing_down]
 
 
 def main(argv):

@@ -5,7 +5,9 @@
    `supervisor.callTool`, and each call runs as a task of its own, so a slow
    one holds up nothing but later calls about the same checkout. -}
 
-import async.{Async, Semaphore, liftIO, newSemaphore, sleep, spawn, withPermit}
+import async.{
+  Async, Semaphore, expired, liftIO, newSemaphore, sleep, spawn, withPermit
+}
 import bytes.{Bytes, encodeUtf8, decodeUtf8}
 import framing.{feed}
 import framing as Framing
@@ -16,8 +18,8 @@ import json.{
 import list.{sort}
 import path.{join, stem}
 import process_async.{
-  CancelToken, Deadline, ReadResult(..), WriteResult(..), after, cancel,
-  cancelled, newCancelToken
+  CancelToken, Deadline, deadlineWait, ReadResult(..), WriteResult(..), after,
+  cancel, cancelled, newCancelToken
 }
 import stdio_async.{Stdio, StdioError(..), readUntil, writeUntil}
 import string as Str
@@ -70,7 +72,8 @@ serve offer sup stdio = defer
   forever <- after (seconds 315360000)
   listen server forever
   liftIO (_ => each (snd >> cancel) !server.running)
-  drain server
+  grace <- after (seconds 2)
+  drain server grace
   close sup
 
 {- | A channel failure in words. -}
@@ -82,13 +85,20 @@ stdioReason StdioClosed = "the streams are closed"
 stdioReason (StdioInvalid why) = why
 stdioReason (StdioFailed _ why) = why
 
--- Waits for the calls cancelled above to let go of their workers.
-drain : Server -> Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
-drain server = match !server.running
-  [] => deferPure ()
-  _ => defer
-    sleep (millis 5)
-    drain server
+-- Waits for the calls cancelled above to let go of their workers. Answers not
+-- written by [grace] are given up.
+drain : Server ->
+  Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
+  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+drain server grace = go ()
+  where
+    go _ = match !server.running
+      [] => deferPure ()
+      _ => defer
+        sleep (millis 5)
+        late <- expired (deadlineWait grace)
+        if late then liftIO (_ => cancel server.hangUp) else deferPure ()
+        go ()
 
 listen : Server ->
   Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
@@ -225,17 +235,21 @@ toolCall server id name arguments =
 -- # Messages
 
 -- One message, whole, whatever other tasks are writing. A client that stops
--- reading for a minute is taken to be gone.
+-- reading for a minute is taken to be gone. Nothing is written after that: the
+-- message it stopped in may be half sent.
 reply : Server ->
   Json ->
   Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
-reply server message = withPermit server.writing (defer
+reply server message = withPermit server.writing (if cancelled
+  server.hangUp then
+  deferPure ()
+else defer
   limit <- after (seconds 60)
   sent <- writeUntil
     server.stdio
     (encodeUtf8 (render message ++ "\n"))
     limit
-    (newCancelToken ())
+    server.hangUp
   match sent
     Ok (Written _) => deferPure ()
     _ => liftIO (_ => cancel server.hangUp))
