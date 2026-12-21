@@ -1528,7 +1528,9 @@ printExprRaw loc (EMapLit n kvs) =
 printExprRaw loc (ESetLit n es) =
   Cat
     (text n)
-    (Cat (text " ") (bracedPieces "{" (literalForced loc) (map exprPiece es)))
+    (Cat
+      (text " ")
+      (bracedPieces "{" (literalForced loc) (map setElemPiece es)))
 printExprRaw loc (ETuple es) =
   delimitedPieces "(" ")" (literalForced loc) (map exprPiece es)
 printExprRaw _ (EIndex e i) =
@@ -1607,13 +1609,28 @@ fieldAssignPiece (FieldAssign k v) = match exprSpan v
   (s, sc, en, ec) => match unitStartAt 4 s sc
     (s2, sc2) => Piece s2 sc2 en ec (_ => Cat (text k) (sepBody " =" v))
 
+-- A brace item is read at the `|>` level, where `x => e` is a map entry and
+-- `x : T` is not read at all, so a set element that prints as one of the looser
+-- forms keeps its parentheses.  A keyword form (`if`, `match`) opens an atom and
+-- needs none.
+setElemPiece : Expr -> Piece
+setElemPiece e = match exprSpan e
+  (s, sc, en, ec) =>
+    let prec = if looserThanPipe e then precPipe else precTop
+    Piece s sc en ec (_ => printExpr prec e)
+
+looserThanPipe : Expr -> Bool
+looserThanPipe e = match stripLocE e
+  ELam _ _ | EAnnot _ _ | EBinOp ":=" _ _ _ => True
+  _ => False
+
 mapKvPiece : (Expr, Expr) -> Piece
 mapKvPiece (k, v) = match kvSpan (k, v)
   (s, sc, en, ec) => Piece s sc en ec (_ => mapKvDoc k v)
 
 mapKvDoc : Expr -> Expr -> Doc
 mapKvDoc k v =
-  let kD = noClaimDoc (_ => printExpr precTop k)
+  let kD = noClaimDoc (_ => printExpr precPipe k)
   Cat kD (Cat (text " => ") (printExpr precTop v))
 
 -- An interpolated expression never breaks: a string literal is one line.

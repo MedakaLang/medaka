@@ -575,3 +575,23 @@ test "a lambda or an annotated last element keeps its trailing comma" = expectEa
     unchanged "a name for a type" ["v = [", "  1,", "  xs[0] : Int,", "]"],
     unchanged "a tuple type" ["v = [", "  1,", "  x : (Int, Int),", "]"],
   ]
+
+test "a brace item that would read as another item keeps its parentheses" = expectEach
+  [
+    unchanged "a lambda in a set" ["v = Set { 1, (y => y) }"],
+    unchanged "a lambda first in a set" ["v = Set { (y => y), 1 }"],
+    unchanged "a lambda in a set that is an argument" [
+      "v = f Set { (y => y) } 1",
+    ],
+    unchanged "a lambda in a set pinned one per line" [
+      "v = Set {",
+      "  1,",
+      "  (y => y),",
+      "}",
+    ],
+    unchanged "an annotation in a set" ["v = Set { 1, (x : Int) }"],
+    unchanged "an assignment in a set" ["v = Set { 1, (r := 2) }"],
+    unchanged "an if in a set needs none" ["v = Set { 1, if a then b else c }"],
+    unchanged "an annotation as a map key" ["v = Map { (x : Int) => 1 }"],
+    unchanged "a lambda as a map value" ["v = Map { 1 => y => y }"],
+  ]
