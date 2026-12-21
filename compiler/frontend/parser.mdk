@@ -1101,12 +1101,19 @@ braceItems x = defer
 braceItemsFor : String -> Token -> Parser Expr
 braceItemsFor x TRBrace = defer
   advance
-  deferPure (classifyBrace x [])
+  deferPure (ESetLit x [])
 braceItemsFor x _ = defer
-  items <- sepBy1 parseKvOrE (expectTok TComma)
+  items <- sepBy1 parseBraceItem (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
-  deferPure (classifyBrace x items)
+  classifyBrace x items
+
+-- An item paired with the token it starts at, where a misplaced one is reported.
+parseBraceItem : Parser (Int, KvItem)
+parseBraceItem = defer
+  p <- getPos
+  item <- parseKvOrE
+  deferPure (p, item)
 
 -- `IDENT = expr` → field; `key => expr` → map entry; else a bare element.  The
 -- key is parsed at the pipe level (like the reference expr_pipe) so a `=>`
@@ -1155,43 +1162,74 @@ kvKVorElemFor e TFatArrow = defer
   deferPure (KvKV e v)
 kvKVorElemFor e _ = deferPure (KvElem e)
 
--- classify: any field → record create (Elem puns to `n = n`); else any map
--- entry → map literal; else → set literal.  (Mixed-kind braces are user errors.)
-classifyBrace : String -> List KvItem -> Expr
-classifyBrace name items
-  | anyField items = ERecordCreate name OriginUnresolved (map kvToField items)
-  | anyKV items = EMapLit name (kvPairs items)
-  | otherwise = ESetLit name (kvElems items)
+data BraceKind = BraceRecord | BraceMap | BraceSet
 
-anyField : List KvItem -> Bool
-anyField [] = False
-anyField ((KvField _ _) :: _) = True
-anyField (_ :: rest) = anyField rest
+-- The first item that is not a bare name decides the kind, since a name is a
+-- pun in a record and an element in a set; a brace of names is a set literal,
+-- which resolve reads as a record when the head is a constructor.  An item of
+-- another kind is reported where it stands, and the failure is fatal because
+-- the closing brace is already consumed: no other reading of the text is left.
+classifyBrace : String -> List (Int, KvItem) -> Parser Expr
+classifyBrace name items = match braceKind (map snd items)
+  BraceRecord =>
+    braceOf
+      name
+      BraceRecord
+      (ERecordCreate name OriginUnresolved)
+      itemField
+      items
+  BraceMap => braceOf name BraceMap (EMapLit name) itemEntry items
+  BraceSet => braceOf name BraceSet (ESetLit name) itemElem items
 
-anyKV : List KvItem -> Bool
-anyKV [] = False
-anyKV ((KvKV _ _) :: _) = True
-anyKV (_ :: rest) = anyKV rest
+braceKind : List KvItem -> BraceKind
+braceKind [] = BraceSet
+braceKind ((KvField _ _) :: _) = BraceRecord
+braceKind ((KvKV _ _) :: _) = BraceMap
+braceKind ((KvElem e) :: rest) =
+  if isSome (punName e) then braceKind rest else BraceSet
 
-kvToField : KvItem -> FieldAssign
-kvToField (KvField n e) = FieldAssign n e
-kvToField (KvElem e) = kvElemToField (stripLoc e)
-kvToField _ = FieldAssign "_" (ELit LUnit)
+-- The literal [build] makes of the items when [fit] takes every one.
+braceOf : String ->
+  BraceKind ->
+  (List a -> Expr) ->
+  (KvItem -> Option a) ->
+  List (Int, KvItem) ->
+  Parser Expr
+braceOf name kind build fit items =
+  match traverse ((p, item) => okOr (p, item) (fit item)) items
+    Ok fitted => deferPure (build fitted)
+    Err (p, item) => fatalAtP (misplacedItemMsg name kind item) p
 
--- a bare element in a record-literal brace is a pun `{ x }` → `{ x = x }`.
-kvElemToField : Expr -> FieldAssign
-kvElemToField (EVar n) = FieldAssign n (EVar n)
-kvElemToField _ = FieldAssign "_" (ELit LUnit)
+itemField : KvItem -> Option FieldAssign
+itemField (KvField n e) = Some (FieldAssign n e)
+itemField (KvElem e) = map (n => FieldAssign n (EVar n)) (punName e)
+itemField (KvKV _ _) = None
 
-kvPairs : List KvItem -> List (Expr, Expr)
-kvPairs [] = []
-kvPairs ((KvKV k v) :: rest) = (k, v) :: kvPairs rest
-kvPairs (_ :: rest) = kvPairs rest
+itemEntry : KvItem -> Option (Expr, Expr)
+itemEntry (KvKV k v) = Some (k, v)
+itemEntry (KvField _ _ | KvElem _) = None
 
-kvElems : List KvItem -> List Expr
-kvElems [] = []
-kvElems ((KvElem e) :: rest) = e :: kvElems rest
-kvElems (_ :: rest) = kvElems rest
+itemElem : KvItem -> Option Expr
+itemElem (KvElem e) = Some e
+itemElem (KvField _ _ | KvKV _ _) = None
+
+-- The name of a bare element that can be a record pun `{ x }`, for `{ x = x }`.
+punName : Expr -> Option String
+punName e = match stripLoc e
+  EVar n if n /= "_" && not (isCtorName n) => Some n
+  _ => None
+
+misplacedItemMsg : String -> BraceKind -> KvItem -> String
+misplacedItemMsg name kind item =
+  let (what, expected) = match kind
+    BraceRecord => ("record", "`field = value`")
+    BraceMap => ("map", "`key => value`")
+    BraceSet => ("set", "a single element")
+  let found = match item
+    KvField n _ => "the field `\{n} = ...`"
+    KvKV _ _ => "a `key => value` entry"
+    KvElem _ => "a single element"
+  "`\{name} { ... }` is a \{what} literal here and cannot hold \{found}; write \{expected}"
 
 -- record update `{ e | field = e, … }`, including nested dotted-path fields
 -- `{ p | a.b.c = v }` desugared to nested ERecordUpdates.

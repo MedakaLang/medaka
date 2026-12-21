@@ -1,11 +1,10 @@
 # META
-source_lines=357
+source_lines=356
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
 -- AST: a node's kind, its immediate sub-expressions and their one-level rebuild,
--- every expression body a declaration holds (named by its owner), and a node's
--- span derived from its `ELoc` leaves.
+-- and every expression body a declaration holds (named by its owner).
 --
 -- Every constructor of `Expr`, `Decl`, `DoStmt`, `Arm`, `Guard`, `GuardArm`,
 -- `Section`, `InterpPart`, `LetBind`, `FunClause` and `FieldAssign` is named
